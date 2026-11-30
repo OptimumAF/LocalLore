@@ -24,7 +24,7 @@ Any delegation must be recorded here in a reviewed change identifying the person
 
 ## Open-source rights are separate
 
-The owner's authority applies to the official upstream project. The Apache-2.0 license grants rights to use, modify, and redistribute under its terms. Forks do not need upstream permission merely to exercise those rights, and upstream governance cannot withdraw rights already granted under the license. Contributions do not transfer their authors' copyrights merely by being accepted. See `LICENSE` and `docs/LICENSING.md`.
+The owner's authority applies to the official upstream project, including commercial rights. Under the PolyForm Noncommercial license anyone may use, modify and contribute for noncommercial purposes; commercial use needs the owner's written permission. Rights already granted for versions published under Apache-2.0 are not withdrawn. Contributions do not transfer their authors' copyrights, but contributors grant the owner the rights described in `CONTRIBUTING.md`. See `LICENSE`, `COMMERCIAL_AND_CREATOR_TERMS.md` and `docs/LICENSING.md`.
 
 ## Maintainer accountability and conduct
 

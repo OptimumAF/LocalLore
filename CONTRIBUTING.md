@@ -16,7 +16,7 @@ Keep changes narrowly scoped. Shared event schemas, migrations, runtime APIs, an
 
 ## Licensing and provenance
 
-Only submit material you have the right to contribute. First-party contributions are offered under Apache-2.0 unless explicitly agreed otherwise. Contributors retain their copyright; there is no copyright-assignment requirement or CLA at bootstrap. Identify copied/adapted material and preserve required notices. Third-party assets, weights, and datasets need independent license review. Do not copy proprietary prompts, paid stories, copyrighted character packs without permission, or another product's code.
+Only submit material you have the right to contribute. By submitting a contribution you keep your copyright and grant the project owner (Avery Fernandez) a perpetual, worldwide, irrevocable, royalty-free license to use, modify, distribute, sublicense and relicense it, including commercially and under other terms, and you license it to everyone else under the repository license ([PolyForm Noncommercial 1.0.0](LICENSE)). You confirm the contribution is yours to give. If you cannot agree, do not submit it. Identify copied/adapted material and preserve required notices. Third-party assets, weights, and datasets need independent license review. Do not copy proprietary prompts, paid stories, copyrighted character packs without permission, or another product's code.
 
 AI assistance is allowed. You are responsible for understanding, testing, licensing, and maintaining your submission. State material AI assistance in the PR and never use an AI review score as a substitute for evidence or human approval. Do not upload real player data to a hosted coding or evaluation service.
 

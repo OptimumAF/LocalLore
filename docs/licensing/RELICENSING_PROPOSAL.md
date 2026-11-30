@@ -1,6 +1,6 @@
 # Relicensing proposal: noncommercial source terms with founder-controlled commercial rights
 
-**Status: proposal for owner review (M13.01, #552). Not adopted. No `LICENSE`, `NOTICE`, header or contributor term has been changed.** This is an engineering analysis, not legal advice; a qualified lawyer should review the license choice, the creator agreement and the trademark position before adoption. Per [LICENSING.md](../LICENSING.md), a license change needs an owner-approved proposal and a review of contributor and third-party rights.
+**Status: owner chose PolyForm Noncommercial 1.0.0 on 2026-11-30; adoption is in this PR (LICENSE, LICENSE-APACHE-2.0.txt, COMMERCIAL_AND_CREATOR_TERMS.md, CONTRIBUTING, GOVERNANCE, README, LICENSING.md). Not yet merged. Still to do: lawyer review, header and manifest sweep, marketplace and creator agreement (#558), trademark.** This is an engineering analysis, not legal advice.
 
 ## Owner direction (recorded on #552 and #551)
 

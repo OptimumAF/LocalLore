@@ -748,7 +748,7 @@ That authority concerns the official repository and releases. It does not revoke
 
 ## License and provenance
 
-First-party project material is licensed under [Apache License 2.0](LICENSE), unless a file says otherwise. Copyright 2026 LocalLore contributors. Third-party models, runtimes, assets, and imported stories retain their own licenses; model weights are not included. See [licensing policy](docs/LICENSING.md).
+First-party project material is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may install, run, build, modify and contribute for noncommercial purposes, and any commercial use needs the owner's written permission ([commercial and story terms](COMMERCIAL_AND_CREATOR_TERMS.md)). Free stories may be shared anywhere; priced stories are sold through the LocalLore marketplace. Versions before the license change remain under [Apache-2.0](LICENSE-APACHE-2.0.txt). This is source-available, not an OSI open-source license. Copyright 2026 Avery Fernandez. Third-party models, runtimes, assets, and imported stories retain their own licenses; model weights are not included. See [licensing policy](docs/LICENSING.md).
 
 This is an independent project. Do not copy proprietary app code, prompts, branding, datasets, or paid story content. Similarity in product category is not permission to reuse another product's materials.
 

@@ -25,14 +25,9 @@ Targets are placeholders until measured against the finished free stories. State
 
 Premium stories pass the [creator quality checklist](../community/CREATOR_QUALITY_CHECKLIST.md) and #554's standards: coherent opening, meaningful agency, persistent consequences, readable presentation, safe updates, cold restart. Free stories keep their endings and full local play, saves, corrections and exports. No payment is required for basic play.
 
-## Proposed flagship (for owner accept or reject)
+## Where premium content lives
 
-**Brief, original, placeholder name:** *The Ledger Winter.* A snowbound trading town whose sole winter road closes. The player arrives holding one unfinished obligation to someone who may no longer be there. Over several weeks of in-story time they choose which of several factions to bind themselves to, what to trade, and whose debt to carry.
-
-- **Why premium:** several interlocking arcs (supply, a missing person, a faction dispute), 8-10 named characters with competing needs, standing and reputation by observer as core progression, and at least three materially different endings.
-- **Free link:** none required. It stands alone, with an optional callback to the free narrative story.
-- **Rights:** fully original text and names; credit and rights tracked per #552; no borrowed settings or characters.
-- This is a concept sketch, not a commitment. Replace it freely.
+Each premium story is developed in **its own private repository**, so unreleased premises, secrets, endings and rights records are not published before release. This public repo keeps only the generic plan, the story-package format and validators (#553), and ticket evidence without spoilers. The first flagship concept is drafted in a private repository, for owner accept or reject; it is not described here. Private repositories contain no saves, model weights or credentials, and track rights and credits per #552.
 
 ## Delivery gates and dependencies
 

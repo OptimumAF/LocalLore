@@ -2,11 +2,9 @@
 
 ## First-party project material
 
-The starter package uses **Apache License 2.0** for first-party code and documentation unless a file explicitly says otherwise. The complete license is in `../LICENSE`. This is the initial open-source choice prepared for the new project, not a claim that the owner previously selected it in conversation.
+**License change (owner-approved 2026-11-30, #552).** From the commit that adopted this change, first-party code and documentation are under the [PolyForm Noncommercial License 1.0.0](../LICENSE), with commercial rights reserved to the owner under [COMMERCIAL_AND_CREATOR_TERMS.md](../COMMERCIAL_AND_CREATOR_TERMS.md). Commits and tags before that commit remain available under the Apache License 2.0 ([LICENSE-APACHE-2.0.txt](../LICENSE-APACHE-2.0.txt)), and that grant is not withdrawn. This is source-available, not an OSI open-source license; do not describe it as open source. The owner appears to be the sole copyright holder of first-party code at the time of the change (all pull requests to date are the owner's); AI-assisted material has uncertain copyright status. This is not legal advice and has not had lawyer review.
 
-Apache-2.0 permits reuse, modification, and redistribution subject to its terms and includes an express patent license with conditions. It is permissive: it does not require every downstream modification to be published under the same license. Do not add a separate 'no commercial use' or 'no forks' restriction and still describe that result as the same open-source license. Read the actual license; this policy is not a substitute for legal advice. Reference [S13](REFERENCES.md).
-
-The owner retains control over the official upstream repository and releases, not an unlimited power to revoke users' granted license rights. Contributors retain copyright in their contributions. Acceptance does not automatically assign ownership, authorize relicensing all contributors' work, or grant a maintainer role.
+Existing `SPDX-License-Identifier: Apache-2.0` headers and the crate/package `license` fields were not rewritten in the adopting change, to avoid conflicts across active branches and to avoid breaking the desktop license audit. They are superseded by the repository `LICENSE` for versions from the adopting commit onward, and a mechanical header and metadata sweep is a tracked follow-up on #552.
 
 ## Third-party material
 
@@ -36,7 +34,7 @@ the conditional applicability of notices retained from the pinned header.
 
 ## Contributions and generated material
 
-Contributors submit only material they have rights to contribute, under Apache-2.0 for first-party changes unless agreed otherwise. There is no CLA or copyright-assignment requirement at bootstrap. Material AI assistance should be disclosed; it does not remove responsibility for provenance and review.
+Contributors submit only material they have rights to contribute, under the repository license, and grant the owner the additional rights in `CONTRIBUTING.md`. There is no copyright assignment. Material AI assistance should be disclosed; it does not remove responsibility for provenance and review.
 
 Use original synthetic fixtures. Do not copy another app's proprietary prompts, paid stories, branding, screenshots, or code into this project. Do not assert that all generated story output is copyrightable or automatically owned by the project; user-content/export terms need their own clear policy before release.
 

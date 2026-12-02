@@ -265,7 +265,7 @@ fn tools(
             return held.holder_id == n.player || held.holder_id == n.listener;
         }
         place.is_none_or(|p| here.is_some_and(|l| l.eq_ignore_ascii_case(p)))
-            && (mentioned(sources, name) || n.recipe.open_cooperation() && place.is_some())
+            && (mentioned(sources, name) || (n.recipe.open_cooperation() || n.recipe.checked_title_tools()) && place.is_some())
     };
     if let Some(rules) = &origin.creator_rules {
         for obj in &rules.practical_objects {
@@ -633,6 +633,20 @@ pub(super) fn compare(state: &mut CreatorState, origin: &InitialWorldOriginV1,
     state.practical.pending.is_none()
         && declared::initial_comparison(&tokens(text), n.recipe).is_some()
         && declared::resolve(state, origin, n, &sources, &available, text, source, turn)
+}
+
+pub(super) fn declared_title_turn(
+    state: &mut CreatorState,
+    origin: &InitialWorldOriginV1,
+    n: &Participants<'_>,
+    world: &SharedWorld<'_>,
+    text: &str,
+    source: u64,
+    turn: &mut GameplayTurn,
+) -> bool {
+    let sources = evidence(origin, n, world);
+    let available = tools(origin, n, &sources, state);
+    declared::resolve(state, origin, n, &sources, &available, text, source, turn)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -783,6 +783,23 @@ pub(super) fn displayable_speech(line: &str, persona: &str) -> bool {
     let role = tokens(persona);
     !reply.windows(7).any(|part| role.windows(7).any(|original| original == part))
 }
+/// In dialogue, a speaker describes their own thoughts in the first person.
+/// Mentioning a name alone (for example on a drawing) is still legitimate.
+pub(super) fn narrates_own_mind(line: &str, speaker: &str) -> bool {
+    let words = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+        .map(str::to_lowercase).collect::<Vec<_>>();
+    let line = words(line);
+    let name = words(speaker);
+    if name.is_empty() { return false; }
+    line.iter().enumerate().filter(|(_, w)| *w == &name[0]).any(|(start, _)| {
+        let rest = &line[start..];
+        let skip = if rest.starts_with(&name) { name.len() } else { 1 };
+        let verb = rest.get(skip).map(String::as_str);
+        let action = rest.get(skip + 1).map(String::as_str);
+        matches!(verb, Some("thinks"|"wants"|"believes"|"knows"|"wonders"|"feels"|"hopes")) ||
+        matches!(verb, Some("is"|"was"|"s")) && matches!(action, Some("thinking"|"hoping"|"wondering"|"feeling"|"deciding"|"worried"|"ready"))
+    })
+}
 pub(super) fn spoken_reply(raw: &str, draft: &str, speaker: &str) -> Option<String> {
     let value: Value = serde_json::from_str(raw).ok()?;
     let line = value["text"]
@@ -800,7 +817,7 @@ pub(super) fn spoken_reply(raw: &str, draft: &str, speaker: &str) -> Option<Stri
             .get(first.len()..)
             .is_some_and(|tail| tail.starts_with(' '));
     ((8..=200).contains(&line.len())
-        && !names_self
+        && !names_self && !narrates_own_mind(line, speaker)
         && line.ends_with(['.', '?', '!'])
         && !line.chars().any(char::is_control)
         && !line.contains(['“', '”', '"', '*', '[', ']'])

@@ -2936,6 +2936,13 @@ impl Engine {
         {
             return Ok(turn);
         }
+        // A named Studio instrument has authored uses and a keeper. Give that
+        // trial its own reading before general comparison or scene narration.
+        if recipe.checked_title_tools()
+            && practical::declared_title_turn(state, origin, &names, &world, text, source, &mut turn)
+        {
+            return Ok(turn);
+        }
         if recipe.scene_account() {
             let here = origin.accepted.locations.iter().enumerate()
                 .find(|(index, _)| names.location == format!("l-{prefix}-{index}"));

@@ -4,6 +4,8 @@ Extract your Windows candidate to a writable folder and open **LocalLore Desktop
 
 When someone offers to inspect something, you can name the part you care about and say what you want to find out. After their reply, open the source link beneath it to read the agreement behind the check. You can act on a partial observation, ask for another opinion, or change your mind.
 
+**Quit and pick up tomorrow.** Let the current reply finish, leave your next question in the composer, then close the game. For Steam Offline Mode, wait until Steam shows **Play** for LocalLore before exiting or restarting Steam. When you reopen it, choose the same profile and **Library → Continue**. If the game reports that its worker stopped but the window stayed open, choose **Retry close**. If the window still stays open, include the exact notice and whether you closed Steam first in your support report.
+
 **Find a play style.** In Discover or Library, search for *progression* to find authored skill or stat gains, or *relationships* for witness decisions, trust or promises. The play style appears on the title, the Studio publishing preview and an imported title’s preview. With multiple titles in Library, **Title order → Title A–Z** lists editions of the same name newest first. Your most recent episode stays under Continue.
 
 **Separate players on one PC.** To open a separate library and reader, add `--player-profile=guest` in Steam’s game launch options, or pass it to the standalone executable. Choose a short name using letters, digits, hyphens or underscores. Removing the option reopens your usual saves. Each profile has its own settings and can use the bundled model.

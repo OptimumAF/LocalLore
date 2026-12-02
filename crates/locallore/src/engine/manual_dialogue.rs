@@ -202,6 +202,7 @@ pub(super) enum CreatorRecipe {
     ActiveLoanWatch(u8),
     ActiveLoanTitle,
     ActiveLoanPlain,
+    CheckedToolTitle,
 }
 
 impl CreatorRecipe {
@@ -210,7 +211,7 @@ impl CreatorRecipe {
         let has_objects = rules.is_some_and(|rules| !rules.practical_objects.is_empty());
         match rules.filter(|r| r.follow_on.is_some()) {
             Some(rules) => Self::ActiveLoanWatch(rules.later_assignments.len() as u8),
-            None if has_objects => Self::ActiveLoanTitle,
+            None if has_objects => Self::CheckedToolTitle,
             None => Self::ActiveLoanPlain,
         }
     }
@@ -259,6 +260,7 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
+            (true, Some(648)) => &[Self::CheckedToolTitle],
             (true, Some(647)) => &[Self::ActiveLoanPlain],
             (true, Some(646)) => &[Self::ActiveLoanTitle],
             (true, Some(version @ 637..=645)) => {
@@ -1152,6 +1154,9 @@ impl CreatorRecipe {
     pub(super) fn early_tool_history(self) -> bool {
         matches!(self, Self::EarlyToolsV29 | Self::EarlyToolsV30)
     }
+    pub(super) fn checked_title_tools(self) -> bool {
+        self == Self::CheckedToolTitle
+    }
     pub(super) fn practical_methods(self) -> bool {
         matches!(self, Self::GroundedV29 | Self::EarlyToolsV29) || self.job_credit()
     }
@@ -1219,6 +1224,9 @@ impl CreatorRecipe {
         matches!(self, Self::DirectedHandoffTitle | Self::DirectedHandoffWatch(_)) || self.open_trial_conversation()
     }
     pub(super) fn open_trial_conversation(self) -> bool {
+        // New Studio trials use the declared tool and its witness, without enabling
+        // the separate field-mark investigation. Older trials replay under their recorded recipe.
+        if self.checked_title_tools() { return true; }
         matches!(self, Self::OpenTrialTitle | Self::OpenTrialWatch(_)) || self.comparative_trials()
     }
     pub(super) fn comparative_trials(self) -> bool {
@@ -1252,7 +1260,7 @@ impl CreatorRecipe {
         matches!(self, Self::SituatedWatch(_) | Self::SituatedTitle | Self::SituatedPlain) || self.directed_scene()
     }
     pub(super) fn active_loan_return(self) -> bool {
-        matches!(self, Self::ActiveLoanWatch(_) | Self::ActiveLoanTitle | Self::ActiveLoanPlain)
+        matches!(self, Self::ActiveLoanWatch(_) | Self::ActiveLoanTitle | Self::ActiveLoanPlain | Self::CheckedToolTitle)
     }
     pub(super) fn attributed_report_questions(self) -> bool {
         self.active_loan_return() || matches!(self, Self::ObserverAccountWatch(_) | Self::ObserverAccountTitle | Self::ObserverAccountPlain)
@@ -1557,6 +1565,7 @@ impl CreatorRecipe {
             Self::ActiveLoanWatch(n) => Some(637 + u16::from(n)),
             Self::ActiveLoanTitle => Some(646),
             Self::ActiveLoanPlain => Some(647),
+            Self::CheckedToolTitle => Some(648),
             Self::AddressedPlacesWatch(n) => Some(516 + u16::from(n)),
             Self::AddressedPlacesTitle => Some(525),
             Self::AddressedPlacesPlain => Some(526),

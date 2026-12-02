@@ -194,12 +194,36 @@ fn as_preference(offer: &str) -> String {
     for (i, word) in offer.split_whitespace().enumerate() {
         words.push(match word.to_ascii_lowercase().as_str() {
             "i" if i == 0 => "you to",
-            "i" | "me" => "you", "my" => "your", "mine" => "yours",
+            "i" | "me" => "you", "my" => "your", "mine" => "yours", "myself" => "yourself",
+            "yourself" => "myself",
             "you" if i == 0 => "to", "you" => "me", "your" => "my", "yours" => "mine",
             _ => word,
         });
     }
     words.join(" ")
+}
+
+/// When the choice is who should speak, keep the roles attached to the
+/// offered work. Neither alternative is an instruction to deliver it now.
+fn role_alternatives(first: &str, second: &str) -> Option<[String; 2]> {
+    fn visitor_action(offer: &str) -> Option<&str> {
+        let lower = offer.to_ascii_lowercase();
+        ["have me ", "let me ", "ask me to ", "me to ", "i "].iter()
+            .find(|prefix| lower.starts_with(**prefix)).map(|prefix| offer[prefix.len()..].trim())
+    }
+    let (own, theirs, reverse) = match (visitor_action(first), visitor_action(second)) {
+        (None, Some(theirs)) => (first, theirs, false),
+        (Some(theirs), None) => (second, theirs, true),
+        _ => return None,
+    };
+    let normalized = own.to_ascii_lowercase();
+    let own = own.strip_prefix("to ").unwrap_or(own);
+    if !["ask ", "tell ", "speak ", "talk ", "explain ", "invite ", "take ", "carry ", "pass ", "read ", "show ", "send "]
+        .iter().any(|verb| own.to_ascii_lowercase().starts_with(verb))
+        || normalized.starts_with("me ") || theirs.is_empty() { return None; }
+    let i_speak = format!("I'd rather {}.", as_preference(own));
+    let you_speak = format!("I'd like you to {}.", as_preference(theirs));
+    Some(if reverse { [you_speak, i_speak] } else { [i_speak, you_speak] })
 }
 
 pub(super) fn offered_preference(
@@ -208,6 +232,16 @@ pub(super) fn offered_preference(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let (first, second) = alternatives(draft)?;
+    if let Some([first_line, second_line]) = role_alternatives(first, second) {
+        let choices = [first_line, second_line, "I'd rather leave that question here for now.".into(),
+            "I'd like to decide who asks a little later.".into()];
+        let raw = generate(Generation {role:Role::Narrator, max_tokens:88,
+            prompt:format!("You are {} at {}. Your outlook is {}. Your recent conversation: {}. The visitor asks {}. Choose who YOU would prefer to speak, or defer. The conversation has not been delivered. Choose your reply exactly.", scene.speaker, scene.here, scene.own_persona, json!(scene.recent.iter().rev().take(2).collect::<Vec<_>>()), json!(draft)),
+            schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"enum":choices}},"required":["reply"]}))}).ok()?;
+        let picked:Value=serde_json::from_str(&raw).ok()?;
+        let line=choices.iter().find(|line|Some(line.as_str())==picked["reply"].as_str())?;
+        return record_preference(draft,line,profile,checked);
+    }
     let options = [as_preference(first), as_preference(second)];
     let prompt = format!(
         "You are {} at {}. Your motives: {}. The visitor asks {}. Choose only YOUR preference on this new decision. \
@@ -254,6 +288,12 @@ pub(super) fn offered_preference(
         "later" => "I'd like a little longer to decide between those two.".into(),
         _ => return None,
     };
+    record_preference(draft,&line,profile,checked)
+}
+
+fn record_preference(draft: &str, line: &str, profile: &str,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
     let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"personal_words":{"answering":null}}));
     let label = "Give them the choice";
     if checked(&text,label).as_deref() != Some("In their own words") { return None; }

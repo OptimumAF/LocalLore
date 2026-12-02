@@ -903,7 +903,7 @@ pub(super) fn resolve(
         let tool = available.iter().find(|t| t.name == plan.tool);
         let mut cancel = contains(&input, "never mind") || any(&input, "cancel abandon");
         let mut keeper_clause = None;
-        if n.recipe.keeper_cue() {
+        if n.recipe.keeper_cue() || n.recipe.checked_title_tools() {
             for sentence in clauses(text) {
                 let holder = tool.and_then(|t| leave_with_holder(sentence, t, n.speaker_name));
                 if let Some(operator) = holder {

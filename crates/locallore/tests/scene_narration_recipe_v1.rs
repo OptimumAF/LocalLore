@@ -239,6 +239,8 @@ fn authored_world() -> Engine {
         reviewed: input,
         accepted: proposal,
         title: "The Orchard Survey".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let seed = materialize(
         &origin,

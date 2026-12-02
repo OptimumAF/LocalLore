@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-episode-recaps"
+description = "Enables the episode_recaps command without any pre-configured scope."
+commands.allow = ["episode_recaps"]
+
+[[permission]]
+identifier = "deny-episode-recaps"
+description = "Denies the episode_recaps command without any pre-configured scope."
+commands.deny = ["episode_recaps"]

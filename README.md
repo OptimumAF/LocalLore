@@ -1,12 +1,16 @@
 # LocalLore
 
-**A local-first story engine for worlds that remember.**
+LocalLore is a single-player Windows story game. Ask someone what they saw, try a method the author never wrote, and come back to the people who are waiting for your decision. The local language model supplies dialogue. The game records which characters witnessed an action and what actually changed.
 
-LocalLore is a proposed open-source phone app for interactive, chat-based stories. The player writes freely; characters respond and the world changes. Player progression, relationships, knowledge, promises, and consequences persist across long sessions without a hosted model or a cloud account.
+![The planetarium from the last row](docs/steam/media/saturn.webp)
 
-> The model proposes. The engine validates. Accepted events establish the history. The narrator tells the story.
+**Play the Windows review build.** If you received the candidate ZIP, extract the whole folder and open **LocalLore Desktop.exe**. In Discover, open a title, choose its opening and type your own line. **Library → Continue** returns to your saved branch. The review build runs without Steam. The free Steam release is in development. [Player and creator guide](docs/steam/PLAY_AND_CREATE.md) · [Steam roadmap #551](https://github.com/OptimumAF/LocalLore/issues/551)
 
-**Development status:** see the [roadmap and status ticket #3](https://github.com/OptimumAF/LocalLore/issues/3) and its linked milestone tickets for accepted work, active implementation, evidence, and blockers. LocalLore is a working name, not a cleared trademark. The project is published at [OptimumAF/LocalLore](https://github.com/OptimumAF/LocalLore). Owner-reviewed pull requests protect `main`; private vulnerability reporting is enabled. Dated setup evidence is preserved in [archive #2](https://github.com/OptimumAF/LocalLore/issues/2).
+**Play in the background.** The local CLI and MCP adapter run the production reader and bundled model in a separate persistent profile. You can play through a terminal while somebody else uses the desktop. [Background player commands](docs/steam/BACKGROUND_PLAYER.md)
+
+**Build or contribute.** Start with the Windows player build and local-model instructions, then select an unclaimed task and propose a focused PR with verification. Use the license accompanying your exact source revision. Avery Fernandez retains upstream release authority. [Build from source](docs/steam/PLAY_AND_CREATE.md#build-the-windows-player) · [Contribution workflow](docs/ISSUE_WORKFLOW.md) · [Current license](LICENSE) · [Licensing decision #552](https://github.com/OptimumAF/LocalLore/issues/552)
+
+The broader engine and Android work remains tracked in [roadmap #3](https://github.com/OptimumAF/LocalLore/issues/3). LocalLore is a working name awaiting clearance. Earlier setup evidence is preserved in [archive #2](https://github.com/OptimumAF/LocalLore/issues/2).
 
 ## What we are building
 
@@ -19,7 +23,7 @@ LocalLore is a proposed open-source phone app for interactive, chat-based storie
 
 These are planned capabilities, not claims about implemented software. Free-form prose cannot be promised perfectly consistent; the project will enforce defined mechanical invariants and evaluate narrative consistency separately.
 
-## Start here
+## Engineering history
 
 The [fresh SDK16 bridge](docs/native/KNOWLEDGE_FRESH_BRIDGE_V1.md) connects
 separately approved preparation to the existing owned Knowledge UI runner.
@@ -744,11 +748,15 @@ These are starting decisions subject to feasibility work and recorded architectu
 
 Community members are welcome to propose features, submit patches, review designs, write stories they have rights to share, and contribute reproducible device benchmarks. **Avery Fernandez (`@OptimumAF`) is the sole initial owner and final decision-maker for the official project.** No contribution count, vote, automated agent, or reviewer score grants merge, administrative, or release authority.
 
-That authority concerns the official repository and releases. It does not revoke the rights granted by the open-source license to users or independent forks.
+Avery controls the official repository and releases. Users and fork maintainers keep the license rights granted for the revision they use. Earlier Apache-2.0 grants remain in force.
 
 ## License and provenance
 
-First-party project material is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may install, run, build, modify and contribute for noncommercial purposes, and any commercial use needs the owner's written permission ([commercial and story terms](COMMERCIAL_AND_CREATOR_TERMS.md)). Free stories may be shared anywhere; priced stories are sold through the LocalLore marketplace. Versions before the license change remain under [Apache-2.0](LICENSE-APACHE-2.0.txt). This is source-available, not an OSI open-source license. Copyright 2026 Avery Fernandez. Third-party models, runtimes, assets, and imported stories retain their own licenses; model weights are not included. See [licensing policy](docs/LICENSING.md).
+First-party code and documentation are source-available under [PolyForm Noncommercial 1.0.0](LICENSE). Players and contributors can install, run, build and modify LocalLore for noncommercial purposes. Commercial software use requires the owner's written permission. Earlier versions retain their [Apache-2.0 license](LICENSE-APACHE-2.0.txt).
+
+Creators own their original stories and may share free stories under the [commercial and creator terms](COMMERCIAL_AND_CREATOR_TERMS.md). Those terms reserve a route for paid stories through a future LocalLore marketplace. That marketplace and its creator agreement are pending. Selling a story for use with LocalLore through another route requires separate written permission from the licensor.
+
+Copyright 2026 Avery Fernandez. Third-party models, runtimes, artwork and imported stories retain their own licenses. Source checkouts exclude model weights. The free Windows edition bundles Qwen with its publisher notices. See the [licensing policy](docs/LICENSING.md).
 
 This is an independent project. Do not copy proprietary app code, prompts, branding, datasets, or paid story content. Similarity in product category is not permission to reuse another product's materials.
 

@@ -8,11 +8,13 @@ import { checkedNarrationValidationDataV1 } from "./narration-diagnostic-model";
 import type { NarrationValidationQueryV1 } from "./narration-diagnostic-model";
 import { initialQuery, checkedPage } from "./query-model";
 import { checkedJsonV2, checkedPlaySnapshotV2 } from "./v2-view-model";
+import { decodeBranchCatalog } from "./timeline-model";
 import type { InspectionQuery, Source, Row } from "./query-model";
 import {
     category,
     difference,
     ErrorBuffer,
+    isAdventureStory,
     PAGE_SIZE,
     playView,
     request,
@@ -24,10 +26,12 @@ import type {
     Command,
     FakeMode,
     Gateway,
+    Intent,
     Json,
     Pending,
     PlayView,
     Request,
+    SavedStory,
     Session,
     Scope,
     Workspace,
@@ -39,6 +43,12 @@ import type {
     ModelState,
 } from "./model";
 const terminalTurnPhases = ["committed", "cancelled", "failed", "stale"];
+const adventureSeed = "lantern-quay-adventure-v1";
+
+interface StoryPreference {
+    read(): Promise<Scope | null>;
+    write(session: Session): Promise<void>;
+}
 
 interface Operation {
     session: Session;
@@ -121,9 +131,14 @@ export class Controller {
     private modelTerminalRefresh: Promise<void> | null = null;
     private providerReadSequence = 0;
     private providerClosing = false;
+    private continuedStory: Pick<SavedStory, "scope" | "revision"> | null =
+        null;
+    private persistedScope: Scope | null = null;
+    private preferenceWrite = Promise.resolve();
     private listeners = new Set<() => void>();
     private drafts = new Map<string, string>();
     private epoch = 0;
+    private playEpoch = -1;
     private inspectionEpoch = 0;
     private queryEpoch = 0;
     private traceEpoch = 0;
@@ -146,6 +161,7 @@ export class Controller {
             closingSession?: Session,
         ) => Promise<void> = (work) => work(),
         private developmentScene = false,
+        private storyPreference?: StoryPreference,
     ) {}
     private scenePermitted() {
         return developmentSceneBuild && this.developmentScene;
@@ -252,6 +268,40 @@ export class Controller {
         this.state = next;
         this.listeners.forEach((listener) => listener());
     }
+    continuation() {
+        const continued = this.continuedStory;
+        if (!continued) return null;
+        const root = this.state.workspace?.stories.find(
+            (story) => story.scope.story === continued.scope.story,
+        );
+        if (!root) return null;
+        return sameScope(root.scope, continued.scope)
+            ? root
+            : { ...continued, title: root.title };
+    }
+    private rememberSelectedStory(
+        session: Session,
+        epoch: number,
+        revision: number,
+    ) {
+        const preference = this.storyPreference;
+        if (!preference || !this.state.workspace) return;
+        const scope = session.scope;
+        this.continuedStory = { scope, revision };
+        this.preferenceWrite = this.preferenceWrite
+            .then(async () => {
+                if (
+                    !this.current({ session, epoch }) ||
+                    (this.persistedScope &&
+                        sameScope(this.persistedScope, scope))
+                )
+                    return;
+                await preference.write(session);
+                this.persistedScope = scope;
+            })
+            .catch(() => {});
+        return this.preferenceWrite;
+    }
     selected() {
         return (
             this.state.sessions.find((s) => s.id === this.state.selectedId) ??
@@ -270,6 +320,12 @@ export class Controller {
         this.errors.add("frontend", value);
         this.patch({ visibleError: value });
     }
+    private async restoreSelection(epoch: number, error: unknown) {
+        if (epoch !== this.epoch || this.state.disposed) return;
+        if (this.state.play?.player.seed_source === adventureSeed)
+            await this.refresh();
+        if (epoch === this.epoch) this.fail(error);
+    }
     private exportPatch(value: Partial<State["exports"]>) {
         this.patch({ exports: { ...this.state.exports, ...value } });
     }
@@ -279,6 +335,7 @@ export class Controller {
         return this.gateway.native(command, args);
     }
     showExports(shown = true) {
+        if (shown && this.state.query.shown) void this.showQuery(false);
         this.exportPatch({ shown });
     }
     private clearExportPreview(cancelNative = true) {
@@ -566,13 +623,55 @@ export class Controller {
         this.patch({ workspace: value, ephemeral: false });
         return value;
     }
-    async start() {
+    async start({ adventure = !!this.storyPreference } = {}) {
         this.patch({ starting: true, visibleError: null });
         try {
             const workspace = await this.library();
-            // Shared library ordering is deterministic story-ID ordering.
-            if (workspace?.stories.length)
-                await this.resume(workspace.stories[0].scope);
+            const preferred = await this.storyPreference?.read();
+            const root = workspace.stories.find(
+                (story) => story.scope.story === preferred?.story,
+            );
+            let remembered: Scope | undefined;
+            if (root && preferred) {
+                if (sameScope(root.scope, preferred)) remembered = root.scope;
+                else {
+                    try {
+                        const catalog = decodeBranchCatalog(
+                            await this.gateway.call({
+                                op: "branches",
+                                story: root.scope.story,
+                            }),
+                            root.scope.story,
+                        );
+                        remembered = catalog.branches.find(
+                            (branch) =>
+                                !branch.retired &&
+                                sameScope(branch.scope, preferred),
+                        )?.scope;
+                    } catch {
+                        // Leave an unreadable timeline preference out of startup selection.
+                    }
+                }
+            }
+            const progressed =
+                this.storyPreference && !remembered
+                    ? workspace.stories.reduce<SavedStory | undefined>(
+                          (best, story) =>
+                              isAdventureStory(story.scope) &&
+                              story.revision > (best?.revision ?? 0)
+                                  ? story
+                                  : best,
+                          undefined,
+                      )
+                    : undefined;
+            const next =
+                remembered ??
+                root?.scope ??
+                progressed?.scope ??
+                workspace.stories[0]?.scope;
+            if (next) await this.resume(next);
+            else if (adventure && workspace.persistent)
+                await this.createStory(adventureSeed);
             else await this.create();
         } catch (error) {
             this.fail(error);
@@ -594,8 +693,8 @@ export class Controller {
         }
         if (this.state.selectedId)
             this.drafts.set(this.state.selectedId, this.state.draft);
-        await this.invalidate();
-        const epoch = this.epoch;
+        const epoch = await this.invalidate();
+        if (this.state.disposed || epoch !== this.epoch) return;
         try {
             const reply = (await this.gateway.call({
                 op: "resume",
@@ -653,18 +752,30 @@ export class Controller {
             });
             await this.refresh();
         } catch (error) {
-            if (epoch === this.epoch) this.fail(error);
+            await this.restoreSelection(epoch, error);
         }
     }
     async create() {
+        await this.createStory("lantern-quay-v1");
+    }
+    async createAdventure() {
+        if (this.state.starting || this.state.disposed) return;
+        this.patch({ starting: true });
+        try {
+            await this.createStory(adventureSeed);
+        } finally {
+            this.patch({ starting: false });
+        }
+    }
+    private async createStory(seed: string) {
         if (this.state.selectedId)
             this.drafts.set(this.state.selectedId, this.state.draft);
-        await this.invalidate();
-        const epoch = this.epoch;
+        const epoch = await this.invalidate();
+        if (this.state.disposed || epoch !== this.epoch) return;
         try {
             const reply = (await this.gateway.call({
                 op: "create",
-                seed: "lantern-quay-v1",
+                seed,
             })) as {
                 session: string;
                 scope: Session["scope"];
@@ -678,6 +789,16 @@ export class Controller {
                 });
                 return;
             }
+            if (
+                typeof reply.session !== "string" ||
+                !reply.scope ||
+                typeof reply.scope.story !== "string" ||
+                typeof reply.scope.branch !== "string" ||
+                !Number.isSafeInteger(reply.revision) ||
+                (seed === adventureSeed &&
+                    (!isAdventureStory(reply.scope) || reply.revision !== 0))
+            )
+                throw new Error("Wire");
             const session = {
                 id: reply.session,
                 scope: reply.scope,
@@ -704,12 +825,13 @@ export class Controller {
             await this.refresh();
             if (this.state.workspace) await this.library();
         } catch (error) {
-            if (epoch === this.epoch) this.fail(error);
+            await this.restoreSelection(epoch, error);
         }
     }
     // Used by another application-owned view/test client; still opens the same Rust owner.
     async attach(session: Session) {
-        await this.invalidate();
+        const epoch = await this.invalidate();
+        if (this.state.disposed || epoch !== this.epoch) return;
         const current = this.selected();
         const changed =
             !current ||
@@ -738,7 +860,8 @@ export class Controller {
         if (!session || id === this.state.selectedId) return;
         if (this.state.selectedId)
             this.drafts.set(this.state.selectedId, this.state.draft);
-        await this.invalidate();
+        const epoch = await this.invalidate();
+        if (this.state.disposed || epoch !== this.epoch) return;
         this.patch({
             selectedId: id,
             draft: this.drafts.get(id) ?? "",
@@ -758,7 +881,8 @@ export class Controller {
     async closeSession() {
         const session = this.selected();
         if (!session) return;
-        await this.invalidate();
+        const epoch = await this.invalidate();
+        if (this.state.disposed || epoch !== this.epoch) return;
         try {
             await this.coordinatePrivateMetadata(async () => {
                 await this.gateway.call({
@@ -768,11 +892,15 @@ export class Controller {
                 });
             }, session);
         } catch (error) {
-            this.fail(error);
+            await this.restoreSelection(epoch, error);
             return;
         }
         this.drafts.delete(session.id);
         const sessions = this.state.sessions.filter((s) => s.id !== session.id);
+        if (this.state.selectedId !== session.id) {
+            this.patch({ sessions });
+            return;
+        }
         this.patch({
             sessions,
             selectedId: sessions[0]?.id ?? null,
@@ -797,6 +925,7 @@ export class Controller {
         this.setDraft(draft);
     }
     private async invalidate() {
+        const epoch = ++this.epoch;
         const old = this.operation ?? this.unresolved;
         if (old) old.cancelled = true;
         this.clearTrace(true);
@@ -809,7 +938,7 @@ export class Controller {
                 /* Close/switch fences every late completion as well. */
             }
         }
-        this.epoch++;
+        if (epoch !== this.epoch) return epoch;
         this.inspectionEpoch++;
         this.operation = null;
         this.unresolved = null;
@@ -819,6 +948,7 @@ export class Controller {
             inspectionRevision: null,
             inspectionObserver: null,
         });
+        return epoch;
     }
     async refresh() {
         const session = this.selected();
@@ -856,6 +986,17 @@ export class Controller {
                         thin.player.observer !== "player" ||
                         this.scenePermitted()
                     ) {
+                        const preference = this.rememberSelectedStory(
+                            session,
+                            epoch,
+                            thin.revision,
+                        );
+                        if (preference) await preference;
+                        if (
+                            !this.current({ session, epoch }) ||
+                            sequence !== this.readSequence
+                        )
+                            return;
                         this.clearQuery();
                         const previous = this.state.play ?? this.state.playV2;
                         if (
@@ -906,6 +1047,17 @@ export class Controller {
                         this.state.play.revision > view.revision)
                 )
                     return;
+                const preference = this.rememberSelectedStory(
+                    session,
+                    epoch,
+                    view.revision,
+                );
+                if (preference) await preference;
+                if (
+                    !this.current({ session, epoch }) ||
+                    sequence !== this.readSequence
+                )
+                    return;
                 if (this.state.play?.revision !== view.revision) {
                     this.clearQuery();
                     this.clearTrace();
@@ -915,6 +1067,7 @@ export class Controller {
                             view.revision,
                     });
                 }
+                this.playEpoch = epoch;
                 this.patch({
                     play: view,
                     playV2: null,
@@ -1851,8 +2004,11 @@ export class Controller {
         }
     }
     showModel() {
-        this.patch({ modelShown: !this.state.modelShown });
-        if (this.state.modelShown) void this.refreshModel();
+        const queryShown = this.state.query.shown;
+        const modelShown = queryShown || !this.state.modelShown;
+        if (queryShown) void this.showQuery(false);
+        this.patch({ modelShown });
+        if (modelShown) void this.refreshModel();
     }
     setPlayMode(playMode: State["playMode"]) {
         if (this.state.pending) return;
@@ -2106,36 +2262,102 @@ export class Controller {
         op.submitted = true;
         return status;
     }
-    send(): Promise<void> {
+    private recoverPendingTurn(): Promise<void> {
         if (this.operation) return this.operation.promise;
-        if (this.unresolved) {
-            const op = this.unresolved;
-            this.operation = op;
-            this.patch({
-                pending: {
-                    session: op.session.id,
-                    scope: op.session.scope,
-                    turn: op.request.turn,
-                    expectedRevision: op.request.expected_revision,
-                    stage: "recovering",
-                },
-            });
-            op.promise = this.recover(op).finally(() => {
-                this.outstanding.delete(op.promise);
-                if (this.operation === op) {
-                    this.operation = null;
-                    this.patch({ pending: null });
-                }
-            });
-            this.outstanding.add(op.promise);
-            return op.promise;
+        const op = this.unresolved;
+        if (!op || !this.current(op)) return Promise.resolve();
+        this.operation = op;
+        this.patch({
+            pending: {
+                session: op.session.id,
+                scope: op.session.scope,
+                turn: op.request.turn,
+                expectedRevision: op.request.expected_revision,
+                stage: "recovering",
+            },
+        });
+        op.promise = this.recover(op).finally(() => {
+            this.outstanding.delete(op.promise);
+            if (this.operation === op) {
+                this.operation = null;
+                this.patch({ pending: null });
+            }
+        });
+        this.outstanding.add(op.promise);
+        return op.promise;
+    }
+    recoverAdventure(): Promise<void> {
+        const session = this.selected();
+        if (
+            !session ||
+            !isAdventureStory(session.scope) ||
+            this.state.play?.player.seed_source !== adventureSeed
+        )
+            return Promise.resolve();
+        return this.recoverPendingTurn();
+    }
+    submitAdventure(
+        intent: Intent,
+        basis: Pick<PlayView, "scope" | "revision">,
+    ): Promise<void> {
+        const session = this.selected(),
+            play = this.state.play;
+        if (
+            this.state.disposed ||
+            this.state.starting ||
+            this.state.view !== "play" ||
+            !session ||
+            !isAdventureStory(session.scope) ||
+            play?.player.seed_source !== adventureSeed ||
+            this.playEpoch !== this.epoch ||
+            !sameScope(session.scope, play.scope) ||
+            !sameScope(play.scope, basis.scope) ||
+            play.revision !== basis.revision
+        ) {
+            this.fail("Stale");
+            return Promise.resolve();
         }
+        if (this.operation) return this.operation.promise;
+        if (this.unresolved) return Promise.resolve();
+        if (intent.kind === "free_text" && !this.state.model?.loaded) {
+            this.fail("ModelUnavailable");
+            return Promise.resolve();
+        }
+        if (
+            (intent.kind === "dialogue" || intent.kind === "free_text") &&
+            !intent.value.text.trim()
+        ) {
+            this.fail("DraftRequired");
+            return Promise.resolve();
+        }
+        if (
+            !["actions", "dialogue", "free_text", "goal"].includes(intent.kind)
+        ) {
+            this.fail("Unsupported");
+            return Promise.resolve();
+        }
+        return this.beginTurn(
+            session,
+            play,
+            {
+                version: 1,
+                scope: session.scope,
+                turn: `${this.prefix}-${++this.nextTurn}`,
+                expected_revision: play.revision,
+                intent: structuredClone(intent),
+            },
+            "accepted",
+        );
+    }
+    send(): Promise<void> {
+        if (this.operation || this.unresolved) return this.recoverPendingTurn();
         const session = this.selected(),
             play = this.state.play;
         if (!session || !play || this.state.disposed) {
             this.fail("SessionRequired");
             return Promise.resolve();
         }
+        if (play.player.seed_source === adventureSeed) return Promise.resolve();
         if (this.state.playMode === "local" && !this.freeTextReady()) {
             this.fail("ModelUnavailable");
             return Promise.resolve();
@@ -2148,35 +2370,46 @@ export class Controller {
             this.fail("DraftRequired");
             return Promise.resolve();
         }
+        const turn: Request =
+            this.state.playMode === "local"
+                ? {
+                      version: 1,
+                      scope: session.scope,
+                      turn: `${this.prefix}-${++this.nextTurn}`,
+                      expected_revision: play.revision,
+                      intent: {
+                          kind: "free_text",
+                          value: {
+                              kind: this.state.inputKind,
+                              text: this.state.draft,
+                          },
+                      },
+                  }
+                : request(
+                      session.scope,
+                      `${this.prefix}-${++this.nextTurn}`,
+                      play.revision,
+                      this.state.action,
+                      this.state.draft,
+                  );
+        return this.beginTurn(
+            session,
+            play,
+            turn,
+            this.state.playMode === "local" ? "accepted" : this.state.fakeMode,
+        );
+    }
+    private beginTurn(
+        session: Session,
+        play: PlayView,
+        request: Request,
+        mode: FakeMode,
+    ) {
         const op: Operation = {
             session,
             epoch: this.epoch,
-            request:
-                this.state.playMode === "local"
-                    ? {
-                          version: 1,
-                          scope: session.scope,
-                          turn: `${this.prefix}-${++this.nextTurn}`,
-                          expected_revision: play.revision,
-                          intent: {
-                              kind: "free_text",
-                              value: {
-                                  kind: this.state.inputKind,
-                                  text: this.state.draft,
-                              },
-                          },
-                      }
-                    : request(
-                          session.scope,
-                          `${this.prefix}-${++this.nextTurn}`,
-                          play.revision,
-                          this.state.action,
-                          this.state.draft,
-                      ),
-            mode:
-                this.state.playMode === "local"
-                    ? "accepted"
-                    : this.state.fakeMode,
+            request,
+            mode,
             submitted: false,
             cancelled: false,
             promise: Promise.resolve(),
@@ -2264,6 +2497,11 @@ export class Controller {
                     },
                 });
                 this.fail(value);
+                if (
+                    value === "Stale" &&
+                    before.player.seed_source === adventureSeed
+                )
+                    await this.refresh();
             }
         }
     }

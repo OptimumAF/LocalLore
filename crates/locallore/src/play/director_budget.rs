@@ -139,6 +139,24 @@ impl<'a> From<&'a ContextPackage> for DirectorContextV25<'a> {
     }
 }
 
+fn compact_quay_context(context: &mut Value) {
+    // The compiler retains the exact scoped sources and row keys. Within this
+    // player-visible frame, the event sequence is enough to identify a turn.
+    let records = context["records"].as_array_mut().expect("Director records");
+    for record in records {
+        let payload = &mut record["payload"];
+        if payload["type"] != "record" {
+            continue;
+        }
+        let row = payload["value"].as_object_mut().expect("Director row");
+        row.remove("key");
+        if let Some(event) = row.get_mut("event").and_then(Value::as_object_mut) {
+            event.remove("scope");
+            event.remove("turn");
+        }
+    }
+}
+
 pub(crate) struct RenderedDirectorV25 {
     pub(crate) prompt: String,
     pub(crate) schema: Value,
@@ -155,6 +173,8 @@ pub(crate) struct DirectorEnvelopeV25 {
     inventory: BTreeMap<String, Item>,
     nearby: BTreeMap<String, String>,
     routes: Vec<String>,
+    quay_location: Option<String>,
+    named_listener: Option<String>,
     schema: Value,
     profile: PlayProfile,
 }
@@ -192,8 +212,24 @@ impl DirectorEnvelopeV25 {
             .filter(|(_, actor)| &actor.location == location && actor.alive)
             .map(|(id, actor)| (id, &actor.name))
             .collect();
-        let schema =
-            super::director_schema_for(kind, text, &nearby, &inventory, player, guarded_action)?;
+        let quay_scene = quay_narration::applies(engine, profile);
+        let named_listener = if quay_scene && *kind == PlayInputKind::Dialogue {
+            named_dialogue_listener(engine, text, &nearby)?
+        } else {
+            None
+        };
+        let utterance = named_listener.as_ref().map(|id| Command::Say {
+            text: text.clone(),
+            audience: [id.clone()].into(),
+        });
+        let schema = super::director_schema_for(
+            kind,
+            text,
+            &nearby,
+            &inventory,
+            player,
+            guarded_action.or(utterance.as_ref()),
+        )?;
         Ok(Self {
             scope: request.scope.clone(),
             revision: request.expected_revision,
@@ -215,6 +251,12 @@ impl DirectorEnvelopeV25 {
                 .filter(|(from, _)| from == location)
                 .map(|(_, to)| to.clone())
                 .collect(),
+            quay_location: if quay_scene {
+                quay_narration::place_name(engine, location).map(str::to_owned)
+            } else {
+                None
+            },
+            named_listener,
             schema,
             profile: profile.clone(),
         })
@@ -243,6 +285,18 @@ impl DirectorEnvelopeV25 {
             return Err(Error::ClarificationRequired);
         }
         Ok(())
+    }
+    pub(super) fn validate_proposal(&self, proposal: &Proposal) -> Result<(), Error> {
+        let Some(listener) = &self.named_listener else {
+            return Ok(());
+        };
+        if matches!(proposal.commands.as_slice(), [Command::Say { audience, .. }]
+            if audience.len() == 1 && audience.contains(listener))
+        {
+            Ok(())
+        } else {
+            Err(Error::Agency)
+        }
     }
     pub(crate) fn eligible_count(&self, package: &ContextPackage) -> u32 {
         [
@@ -274,11 +328,18 @@ impl DirectorEnvelopeV25 {
         if pass == DirectorPassV25::Repair && self.profile.repair_limit == 0 {
             return Err(Error::Rule);
         }
-        let context = DirectorContextV25::from(package);
-        // Serialize to Value, as the old json! projection did, to retain exact
-        // key ordering/escaping of the original current provider input bytes.
-        let input = json!({"kind":self.kind,"player_text":self.text,"context":context,
+        // Serialize through Value to preserve the existing key ordering and
+        // escaping for the other Director frames.
+        let mut context =
+            serde_json::to_value(DirectorContextV25::from(package)).map_err(|_| Error::TooLarge)?;
+        if self.quay_location.is_some() {
+            compact_quay_context(&mut context);
+        }
+        let mut input = json!({"kind":self.kind,"player_text":self.text,"context":context,
             "inventory":self.inventory,"nearby":self.nearby,"routes":self.routes});
+        if let Some(location) = &self.quay_location {
+            input["current_place"] = json!(location);
+        }
         crate::engine::check_json_budget(&input, MAX_ROLE_INPUT_BYTES)?;
         let instructions = match self.kind {
             PlayInputKind::Action => "ACTION mode: translate the attempted physical action into commands, never say. Return {\"commands\":[...]}. Command shapes: {\"op\":\"give\",\"item\":item_id,\"to\":actor_id,\"quantity\":integer}; {\"op\":\"consume\",\"item\":item_id}; {\"op\":\"use_ability\",\"ability\":ability_id}; {\"op\":\"learn\",\"ability\":ability_id}; {\"op\":\"move\",\"to\":location_id}; {\"op\":\"discover\",\"fact\":fact_id}; {\"op\":\"believe\",\"claim_event\":integer}; {\"op\":\"wait\",\"ticks\":integer}. A gift uses give, not consume. Preserve the attempted action even if it will be rejected for missing inventory or ability; never replace it with speech or wait.",
@@ -312,4 +373,43 @@ impl DirectorEnvelopeV25 {
         director_forwarded_budget_v25(&self.profile, pass, &rendered.prompt, &rendered.schema)?;
         Ok(rendered)
     }
+}
+
+fn named_dialogue_listener(
+    engine: &Engine,
+    text: &str,
+    nearby: &BTreeMap<&String, &String>,
+) -> Result<Option<String>, Error> {
+    let text = text.trim().to_lowercase();
+    let introduction = text
+        .strip_prefix("hello ")
+        .or_else(|| text.strip_prefix("hey "))
+        .unwrap_or(&text);
+    let trailing_name = text
+        .rsplit_once(',')
+        .map(|(_, tail)| tail.trim().trim_end_matches(['.', '?', '!']));
+    let speech = ["i ask ", "i tell ", "i say to ", "i speak to "]
+        .into_iter()
+        .find_map(|verb| text.strip_prefix(verb));
+    let addresses = |label: &str| {
+        introduction
+            .strip_prefix(label)
+            .is_some_and(|rest| rest.trim_start().starts_with([',', ':']))
+            || trailing_name == Some(label)
+            || speech
+                .and_then(|rest| rest.strip_prefix(label))
+                .is_some_and(|rest| {
+                    rest.is_empty() || rest.starts_with([' ', ',', ':', '?', '!', '.'])
+                })
+    };
+    let mut matches = engine.state().actors.iter().filter(|(id, actor)| {
+        *id != &engine.seed().player && (addresses(id) || addresses(&actor.name.to_lowercase()))
+    });
+    let Some((listener, _)) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some() || !nearby.contains_key(listener) {
+        return Err(Error::ClarificationRequired);
+    }
+    Ok(Some(listener.clone()))
 }

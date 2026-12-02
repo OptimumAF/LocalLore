@@ -3,9 +3,16 @@ import type { QueryState } from "./query-model";
 import type { Envelope as HostEnvelope } from "./host.generated";
 export type Command = HostEnvelope["command"];
 export type Request = Extract<Command, { op: "submit" }>["request"];
+export type Intent = Request["intent"];
+export type GoalIntent = Extract<Intent, { kind: "goal" }>;
+export type GoalFamily = Extract<
+    GoalIntent["value"],
+    { text: string }
+>["family"];
 export type Scope = Request["scope"];
 export type FakeMode = Extract<Command, { op: "submit" }>["mode"];
 export type Action = "give" | "ability" | "wait" | "dialogue";
+export type PlayInterpretation = "model_selected" | "grounded_fallback";
 export type Json =
     null | boolean | number | string | Json[] | { [key: string]: Json };
 export interface ModelState {
@@ -14,8 +21,16 @@ export interface ModelState {
     phase: string;
     percent: number;
     imported: boolean;
+    bundled?: boolean;
     loaded: boolean;
     error: string | null;
+    import_failure_stage?:
+        | "picker"
+        | "source_access"
+        | "verification"
+        | "destination"
+        | "publication";
+    import_publication_reason?: "access_denied" | "file_in_use";
     profile: Record<string, Json> | null;
     available_profile: {
         id: string;
@@ -33,6 +48,7 @@ export interface Receipt {
         policy: string;
         prompt_version: string;
         fallback: boolean;
+        interpretation?: PlayInterpretation;
         repairs: number;
         profile: Record<string, Json>;
         stages: { stage: string; elapsed_ms: number }[];
@@ -48,6 +64,7 @@ export interface Context {
     revision: number;
     scope: Scope;
     observer: string;
+    seed_source?: string;
     self_state: { name: string; energy: number; location: string };
     observations: Json[];
     facts: Record<string, string>;
@@ -60,6 +77,17 @@ export interface PlayView {
     player: Context;
     inventory: Record<string, Json>;
     receipts: Receipt[];
+    goal?: PlayerGoal | null;
+    goal_evidence?: Record<string, number>;
+}
+export interface PlayerGoal {
+    text: string;
+    family: GoalFamily;
+    target: string;
+    status: "active" | "completed" | "abandoned";
+    started_at: number;
+    updated_at: number;
+    progress: { id: string; sequence: number }[];
 }
 export interface SavedStory {
     scope: Scope;
@@ -401,6 +429,9 @@ export function request(
 export function sameScope(a: Scope, b: Scope) {
     return a.story === b.story && a.branch === b.branch;
 }
+export function isAdventureStory(scope: Scope) {
+    return scope.story.startsWith("lantern-");
+}
 export function composerShortcut(event: {
     key: string;
     shiftKey: boolean;
@@ -419,6 +450,53 @@ export function structural(value: unknown): string {
             .join(",")}}`;
     return JSON.stringify(value);
 }
+
+const goalFamilies: readonly GoalFamily[] = [
+    "passage",
+    "tower",
+    "recover",
+    "teach",
+    "inquiry",
+    "personal",
+    "survey",
+    "commission",
+    "fieldwork",
+    "learn",
+    "work",
+];
+
+function validGoal(view: PlayView, revision: number): boolean {
+    const { goal, goal_evidence: evidence } = view;
+    const recorded = (sequence: number) =>
+        Number.isSafeInteger(sequence) && sequence >= 1 && sequence <= revision;
+    return (
+        (goal === undefined ||
+            goal === null ||
+            (typeof goal.text === "string" &&
+                goal.text.trim().length > 0 &&
+                goalFamilies.includes(goal.family) &&
+                typeof goal.target === "string" &&
+                goal.target.length > 0 &&
+                ["active", "completed", "abandoned"].includes(goal.status) &&
+                recorded(goal.started_at) &&
+                recorded(goal.updated_at) &&
+                goal.started_at <= goal.updated_at &&
+                Array.isArray(goal.progress) &&
+                goal.progress.every(
+                    (step) =>
+                        step &&
+                        typeof step.id === "string" &&
+                        step.id.length > 0 &&
+                        recorded(step.sequence),
+                ))) &&
+        (evidence === undefined ||
+            (evidence !== null &&
+                typeof evidence === "object" &&
+                !Array.isArray(evidence) &&
+                Object.values(evidence).every(recorded)))
+    );
+}
+
 export function playView(
     value: unknown,
     scope: Scope,
@@ -450,10 +528,14 @@ export function playView(
         (view.rules !== undefined && typeof view.rules !== "string") ||
         !view.inventory ||
         typeof view.inventory !== "object" ||
+        !validGoal(view, revision) ||
         !Array.isArray(view.receipts) ||
         view.receipts.some(
             (r) =>
                 !r ||
+                (r.play?.interpretation !== undefined &&
+                    r.play.interpretation !== "model_selected" &&
+                    r.play.interpretation !== "grounded_fallback") ||
                 !originalScope(r.request?.scope) ||
                 !Array.isArray(r.events) ||
                 r.events.some(

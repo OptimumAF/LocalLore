@@ -70,6 +70,7 @@ fn parent_fixture() -> Result<(Seed, Engine, Receipt), String> {
     let request = engine.request(
         "author-parent-message",
         Intent::Dialogue {
+            interpretation: None,
             text: "AUTHOR_PARENT_MIRA_ONLY".into(),
             audience: ["mira".into()].into(),
         },

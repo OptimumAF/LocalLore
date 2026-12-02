@@ -54,6 +54,7 @@ fn dialogue(e: &mut Engine, id: &str, text: &str) -> Receipt {
         e,
         id,
         Intent::Dialogue {
+            interpretation: None,
             text: text.into(),
             audience: ["mira".into()].into(),
         },

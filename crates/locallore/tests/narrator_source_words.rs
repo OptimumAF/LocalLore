@@ -350,7 +350,12 @@ fn fallback(family: Family, observation: Option<&str>, text: &str) {
         receipt.play().unwrap().fallback,
         "unapproved source-word fragment: {text:?}"
     );
-    assert_eq!(receipt.narration(), engine::render(receipt.events()));
+    let expected = if matches!(family, Family::Ordinary | Family::Memory) && observation.is_none() {
+        "You give the potion to Mira.".into()
+    } else {
+        engine::render(receipt.events())
+    };
+    assert_eq!(receipt.narration(), expected);
 }
 
 #[test]
@@ -897,6 +902,8 @@ fn original_world(family: Family) -> Engine {
         reviewed: input,
         accepted: proposal,
         title: "The Orchard Survey".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let seed = materialize(
         &origin,
@@ -1011,7 +1018,12 @@ fn materialized_domain2_ordinary_memory_and_presentation_preserve_strict_generat
             assert_eq!(receipt.play().unwrap().policy, family.strict_policy());
             assert_eq!(receipt.play().unwrap().fallback, expected_fallback);
             if expected_fallback {
-                assert_eq!(receipt.narration(), engine::render(receipt.events()));
+                let expected = if matches!(family, Family::Ordinary) && item == "potion" {
+                    "You give the potion to Mira.".into()
+                } else {
+                    engine::render(receipt.events())
+                };
+                assert_eq!(receipt.narration(), expected);
             } else {
                 assert_eq!(receipt.narration(), text);
             }
@@ -1163,7 +1175,7 @@ fn lowercase_visible_name_cannot_mask_a_hidden_suffix_name_inside_unicode_contin
             receipt.play().unwrap().fallback,
             "partial visible-name span: {text:?}"
         );
-        assert_eq!(receipt.narration(), engine::render(receipt.events()));
+        assert_eq!(receipt.narration(), "You give the potion to Sera Vale.");
     }
 }
 
@@ -1184,7 +1196,7 @@ fn lowercase_visible_name_cannot_mask_a_hidden_prefix_name_after_unicode_continu
             receipt.play().unwrap().fallback,
             "partial visible-name span: {text:?}"
         );
-        assert_eq!(receipt.narration(), engine::render(receipt.events()));
+        assert_eq!(receipt.narration(), "You give the potion to Sera Vale.");
     }
 }
 

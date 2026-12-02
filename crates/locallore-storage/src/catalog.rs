@@ -90,7 +90,17 @@ impl Store {
     }
     /// Opaque story identity is allocated by the trusted owner, not display names or process IDs.
     /// Existing stories are never overwritten, including the improbable random-ID collision.
-    pub fn create_workspace(&mut self, title: &str, mut seed: Seed) -> Result<Scope> {
+    pub fn create_workspace(&mut self, title: &str, seed: Seed) -> Result<Scope> {
+        self.create_workspace_with_prefix(title, seed, "quay")
+    }
+
+    /// The native caller chooses a fixed story kind prefix. SQLite allocates the identity.
+    pub fn create_workspace_with_prefix(
+        &mut self,
+        title: &str,
+        mut seed: Seed,
+        prefix: &str,
+    ) -> Result<Scope> {
         if self.stories()?.len() >= 256 {
             return Err(StorageError::InvalidInput);
         }
@@ -98,7 +108,7 @@ impl Store {
             let suffix: String =
                 self.connection
                     .query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-            seed.scope.story = format!("quay-{suffix}");
+            seed.scope.story = format!("{prefix}-{suffix}");
             match self.create_story_bounded(title, seed.clone(), true) {
                 Ok(()) => return Ok(seed.scope),
                 Err(StorageError::DuplicateStory) => continue,

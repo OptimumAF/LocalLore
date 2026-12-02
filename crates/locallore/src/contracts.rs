@@ -1,3 +1,4 @@
+pub use crate::player_goal::{PlayerGoal, PlayerGoalAction, PlayerGoalChange};
 pub use crate::story_presentation::{StoryPresentationV1, StoryTone};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,6 +126,9 @@ pub enum Command {
     Move {
         to: String,
     },
+    MoveAlone {
+        to: String,
+    },
     Say {
         text: String,
         audience: BTreeSet<String>,
@@ -148,9 +152,26 @@ pub enum Command {
     Wait {
         ticks: u16,
     },
+    GoalInteraction {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
-/// This comes from explicit UI selection/clarification, never the model's interpretation alone.
+/// The player's wording and its accepted scene interpretation. The label and model
+/// profile record provenance; only the intent's text and audience reach the rules.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "host", derive(schemars::JsonSchema))]
+pub struct DialogueInterpretation {
+    pub original: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_profile: Option<String>,
+}
+
+/// The input selected by the player or resolved through the grounded play flow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -164,15 +185,63 @@ pub enum Intent {
     Dialogue {
         text: String,
         audience: BTreeSet<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interpretation: Option<DialogueInterpretation>,
+    },
+    GroupDialogue {
+        text: String,
+        speaker: String,
+        audience: BTreeSet<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interpretation: Option<DialogueInterpretation>,
     },
     Thought(String),
     Ambiguous(String),
     AuthorCorrection(String),
+    Goal(PlayerGoalAction),
     /// Explicit untrusted player input; the versioned play pipeline interprets it once.
     FreeText {
         kind: PlayInputKind,
         text: String,
     },
+}
+
+impl Intent {
+    pub(crate) fn addressed_dialogue(&self) -> Option<(&str, &String, &BTreeSet<String>)> {
+        match self {
+            Self::Dialogue { text, audience, .. } if audience.len() == 1 => {
+                Some((text, audience.first()?, audience))
+            }
+            Self::GroupDialogue {
+                text,
+                speaker,
+                audience,
+                ..
+            } if audience.contains(speaker) => Some((text, speaker, audience)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn original_input(&self) -> Option<&str> {
+        match self {
+            Self::Dialogue {
+                text,
+                interpretation,
+                ..
+            }
+            | Self::GroupDialogue {
+                text,
+                interpretation,
+                ..
+            } => Some(
+                interpretation
+                    .as_ref()
+                    .map_or(text, |value| &value.original),
+            ),
+            Self::FreeText { text, .. } => Some(text),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +348,24 @@ pub struct Projection {
     pub progression_sources: BTreeMap<String, u64>,
     pub story_time: u64,
     pub item_transfers: BTreeMap<String, TransferEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<PlayerGoal>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub goal_evidence: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub world_locations: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub world_abilities: BTreeMap<String, Ability>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub world_facts: BTreeMap<String, Fact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator: Option<crate::engine::CreatorState>,
+    /// Verified legacy rescues are indexed during replay without changing the
+    /// canonical projection bytes of saved stories made before player goals.
+    #[serde(skip)]
+    pub(crate) legacy_rescue_evidence: Option<(&'static str, u64)>,
+    #[serde(skip)]
+    pub(crate) legacy_beacon_evidence: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -319,6 +406,7 @@ pub enum Effect {
         to: String,
     },
     Said(Claim),
+    CreatorDialogue(crate::engine::CreatorDialogueEffects),
     Believed(Belief),
     Discovered {
         actor: String,
@@ -335,6 +423,13 @@ pub enum Effect {
     TimeAdvanced {
         from: u64,
         to: u64,
+    },
+    GoalChanged {
+        change: PlayerGoalChange,
+        goal: PlayerGoal,
+    },
+    GoalInteracted {
+        id: String,
     },
 }
 

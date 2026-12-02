@@ -210,12 +210,54 @@ loading, clean-profile launch, missing WebView2/VC runtime, update/uninstall sto
 retention, runtime DLL search paths and crash/disk-failure installation behavior
 remain D09.05 qualification, even though earlier D04/D05 app evidence exists.
 
-No MSI/NSIS is created; `bundle.active` stays false. For a future offline installer,
-use explicitly provisioned and licensed WebView2 offline media or separately
-document an installed-runtime prerequisite. Tauri's default downloaded bootstrapper
-and embedded bootstrapper both need network; an offline/fixed-runtime strategy has
-separate servicing/size obligations. See [Tauri's installer modes](https://v2.tauri.app/distribute/windows-installer/).
-Nothing here measures outbound traffic or claims fully offline installation.
+### Offline setup for the Windows x64 ZIP
+
+Run this read-only check from native x64 PowerShell. Look for a WebView2 version
+above `0.0.0.0` in either scope, `VcX64Installed` equal to `1` with a version, and
+all five DLL names. These checks report installed prerequisites. Launch and DLL
+loading still need their own verification.
+
+```powershell
+$webViewId = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+$webViewMachine = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$webViewId"
+$webViewUser = "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$webViewId"
+$vcX64 = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' `
+  -ErrorAction SilentlyContinue
+[pscustomobject]@{
+  OSArchitecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+  PowerShellArchitecture = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture
+  WebView2Machine = Get-ItemPropertyValue -LiteralPath $webViewMachine -Name pv -ErrorAction SilentlyContinue
+  WebView2User = Get-ItemPropertyValue -LiteralPath $webViewUser -Name pv -ErrorAction SilentlyContinue
+  VcX64Installed = $vcX64.Installed
+  VcX64Version = $vcX64.Version
+}
+'msvcp140.dll', 'vcomp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'ucrtbase.dll' |
+  ForEach-Object { Get-Item -LiteralPath (Join-Path "$env:WINDIR\System32" $_) -ErrorAction SilentlyContinue } |
+  Select-Object Name, @{Name = 'FileVersion'; Expression = { $_.VersionInfo.FileVersion }}
+```
+
+- With both prerequisites installed, extract the entire ZIP to a folder your
+  Windows account can write to. Start `LocalLore Desktop.exe` there with its
+  `runtime` folder beside it. ZIP extraction requires no administrator rights
+  in that location.
+- If only WebView2 is missing, stage Microsoft's **Evergreen Standalone
+  Installer** for x64 ahead of time. With the file already local, run
+  `./MicrosoftEdgeWebView2RuntimeInstallerX64.exe /silent /install` from ordinary
+  PowerShell, then repeat the version check. Microsoft supports a per-user install
+  from a non-elevated process. A machine-wide Microsoft Edge Updater can replace
+  it with a machine-wide runtime. [Microsoft WebView2 deployment](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment)
+- If the Visual C++ x64 runtime is missing or outdated, have an administrator
+  provision the official x64 Visual C++ v14 Redistributable from locally staged
+  media. Use a version at least as recent as the MSVC build tools. Microsoft
+  requires elevation for its central installer. The ZIP has no app-local Visual
+  C++ DLLs, so an account without administrator help needs this runtime already
+  installed. [Supported Visual C++ Redistributables](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) · [Microsoft installation options](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files#install-the-redistributable-packages)
+
+The developer ZIP contains no prerequisite installer. `bundle.active` is false,
+so the build produces no MSI or NSIS installer. Tauri's downloaded and embedded
+WebView2 bootstrappers both need a network connection. Clean-system prerequisite
+installation and whole-process outbound traffic still need qualification.
+[Tauri installer modes](https://v2.tauri.app/distribute/windows-installer/)
 
 The exact local results/hashes and remaining D09 status are in
 [D09_BUILD_EVIDENCE_2026-10-22.md](D09_BUILD_EVIDENCE_2026-10-22.md).

@@ -18,6 +18,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 import uuid
 import zipfile
 
@@ -26,27 +27,49 @@ WORKER_SHA = "b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434"
 NODE_VERSION = "v24.22.1"
 NPM_VERSION = "11.19.1"
 RUNTIME_COMMIT = "620d2225cc436ab0b001e3200e590e3b286ef9ab"
+PROJECT_LICENSE_FILES = {"LICENSE", "LICENSE-APACHE-2.0.txt", "COMMERCIAL_AND_CREATOR_TERMS.md"}
 SOURCE_PATHS = ["apps/desktop", "crates", "native/llama-worker", "Cargo.toml",
-                "Cargo.lock", "rust-toolchain.toml", "LICENSE", "licenses/desktop", ".gitattributes"]
-README = """LocalLore unsigned Windows x64 developer folder
+                "Cargo.lock", "rust-toolchain.toml", *sorted(PROJECT_LICENSE_FILES), "licenses/desktop", ".gitattributes"]
+README = r"""LocalLore for Windows x64
 
-This is a local test build, not a qualified installer or public release.
-Run LocalLore Desktop.exe manually on Windows x64 with the Microsoft Edge
-WebView2 Evergreen Runtime and Visual C++ x64 runtime already installed.
-No prerequisite bootstrapper, model weights or model downloader is included.
-Use the native model picker to explicitly provision the approved profile listed
-in runtime/profile-v1.json. That file is metadata, not a model license grant.
-The reviewed CPU worker must remain in runtime/ beside this executable folder.
+Open LocalLore Desktop.exe, or choose Play in Steam. In Discover, pick a story,
+start its opening and type what you want to say or do. Library → Continue
+returns to your saved episode.
 
-Missing/corrupt worker/model errors are expected until explicitly provisioned.
+Keeping your progress
+If LocalLore.portable is beside the executable, your campaigns, preferences
+and drafts live in the Player Data folder beside it. Deleting that folder or
+its parent deletes those local saves. Before updating, quit LocalLore and copy
+Player Data somewhere outside the installation. Extract the new ZIP to a fresh
+writable folder and copy your backed-up Player Data into it before first launch.
+Keep the backup until you have resumed your episode.
+
+Steam uses %LOCALAPPDATA%\org.locallore.desktop.spike for your player data.
+Quit LocalLore before backing up that directory. To transfer a played campaign,
+use Settings → Save archives. Sharing an exported title starts its recipient at
+the authored opening.
+
+Local dialogue
+The free Windows ZIP and Steam depot include Qwen3-0.6B Q8_0 in runtime/models/.
+It runs on your CPU. Keep the worker and runtime/profile-v1.json in runtime/.
+If dialogue stops loading, verify the installed game files in Steam or restore
+the runtime folder from the ZIP. Model setup offers Load model and manual
+import. Developer packages built without weights require the pinned GGUF.
+See runtime/profile-v1.json for its identity. Bundled weights include the
+publisher's license in runtime/models/LICENSE-Qwen.txt.
+
+This unsigned review build requires Microsoft Edge WebView2 Evergreen Runtime
+and the compatible Microsoft Visual C++ x64 runtime including OpenMP.
 The model is experimental; supported English single actions and literal dialogue
 have bounded guards. Narrative quality and offline qualification remain pending.
 Stories, submitted drafts and selected exports are plaintext private data. OS
 backups/clipboard/synced folders and compromised devices are outside app privacy.
-Replacing/removing this folder is not an app-data deletion or uninstall tool.
 Clean-profile launch, update/uninstall retention, network-denied journeys and
 installer/prerequisite behavior require separate qualification. No app or worker
-was started by the packaging script. Review NOTICES and build-manifest.json.
+was started by the packaging script. First-party terms and the Required Notice are in
+LICENSE. See COMMERCIAL_AND_CREATOR_TERMS.md for the owner-approved additional
+permissions and LICENSE-APACHE-2.0.txt for prior covered versions. Component
+notices and exact build provenance are in NOTICES and build-manifest.json.
 The MPL-selected upstream source archives are included in SOURCES/MPL/*.crate
 (standard gzip-compressed tar archives). NOTICES/MPL-sources.json identifies
 their exact versions/checksums and MPL-2.0 terms. They are public source code,
@@ -80,6 +103,7 @@ def validate_worker(path: Path) -> bytes:
 
 def run(args: list[str], *, cwd: Path = ROOT, env: dict | None = None) -> str:
     result = subprocess.run(args, cwd=cwd, env=env, check=False,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace")
     print(result.stdout, end="", flush=True)
@@ -179,7 +203,7 @@ def expected_license_materials(catalog: dict) -> dict[str, dict]:
         digest, size = record["sha256"], record["bytes"]
         if not re.fullmatch(r"[0-9a-f]{64}", digest) or not 0 < size <= 1024 * 1024:
             raise ValueError("Invalid license material identity")
-        if name != "LICENSE" and not name.startswith(("NOTICES/", "SOURCES/MPL/")):
+        if name not in PROJECT_LICENSE_FILES and not name.startswith(("NOTICES/", "SOURCES/MPL/")):
             raise ValueError("Invalid license output namespace")
         value = {"sha256": digest, "bytes": size}
         if name in result and result[name] != value:
@@ -211,7 +235,8 @@ def expected_license_materials(catalog: dict) -> dict[str, dict]:
                 raise ValueError("Invalid license notice namespace")
             add(notice)
     for notice in catalog["additional_notices"] + catalog["frontend"]:
-        if not notice["output"].startswith("NOTICES/"):
+        root_license = notice.get("origin") == "project" and notice["output"] == notice.get("path") and notice["output"] in PROJECT_LICENSE_FILES
+        if not root_license and not notice["output"].startswith("NOTICES/"):
             raise ValueError("Invalid component notice namespace")
         add(notice)
     archive_bytes = 0
@@ -310,7 +335,7 @@ def collect_license_materials(meta: dict) -> tuple[dict[str, bytes], list[dict],
             source = directory / relative
         elif record["origin"] == "resource" and relative.startswith("texts/"):
             source = ROOT / "licenses/desktop" / relative
-        elif record["origin"] == "project" and relative in {"LICENSE", "native/llama-worker/NOTICE"}:
+        elif record["origin"] == "project" and relative in PROJECT_LICENSE_FILES | {"native/llama-worker/NOTICE"}:
             source = ROOT / relative
         else:
             raise ValueError("Unreviewed license material origin")
@@ -381,6 +406,11 @@ def validate_scope_audit(files: dict[str, bytes], manifest: dict, *, required: b
 def validate_files(files: dict[str, bytes], *, require_license_audit: bool = False) -> None:
     fixed = {"LocalLore Desktop.exe", "runtime/locallore-llama-worker.exe",
              "runtime/profile-v1.json", "LICENSE", "README.txt", "build-manifest.json"}
+    fixed.update(PROJECT_LICENSE_FILES & files.keys())
+    if "LocalLore.portable" in files:
+        if files["LocalLore.portable"] != b"":
+            raise ValueError("Invalid portable marker")
+        fixed.add("LocalLore.portable")
     if not fixed.issubset(files):
         raise ValueError("Missing package member")
     if len(files) > 2048 or sum(map(len, files.values())) > 256 * 1024 * 1024:
@@ -504,7 +534,24 @@ def build(args: argparse.Namespace) -> None:
     rust = run(["rustc", "+1.93.1", "-vV"], env=env)
     if "host: x86_64-pc-windows-msvc" not in rust:
         raise ValueError("Use the Windows x64 MSVC Rust host toolchain")
-    run([str(args.node), str(args.npm_cli), "--prefix", "apps/desktop", "run", "check"], env=env)
+    frontend_task = "build" if args.play_build else "check"
+    definition = env.get("LOCALLORE_FEATURED_TITLE")
+    featured_hash = sha(ordinary(Path(definition), 512 * 1024)) if definition else None
+    shelf_paths = json.loads(env.get("LOCALLORE_SHELF_TITLES") or "[]")
+    if not isinstance(shelf_paths, list) or len(shelf_paths) > 8 or not all(isinstance(p, str) and p for p in shelf_paths):
+        raise ValueError("Invalid bundled title list")
+
+    def shelf_hashes():
+        return [sha(ordinary(Path(p), 512 * 1024)) for p in shelf_paths]
+
+    shelf_inputs = shelf_hashes()
+    run([str(args.node), str(args.npm_cli), "--prefix", "apps/desktop", "run", frontend_task], env=env)
+    if shelf_inputs != shelf_hashes():
+        raise ValueError("Bundled title changed during build")
+    if args.play_build:
+        run([str(args.node), "node_modules/typescript/bin/tsc", "--noEmit"], cwd=ROOT / "apps/desktop", env=env)
+    if definition and sha(ordinary(Path(definition), 512 * 1024)) != featured_hash:
+        raise ValueError("Featured title changed during build")
     run(["git", "diff", "--exit-code", "--", "apps/desktop/ui/host.generated.ts"], env=env)
     run(["cargo", "+1.93.1", "rustc", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml",
          "--bin", "locallore-desktop-spike", "--locked", "--offline", "--no-default-features",
@@ -519,6 +566,8 @@ def build(args: argparse.Namespace) -> None:
              "LICENSE": ordinary(ROOT / "LICENSE", 32768), "README.txt": README.encode(),
              "NOTICES/llama-worker.txt": ordinary(ROOT / "native/llama-worker/NOTICE", 32768),
              "NOTICES/frontend-bundle.txt": ordinary(ROOT / "apps/desktop/dist/app.js.LEGAL.txt", 65536)}
+    if args.play_build:
+        files["LocalLore.portable"] = b""
     notices, _rust_inventory, license_report = rust_notices(env)
     for name, data in notices.items():
         if name in files and files[name] != data:
@@ -527,6 +576,8 @@ def build(args: argparse.Namespace) -> None:
     manifest = {"kind": "unsigned-windows-x64-developer-folder-v1", "source_commit": commit,
                 "packager_sha256": sha(ordinary(Path(__file__).resolve(), 1024 * 1024)),
                 "source_inputs_sha256": inputs, "node": node, "npm": npm,
+                "frontend_task": frontend_task, "featured_title_sha256": featured_hash,
+                "shelf_title_sha256": shelf_inputs,
                 "node_options": env.get("NODE_OPTIONS", ""),
                 "rust": rust,
                 "cargo_profile": "dev; debug=0; incremental=0; no-default-features; final-link=/Brepro",
@@ -542,14 +593,23 @@ def build(args: argparse.Namespace) -> None:
     files["build-manifest.json"] = encode(manifest)
     validate_files(files, require_license_audit=True)
     output.parent.mkdir(parents=True, exist_ok=True)
-    staging = output.parent / f".{output.name}.staging-{uuid.uuid4()}"
-    staging.mkdir()
-    for name, data in files.items():
-        destination = staging / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with destination.open("xb") as handle:
-            handle.write(data)
-    os.rename(staging, output)  # Windows nonoverwrite; no recursive cleanup or deletion.
+    if not args.archive_only:
+        staging = output.parent / f".{output.name}.staging-{uuid.uuid4()}"
+        staging.mkdir()
+        for name, data in files.items():
+            destination = staging / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("xb") as handle:
+                handle.write(data)
+        # A virus scanner or indexer can briefly hold a handle after staging closes.
+        for attempt in range(8):
+            try:
+                os.rename(staging, output)  # Windows rename refuses to overwrite.
+                break
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 32 or attempt == 7:
+                    raise
+                time.sleep(0.15 * (attempt + 1))
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as package:
         for name, data in sorted(files.items()):
             info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
@@ -563,6 +623,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("build")
+    create.add_argument("--archive-only", action="store_true", help="Write and verify the ZIP without creating an additional extracted copy")
+    create.add_argument("--play-build", action="store_true", help="Build the portable game and type-check its UI for hands-on play")
     for field in ["node", "npm-cli", "target-dir", "worker", "output"]:
         create.add_argument("--" + field, type=Path, required=True)
     verify = commands.add_parser("verify")

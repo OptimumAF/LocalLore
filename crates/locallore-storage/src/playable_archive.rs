@@ -1,5 +1,7 @@
 // Copyright 2026 LocalLore contributors. SPDX-License-Identifier: Apache-2.0
 //! Full-private, accepted-history-only portable JSON. No file/model/network API.
+#[path = "reader_archive.rs"]
+mod reader_archive;
 use crate::{turns, StorageError, Store, TurnError, SCHEMA_VERSION};
 use locallore::{
     author_correction::CanonicalRecord,
@@ -268,17 +270,27 @@ struct ValidatedBranch {
     branch: Branch,
     records: Vec<CanonicalRecord>,
     projection: Vec<u8>,
+    world_actors: Vec<String>,
     basis: Option<AcceptedHistoryBasis>,
 }
 /// Opaque native capability: no public construction, mutation or Deserialize.
 /// Carries validated original native canonical records, not supplied projections.
 pub struct ValidatedArchive {
+    title_file: Option<String>,
+    responses: BTreeMap<String, String>,
     story: Story,
     branches: Vec<ValidatedBranch>,
     retired_branch_ids: Vec<String>,
     preview: ArchivePreview,
 }
 impl ValidatedArchive {
+    /// The desktop validator checks the Studio definition against this accepted origin.
+    pub fn reader_title(&self) -> Option<(&str, &Seed)> {
+        self.title_file
+            .as_deref()
+            .map(|file| (file, &self.story.seed))
+    }
+
     pub fn preview(&self) -> &ArchivePreview {
         &self.preview
     }
@@ -585,6 +597,13 @@ pub fn validate_archive(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<Valid
             ArchiveError::Malformed
         }
     })?;
+    reader_archive::unpack(raw, bytes.len(), cancel)
+}
+fn validate_canonical(
+    raw: Value,
+    bytes: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<ValidatedArchive> {
     let version = raw["version"].as_u64().ok_or(ArchiveError::Unsupported)?;
     if raw["format"] != FORMAT
         || !matches!(version, 1..=3)
@@ -735,6 +754,7 @@ pub fn validate_archive(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<Valid
             branch: branch.clone(),
             records: local,
             projection,
+            world_actors: turns::world_actor_ids(&engine).map(str::to_owned).collect(),
             // Do not add a new native-basis byte bound to historical v1/v2
             // admission. V3 explicitly requires complete source identity.
             basis: if mixed {
@@ -773,12 +793,14 @@ pub fn validate_archive(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<Valid
             .collect(),
         retired_branch_ids: payload.retired_branch_ids.clone().unwrap_or_default(),
         committed_turns: count,
-        bytes: bytes.len(),
+        bytes,
         payload_sha256: envelope.integrity.payload_sha256,
         privacy_warning: if mixed { WARNING_V3 } else { WARNING }.into(),
         noncommitted_workflow_transferred: false,
     };
     Ok(ValidatedArchive {
+        responses: BTreeMap::new(),
+        title_file: None,
         story: payload.story.clone(),
         branches: validated,
         retired_branch_ids: payload.retired_branch_ids.clone().unwrap_or_default(),
@@ -798,6 +820,16 @@ impl Store {
             return Err(ArchiveError::Malformed);
         }
         let tx = self.connection.transaction()?;
+        let archive = Self::archive_snapshot(&tx, story, cancel)?;
+        tx.commit()?;
+        Ok(archive)
+    }
+
+    pub(crate) fn archive_snapshot(
+        tx: &rusqlite::Transaction<'_>,
+        story: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<PlayableArchive> {
         let row: Option<(String, String)> = tx
             .query_row(
                 "SELECT title,seed_json FROM stories WHERE story_id=?1",
@@ -920,7 +952,6 @@ impl Store {
         }
         let (policies, models) = references(records.iter().filter_map(CanonicalRecord::receipt))?;
         check(cancel)?;
-        tx.commit()?;
         let version = if mixed {
             ARCHIVE_VERSION_V3
         } else if retired_branch_ids.is_empty() {
@@ -983,6 +1014,15 @@ impl Store {
         &mut self,
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
+    ) -> Result<ImportOutcome> {
+        self.import_archive_inner(validated, cancel, false)
+    }
+
+    fn import_archive_inner(
+        &mut self,
+        validated: ValidatedArchive,
+        cancel: &dyn Fn() -> bool,
+        restore_wording: bool,
     ) -> Result<ImportOutcome> {
         check(cancel)?;
         let tx = self
@@ -1054,6 +1094,15 @@ impl Store {
         }
         for branch in &validated.branches {
             check(cancel)?;
+            let scope = Scope {
+                story: story.id.clone(),
+                branch: branch.branch.id.clone(),
+            };
+            turns::register_world_actors(
+                &tx,
+                &scope,
+                branch.world_actors.iter().map(String::as_str),
+            )?;
             for record in &branch.records {
                 check(cancel)?;
                 if matches!(record, CanonicalRecord::AuthorV1(_)) {
@@ -1119,6 +1168,10 @@ impl Store {
                     return Err(ArchiveError::Integrity);
                 }
             }
+        }
+        check(cancel)?;
+        if restore_wording {
+            reader_archive::restore(&tx, &validated)?;
         }
         check(cancel)?;
         tx.commit()?;

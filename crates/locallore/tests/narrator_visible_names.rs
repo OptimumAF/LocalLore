@@ -163,7 +163,10 @@ fn fallback(visible_name: &str, offscreen_name: &str, text: &str) {
         receipt.play().unwrap().fallback,
         "unsupported name: {text:?}"
     );
-    assert_eq!(receipt.narration(), engine::render(receipt.events()));
+    assert_eq!(
+        receipt.narration(),
+        format!("You give the potion to {visible_name}.")
+    );
 }
 
 #[test]

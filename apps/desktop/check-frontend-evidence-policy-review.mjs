@@ -1908,7 +1908,8 @@ for (const [name, folder, file, start, suffixHash, prefix] of routes) {
 test("source", "build-script-unchanged", () => {
     assert.equal(
         sha(source["build.mjs"]),
-        "cc44e2f79a9b3eb59af6cf4fc2f87f2b3e6aad62b75b64f4fee7a3b0be420492",
+        // The production build also bundles component styles and local WebP artwork.
+        "a6979cb04c53134c87cc4c6eb535dc00494428412fd0920a5c30c2d95831ddc7",
     );
 });
 test("source", "original-normal-bundle-exclusion-assertions-preserved", () => {

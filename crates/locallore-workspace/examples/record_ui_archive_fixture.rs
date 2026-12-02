@@ -119,6 +119,8 @@ fn seed() -> Seed {
         reviewed: input,
         accepted: accepted.clone(),
         title: "Record UI corrected opaque fixture".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let seed = story_authoring::materialize(
         &origin,
@@ -387,6 +389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &root_scope,
         "stated-survey",
         Intent::Dialogue {
+            interpretation: None,
             text: "The survey record needs another look.".into(),
             audience: [mentor.clone()].into(),
         },

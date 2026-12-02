@@ -148,9 +148,25 @@ fn preview(job: &str, origin: &InitialWorldOriginV1, hash: &str) -> Result<Value
             seed.actors[&belief.believer].name, belief.confidence, belief.proposition
         ));
     }
-    Ok(
-        json!({"job":job,"review_sha256":hash,"input":origin.reviewed,"proposal":origin.accepted,"title":origin.title,"details":details}),
-    )
+    let mut value = json!({"job":job,"review_sha256":hash,"input":origin.reviewed,"proposal":origin.accepted,"title":origin.title,"details":details});
+    if origin.is_manual() {
+        if let Some(rules) = &origin.creator_rules {
+            value["creator_rules"] = json!(rules);
+        }
+        value["cast"] = json!(seed
+            .actors
+            .iter()
+            .filter(|(id, _)| *id != &seed.player)
+            .map(|(id, actor)| {
+                if origin.accepted.characters.len() >= 2 {
+                    json!({"id": id, "name": actor.name, "location": actor.location})
+                } else {
+                    json!({"id": id, "name": actor.name})
+                }
+            })
+            .collect::<Vec<_>>());
+    }
+    Ok(value)
 }
 impl Host {
     pub(super) fn generate_initial_world(&self, job_id: &str) -> Value {
@@ -319,6 +335,8 @@ impl Host {
                         reviewed: input.clone(),
                         accepted: proposal.clone(),
                         title: title.clone(),
+                        creator_kind: None,
+                        creator_rules: None,
                     };
                     let hash = match core::origin_hash(&origin) {
                         Ok(hash) => hash,
@@ -347,6 +365,44 @@ impl Host {
                     let reply = preview(job, &origin, &hash)?;
                     current.reviewed = Some((origin, hash));
                     current.phase = "reviewed";
+                    Ok(ok(reply))
+                }
+                HostCommand::AuthoringManualReview {
+                    input,
+                    proposal,
+                    title,
+                    creator_kind,
+                    creator_rules,
+                } => {
+                    if state.persistence.is_none() {
+                        return Err("Unsupported".into());
+                    }
+                    if state.authoring.running.is_some() {
+                        return Err("Busy".into());
+                    }
+                    let origin = InitialWorldOriginV1::manual(
+                        input,
+                        proposal,
+                        title,
+                        *creator_kind,
+                        creator_rules.clone(),
+                    )?;
+                    let hash = core::origin_hash(&origin)?;
+                    let next = state.authoring.next.checked_add(1).ok_or("IdExhausted")?;
+                    let id = format!("initial-{next}");
+                    let reply = preview(&id, &origin, &hash)?;
+                    state.authoring.cancel_current();
+                    state.authoring.next = next;
+                    state.authoring.job = Some(Job {
+                        id,
+                        input: input.clone(),
+                        cancel: Cancellation::default(),
+                        phase: "reviewed",
+                        error: None,
+                        generation: None,
+                        reviewed: Some((origin, hash)),
+                        created: None,
+                    });
                     Ok(ok(reply))
                 }
                 HostCommand::AuthoringCreate {

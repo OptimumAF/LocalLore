@@ -4,13 +4,14 @@ default-run = "locallore-desktop-spike"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.93"
-license = "Apache-2.0"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 locallore-storage = { path = "../../../crates/locallore-storage" }
 locallore-eval = { path = "../../../crates/locallore-eval", features = ["local-model"] }
 locallore = { path = "../../../crates/locallore", features = ["host"] }
 locallore-workspace = { path = "../../../crates/locallore-workspace" }
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
 serde = { workspace = true }
 serde_json = "=1.0.154"
 sha2 = "=0.10.9"
@@ -42,7 +43,7 @@ required-features = ["dev-harness"]
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = { version = "=0.39.1", optional = true }
-windows = { version = "=0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows = { version = "=0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell_Common"] }
 
 [[test]]
 name = "harness_contract"

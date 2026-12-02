@@ -2,13 +2,15 @@
 
 ## First-party project material
 
-**License change (owner-approved 2026-11-30, #552).** From the commit that adopted this change, first-party code and documentation are under the [PolyForm Noncommercial License 1.0.0](../LICENSE), with commercial rights reserved to the owner under [COMMERCIAL_AND_CREATOR_TERMS.md](../COMMERCIAL_AND_CREATOR_TERMS.md). Commits and tags before that commit remain available under the Apache License 2.0 ([LICENSE-APACHE-2.0.txt](../LICENSE-APACHE-2.0.txt)), and that grant is not withdrawn. This is source-available, not an OSI open-source license; do not describe it as open source. The owner appears to be the sole copyright holder of first-party code at the time of the change (all pull requests to date are the owner's); AI-assisted material has uncertain copyright status. This is not legal advice and has not had lawyer review.
+**License change (owner-approved 2026-11-30, #552).** On main, the transition took effect at `654b8af4254d8f19a0995aa4be39623e66dbf11b` on November 30, 2026 ([PR #567](https://github.com/OptimumAF/LocalLore/pull/567)). From that revision, first-party code and documentation are under the [PolyForm Noncommercial License 1.0.0](../LICENSE), with commercial rights reserved to the owner under [COMMERCIAL_AND_CREATOR_TERMS.md](../COMMERCIAL_AND_CREATOR_TERMS.md). Commits and tags before that commit remain available under the Apache License 2.0 ([LICENSE-APACHE-2.0.txt](../LICENSE-APACHE-2.0.txt)), and that grant is not withdrawn. This is source-available, not an OSI open-source license; do not describe it as open source. The owner appears to be the sole copyright holder of first-party code at the time of the change (all pull requests to date are the owner's); AI-assisted material has uncertain copyright status. This is not legal advice and has not had lawyer review.
 
-Existing `SPDX-License-Identifier: Apache-2.0` headers and the crate/package `license` fields were not rewritten in the adopting change, to avoid conflicts across active branches and to avoid breaking the desktop license audit. They are superseded by the repository `LICENSE` for versions from the adopting commit onward, and a mechanical header and metadata sweep is a tracked follow-up on #552.
+The Windows build and workspace crate metadata use the accepted PolyForm license. Windows packages carry the Required Notice, the owner’s commercial and creator terms, the historic Apache license, and separate third-party notices. Older first-party source headers still identify the grant under which those earlier revisions were published. The owner and counsel retain the provenance and header review in #552.
+
+The owner attested the AI-generated origin and authorized distribution of the [inherited Windows illustrations and icon](licensing/WINDOWS_ARTWORK.md).
 
 ## Third-party material
 
-Models, tokenizers, runtimes, assets, sample stories, and datasets retain their own applicable licenses. The application's license does not relicense an imported model. No weights or third-party story catalog are bundled in this starter package.
+Models, tokenizers, runtimes, assets, sample stories, and datasets retain their own applicable licenses. The model-free developer folder and the Windows player distribution have different contents. The latter bundles the pinned Qwen3-0.6B-Q8_0 from the publisher. Its Apache-2.0 text and model notice travel in `runtime/models`. Check `distribution-manifest.json` for the selected model and stories in each player package.
 
 For every distributed dependency/artifact, record publisher/source, exact revision/hash, license identifier and text/notice location, redistribution obligations, modifications/conversion provenance, and distribution decision. A permissively licensed upstream model does not excuse an unverified third-party conversion or omitted notice. Prefer a baseline that can be built and used with open, redistributable dependencies; optional proprietary accelerators cannot be the only usable path.
 
@@ -20,8 +22,7 @@ The Windows developer packager has a versioned, exact selected-dependency
 mechanical material coverage from independent review and distribution approval.
 The legacy `license_audit_complete` flag remains false. Included upstream MPL
 source archives are public dependency source, separate from user stories and
-model weights; the package still contains no weights. This implements inventory
-checks under the policy above and does not change any applicable license.
+model weights. That manifest covers the developer folder before optional model delivery. The edition manifest covers the final player package.
 
 The additive [MSVC notice/provenance record](desktop/D09_MSVC_NOTICE_ADDENDUM_2026-10-23.md)
 separates STL header/template notices, embedded native CRT startup material and

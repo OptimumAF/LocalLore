@@ -15,10 +15,52 @@ the transcript; the inspector shows accepted events, requests and player-state
 differences. Play uses player context. Story Lab explicitly reveals spoilers and
 can inspect character or omniscient context without granting author mutations.
 
+On Discover, search by title, character, or place and narrow the results by
+category. Use **Resume** in Library to return to a saved scene. In the reader,
+the three-dot control beside a response opens that turn's options. Tab to
+**Turn options** and press Enter to open it, or press Escape to close it and
+return focus to the control. Adjust text size in **Settings → Reading**.
+
+In Creator Studio, **Choose image** opens the Windows file picker for a JPG,
+PNG, or WebP portrait up to 8 MB. The app keeps a resized preview for saved
+drafts and published titles. **LocalLore artwork** uses an included portrait,
+and **Remove portrait** clears the selection.
+
+Creators can add up to four alternate openings and six stat-dependent scenes.
+An opening or scene can use one of the title's scene images. Each stat scene
+checks a threshold within the selected stat's bounds. An optional ending hint
+gives players a clue before they discover the ending.
+
+In a creator title, **Openings** starts a new session from a different opening.
+Select an illustration under its scene to expand it. **Suggestions** adds an
+idea to the draft, and **Tools** opens the story record and learned abilities.
+Use **Changes** on a turn to see accepted outcomes and their source events.
+**Response options** changes the emphasis of a turn and lets you return to the
+original presentation.
+
+Story creators can place an optional supporting character at a second location.
+Players travel between the two locations to speak with either character.
+
+A keeper can lend a support after witnessing a repair. Set the keeper, support,
+repair, and target in Creator Studio, or describe them in the opening and persona.
+For example, write “Mira keeps the iron brace for the gate” and “Mira needs the
+sluice repaired.” In play, ask the keeper what help they need or request the
+support. A player can steady the target with a different support they collect
+nearby. An unused loan stays with the player if they change goals or travel and
+can be returned to its keeper.
+
+Open a title from **My Titles** and choose **Export title file** to save its
+creator definition as a `.locallore-title` file. The file includes the openings,
+cast, world information, authored rules, and images. It excludes saved
+conversations, player notes, and alternate sessions. On the receiving Windows app,
+choose **Import title file** in **My Titles**, select the file, and confirm
+**Add to My Titles**. The imported title starts at its opening. Importing the
+same definition again finds the existing local title.
+
 Fake inference remains explicit. The production app stores accepted turns in
 `stories-v1.sqlite` under Tauri's app-local data directory, outside the source
 checkout. Startup resumes the first stable saved story; the library can resume
-any listed story. The saved workspace details show its actual path and schema.
+any listed story. Story Lab's saved workspace details show its path and schema.
 Close releases a live session and retains its save. New and Reset create distinct
 saved stories and retain earlier history. Up to four sessions can be open.
 Unsubmitted composer text remains session-local; submitted uncommitted requests
@@ -149,8 +191,31 @@ read-only text within this app. Reveal storage shows app-owned location metadata
 See [D03 native inspection](../../docs/desktop/D03_NATIVE_EXPORT.md) and
 [verification](../../docs/desktop/D03_NATIVE_VERIFICATION_2026-10-22.md).
 
-An explicit experimental local CPU profile now imports and verifies the approved
-Qwen3-0.6B Q8_0 artifact through a native picker. Action and Dialogue free text use
+In **Settings → Local model**, choose the approved Qwen3-0.6B Q8_0 GGUF from disk
+and load the installed copy. Suggested actions, built-in dialogue and saved
+stories work offline before model setup. In **Lantern Quay**, send your turn
+from the composer. With a model loaded, **Send** can use it for unfamiliar
+wording and open-ended questions. The story still checks proposed actions before
+accepting them. Story Lab shows the verified model profile and provenance.
+
+**Discover** opens story details and character profiles. Start a playthrough or
+conversation from its page, or resume one from **Library**. In Lantern Quay,
+the journal and character sheets can open the accepted turn behind a record.
+**Return to reading position** takes you back to where you opened the source.
+
+To use local voice with a title from **My Titles**, load the approved model in
+**Settings** and send a new message in the title. The accepted reply appears
+first. The local model can suggest a reading of your words and an in-character
+line based on what the speaker and player know and witnessed together. Play
+labels that suggestion with its model provenance. The accepted reply is the
+saved conversation and remains available when the model is unavailable or a
+response fails.
+
+For an unclear action, ask the local model for an interpretation from the
+composer. The game checks the suggested wording against the current scene
+before showing it. Confirm the suggested wording to use it, or continue with
+your original draft.
+Action and Dialogue free text use
 the shared director, engine validation and narrator; accepted v2 receipts record
 provenance, timing and any safe narration fallback. Supported actions are limited
 to single English scene commands; unclear text asks for clarification. Quality
@@ -176,8 +241,11 @@ Legacy debugging, readable inspection exports and derived
 memory maintenance remain unavailable for that domain version. See the
 [author/scoped-Play verification](../../docs/desktop/M08_AUTHOR_NATIVE_UI_QUALIFICATION_2026-10-23.md).
 
-**Playable story archive** in Story Lab transfers a full private snapshot of a
-saved story. Review and consent precede native file selection. Archive3 preserves
+In **Settings → Save archives**, choose a local archive file, review the story and
+confirm import to add it to the library. To export a full private snapshot, open
+the saved story and choose **Continue to Story Lab**. Export requires the Story
+Lab spoiler acknowledgement, then review and consent before choosing a folder.
+Archive3 preserves
 corrected canonical history, author provenance and private discovery bindings;
 ordinary stories keep Archive1/2 selection. These files include hidden facts and
 all retained timelines. They exclude weights, caches, private traces and pending

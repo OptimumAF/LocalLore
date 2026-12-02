@@ -1,0 +1,443 @@
+use locallore::{
+    contracts::Scope,
+    host::{Host, WorkspaceForkRequest},
+};
+use serde_json::{json, Value};
+
+fn call(host: &Host, command: Value) -> Value {
+    let wire = serde_json::to_vec(&json!({"version":1,"command":command})).unwrap();
+    let reply = host.call(&wire);
+    assert_eq!(reply["status"], "ok", "{reply}");
+    reply["data"].clone()
+}
+
+fn speak(host: &Host, session: &Value, scope: &Value, speaker: &Value, at: u64, text: &str) {
+    let turn = format!("exchange-{at}");
+    assert_eq!(
+        call(
+            host,
+            json!({"op":"submit","mode":"accepted","session":session,"request":{
+                "version":1,"scope":scope,"turn":turn,"expected_revision":at,
+                "intent":{"kind":"dialogue","value":{"text":text,"audience":[speaker]}}
+            }})
+        )["phase"],
+        "queued"
+    );
+    assert_eq!(
+        call(
+            host,
+            json!({"op":"prepare","session":session,"scope":scope,"turn":turn})
+        )["phase"],
+        "ready"
+    );
+    let committed = call(
+        host,
+        json!({"op":"commit","session":session,"scope":scope,"turn":turn}),
+    );
+    assert_eq!(committed["phase"], "committed");
+    assert_eq!(
+        committed["receipt"]["events"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["outcome"]["speaker"],
+        *speaker
+    );
+}
+
+fn garden_fixture() -> (Value, Value) {
+    let input = json!({"version":1,"profile":"narrative_v1","premise":"A keeper shows you a glass garden.",
+        "player_name":"You","player_description":"","presentation":{"version":1,"tone":"plain","excluded_phrases":[]},
+        "cast":[{"name":"Rhea","description":"A patient keeper of the garden."}]});
+    let proposal = json!({"version":1,"player_location":0,"routes":[],"beliefs":[],"possessions":[],
+        "locations":[{"name":"Glass garden","description":"Come in before the glass doors close."}],
+        "characters":[{"name":"Rhea","description":"A patient keeper of the garden.","location":0,"known_by":[0,1]}],
+        "facts":[{"text":"The glass garden opens after dusk.","known_by":[0,1],"discoverable_at":null}]});
+    (input, proposal)
+}
+
+#[test]
+fn manual_title_resumes_separate_sessions_and_accepted_exchanges_without_a_model() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-manual-title-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let (input, proposal) = garden_fixture();
+    let review = call(
+        &host,
+        json!({"op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden"}),
+    );
+    assert_eq!(call(&host, json!({"op":"workspace"}))["stories"], json!([]));
+    let created = call(
+        &host,
+        json!({"op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+        "creation_id":"2468ace02468ace02468ace02468ace0"}),
+    );
+    assert_eq!(created["revision"], 0);
+    let (scope, speaker) = (&created["scope"], &review["cast"][0]["id"]);
+    speak(
+        &host,
+        &created["session"],
+        scope,
+        speaker,
+        0,
+        "When does the garden open?",
+    );
+    drop(host);
+
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let saved = call(&host, json!({"op":"workspace"}));
+    assert_eq!(saved["stories"][0]["title"], "Dusk in the garden");
+    let opened = call(&host, json!({"op":"resume","scope":scope}));
+    assert_eq!(opened["revision"], 2);
+    speak(
+        &host,
+        &opened["session"],
+        scope,
+        speaker,
+        2,
+        "Do you remember what I asked?",
+    );
+    drop(host);
+
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let opened = call(&host, json!({"op":"resume","scope":scope}));
+    assert_eq!(opened["revision"], 4);
+    let history = call(
+        &host,
+        json!({"op":"play_presentation_v2","scope":scope,"session":opened["session"],"expected_revision":4}),
+    );
+    assert_eq!(history["window"]["total"], 2);
+    assert_eq!(
+        history["turns"][0]["narration"],
+        "The glass garden opens after dusk."
+    );
+    assert!(history["turns"][1]["narration"]
+        .as_str()
+        .unwrap()
+        .contains("When does the garden open?"));
+    let session = opened["session"].as_str().unwrap();
+    let parent: Scope = serde_json::from_value(scope.clone()).unwrap();
+    for (branch, boundary) in [("new-session", 0), ("edited-reply", 2)] {
+        let child = host
+            .fork_branch(
+                session,
+                &WorkspaceForkRequest {
+                    parent: parent.clone(),
+                    child_branch: branch.into(),
+                    expected_parent_revision: 4,
+                    at_revision: boundary,
+                },
+                &|| false,
+            )
+            .unwrap();
+        assert_eq!(child.head_revision, boundary);
+        let opened = call(&host, json!({"op":"resume","scope":child.scope}));
+        let prefix = call(
+            &host,
+            json!({"op":"play_presentation_v2","scope":child.scope,"session":opened["session"],"expected_revision":boundary}),
+        );
+        assert_eq!(prefix["window"]["total"], boundary / 2);
+        if boundary == 2 {
+            assert_eq!(prefix["turns"][0], history["turns"][0]);
+            speak(
+                &host,
+                &opened["session"],
+                &opened["scope"],
+                speaker,
+                boundary,
+                "Tell me what grows under the glass.",
+            );
+        }
+    }
+    let original = call(
+        &host,
+        json!({"op":"play_presentation_v2","scope":scope,"session":session,"expected_revision":4}),
+    );
+    assert_eq!(original, history);
+    drop(host);
+
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let child = json!({"story":scope["story"],"branch":"edited-reply"});
+    let opened = call(&host, json!({"op":"resume","scope":child}));
+    let edited = call(
+        &host,
+        json!({"op":"play_presentation_v2","scope":child,"session":opened["session"],"expected_revision":4}),
+    );
+    assert_eq!(edited["turns"][0], history["turns"][0]);
+    assert_eq!(
+        edited["turns"][1]["intent"]["value"]["text"],
+        "Tell me what grows under the glass."
+    );
+    drop(host);
+    std::fs::remove_file(db).unwrap();
+}
+
+#[test]
+fn authored_rules_are_accepted_once_and_replay_at_the_fork_boundary() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-creator-rules-{unique}.sqlite"));
+    let (input, proposal) = garden_fixture();
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let mut command = json!({
+        "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden",
+        "creator_kind":"story",
+        "creator_rules":{
+            "keyword_book":[{"id":"glass-key","title":"Glass key","phrases":["glass key"],
+                "note":"The glass key opens the east door."}],
+            "stats":[{"id":"trust","name":"Trust","min":0,"max":3,"initial":0,"unit":"",
+                "changes":[{"id":"present-key","phrase":"glass key","delta":2}]}],
+            "endings":[{"id":"east-door","title":"The east door","epilogue":"You step into the garden.",
+                "min_turns":3,"phrase":"","condition":{"stat":"trust","operator":"at_least","value":4}}]
+        }
+    });
+    let invalid = host.call(
+        json!({"version":1,"command":command})
+            .to_string()
+            .as_bytes(),
+    );
+    assert_eq!(invalid["error"], "InvalidCreatorRules");
+    command["creator_rules"]["endings"][0]["condition"]["value"] = json!(3);
+    let review = call(&host, command.clone());
+    assert_eq!(review["creator_rules"], command["creator_rules"]);
+    let created = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"1357ace01357ace01357ace01357ace0"
+        }),
+    );
+    let session = &created["session"];
+    let scope = &created["scope"];
+    let speaker = &review["cast"][0]["id"];
+    let present = |host: &Host, session: &Value, scope: &Value, revision: u64| {
+        call(
+            host,
+            json!({"op":"play_presentation_v2","scope":scope,"session":session,"expected_revision":revision}),
+        )
+    };
+
+    assert_eq!(
+        present(&host, session, scope, 0)["player"]["creator"]["stats"][0]["value"],
+        0
+    );
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        0,
+        "Does this eyeglass key open the door?",
+    );
+    let before = present(&host, session, scope, 3);
+    assert_eq!(before["player"]["creator"]["notes"], json!([]));
+    assert_eq!(before["player"]["creator"]["stats"][0]["value"], 0);
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        3,
+        "Should I give you the Glass-key?",
+    );
+    let duplicate = call(
+        &host,
+        json!({"op":"commit","scope":scope,"session":session,"turn":"exchange-3"}),
+    );
+    assert_eq!(duplicate["phase"], "committed");
+    let middle = present(&host, session, scope, 6);
+    let state = &middle["player"]["creator"];
+    assert_eq!(
+        middle["turns"][1]["narration"],
+        "The glass key opens the east door."
+    );
+    assert_eq!(middle["turns"][1]["creator"]["source"], 5);
+    assert_eq!(state["notes"][0]["source"], 5);
+    assert_eq!(state["stats"][0]["value"], 2);
+    assert_eq!(state["stats"][0]["source"], 5);
+    assert!(state.get("ending").is_none());
+
+    speak(&host, session, scope, speaker, 6, "Here is the glass key.");
+    let last = present(&host, session, scope, 9);
+    let state = &last["player"]["creator"];
+    assert_eq!(state["turns"], 3);
+    assert_eq!(state["stats"][0]["value"], 3);
+    assert_eq!(state["notes"][0]["source"], 5);
+    assert_eq!(state["ending"]["source"], 8);
+    assert_eq!(state["ending"]["epilogue"], "You step into the garden.");
+    assert_eq!(last["turns"][2]["creator"]["ending"], state["ending"]);
+    drop(host);
+
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let opened = call(&host, json!({"op":"resume","scope":scope}));
+    let session = &opened["session"];
+    assert_eq!(present(&host, session, scope, 9), last);
+    let rejected = host.call(json!({"version":1,"command":{"op":"submit","mode":"accepted","session":session,
+        "request":{"version":1,"scope":scope,"turn":"past-ending","expected_revision":9,
+            "intent":{"kind":"dialogue","value":{"text":"May we continue?","audience":[speaker]}}
+        }
+    }}).to_string().as_bytes());
+    let rejected = if rejected["status"] == "ok" {
+        host.call(json!({"version":1,"command":{"op":"prepare","session":session,"scope":scope,"turn":"past-ending"}}).to_string().as_bytes())
+    } else {
+        rejected
+    };
+    assert!(
+        rejected["error"] == "Rule" || rejected["data"]["error"] == "Rule",
+        "{rejected}"
+    );
+
+    for (branch, boundary, expected) in [("restart", 0, 0), ("new-direction", 6, 2)] {
+        let child = host
+            .fork_branch(
+                session.as_str().unwrap(),
+                &WorkspaceForkRequest {
+                    parent: serde_json::from_value(scope.clone()).unwrap(),
+                    child_branch: branch.into(),
+                    expected_parent_revision: 9,
+                    at_revision: boundary,
+                },
+                &|| false,
+            )
+            .unwrap();
+        let opened = call(&host, json!({"op":"resume","scope":child.scope}));
+        let view = present(&host, &opened["session"], &opened["scope"], boundary);
+        let state = &view["player"]["creator"];
+        assert_eq!(state["stats"][0]["value"], expected);
+        assert_eq!(
+            state["notes"].as_array().unwrap().len(),
+            usize::from(boundary != 0)
+        );
+        assert!(state.get("ending").is_none());
+    }
+    drop(host);
+    std::fs::remove_file(db).unwrap();
+}
+
+#[test]
+fn authored_endings_identify_only_native_continuation_prompts_after_reopen() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-ending-prompt-{unique}.sqlite"));
+    let generic = "I’m listening. What would you like to do next?";
+    let earlier = "Can we save the seed ledger?";
+    for (index, (prior, closing, authored_fact, keyword, expected, continuation)) in [
+        (Some(earlier), "Finish.", None, None, generic, true),
+        (
+            Some(earlier),
+            "Finish before the tide.",
+            None,
+            None,
+            "You said, “Can we save the seed ledger?” What would you like to return to?",
+            true,
+        ),
+        (
+            None,
+            "Finish before the tide.",
+            None,
+            None,
+            "We’ve only just started talking. What would you like me to remember?",
+            true,
+        ),
+        (
+            Some(earlier),
+            "Can we finish?",
+            None,
+            None,
+            "Tell me a little more about what you’re trying to find out.",
+            true,
+        ),
+        (None, "Finish.", Some(generic), None, generic, false),
+        (
+            Some(earlier),
+            "Finish.",
+            None,
+            Some(generic),
+            generic,
+            false,
+        ),
+        (
+            Some(earlier),
+            "Finish and tell me your name?",
+            None,
+            None,
+            "I’m Rhea. What brought you here?",
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (input, mut proposal) = garden_fixture();
+        if let Some(fact) = authored_fact {
+            proposal["facts"][0]["text"] = json!(fact);
+        }
+        let keywords = keyword.map_or_else(
+            || json!([]),
+            |note| json!([{"id":"last-word","title":"Last word","phrases":["finish"],"note":note}]),
+        );
+        let host = locallore_workspace::open(&db, false).unwrap();
+        let reviewed = call(
+            &host,
+            json!({
+                "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"The glass garden",
+                "creator_kind":"story",
+                "creator_rules":{"keyword_book":keywords,"stats":[],"endings":[{
+                    "id":"close","title":"The garden closes","epilogue":"You leave the garden.",
+                    "min_turns":1,"phrase":"finish"
+                }]}
+            }),
+        );
+        let created = call(
+            &host,
+            json!({
+                "op":"authoring_create","job":reviewed["job"],"review_sha256":reviewed["review_sha256"],
+                "creation_id":format!("{index:032x}")
+            }),
+        );
+        let scope = &created["scope"];
+        let speaker = &reviewed["cast"][0]["id"];
+        let session = &created["session"];
+        if let Some(prior) = prior {
+            speak(&host, session, scope, speaker, 0, prior);
+        }
+        speak(
+            &host,
+            session,
+            scope,
+            speaker,
+            if prior.is_some() { 3 } else { 0 },
+            closing,
+        );
+        drop(host);
+
+        let host = locallore_workspace::open(&db, false).unwrap();
+        let opened = call(&host, json!({"op":"resume","scope":scope}));
+        let view = call(
+            &host,
+            json!({
+                "op":"play_presentation_v2","scope":scope,"session":opened["session"],
+                "expected_revision":opened["revision"]
+            }),
+        );
+        let terminal = view["turns"].as_array().unwrap().last().unwrap();
+        assert_eq!(terminal["narration"], expected);
+        assert_eq!(
+            terminal["creator"]["ending"],
+            view["player"]["creator"]["ending"]
+        );
+        assert_eq!(
+            terminal["creator"].get("continuation_prompt"),
+            continuation.then_some(&Value::Bool(true)),
+            "{closing}"
+        );
+    }
+    std::fs::remove_file(db).unwrap();
+}

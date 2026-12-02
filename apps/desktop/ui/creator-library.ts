@@ -1,0 +1,1137 @@
+import type {
+    InitialStoryInputV1,
+    InitialWorldProposalV1,
+} from "./host.generated";
+import { defaultFeaturedStory, featuredStory } from "./featured-story";
+import { ErrorBuffer, IpcGateway, sameScope, type Scope } from "./model";
+import {
+    archivedTitlePrefix,
+    castArtworkPrefix,
+    creatorStorageKey,
+    getPlayerPreference,
+    writePlayerPreference,
+} from "./desktop-preferences";
+
+import {
+    creatorRuleImageIds,
+    isCreatorRulesShape,
+    normalizeCreatorRules,
+    rulesRequireSupportingCharacter,
+    requiredCastSize,
+    validateCreatorRules,
+    type CreatorRules,
+    type FollowOnRule,
+    type LaterAssignmentRule,
+} from "./creator-rules";
+
+export type CreatorKind = "story" | "character";
+export type CreatorSceneImage = { id: string; label: string; src: string };
+export type CreatorSupportingCharacter = {
+    portrait?: string;
+    name: string;
+    persona: string;
+    confidence?: string;
+    place: string;
+    opening: string;
+};
+export type CastDirectoryEntry = {
+    name: string;
+    role: string;
+    portrait?: string;
+};
+export type CreatorDraft = {
+    publication?: { titleId: string; edition: number; creator?: string; creatorId?: string; language?: string; genre?: string; advisories?: string; credits?: string };
+    ensemble?: CreatorSupportingCharacter[];
+    castDirectory?: CastDirectoryEntry[];
+    id: string;
+    kind: CreatorKind;
+    title: string;
+    description: string;
+    characterName: string;
+    persona: string;
+    confidence?: string;
+    opening: string;
+    place: string;
+    world: string;
+    sharedWorld?: true;
+    portrait?: string;
+    sceneImages?: CreatorSceneImage[];
+    supportingCharacter?: CreatorSupportingCharacter;
+    creator_rules?: CreatorRules;
+};
+export type CreatorTitle = Omit<CreatorDraft, "kind"> & {
+    rehearsalFor?: string;
+    kind?: CreatorKind;
+    scope: Scope;
+    speaker: string;
+    placeId?: string;
+    supportingSpeaker?: string;
+    supportingPlaceId?: string;
+    ensembleCast?: { id: string; placeId: string }[];
+    revision: number;
+    earnedEndingIds?: string[];
+};
+export type ManualReview = {
+    job: string;
+    review_sha256: string;
+    cast: { id: string; name: string; location?: string }[];
+};
+type Publication = {
+    title: CreatorTitle;
+    review: ManualReview;
+    creationId: string;
+};
+type CreatorCatalog = {
+    version: 1;
+    localPublicCreatorId?: string;
+    titles: CreatorTitle[];
+    draft: CreatorDraft | null;
+    pending: Publication | null;
+};
+
+const empty: CreatorCatalog = {
+    version: 1,
+    titles: [],
+    draft: null,
+    pending: null,
+};
+const listeners = new Set<() => void>();
+const safePortrait =
+    /^(?:data:image\/webp;base64,[a-zA-Z0-9+/]+=*|\/?media\/[a-z0-9_-]+\.webp)$/;
+const sceneImageId = /^[a-zA-Z0-9_-]{1,32}$/;
+const sceneImageSource = /^data:image\/webp;base64,[a-zA-Z0-9+/]+={0,2}$/;
+const creatorActorId = /^a-[0-9a-f]{20}-\d$/;
+const creatorPlaceId = /^l-[0-9a-f]{20}-\d$/;
+export const maxCreatorSceneImages = 4;
+export const maxCreatorSceneImageCharacters = 240_000;
+
+function isSceneImageShape(value: unknown): value is CreatorSceneImage[] {
+    return (
+        Array.isArray(value) &&
+        value.every(
+            (image) =>
+                image &&
+                typeof image.id === "string" &&
+                typeof image.label === "string" &&
+                typeof image.src === "string" &&
+                image.src.length <= maxCreatorSceneImageCharacters &&
+                sceneImageSource.test(image.src),
+        )
+    );
+}
+
+function isPortrait(value: unknown): value is string {
+    return (
+        typeof value === "string" &&
+        value.length <= 240_000 &&
+        safePortrait.test(value)
+    );
+}
+
+export const maxCastDirectoryEntries = 32;
+export const maxCastDirectoryArt = 200_000;
+
+function validDirectoryShape(value: unknown): value is CastDirectoryEntry[] {
+    return (
+        Array.isArray(value) &&
+        value.length <= maxCastDirectoryEntries &&
+        value.every(
+            (member) =>
+                member &&
+                typeof member.name === "string" &&
+                typeof member.role === "string" &&
+                (member.portrait === undefined || isPortrait(member.portrait)),
+        )
+    );
+}
+
+function normalizedDirectory(draft: CreatorDraft, names: string[]) {
+    if (draft.kind !== "story" || !draft.castDirectory?.length)
+        return undefined;
+    if (!validDirectoryShape(draft.castDirectory))
+        throw Error("Check the cast directory names and portraits.");
+    if (
+        draft.castDirectory.reduce(
+            (size, member) => size + (member.portrait?.length ?? 0),
+            0,
+        ) > maxCastDirectoryArt
+    )
+        throw Error("Choose smaller cast directory portraits.");
+    const taken = new Set(names.map((name) => name.toLowerCase()));
+    return draft.castDirectory.map((member) => {
+        const name = oneLine(member.name, "a cast name", 40, 160);
+        if (taken.has(name.toLowerCase()))
+            throw Error("Give each cast member a distinct name.");
+        taken.add(name.toLowerCase());
+        return {
+            name,
+            role: oneLine(member.role, "a public cast description", 160, 480),
+            portrait: member.portrait,
+        };
+    });
+}
+
+function validCreatorFields(draft: Omit<CreatorDraft, "kind"> | null) {
+    return (
+        !!draft &&
+        typeof draft.id === "string" &&
+        [
+            draft.title,
+            draft.description,
+            draft.characterName,
+            draft.persona,
+            draft.opening,
+            draft.place,
+            draft.world,
+        ].every((value) => typeof value === "string") &&
+        (draft.creator_rules === undefined ||
+            isCreatorRulesShape(draft.creator_rules)) &&
+        (draft.confidence === undefined ||
+            typeof draft.confidence === "string") &&
+        (draft.supportingCharacter?.confidence === undefined ||
+            typeof draft.supportingCharacter.confidence === "string") &&
+        (draft.ensemble === undefined ||
+            (Array.isArray(draft.ensemble) &&
+                draft.ensemble.length <= 4 &&
+                draft.ensemble.every(
+                    (actor) =>
+                        actor &&
+                        [
+                            actor.name,
+                            actor.persona,
+                            actor.place,
+                            actor.opening,
+                        ].every((field) => typeof field === "string") &&
+                        (actor.confidence === undefined ||
+                            typeof actor.confidence === "string") &&
+                        (actor.portrait === undefined ||
+                            isPortrait(actor.portrait)),
+                ))) &&
+        (draft.sharedWorld === undefined || draft.sharedWorld === true) &&
+        (draft.castDirectory === undefined ||
+            validDirectoryShape(draft.castDirectory)) &&
+        (draft.sceneImages === undefined ||
+            isSceneImageShape(draft.sceneImages)) &&
+        (draft.supportingCharacter === undefined ||
+            (!!draft.supportingCharacter &&
+                [
+                    draft.supportingCharacter.name,
+                    draft.supportingCharacter.persona,
+                    draft.supportingCharacter.place,
+                    draft.supportingCharacter.opening,
+                ].every((value) => typeof value === "string"))) &&
+        (draft.portrait === undefined || isPortrait(draft.portrait)) &&
+        (draft.supportingCharacter?.portrait === undefined ||
+            isPortrait(draft.supportingCharacter.portrait))
+    );
+}
+
+function validDraft(draft: CreatorDraft | null): draft is CreatorDraft {
+    return (
+        !!draft &&
+        validCreatorFields(draft) &&
+        (draft.kind === "story" || draft.kind === "character")
+    );
+}
+
+function validTitle(title: CreatorTitle): boolean {
+    return (
+        validCreatorFields(title) &&
+        (title.kind === undefined ||
+            title.kind === "story" ||
+            title.kind === "character") &&
+        (title.creator_rules === undefined ||
+            validateCreatorRules(title.creator_rules)) &&
+        (!rulesRequireSupportingCharacter(title.creator_rules) ||
+            title.supportingCharacter !== undefined) &&
+        (!title.sharedWorld || title.supportingCharacter !== undefined) &&
+        (title.sceneImages === undefined ||
+            validSceneImages(title.sceneImages, title.creator_rules)) &&
+        title.scope?.branch === "main" &&
+        /^original-[0-9a-f]{32}$/.test(title.scope.story) &&
+        creatorActorId.test(title.speaker) &&
+        (title.supportingCharacter === undefined ||
+            (title.kind === "story" &&
+                hasSupportingCast(
+                    title.speaker,
+                    title.placeId,
+                    title.supportingSpeaker,
+                    title.supportingPlaceId,
+                ))) &&
+        (title.ensemble?.length ?? 0) === (title.ensembleCast?.length ?? 0) &&
+        (!title.ensemble?.length ||
+            (!!title.supportingCharacter &&
+                title.ensembleCast!.every(
+                    ({ id, placeId }) =>
+                        creatorActorId.test(id) && creatorPlaceId.test(placeId),
+                ))) &&
+        Number.isSafeInteger(title.revision) &&
+        title.revision >= 0
+    );
+}
+
+// Seeds contain gameplay only. Store published cast art individually so
+// rebuilding a missing catalog entry can recover both portraits on this device.
+function restoreCastArt(title: CreatorTitle): CreatorTitle {
+    const archived = getPlayerPreference(
+        archivedTitlePrefix + title.scope.story,
+    );
+    if (archived && title.scope.branch === "main") {
+        try {
+            const { definition } = JSON.parse(archived);
+            // Native already verified every authored gameplay field against this
+            // exact seed. Keep gameplay and actor identifiers from local recovery.
+            if (
+                definition.title === title.title &&
+                definition.characterName === title.characterName
+            ) {
+                const restored = {
+                    ...title,
+                    portrait: title.portrait ?? definition.portrait,
+                    ensemble: title.ensemble?.map((actor, i) => ({
+                        ...actor,
+                        portrait:
+                            actor.portrait ??
+                            definition.ensemble?.[i]?.portrait,
+                    })),
+                    castDirectory:
+                        title.castDirectory ?? definition.castDirectory,
+                    sceneImages: title.sceneImages ?? definition.sceneImages,
+                    supportingCharacter: title.supportingCharacter && {
+                        ...title.supportingCharacter,
+                        portrait:
+                            title.supportingCharacter.portrait ??
+                            definition.supportingCharacter?.portrait,
+                    },
+                };
+                if (validTitle(restored)) title = restored;
+            }
+        } catch {
+            // A damaged presentation entry can still resume from its accepted seed.
+        }
+    }
+    const supporting = title.supportingCharacter;
+    if (!supporting) return title;
+    const bundled = [defaultFeaturedStory, featuredStory].find(
+        ({ id }) => id === title.id,
+    );
+    if (bundled && (!title.portrait || !supporting.portrait)) {
+        title = {
+            ...title,
+            sceneImages: title.sceneImages ?? bundled.sceneImages,
+            castDirectory: title.castDirectory ?? bundled.castDirectory,
+            portrait: title.portrait ?? bundled.portrait,
+            supportingCharacter: {
+                ...supporting,
+                portrait:
+                    supporting.portrait ??
+                    bundled.supportingCharacter?.portrait,
+            },
+        };
+    }
+    const stored = getPlayerPreference(castArtworkPrefix + title.scope.story);
+    if (!stored) return title;
+    try {
+        const art = JSON.parse(stored);
+        if (
+            !isPortrait(art.supporting) ||
+            (art.lead !== undefined && !isPortrait(art.lead))
+        )
+            return title;
+        return {
+            ...title,
+            portrait: art.lead ?? title.portrait,
+            supportingCharacter: {
+                ...supporting,
+                portrait: art.supporting,
+            },
+        };
+    } catch {
+        return title;
+    }
+}
+
+function catalogEntry(title: CreatorTitle): CreatorTitle {
+    if (
+        !title.supportingCharacter?.portrait ||
+        !getPlayerPreference(castArtworkPrefix + title.scope.story)
+    )
+        return title;
+    return {
+        ...title,
+        portrait: undefined,
+        supportingCharacter: {
+            ...title.supportingCharacter,
+            portrait: undefined,
+        },
+    };
+}
+
+function load(): CreatorCatalog {
+    try {
+        const value = JSON.parse(
+            getPlayerPreference(creatorStorageKey) ?? "null",
+        ) as CreatorCatalog | null;
+        if (value?.version === 1 && Array.isArray(value.titles)) {
+            return {
+                version: 1,
+                localPublicCreatorId: /^[0-9a-f]{32}$/.test(value.localPublicCreatorId ?? "") ? value.localPublicCreatorId : undefined,
+                titles: value.titles.filter(validTitle).map(restoreCastArt),
+                draft: validDraft(value.draft) ? value.draft : null,
+                pending:
+                    value.pending &&
+                    validTitle(value.pending.title) &&
+                    /^[0-9a-f]{32}$/.test(value.pending.creationId) &&
+                    typeof value.pending.review?.job === "string" &&
+                    /^[0-9a-f]{64}$/.test(value.pending.review.review_sha256)
+                        ? value.pending
+                        : null,
+            };
+        }
+    } catch {
+        // The native library continues to own the accepted stories.
+    }
+    return empty;
+}
+
+let catalog = empty;
+let catalogWrites = Promise.resolve();
+let publishInFlight = false;
+
+export function initializeCreatorLibrary() {
+    catalog = load();
+}
+
+function save(change: (current: CreatorCatalog) => CreatorCatalog) {
+    const operation = catalogWrites.then(async () => {
+        const next = change(catalog);
+        if (next === catalog) return;
+        try {
+            await writePlayerPreference(
+                creatorStorageKey,
+                JSON.stringify({
+                    ...next,
+                    titles: next.titles.map(catalogEntry),
+                }),
+            );
+        } catch {
+            throw new Error(
+                "The draft or portrait could not be saved on this device.",
+            );
+        }
+        catalog = next;
+        listeners.forEach((listener) => listener());
+    });
+    catalogWrites = operation.catch(() => {});
+    return operation;
+}
+
+export const creatorLibrary = {
+    get: () => catalog,
+    subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => {
+            listeners.delete(listener);
+        };
+    },
+};
+
+export async function publicStudioCreatorId() {
+    await save((current) => current.localPublicCreatorId ? current : {
+        ...current, localPublicCreatorId: crypto.randomUUID().replaceAll("-", ""),
+    });
+    return catalog.localPublicCreatorId!;
+}
+
+export const creatorHost = new IpcGateway(
+    (command, args) => window.__TAURI__.core.invoke(command, args),
+    new ErrorBuffer(),
+);
+
+export function newCreatorDraft(kind: CreatorKind = "story"): CreatorDraft {
+    const id = crypto.randomUUID().replaceAll("-", "");
+    return {
+        id,
+        publication: { titleId: id, edition: 1 },
+        kind,
+        title: "",
+        description: "",
+        characterName: "",
+        persona: "",
+        opening: "",
+        place: "",
+        world: "",
+    };
+}
+
+let pendingDraft: CreatorDraft | undefined;
+
+export function currentCreatorDraft() {
+    return pendingDraft ?? catalog.draft;
+}
+
+export async function saveCreatorDraft(draft: CreatorDraft) {
+    pendingDraft = draft;
+    await save((current) =>
+        pendingDraft === draft && current.draft !== draft
+            ? { ...current, draft }
+            : current,
+    );
+    if (pendingDraft === draft && catalog.draft === draft)
+        pendingDraft = undefined;
+}
+
+const shape = /^[^\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]*$/u;
+function oneLine(
+    value: string,
+    field: string,
+    scalarLimit: number,
+    byteLimit: number,
+) {
+    const text = value.replace(/\s+/gu, " ").trim();
+    if (
+        !text ||
+        !shape.test(text) ||
+        [...text].length > scalarLimit ||
+        new TextEncoder().encode(text).length > byteLimit
+    )
+        throw new Error(
+            `Enter ${field} with ${scalarLimit} characters or fewer.`,
+        );
+    return text;
+}
+
+function hasSupportingCast(
+    speaker: string,
+    placeId: string | undefined,
+    supportingSpeaker: string | undefined,
+    supportingPlaceId: string | undefined,
+) {
+    return (
+        typeof placeId === "string" &&
+        creatorPlaceId.test(placeId) &&
+        typeof supportingPlaceId === "string" &&
+        creatorPlaceId.test(supportingPlaceId) &&
+        typeof supportingSpeaker === "string" &&
+        creatorActorId.test(supportingSpeaker) &&
+        speaker !== supportingSpeaker
+    );
+}
+
+function normalizedSupportingCharacter(
+    character: CreatorSupportingCharacter,
+    characterName: string,
+): CreatorSupportingCharacter {
+    const name = oneLine(
+        character.name,
+        "a supporting character name",
+        40,
+        160,
+    );
+    const supportingPlace = oneLine(
+        character.place,
+        "a second place name",
+        48,
+        192,
+    );
+    if (name.toLowerCase() === characterName.toLowerCase())
+        throw new Error("Give the supporting character a different name.");
+    return {
+        name,
+        persona: oneLine(
+            character.persona,
+            "a supporting character persona",
+            280,
+            512,
+        ),
+        confidence: normalizedConfidence(character.confidence),
+        portrait: character.portrait,
+        place: supportingPlace,
+        opening: oneLine(character.opening, "a second place opening", 400, 512),
+    };
+}
+
+function normalizedConfidence(text?: string) {
+    return text?.trim()
+        ? oneLine(text, "a starting confidence", 240, 480)
+        : undefined;
+}
+
+function normalizedSceneImages(
+    sceneImages: CreatorSceneImage[] | undefined,
+    rules: CreatorRules | undefined,
+): CreatorSceneImage[] | undefined {
+    const images = sceneImages ?? [];
+    if (!isSceneImageShape(images) || images.length > maxCreatorSceneImages)
+        throw new Error("Choose up to four local WebP scene images.");
+    if (
+        images.reduce((size, { src }) => size + src.length, 0) >
+        maxCreatorSceneImageCharacters
+    )
+        throw new Error("Choose smaller scene images to fit this title.");
+    const ids = new Set<string>();
+    const checked = images.map(({ id, label, src }) => {
+        if (!sceneImageId.test(id) || ids.has(id))
+            throw new Error("Each scene image needs a unique ID.");
+        ids.add(id);
+        return { id, label: oneLine(label, "an image label", 40, 120), src };
+    });
+    if (creatorRuleImageIds(rules).some((id) => !ids.has(id)))
+        throw new Error(
+            "Choose a scene image from this title or clear the image reference.",
+        );
+    return checked.length ? checked : undefined;
+}
+
+function validSceneImages(
+    images: CreatorSceneImage[],
+    rules: CreatorRules | undefined,
+) {
+    try {
+        normalizedSceneImages(images, rules);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
+    const publication = draft.publication;
+    if (publication?.creatorId && !/^[0-9a-f]{32}$/.test(publication.creatorId)) {
+        throw Error("The optional public creator ID must have 32 lowercase hexadecimal digits.");
+    }
+    const publicText = (value: string | undefined, label: string, chars: number, bytes: number) =>
+        value?.trim() ? oneLine(value, label, chars, bytes) : undefined;
+    if (publication && (!/^[0-9a-f]{32}$/.test(publication.titleId)
+        || !Number.isSafeInteger(publication.edition) || publication.edition < 1 || publication.edition > 1_000_000)) {
+        throw Error("Check the Studio title identifier and edition.");
+    }
+    const characterName = oneLine(
+        draft.characterName,
+        "a character name",
+        40,
+        160,
+    );
+    const place = oneLine(draft.place, "a place name", 48, 192);
+    const creator_rules = normalizeCreatorRules(draft.creator_rules);
+    const supportingCharacter =
+        draft.kind === "story" && draft.supportingCharacter
+            ? normalizedSupportingCharacter(
+                  {
+                      ...draft.supportingCharacter,
+                      opening:
+                          draft.supportingCharacter.place.trim() === place
+                              ? draft.opening
+                              : draft.supportingCharacter.opening,
+                  },
+                  characterName,
+              )
+            : undefined;
+    const names = new Set([
+        characterName.toLowerCase(),
+        supportingCharacter?.name.toLowerCase(),
+    ]);
+    const places = new Map([
+        [place, draft.opening],
+        ...(supportingCharacter
+            ? [
+                  [
+                      supportingCharacter.place,
+                      supportingCharacter.opening,
+                  ] as const,
+              ]
+            : []),
+    ]);
+    const ensemble = draft.ensemble?.map((actor) => {
+        if (!supportingCharacter || names.has(actor.name.trim().toLowerCase()))
+            throw Error(
+                "Add a supporting character and give every speaker a distinct name.",
+            );
+        const shared = places.get(actor.place.trim());
+        const checked = normalizedSupportingCharacter(
+            { ...actor, opening: shared ?? actor.opening },
+            characterName,
+        );
+        names.add(checked.name.toLowerCase());
+        places.set(checked.place, checked.opening);
+        return checked;
+    });
+    const assignment =
+        creator_rules?.advancement?.assignment_place.toLowerCase();
+    if (
+        assignment &&
+        !Array.from(places.keys()).some(
+            (place) => place.toLowerCase() === assignment,
+        )
+    )
+        throw Error(
+            "Choose an assignment location that a cast member can reach in this title.",
+        );
+    if ((ensemble?.length ?? 0) > 4 || places.size > 4)
+        throw Error("Use up to six speakers across four places.");
+    if (
+        requiredCastSize(creator_rules) >
+        1 + Number(!!supportingCharacter) + (ensemble?.length ?? 0)
+    )
+        throw new Error(
+            "Add the speaker selected in the play rules or change the assigned role.",
+        );
+    return {
+        ...draft,
+        publication: publication && {
+            ...publication,
+            creatorId: publication.creatorId || undefined,
+            creator: publicText(publication.creator, "a public creator credit", 48, 128),
+            language: publicText(publication.language, "story language", 48, 128),
+            genre: publicText(publication.genre, "story genre", 48, 128),
+            advisories: publicText(publication.advisories, "content advisories", 160, 320),
+            credits: publicText(publication.credits, "asset and contributor credits", 240, 480),
+        },
+        characterName,
+        title:
+            draft.kind === "character"
+                ? characterName
+                : oneLine(draft.title, "a title", 80, 320),
+        description: oneLine(draft.description, "a description", 240, 480),
+        place,
+        persona: oneLine(draft.persona, "a persona", 280, 512),
+        confidence: normalizedConfidence(draft.confidence),
+        castDirectory: normalizedDirectory(draft, [
+            characterName,
+            supportingCharacter?.name ?? "",
+            ...(ensemble ?? []).map(({ name }) => name),
+        ]),
+        opening: oneLine(draft.opening, "an opening message", 400, 512),
+        world: oneLine(draft.world, "some world information", 400, 512),
+        sharedWorld: supportingCharacter ? draft.sharedWorld : undefined,
+        sceneImages: normalizedSceneImages(draft.sceneImages, creator_rules),
+        supportingCharacter,
+        ensemble: ensemble?.length ? ensemble : undefined,
+        creator_rules,
+    };
+}
+
+export async function previewCreatorDraft(
+    draft: CreatorDraft,
+): Promise<ManualReview> {
+    const checked = normalizedDraft(draft);
+    const supporting = checked.supportingCharacter;
+    const people = [
+        {
+            name: checked.characterName,
+            persona: checked.persona,
+            confidence: checked.confidence,
+            place: checked.place,
+            opening: checked.opening,
+        },
+        ...(supporting ? [supporting] : []),
+        ...(checked.ensemble ?? []),
+    ];
+    const cast = people.map(({ name, persona }) => ({
+        name,
+        description: persona,
+    }));
+    const locations = Array.from(
+        new Map(
+            people.map((person) => [
+                person.place,
+                { name: person.place, description: person.opening },
+            ]),
+        ).values(),
+    );
+    const playerName =
+        ["You", "The visitor"].find((name) =>
+            cast.every(
+                (person) => person.name.toLowerCase() !== name.toLowerCase(),
+            ),
+        ) ?? "The traveler";
+    const input: InitialStoryInputV1 = {
+        version: 1,
+        premise: checked.description,
+        player_name: playerName,
+        player_description: "",
+        cast,
+        presentation: { version: 1, tone: "plain", excluded_phrases: [] },
+        profile: "narrative_v1",
+    };
+    const proposal: InitialWorldProposalV1 = {
+        version: 1,
+        player_location: 0,
+        locations,
+        characters: people.map((person, i) => ({
+            name: person.name,
+            description: person.persona,
+            location: locations.findIndex(({ name }) => name === person.place),
+            known_by: [0, i + 1],
+        })),
+        routes: locations.flatMap((_, i) =>
+            i
+                ? [
+                      { from: 0, to: i },
+                      { from: i, to: 0 },
+                  ]
+                : [],
+        ),
+        facts: [
+            {
+                text: checked.world,
+                known_by: checked.sharedWorld
+                    ? [0, ...people.map((_, i) => i + 1)]
+                    : [0, 1],
+                discoverable_at: null,
+            },
+            ...people.flatMap((person, i) =>
+                person.confidence
+                    ? [
+                          {
+                              text: person.confidence,
+                              known_by: [0, i + 1],
+                              discoverable_at: null,
+                          },
+                      ]
+                    : [],
+            ),
+        ],
+        possessions: [],
+        beliefs: [],
+    };
+    const review = (await creatorHost.call({
+        op: "authoring_manual_review",
+        input,
+        proposal,
+        title: checked.title,
+        creator_kind: checked.kind,
+        creator_rules: checked.creator_rules,
+    })) as ManualReview;
+    reviewedCast(checked, review);
+    return review;
+}
+
+function reviewedCast(draft: CreatorDraft, review: ManualReview) {
+    const supporting = draft.supportingCharacter;
+    const main = review?.cast?.find(({ name }) => name === draft.characterName);
+    const second =
+        supporting &&
+        review?.cast?.find(({ name }) => name === supporting.name);
+    const ensembleCast = draft.ensemble?.map((person) => {
+        const actor = review?.cast?.find(({ name }) => name === person.name);
+        if (
+            !actor?.location ||
+            !creatorActorId.test(actor.id) ||
+            !creatorPlaceId.test(actor.location)
+        )
+            throw Error("The title preview is missing a cast member.");
+        return { id: actor.id, placeId: actor.location };
+    });
+    if (
+        !review ||
+        typeof review.job !== "string" ||
+        !/^[0-9a-f]{64}$/.test(review.review_sha256) ||
+        review.cast?.length !==
+            (supporting ? 2 : 1) + (ensembleCast?.length ?? 0) ||
+        !main ||
+        !creatorActorId.test(main.id) ||
+        (supporting &&
+            !hasSupportingCast(
+                main.id,
+                main.location,
+                second?.id,
+                second?.location,
+            ))
+    )
+        throw new Error("The title preview could not be verified.");
+    return {
+        speaker: main.id,
+        ensembleCast,
+        ...(second && {
+            placeId: main.location,
+            supportingSpeaker: second.id,
+            supportingPlaceId: second.location,
+        }),
+    };
+}
+
+async function creationId(id: string): Promise<string> {
+    if (/^[0-9a-f]{32}$/.test(id)) return id;
+    const bytes = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(`locallore/creator/${id}`),
+    );
+    return Array.from(new Uint8Array(bytes).slice(0, 16), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+    ).join("");
+}
+
+async function acceptPublication(title: CreatorTitle, recovered?: Publication) {
+    if (title.supportingCharacter?.portrait) {
+        await writePlayerPreference(
+            castArtworkPrefix + title.scope.story,
+            JSON.stringify({
+                lead: title.portrait,
+                supporting: title.supportingCharacter.portrait,
+            }),
+        );
+    }
+    return save((current) => {
+        if (recovered && (current.pending !== recovered || publishInFlight))
+            return current;
+        return {
+            ...current,
+            titles: [
+                title,
+                ...current.titles.filter(
+                    (existing) => existing.id !== title.id,
+                ),
+            ],
+            draft: current.draft?.id === title.id ? null : current.draft,
+            pending: null,
+        };
+    });
+}
+
+async function rememberAssignments(title: CreatorTitle, rules: CreatorRules) {
+    await save((current) => ({
+        ...current,
+        titles: current.titles.map(entry => entry.id === title.id ? { ...entry, creator_rules: rules } : entry),
+    }));
+}
+
+// Windows can close after the native commit and before the catalog view is saved.
+// Recover the complete series from the canonical seed even when the first job was cached.
+export async function syncCreatorAssignment(title: CreatorTitle): Promise<CreatorTitle> {
+    if (!title.creator_rules?.advancement) return title;
+    const entries = await window.__TAURI__.core.invoke("recover_creator_titles", { storyIds: [title.scope.story] });
+    if (!Array.isArray(entries)) throw Error("The saved title could not be read.");
+    const saved = entries.find(entry => entry?.scope?.story === title.scope.story)?.creator_rules;
+    if (!saved?.follow_on) return title;
+    if (!validateCreatorRules(saved)) throw Error("The saved assignments could not be read.");
+    if (title.creator_rules.follow_on &&
+        (title.creator_rules.later_assignments?.length ?? 0) === (saved.later_assignments?.length ?? 0)) return title;
+    await rememberAssignments(title, saved);
+    return { ...title, creator_rules: saved };
+}
+
+export async function publishCreatorAssignment(title: CreatorTitle, assignment: FollowOnRule) {
+    const rules = normalizeCreatorRules({ ...title.creator_rules!, follow_on: assignment });
+    if (!rules?.follow_on) throw Error("Choose an existing course for this assignment.");
+    await window.__TAURI__.core.invoke("publish_creator_assignment", {
+        scope: title.scope, assignment: rules.follow_on,
+    });
+    await rememberAssignments(title, rules);
+}
+
+export async function appendCreatorAssignment(title: CreatorTitle, assignment: LaterAssignmentRule) {
+    const previous = title.creator_rules?.later_assignments ?? [];
+    const rules = normalizeCreatorRules({ ...title.creator_rules!, later_assignments: [...previous, assignment] });
+    const rule = rules?.later_assignments?.[previous.length];
+    if (!rules || !rule) throw Error("Choose a published course for this assignment.");
+    await window.__TAURI__.core.invoke("publish_creator_assignment", {
+        scope: title.scope, assignment: { index: previous.length, rule },
+    });
+    await rememberAssignments(title, rules);
+}
+
+export async function recoverCreatorTitles() {
+    const pending = catalog.pending;
+    if (!pending || publishInFlight) return;
+    const workspace = (await creatorHost.call({ op: "workspace" })) as {
+        stories?: { scope: Scope; title: string; revision: number }[];
+    };
+    if (catalog.pending !== pending || publishInFlight) return;
+    const saved = workspace.stories?.find(
+        (story) =>
+            sameScope(story.scope, pending.title.scope) &&
+            story.title === pending.title.title,
+    );
+    if (saved && Number.isSafeInteger(saved.revision))
+        await acceptPublication(
+            { ...pending.title, revision: saved.revision },
+            pending,
+        );
+}
+
+export async function recoverMissingCreatorTitles(
+    stories: readonly { scope: Scope }[],
+) {
+    const known = new Set(catalog.titles.map(({ scope }) => scope.story));
+    if (catalog.pending) known.add(catalog.pending.title.scope.story);
+    const missing = stories
+        .map(({ scope }) => scope)
+        .filter(
+            ({ story, branch }) =>
+                branch === "main" &&
+                /^original-[0-9a-f]{32}$/.test(story) &&
+                !known.has(story),
+        );
+    if (missing.length === 0) return;
+    const storyIds = missing.map(({ story }) => story);
+    const requested = new Set(storyIds);
+    const recovered = await window.__TAURI__.core.invoke(
+        "recover_creator_titles",
+        { storyIds },
+    );
+    if (!Array.isArray(recovered) || recovered.length === 0) return;
+    await save((current) => {
+        const existing = new Set(
+            current.titles.map(({ scope }) => scope.story),
+        );
+        if (current.pending) existing.add(current.pending.title.scope.story);
+        const titles = recovered.filter((title) => {
+            if (
+                !validTitle(title) ||
+                !requested.has(title.scope.story) ||
+                existing.has(title.scope.story)
+            )
+                return false;
+            existing.add(title.scope.story);
+            return true;
+        });
+        return titles.length
+            ? {
+                  ...current,
+                  titles: [...current.titles, ...titles.map(restoreCastArt)],
+              }
+            : current;
+    });
+}
+
+export function earnedCreatorEndings(title: CreatorTitle) {
+    const ids = Array.isArray(title.earnedEndingIds)
+        ? title.earnedEndingIds
+        : [];
+    return (
+        title.creator_rules?.endings.filter(({ id }) => ids.includes(id)) ?? []
+    );
+}
+
+export function rememberCreatorEnding(
+    title: CreatorTitle,
+    ending: { id: string },
+) {
+    // The player supplies this ID from the validated native projection. The
+    // title rules already contain its immutable title and epilogue.
+    return save((current) => {
+        const saved = current.titles.find(
+            ({ id, scope }) => id === title.id && sameScope(scope, title.scope),
+        );
+        if (!saved?.creator_rules?.endings.some(({ id }) => id === ending.id))
+            return current;
+        const earned = earnedCreatorEndings(saved).map(({ id }) => id);
+        if (earned.includes(ending.id)) return current;
+        return {
+            ...current,
+            titles: current.titles.map((existing) =>
+                existing === saved
+                    ? { ...saved, earnedEndingIds: [...earned, ending.id] }
+                    : existing,
+            ),
+        };
+    });
+}
+
+export async function publishCreatorTitle(
+    draft: CreatorDraft,
+    review: ManualReview,
+    rehearsalFor?: string,
+): Promise<CreatorTitle> {
+    if (publishInFlight) throw new Error("A title is already being published.");
+    // Reconcile any acknowledged native creation before replacing its pending entry.
+    await recoverCreatorTitles();
+    const existing = catalog.titles.find((title) => title.id === draft.id);
+    if (existing) return existing;
+    if (publishInFlight) throw new Error("A title is already being published.");
+    publishInFlight = true;
+    try {
+        const id = await creationId(draft.id);
+        const checked = normalizedDraft(draft);
+        const title: CreatorTitle = {
+            ...checked,
+            rehearsalFor,
+            scope: { story: `original-${id}`, branch: "main" },
+            ...reviewedCast(checked, review),
+            revision: 0,
+        };
+        await save((current) => ({
+            ...current,
+            pending: { title, creationId: id, review },
+        }));
+        const created = (await creatorHost.call({
+            op: "authoring_create",
+            job: review.job,
+            review_sha256: review.review_sha256,
+            creation_id: id,
+        })) as { session: string; scope: Scope; revision: number };
+        if (
+            typeof created?.session !== "string" ||
+            !created.scope ||
+            !sameScope(created.scope, title.scope) ||
+            !Number.isSafeInteger(created.revision)
+        )
+            throw new Error("The publication could not be verified.");
+        const published = { ...title, revision: created.revision };
+        try {
+            await acceptPublication(published);
+        } finally {
+            await creatorHost
+                .call({
+                    op: "close",
+                    session: created.session,
+                    scope: title.scope,
+                })
+                .catch(() => {});
+        }
+        return published;
+    } finally {
+        publishInFlight = false;
+    }
+}
+
+export async function rehearseCreatorDraft(draft: CreatorDraft, review: ManualReview) {
+    // One private seed per edited definition. Restarting a rehearsal forks its original opening.
+    const id = await creationId("studio-rehearsal/" + JSON.stringify(draft));
+    return publishCreatorTitle({ ...draft, id }, review, draft.id);
+}
+
+export function recordCreatorRevision(title: CreatorTitle, revision: number) {
+    return save((current) => {
+        const savedTitle = current.titles.find(
+            (saved) => saved.id === title.id,
+        );
+        if (!savedTitle || savedTitle.revision >= revision) return current;
+        return {
+            ...current,
+            titles: current.titles.map((saved) =>
+                saved.id === title.id ? { ...saved, revision } : saved,
+            ),
+        };
+    });
+}
+
+export async function openCastChat(character: {
+    id: string;
+    name: string;
+    description: string;
+    persona: string;
+    opening: string;
+    world: string;
+    portrait?: string;
+    place?: string;
+}): Promise<CreatorTitle> {
+    const id = `cast-${character.id}`;
+    await recoverCreatorTitles();
+    const saved = catalog.titles.find((title) => title.id === id);
+    if (saved) return saved;
+    const draft: CreatorDraft = {
+        id,
+        kind: "character",
+        title: character.name,
+        characterName: character.name,
+        description: character.description,
+        persona: character.persona,
+        opening: character.opening,
+        world: character.world,
+        place: character.place ?? "Lantern Quay",
+        portrait: character.portrait,
+    };
+    return publishCreatorTitle(draft, await previewCreatorDraft(draft));
+}

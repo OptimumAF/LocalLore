@@ -9,6 +9,10 @@ import { NativeCloseController } from "./native-close-controller";
 import { ArchiveController } from "./archive-controller";
 import { archiveBinding, archiveContextKey } from "./archive-model";
 import { ForkController } from "./fork-controller";
+import {
+    bindCreatorSessionFork,
+    creatorSessionForkRunning,
+} from "./authored-sessions";
 import { MemoryMaintenanceController } from "./memory-maintenance-controller";
 import { MemoryInspectionController } from "./memory-inspection-controller";
 import { memoryInspectionContext } from "./memory-inspection-context";
@@ -25,10 +29,19 @@ import {
     resumeTimeline,
 } from "./timeline-controller";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
+import { App, type WorkspaceProps } from "./App";
+import { ProductionApp } from "./ProductionApp";
 import { Controller } from "./controller";
+import { loadOnLaunch } from "./player-model-status";
+import { initializeCreatorLibrary } from "./creator-library";
+import {
+    getPlayerPreference,
+    initializePlayerPreferences,
+    modelOnLaunchKey,
+    readingSizeKey,
+} from "./desktop-preferences";
 import { ErrorBuffer, IpcGateway, category } from "./model";
-import type { Scope } from "./model";
+import type { Scope, Session } from "./model";
 declare const __DEV_HARNESS__: boolean;
 declare global {
     interface Window {
@@ -124,7 +137,9 @@ const brokerRetention = new BrokerRetention((surface) =>
           ? archive.get().busy ||
             ["Wire", "Transport"].includes(archive.get().error ?? "")
           : surface === "fork"
-            ? fork.get().busy || fork.get().status === "uncertain"
+            ? creatorSessionForkRunning() ||
+              fork.get().busy ||
+              fork.get().status === "uncertain"
             : maintenance.get().busy || maintenance.get().uncertain,
 );
 const invoke = (command: string, args: Record<string, unknown> = {}) => {
@@ -406,12 +421,33 @@ const releaseNativeClose = await window.__TAURI__.event
     });
 const base = new IpcGateway(invoke, errors),
     gateway = driver ? new driver.FaultGateway(base) : base;
+const selectedStoryPreference = {
+    async read(): Promise<Scope | null> {
+        try {
+            const scope = (await invoke("selected_story_preference", {
+                selection: null,
+            })) as Partial<Scope> | null;
+            return typeof scope?.story === "string" &&
+                typeof scope.branch === "string"
+                ? { story: scope.story, branch: scope.branch }
+                : null;
+        } catch {
+            return null;
+        }
+    },
+    async write({ id, scope }: Session) {
+        await invoke("selected_story_preference", {
+            selection: { session: id, scope },
+        });
+    },
+};
 const controller = new Controller(
     gateway,
     errors,
     undefined,
     (work, closingSession) => capture.metadataControl(work, closingSession),
     !!sceneHarnessModule,
+    driver ? undefined : selectedStoryPreference,
 );
 const archive = new ArchiveController(invoke, () => controller.library());
 const maintenance = new MemoryMaintenanceController(invoke);
@@ -455,6 +491,17 @@ const fork = new ForkController(
             throw Error("StorageUnavailable");
         }
     },
+);
+bindCreatorSessionFork(
+    invoke,
+    () =>
+        stopping ||
+        controller.get().starting ||
+        controller.get().disposed ||
+        !!controller.get().pending ||
+        !!v2.get().pending ||
+        !!v2.get().uncertain,
+    brokerRetention.refreshConsumption,
 );
 const releaseBrokerConsumption = [archive, fork, maintenance, author].map(
     (surface) => surface.subscribe(brokerRetention.refreshConsumption),
@@ -630,6 +677,7 @@ const syncEvaluationContext = () => {
     );
     archive.contextChanged(
         archiveContextKey(controller.selected(), s.view, s.observer),
+        !s.disposed && (s.view === "lab" || !!s.workspace),
         s.view === "lab" && !s.disposed,
     );
 };
@@ -697,38 +745,61 @@ window.addEventListener("error", onError);
 window.addEventListener("unhandledrejection", onError);
 const root = createRoot(document.getElementById("root")!, {
     onUncaughtError: () => errors.add("frontend", "RenderError"),
+    onCaughtError: () => errors.add("frontend", "RenderError"),
     onRecoverableError: () => errors.add("frontend", "RenderError"),
 });
+const workspaceProps: WorkspaceProps = {
+    controller,
+    evaluation,
+    comparison,
+    selectedEvaluation,
+    comparisonRun,
+    nativeComparisonRun,
+    nativeClose,
+    archive,
+    capture,
+    timeline,
+    fork,
+    maintenance,
+    memoryInspection,
+    memoryInspectionContext: () =>
+        memoryInspectionContext(
+            controller,
+            memorySelectionEpoch,
+            authorNativeContext?.granted === true,
+        ),
+    maintenanceContext: () => memoryContext(controller, memorySelectionEpoch),
+    brokerRetention,
+    author,
+    authorContext,
+    v2,
+};
+const workspace = <App {...workspaceProps} />;
+if (!driver) {
+    await initializePlayerPreferences(invoke);
+    const readingSize = getPlayerPreference(readingSizeKey);
+    if (readingSize) {
+        const { sidebarSize, inspectorSize } = controller.get();
+        controller.layout(sidebarSize, inspectorSize, Number(readingSize));
+    }
+    initializeCreatorLibrary();
+    // Decide once before mounting screens which also refresh model status.
+    // Only the status check blocks mounting. The worker loads alongside the UI.
+    await controller.refreshModel();
+    const { model } = controller.get();
+    if (
+        model?.imported && !model.loaded && !model.resident &&
+        loadOnLaunch(model, getPlayerPreference(modelOnLaunchKey))
+    ) {
+        void controller.modelAction("model_load");
+    }
+}
 root.render(
-    <App
-        controller={controller}
-        evaluation={evaluation}
-        comparison={comparison}
-        selectedEvaluation={selectedEvaluation}
-        comparisonRun={comparisonRun}
-        nativeComparisonRun={nativeComparisonRun}
-        nativeClose={nativeClose}
-        archive={archive}
-        capture={capture}
-        timeline={timeline}
-        fork={fork}
-        maintenance={maintenance}
-        memoryInspection={memoryInspection}
-        memoryInspectionContext={() =>
-            memoryInspectionContext(
-                controller,
-                memorySelectionEpoch,
-                authorNativeContext?.granted === true,
-            )
-        }
-        maintenanceContext={() =>
-            memoryContext(controller, memorySelectionEpoch)
-        }
-        brokerRetention={brokerRetention}
-        author={author}
-        authorContext={authorContext}
-        v2={v2}
-    />,
+    __DEV_HARNESS__ && window.__LOCALLORE_TEST__?.enabled ? (
+        workspace
+    ) : (
+        <ProductionApp {...workspaceProps} workspace={workspace} />
+    ),
 );
 const dispose = async () => {
     stopping = true;
@@ -1067,7 +1138,7 @@ if (driver && window.__LOCALLORE_TEST__?.enabled) {
             config: window.__LOCALLORE_TEST__,
         });
 } else {
-    await controller.start();
+    await controller.start({ adventure: true });
 }
 window.addEventListener(
     "pagehide",

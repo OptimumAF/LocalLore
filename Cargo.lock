@@ -1718,6 +1718,7 @@ dependencies = [
  "locallore-local-runtime",
  "locallore-storage",
  "locallore-workspace",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

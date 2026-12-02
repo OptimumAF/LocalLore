@@ -157,6 +157,7 @@ fn newest_oversized_whole_unit_is_skipped_and_older_fitting_unit_remains_complet
     let newest_request = engine.request(
         "newest-oversized",
         Intent::Dialogue {
+            interpretation: None,
             text: escaped.clone(),
             audience: ["mira".into()].into(),
         },

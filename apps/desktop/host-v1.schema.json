@@ -84,6 +84,20 @@
         {
           "additionalProperties": false,
           "properties": {
+            "op": {
+              "const": "move_alone",
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": ["op", "to"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "audience": {
               "items": {
                 "type": "string"
@@ -190,8 +204,799 @@
           },
           "required": ["op", "ticks"],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "goal_interaction",
+              "type": "string"
+            },
+            "text": {
+              "type": ["string", "null"]
+            }
+          },
+          "required": ["op", "id"],
+          "type": "object"
         }
       ]
+    },
+    "CreatorActionCheckV1": {
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorEndingConditionV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field_study": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorFieldStudyV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "promise": {
+          "type": ["string", "null"]
+        },
+        "refusal": {
+          "type": "string"
+        },
+        "required_comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorComparisonGateV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required_credit": {
+          "type": ["string", "null"]
+        },
+        "required_finding": {
+          "type": ["string", "null"]
+        },
+        "speaker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorKeeperRoleV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "success": {
+          "type": "string"
+        },
+        "trust_witness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorKeeperRoleV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["success", "refusal"],
+      "type": "object"
+    },
+    "CreatorAdvancementRule": {
+      "additionalProperties": false,
+      "properties": {
+        "ability": {
+          "type": "string"
+        },
+        "assessment": {
+          "type": "string"
+        },
+        "assignment_place": {
+          "type": "string"
+        },
+        "award_stat": {
+          "type": "string"
+        },
+        "beneficiary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorKeeperRoleV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort_stat": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "evidence_objects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "instructor": {
+          "$ref": "#/$defs/CreatorKeeperRoleV1"
+        },
+        "invitation": {
+          "type": "string"
+        },
+        "marks": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "result": {
+          "type": "string"
+        },
+        "xp": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "xp_per_level": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "assessment",
+        "evidence",
+        "instructor",
+        "award_stat",
+        "marks",
+        "xp",
+        "xp_per_level",
+        "ability",
+        "effort_stat",
+        "assignment_place",
+        "result",
+        "invitation"
+      ],
+      "type": "object"
+    },
+    "CreatorAlternateOpeningV1": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "image_id": {
+          "type": ["string", "null"]
+        },
+        "opening": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "title", "opening"],
+      "type": "object"
+    },
+    "CreatorComparisonGateV1": {
+      "enum": ["any", "unchanged", "inconclusive", "difference"],
+      "type": "string"
+    },
+    "CreatorEndingConditionV1": {
+      "additionalProperties": false,
+      "properties": {
+        "operator": {
+          "$ref": "#/$defs/CreatorEndingOperatorV1"
+        },
+        "stat": {
+          "type": "string"
+        },
+        "value": {
+          "maximum": 99999,
+          "minimum": -99999,
+          "type": "integer"
+        }
+      },
+      "required": ["stat", "operator", "value"],
+      "type": "object"
+    },
+    "CreatorEndingDecisionV1": {
+      "enum": ["witness_signs", "witness_keeps_private"],
+      "type": "string"
+    },
+    "CreatorEndingOperatorV1": {
+      "enum": ["at_least", "at_most", "equals"],
+      "type": "string"
+    },
+    "CreatorEndingV1": {
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorEndingConditionV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorEndingDecisionV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epilogue": {
+          "type": "string"
+        },
+        "hint": {
+          "type": ["string", "null"]
+        },
+        "id": {
+          "type": "string"
+        },
+        "min_turns": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phrase": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "title", "epilogue", "min_turns", "phrase"],
+      "type": "object"
+    },
+    "CreatorFieldInstrumentV1": {
+      "additionalProperties": false,
+      "properties": {
+        "cost_stat": {
+          "type": ["string", "null"]
+        },
+        "limit": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/CreatorMeasurementModeV1"
+        },
+        "name": {
+          "type": "string"
+        },
+        "place": {
+          "type": ["string", "null"]
+        },
+        "reads_stat": {
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["name", "mode", "limit"],
+      "type": "object"
+    },
+    "CreatorFieldStudyV1": {
+      "additionalProperties": false,
+      "properties": {
+        "finding": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "string"
+        },
+        "observable": {
+          "type": "string"
+        },
+        "response_channel": {
+          "description": "Available medium for a voluntary response test, independent of the player's method.",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["observable", "limit", "finding"],
+      "type": "object"
+    },
+    "CreatorFollowOnRule": {
+      "additionalProperties": false,
+      "description": "A later assignment builds on the ability earned in the original course.",
+      "properties": {
+        "evidence": {
+          "type": "string"
+        },
+        "independent_result": {
+          "type": "string"
+        },
+        "keeper": {
+          "$ref": "#/$defs/CreatorKeeperRoleV1"
+        },
+        "limit": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "object": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "supervised_result": {
+          "type": "string"
+        },
+        "xp": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "keeper",
+        "object",
+        "place",
+        "problem",
+        "evidence",
+        "limit",
+        "independent_result",
+        "supervised_result",
+        "xp"
+      ],
+      "type": "object"
+    },
+    "CreatorKeeperLoanV1": {
+      "additionalProperties": false,
+      "properties": {
+        "keeper": {
+          "$ref": "#/$defs/CreatorKeeperRoleV1"
+        },
+        "repair": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "use_on": {
+          "type": "string"
+        }
+      },
+      "required": ["keeper", "resource", "repair", "use_on"],
+      "type": "object"
+    },
+    "CreatorKeeperRoleV1": {
+      "enum": ["lead", "supporting", "third", "fourth", "fifth", "sixth"],
+      "type": "string"
+    },
+    "CreatorKeywordV1": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "opening_id": {
+          "description": "An empty ID selects the default opening. Unscoped notes apply to all openings.",
+          "type": ["string", "null"]
+        },
+        "phrases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "title", "phrases", "note"],
+      "type": "object"
+    },
+    "CreatorKindV1": {
+      "enum": ["story", "character"],
+      "type": "string"
+    },
+    "CreatorLaterAssignmentRule": {
+      "additionalProperties": false,
+      "description": "An assignment published after the keeper's commission. The authority and\ncrew can act on the previous disposition when the player reaches their room.",
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/CreatorKeeperRoleV1"
+        },
+        "crew": {
+          "items": {
+            "$ref": "#/$defs/CreatorKeeperRoleV1"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "held_consequence": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "released_consequence": {
+          "type": "string"
+        },
+        "xp": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "crew",
+        "authority",
+        "place",
+        "problem",
+        "evidence",
+        "limit",
+        "released_consequence",
+        "held_consequence",
+        "xp"
+      ],
+      "type": "object"
+    },
+    "CreatorMeasurementModeV1": {
+      "enum": ["visual", "sound", "contact", "count"],
+      "type": "string"
+    },
+    "CreatorPracticalObjectV1": {
+      "additionalProperties": false,
+      "properties": {
+        "affordances": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cost_stat": {
+          "type": ["string", "null"]
+        },
+        "keeper": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorKeeperRoleV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "place": {
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["name", "affordances"],
+      "type": "object"
+    },
+    "CreatorRulesV1": {
+      "additionalProperties": false,
+      "description": "Local dialogue rules reviewed with an immutable manually authored origin.",
+      "properties": {
+        "advancement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorAdvancementRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "alternate_openings": {
+          "items": {
+            "$ref": "#/$defs/CreatorAlternateOpeningV1"
+          },
+          "type": "array"
+        },
+        "endings": {
+          "items": {
+            "$ref": "#/$defs/CreatorEndingV1"
+          },
+          "type": "array"
+        },
+        "field_equipment": {
+          "items": {
+            "$ref": "#/$defs/CreatorFieldInstrumentV1"
+          },
+          "type": "array"
+        },
+        "follow_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorFollowOnRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keeper_loan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorKeeperLoanV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keyword_book": {
+          "items": {
+            "$ref": "#/$defs/CreatorKeywordV1"
+          },
+          "type": "array"
+        },
+        "later_assignments": {
+          "items": {
+            "$ref": "#/$defs/CreatorLaterAssignmentRule"
+          },
+          "type": "array"
+        },
+        "practical_objects": {
+          "items": {
+            "$ref": "#/$defs/CreatorPracticalObjectV1"
+          },
+          "type": "array"
+        },
+        "scenes": {
+          "items": {
+            "$ref": "#/$defs/CreatorSceneV1"
+          },
+          "type": "array"
+        },
+        "speaker_agendas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorSpeakerAgendasV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stats": {
+          "items": {
+            "$ref": "#/$defs/CreatorStatV1"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["keyword_book", "stats", "endings"],
+      "type": "object"
+    },
+    "CreatorSceneV1": {
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/CreatorEndingConditionV1"
+        },
+        "id": {
+          "type": "string"
+        },
+        "image_id": {
+          "type": ["string", "null"]
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "title", "text", "condition"],
+      "type": "object"
+    },
+    "CreatorSpeakerAgendaV1": {
+      "additionalProperties": false,
+      "properties": {
+        "stakes": {
+          "type": ["string", "null"]
+        },
+        "voice_examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "want": {
+          "type": ["string", "null"]
+        }
+      },
+      "type": "object"
+    },
+    "CreatorSpeakerAgendasV1": {
+      "additionalProperties": false,
+      "properties": {
+        "fifth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorSpeakerAgendaV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fourth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorSpeakerAgendaV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorSpeakerAgendaV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sixth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorSpeakerAgendaV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supporting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorSpeakerAgendaV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "third": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorSpeakerAgendaV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CreatorStatChangeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorActionCheckV1"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When present, only a committed, direct action can apply this change."
+        },
+        "delta": {
+          "maximum": 99999,
+          "minimum": -99999,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "phrase": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "phrase", "delta"],
+      "type": "object"
+    },
+    "CreatorStatV1": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/CreatorStatChangeV1"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "initial": {
+          "maximum": 99999,
+          "minimum": -99999,
+          "type": "integer"
+        },
+        "max": {
+          "maximum": 99999,
+          "minimum": -99999,
+          "type": "integer"
+        },
+        "min": {
+          "maximum": 99999,
+          "minimum": -99999,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "name", "min", "max", "initial", "unit", "changes"],
+      "type": "object"
+    },
+    "DialogueInterpretation": {
+      "additionalProperties": false,
+      "description": "The player's wording and its accepted scene interpretation. The label and model\nprofile record provenance; only the intent's text and audience reach the rules.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "model_profile": {
+          "type": ["string", "null"]
+        },
+        "original": {
+          "type": "string"
+        }
+      },
+      "required": ["original", "label"],
+      "type": "object"
     },
     "HostCommand": {
       "oneOf": [
@@ -255,6 +1060,46 @@
             }
           },
           "required": ["op", "job", "input", "proposal", "title"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "creator_kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CreatorKindV1"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "creator_rules": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CreatorRulesV1"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "input": {
+              "$ref": "#/$defs/InitialStoryInputV1"
+            },
+            "op": {
+              "const": "authoring_manual_review",
+              "type": "string"
+            },
+            "proposal": {
+              "$ref": "#/$defs/InitialWorldProposalV1"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": ["op", "input", "proposal", "title"],
           "type": "object"
         },
         {
@@ -1372,7 +2217,7 @@
       "type": "object"
     },
     "Intent": {
-      "description": "This comes from explicit UI selection/clarification, never the model's interpretation alone.",
+      "description": "The input selected by the player or resolved through the grounded play flow.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -1408,11 +2253,62 @@
                   "type": "array",
                   "uniqueItems": true
                 },
+                "interpretation": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/DialogueInterpretation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "text": {
                   "type": "string"
                 }
               },
               "required": ["text", "audience"],
+              "type": "object"
+            }
+          },
+          "required": ["kind", "value"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "group_dialogue",
+              "type": "string"
+            },
+            "value": {
+              "additionalProperties": false,
+              "properties": {
+                "audience": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "interpretation": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/DialogueInterpretation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "speaker": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text", "speaker", "audience"],
               "type": "object"
             }
           },
@@ -1456,6 +2352,20 @@
             },
             "value": {
               "type": "string"
+            }
+          },
+          "required": ["kind", "value"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "goal",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/PlayerGoalAction"
             }
           },
           "required": ["kind", "value"],
@@ -1541,6 +2451,112 @@
     },
     "PlayInputKind": {
       "enum": ["action", "dialogue"],
+      "type": "string"
+    },
+    "PlayerGoalAction": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "family": {
+              "$ref": "#/$defs/PlayerGoalFamily"
+            },
+            "op": {
+              "const": "start",
+              "type": "string"
+            },
+            "rules": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayerGoalRules"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["op", "text", "family", "target"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "family": {
+              "$ref": "#/$defs/PlayerGoalFamily"
+            },
+            "op": {
+              "const": "revise",
+              "type": "string"
+            },
+            "rules": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayerGoalRules"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["op", "text", "family", "target"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "abandon",
+              "type": "string"
+            }
+          },
+          "required": ["op"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "confirm",
+              "type": "string"
+            }
+          },
+          "required": ["op"],
+          "type": "object"
+        }
+      ]
+    },
+    "PlayerGoalFamily": {
+      "enum": [
+        "passage",
+        "tower",
+        "recover",
+        "teach",
+        "inquiry",
+        "personal",
+        "survey",
+        "commission",
+        "fieldwork",
+        "learn",
+        "work"
+      ],
+      "type": "string"
+    },
+    "PlayerGoalRules": {
+      "enum": ["lantern_v2", "lantern_v3"],
       "type": "string"
     },
     "Query": {

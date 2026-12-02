@@ -138,6 +138,7 @@ fn dialogue(engine: &mut Engine, text: &str) {
         engine,
         "same-turn",
         Intent::Dialogue {
+            interpretation: None,
             text: text.into(),
             audience,
         },

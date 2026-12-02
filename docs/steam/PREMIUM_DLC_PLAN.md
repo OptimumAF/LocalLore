@@ -1,6 +1,6 @@
 # Premium story DLC plan
 
-**Status: planning proposal for M13.08 (#559), 2026-11-30. Nothing is produced, priced, approved or on sale.** #559 stays deferred behind free-game validation (#561, #554, #562). This plan only prepares the decisions so production can start quickly once the free game is validated. Price, release timing and the flagship concept are owner decisions.
+**Private owner review (M13.08, #559).** An original flagship prototype and representative preview have been played locally. The source, story specifics and review packet stay private. Representative players still need to assess the scope and value after free-game validation (#561, #554, #562). Avery controls content clearance, price, partner setup and any release decision. Premium DLC is unavailable for purchase.
 
 ## Principle
 

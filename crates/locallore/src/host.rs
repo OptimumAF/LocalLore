@@ -16,6 +16,7 @@ use crate::{
     contracts::*,
     engine::{AcceptedHistoryBasis, Engine},
     inference::*,
+    lantern_adventure,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ use std::{
 
 pub const HOST_VERSION: u16 = 1;
 mod author_port;
+pub mod creator_voice;
+mod reader_memory;
 mod story_authoring;
 pub use author_port::{HostAuthorPreparation, NativeAuthorPreparation, WorkspaceAuthorOutcomeV1};
 pub mod memory_inspection;
@@ -104,6 +107,15 @@ pub enum HostCommand {
         input: crate::story_authoring::InitialStoryInputV1,
         proposal: crate::story_authoring::InitialWorldProposalV1,
         title: String,
+    },
+    AuthoringManualReview {
+        input: crate::story_authoring::InitialStoryInputV1,
+        proposal: crate::story_authoring::InitialWorldProposalV1,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_kind: Option<crate::story_authoring::CreatorKindV1>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creator_rules: Option<crate::story_authoring::CreatorRulesV1>,
     },
     AuthoringCreate {
         job: String,
@@ -729,6 +741,9 @@ pub trait Persistence: Send {
         Err("Unsupported".into())
     }
     fn create(&mut self) -> Result<Engine, String>;
+    fn create_lantern_adventure(&mut self) -> Result<Engine, String> {
+        Err("Unsupported".into())
+    }
     fn create_named(
         &mut self,
         _starter: &crate::story_setup::NamedStarter,
@@ -1662,6 +1677,7 @@ impl Host {
             | HostCommand::AuthoringBegin { .. }
             | HostCommand::AuthoringGenerate { .. }
             | HostCommand::AuthoringReview { .. }
+            | HostCommand::AuthoringManualReview { .. }
             | HostCommand::AuthoringCreate { .. }
             | HostCommand::AuthoringCancel { .. }
             | HostCommand::AuthoringStatus { .. } => {
@@ -1748,9 +1764,18 @@ impl Host {
             | HostCommand::CreateConfigured { .. }
             | HostCommand::CreatePresented { .. } => reject("Unsupported"),
             HostCommand::Create { seed } => {
-                if seed != "lantern-quay-v1" {
-                    return reject("UnsupportedSeed");
-                }
+                let (mut seed, prefix) = match seed.as_str() {
+                    "lantern-quay-v1" => (
+                        serde_json::from_str(include_str!("../../../fixtures/lantern_quay.json"))
+                            .expect("bundled validated fixture"),
+                        "quay",
+                    ),
+                    lantern_adventure::SEED_ID => (
+                        lantern_adventure::seed(),
+                        lantern_adventure::STORY_ID_PREFIX,
+                    ),
+                    _ => return reject("UnsupportedSeed"),
+                };
                 if state.sessions.len() >= MAX_SESSIONS {
                     return reject("SessionLimit");
                 }
@@ -1759,12 +1784,9 @@ impl Host {
                 };
                 state.next = next;
                 let id = format!("session-{next}");
-                let mut seed: Seed =
-                    serde_json::from_str(include_str!("../../../fixtures/lantern_quay.json"))
-                        .unwrap();
                 // Each creation is a new ephemeral story. Windows sharing a story
                 // must open its existing session, not create a second authority.
-                seed.scope.story = format!("quay-{next}");
+                seed.scope.story = format!("{prefix}-{next}");
                 let engine = Engine::new(seed).unwrap();
                 let data =
                     json!({"session":id,"scope":engine.scope(),"revision":engine.revision()});
@@ -1814,6 +1836,9 @@ impl Host {
                     Ok(s) => s,
                     Err(e) => return e,
                 };
+                if s.engine.seed().id == lantern_adventure::SEED_ID && mode != Mode::Accepted {
+                    return reject("Unsupported");
+                }
                 if let Some(turn) = s.turns.get(&request.turn) {
                     return if turn.request == request && turn.mode == mode {
                         ok(turn.view())
@@ -2071,10 +2096,16 @@ impl Host {
                     .collect();
                 // All currently supported receipts resolve the player's explicit typed
                 // requests. This is not an omniscient event feed for future NPC jobs.
-                ok(
-                    json!({"scope":scope,"revision":expected_revision,"rules":s.engine.seed().profile,"player":context,
-                    "inventory":inventory,"receipts":s.engine.receipts()}),
-                )
+                let mut snapshot = json!({"scope":scope,"revision":expected_revision,
+                    "rules":s.engine.seed().profile,"player":context,"inventory":inventory,
+                    "receipts":s.engine.receipts()});
+                if crate::player_goal::supports(s.engine.seed()) {
+                    snapshot["goal"] = json!(s.engine.state().goal);
+                    snapshot["goal_evidence"] =
+                        json!(crate::player_goal::evidence(s.engine.state()));
+                    snapshot["reader_memory"] = json!(reader_memory::project(&s.engine, &context));
+                }
+                ok(snapshot)
             }
             HostCommand::FreeText { session, request } => {
                 if let Err(e) = get_session(state, &session, &request.scope) {
@@ -2209,18 +2240,16 @@ impl Host {
                     attach_named_starter(state, &starter)
                 }
                 HostCommand::Create { seed } => {
-                    if seed != "lantern-quay-v1" {
-                        return Err(reject("UnsupportedSeed"));
-                    }
+                    let create = match seed.as_str() {
+                        "lantern-quay-v1" => <dyn Persistence>::create,
+                        lantern_adventure::SEED_ID => <dyn Persistence>::create_lantern_adventure,
+                        _ => return Err(reject("UnsupportedSeed")),
+                    };
                     if state.sessions.len() >= MAX_SESSIONS {
                         return Err(reject("SessionLimit"));
                     }
-                    let engine = state
-                        .persistence
-                        .as_mut()
-                        .unwrap()
-                        .create()
-                        .map_err(reject)?;
+                    let engine =
+                        create(state.persistence.as_deref_mut().unwrap()).map_err(reject)?;
                     Ok(attach_engine(state, engine))
                 }
                 HostCommand::Resume { scope } => {
@@ -2289,6 +2318,16 @@ impl Host {
                 } => {
                     refresh_session(state, session, &request.scope)?;
                     let s = get_session(state, session, &request.scope)?;
+                    if (s.engine.seed().id == lantern_adventure::SEED_ID
+                        || s.engine
+                            .seed()
+                            .initial_world
+                            .as_ref()
+                            .is_some_and(crate::story_authoring::InitialWorldOriginV1::is_manual))
+                        && *mode != Mode::Accepted
+                    {
+                        return Err(reject("Unsupported"));
+                    }
                     if let Some(t) = s.turns.get(&request.turn) {
                         if t.request != *request || t.mode != *mode {
                             return Err(reject("RetryMismatch"));
@@ -2643,6 +2682,35 @@ impl Host {
             Ok(work) => work,
             Err(value) => return value,
         };
+        if let Some(local) = work.local_play.as_ref().filter(|local| local.real_model) {
+            if crate::play::lesson_action::applies(&work.engine, &work.request) {
+                let engine = match self.literal_generation_engine(
+                    session,
+                    scope,
+                    work.request.expected_revision,
+                    &|| work.cancel.is_cancelled(),
+                ) {
+                    Ok(engine) => engine,
+                    Err(error) => return self.generation_input_failure(work, error),
+                };
+                let mut sink = work
+                    .trace
+                    .clone()
+                    .map(|handle| RingSink::new(Arc::clone(&self.trace), handle));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::play::lesson_action::execute(
+                        &engine,
+                        &work.request,
+                        &mut *(local.provider)(),
+                        &work.cancel,
+                        &local.profile,
+                        sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
+                    )
+                }))
+                .unwrap_or(Err(Error::Provider));
+                return self.finish_work(work, result);
+            }
+        }
         if let (Intent::FreeText { .. }, Some(local)) =
             (&work.request.intent, work.local_play.as_ref())
         {
@@ -2812,13 +2880,27 @@ impl Host {
                 }
             } else {
                 let timer = StageTimer::start();
-                let result = execute(
-                    &mut engine,
-                    &work.request,
-                    &mut work.mode.provider(),
-                    &work.cancel,
-                    Budget::default(),
-                );
+                let result = if engine.seed().id == lantern_adventure::SEED_ID
+                    || engine.seed().initial_world.as_ref().is_some_and(
+                        crate::story_authoring::InitialWorldOriginV1::is_manual,
+                    )
+                {
+                    Engine::proposal(&work.request).and_then(|proposal| {
+                        let approved = engine.preview(&work.request, &proposal)?;
+                        if work.cancel.is_cancelled() {
+                            return Err(Error::Cancelled);
+                        }
+                        engine.commit(&work.request, &proposal, approved.narration())
+                    })
+                } else {
+                    execute(
+                        &mut engine,
+                        &work.request,
+                        &mut work.mode.provider(),
+                        &work.cancel,
+                        Budget::default(),
+                    )
+                };
                 let outcome = match &result {
                     Ok(_) => Outcome::Accepted,
                     Err(Error::Cancelled) => Outcome::Cancelled,
@@ -2919,6 +3001,7 @@ impl Host {
                             local_play.as_ref(),
                             matches!(t.request.intent, Intent::FreeText { .. }),
                             s.engine.seed(),
+                            crate::play::lesson_action::applies(&s.engine, &t.request),
                         ),
                     )
                     .handle
@@ -3274,11 +3357,22 @@ fn trace_saved_outcome(saved: &SavedTurn, prepared: Option<&Receipt>) -> Outcome
         _ => Outcome::Unknown,
     }
 }
-fn trace_provenance(local: Option<&LocalPlay>, free_text: bool, seed: &Seed) -> Provenance {
+fn trace_provenance(
+    local: Option<&LocalPlay>,
+    free_text: bool,
+    seed: &Seed,
+    lesson: bool,
+) -> Provenance {
     if free_text {
         if let Some(local) = local {
-            let (prompt_label, schema_label) =
-                local.construction.labels(seed.presentation.is_some(), seed);
+            let (prompt_label, schema_label) = if lesson && local.real_model {
+                (
+                    crate::play::lesson_action::PROMPT_VERSION,
+                    crate::play::lesson_action::SCHEMA_ID,
+                )
+            } else {
+                local.construction.labels(seed.presentation.is_some(), seed)
+            };
             if !local.real_model {
                 return Provenance {
                     profile_label: Label::new(&local.profile.id),
@@ -3304,8 +3398,13 @@ fn trace_provenance(local: Option<&LocalPlay>, free_text: bool, seed: &Seed) -> 
             };
         }
     }
+    let profile = if seed.id == lantern_adventure::SEED_ID && !free_text {
+        "typed-actions-v1"
+    } else {
+        "deterministic-fake-v1"
+    };
     Provenance {
-        profile_label: Label::new("deterministic-fake-v1"),
+        profile_label: Label::new(profile),
         ..Provenance::default()
     }
 }
@@ -3522,7 +3621,7 @@ mod tests {
                 true
             );
             let local = h.state.lock().unwrap().local_play.clone();
-            let provenance = trace_provenance(local.as_ref(), true, &seed);
+            let provenance = trace_provenance(local.as_ref(), true, &seed, false);
             assert_eq!(provenance.model_sha256.is_some(), real);
             assert_eq!(provenance.worker_sha256.is_some(), real);
             assert_eq!(provenance.profile_sha256.is_some(), real);

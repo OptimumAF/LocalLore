@@ -1,0 +1,61 @@
+.portable-title-transfer {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+    min-width: 0;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.portable-title-transfer > p {
+    margin: 0;
+}
+
+.portable-title-transfer > [role="alert"] {
+    color: var(--creator-accent, currentColor);
+}
+
+.portable-title-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.portable-title-preview {
+    display: grid;
+    gap: 0.75rem;
+    width: min(100%, 40rem);
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid var(--shell-line, #41394b);
+    border-radius: 12px;
+    background: var(--shell-panel, #201d28);
+}
+
+.portable-title-preview header {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+}
+
+.portable-title-preview header img {
+    width: 3.5rem;
+    height: 4.25rem;
+    flex: none;
+    border-radius: 6px;
+    object-fit: cover;
+}
+
+.portable-title-preview h3,
+.portable-title-preview p {
+    margin: 0;
+}
+
+.portable-title-preview h3 {
+    margin-block: 0.25rem;
+}
+
+.portable-title-preview small,
+.portable-title-cast {
+    color: var(--shell-muted, #c1b7cb);
+}

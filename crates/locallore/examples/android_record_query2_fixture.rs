@@ -387,6 +387,8 @@ fn authored_histories() -> Result<(Engine, Engine, String), Box<dyn std::error::
         reviewed: input,
         accepted,
         title: "Synthetic materialized Query2 survey".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let seed = story_authoring::materialize(
         &origin,
@@ -422,6 +424,7 @@ fn authored_histories() -> Result<(Engine, Engine, String), Box<dyn std::error::
         &mut root,
         "authored-spoken",
         Intent::Dialogue {
+            interpretation: None,
             text: "I will return the survey notes before the bell.".into(),
             audience: [mentor.clone()].into(),
         },
@@ -508,6 +511,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &mut root,
         "spoken-survey",
         Intent::Dialogue {
+            interpretation: None,
             text: "The painted wheel might be jammed.".into(),
             audience: ["mentor".into()].into(),
         },

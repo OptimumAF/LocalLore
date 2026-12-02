@@ -218,11 +218,23 @@ pub async fn fork_boundaries(
     workspace: tauri::State<'_, WorkspaceState>,
     input: Value,
 ) -> Result<Value, String> {
+    fork_boundaries_for_player(
+        window.label(),
+        workspace.inner(),
+        input,
+    ).await
+}
+
+pub(crate) async fn fork_boundaries_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    input: Value,
+) -> Result<Value, String> {
     // Borrow/validate all renderer scalars before copying or entering the owner.
     boundary_input(&input)?;
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
@@ -245,18 +257,6 @@ pub async fn fork_start(
     input: Value,
     consent: bool,
 ) -> Result<Value, String> {
-    if !consent {
-        return Err("ForkConsentRequired".into());
-    }
-    let input = request(&input)?;
-    if session.is_empty() || session.len() > 128 {
-        return Err("InvalidForkInput".into());
-    }
-    let epoch = workspace
-        .lease
-        .capture(window.label())
-        .map_err(str::to_owned)?;
-    let host = workspace.get(epoch).await?;
     #[cfg(feature = "dev-harness")]
     let fixture = {
         use tauri::Manager;
@@ -267,8 +267,40 @@ pub async fn fork_start(
                 .clone()
         })
     };
+    fork_start_for_player(
+        window.label(),
+        workspace.inner(),
+        broker.inner(),
+        session,
+        input,
+        consent,
+        #[cfg(feature = "dev-harness")] fixture,
+    ).await
+}
+
+pub(crate) async fn fork_start_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    broker: &Arc<ArchiveBroker>,
+    session: String,
+    input: Value,
+    consent: bool,
+    #[cfg(feature = "dev-harness")] fixture: Option<Arc<crate::fork_harness::ForkHarnessState>>,
+) -> Result<Value, String> {
+    if !consent {
+        return Err("ForkConsentRequired".into());
+    }
+    let input = request(&input)?;
+    if session.is_empty() || session.len() > 128 {
+        return Err("InvalidForkInput".into());
+    }
+    let epoch = workspace
+        .lease
+        .capture(label)
+        .map_err(str::to_owned)?;
+    let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
-    let broker = broker.inner().clone();
+    let broker = broker.clone();
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(feature = "dev-harness")]
         let lose_ack = fixture
@@ -321,10 +353,22 @@ pub async fn fork_lookup(
     workspace: tauri::State<'_, WorkspaceState>,
     input: Value,
 ) -> Result<Value, String> {
+    fork_lookup_for_player(
+        window.label(),
+        workspace.inner(),
+        input,
+    ).await
+}
+
+pub(crate) async fn fork_lookup_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    input: Value,
+) -> Result<Value, String> {
     let input = request(&input)?;
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();

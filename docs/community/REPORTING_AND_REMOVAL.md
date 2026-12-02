@@ -1,12 +1,15 @@
 # Reporting, review, removal and appeal
 
-**Status: proposed (M13.12, #556). Not implemented; no report action, review queue or removal behavior has been built or verified.** This is the contract the implementation must meet before open publishing.
+**Windows candidate status (M13.12, #556).** Title details can prepare a private report. Library’s downloaded Workshop list can prepare one from an item ID even when its files cannot be opened. Open community publishing, staffed intake, removal decisions and appeals remain under owner review.
 
 ## Reporting a listing
-A player can report a listing from its page. A report identifies the **title and version** and one problem category: broken or won't start, wrong or misleading listing, rights/copyright, unsafe or prohibited content, other. A free-text note is optional.
+
+Open **Prepare a title report** on a title’s detail page. For a download, open **Library → Downloaded Workshop titles → Check downloads** and expand the report on its row. The preview identifies the edition or download, the category, your description and any displayed import error. Review the text and decide where to share it. A local preview creates no support ticket.
+
+For a broken local feature, post a fictional reproduction to the project’s issue tracker. To flag a published Workshop item, use the report control on its Steam item page. A copyright holder can use Valve’s dedicated infringement form. Avoid putting a private campaign or someone’s personal information in a public report. [Project bugs](https://github.com/OptimumAF/LocalLore/issues) · [Steam community reporting](https://help.steampowered.com/en/faqs/view/4DE7-17AA-0E8B-C1AD) · [Valve copyright notices](https://steamcommunity.com/dmca/create/)
 
 ## Privacy contract
-- A report sends only: title ID, version, category and the player's note.
+- Current LocalLore previews are local. The user chooses which text to share. A future hosted submission should show its destination and complete fields before sending.
 - It never uploads prompts, transcripts, saves, unpublished drafts, local paths or credentials automatically.
 - A diagnostic attachment is optional. The player sees exactly what would be sent, can remove parts, and chooses whether to send it. The default is to send none.
 - Reporting needs no LocalLore account. Where Steam's own reporting is used, Steam's privacy terms apply and the player is told.
@@ -23,4 +26,4 @@ The owner (or a delegate the owner names) triages reports. For each: confirm the
 A creator can appeal a removal by contacting the project (contact path to be published with the release docs, #563). The owner reviews the appeal and replies with a reason.
 
 ## Verification still needed
-Report and removal behavior on test content, Steam-side alignment, and observation of a player reporting a broken story without disclosing private data.
+A separately entitled subscriber needs to exercise the actual Steam report route on an authorized test item. An unfamiliar participant needs to prepare a report unaided. A named operator must receive, resolve and handle an appeal before open publishing.

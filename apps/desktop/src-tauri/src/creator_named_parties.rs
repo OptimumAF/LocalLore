@@ -1,0 +1,345 @@
+//! Resolve who a player addresses and who a spoken account is for. The
+//! model only sees the names currently on the reader's audience sheet.
+use super::*;
+
+#[derive(Deserialize)]
+pub struct Person {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Reading {
+    speaker: String,
+    recipient: String,
+}
+
+#[derive(Serialize)]
+pub struct Parties {
+    speaker: String,
+    listeners: Vec<String>,
+    accepted: String,
+    label: String,
+    profile: Option<String>,
+}
+fn tokens(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+fn at(words: &[String], name: &str) -> Option<usize> {
+    let n = tokens(name);
+    if n.is_empty() {
+        return None;
+    }
+    words
+        .windows(n.len())
+        .position(|w| w == n)
+        .or_else(|| words.iter().position(|w| Some(w) == n.first()))
+}
+fn label<'a>(person: &'a Person, roster: &[Person]) -> &'a str {
+    let first = person
+        .name
+        .split_whitespace()
+        .next()
+        .unwrap_or(&person.name);
+    if roster
+        .iter()
+        .filter(|p| {
+            p.name
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case(first))
+        })
+        .count()
+        == 1
+    {
+        first
+    } else {
+        &person.name
+    }
+}
+fn generation(draft: &str, roster: &[Person]) -> Generation {
+    let names = roster
+        .iter()
+        .map(|person| label(person, roster))
+        .collect::<Vec<_>>();
+    let mut listeners = names.clone();
+    listeners.push("nobody");
+    Generation {
+        role: Role::Director,
+        max_tokens: 40,
+        schema: Some(
+            json!({"type":"object","additionalProperties":false,"properties":{
+            "speaker":{"enum":names},"recipient":{"enum":listeners}},"required":["speaker","recipient"]}),
+        ),
+        prompt: format!(
+            "Read the question: {}. Which person is asked to speak? Which person should hear their account? Output JSON using the cast's first names.",
+            json!(draft)
+        ),
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn creator_named_parties(
+    window: WebviewWindow,
+    workspace: State<'_, WorkspaceState>,
+    permits: State<'_, Arc<Semaphore>>,
+    model: State<'_, Arc<ModelManager>>,
+    session: String,
+    scope: Scope,
+    revision: u64,
+    speaker: String,
+    listeners: Vec<String>,
+    people: Vec<Person>,
+    draft: String,
+) -> Result<Option<Parties>, String> {
+    creator_named_parties_for_player(
+        window.label(),
+        workspace.inner(),
+        permits.inner(),
+        model.inner(),
+        session,
+        scope,
+        revision,
+        speaker,
+        listeners,
+        people,
+        draft,
+    ).await
+}
+
+pub(crate) async fn creator_named_parties_for_player(
+    window_label: &str,
+    workspace: &WorkspaceState,
+    permits: &Arc<Semaphore>,
+    model: &Arc<ModelManager>,
+    session: String,
+    scope: Scope,
+    revision: u64,
+    speaker: String,
+    listeners: Vec<String>,
+    people: Vec<Person>,
+    draft: String,
+) -> Result<Option<Parties>, String> {
+    if people.is_empty()
+        || people.len() > 8
+        || listeners.len() > 6
+        || draft.len() > 2048
+        || people
+            .iter()
+            .any(|p| p.name.is_empty() || p.name.len() > 100 || p.id.len() > 128)
+    {
+        return Ok(None);
+    }
+    let epoch = workspace.lease.capture(window_label)?;
+    let host = workspace.get(epoch).await?;
+    let lease = workspace.lease.clone();
+    let permits = permits.clone();
+    let model = model.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let words = tokens(&draft);
+        let indirect = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "pretend" | "imagine" | "suppose" | "unless" | "never" | "not"
+            )
+        }) || words.windows(2).any(|w| {
+            matches!(
+                (w[0].as_str(), w[1].as_str()),
+                ("don", "t") | ("what", "if")
+            )
+        }) || draft.trim_start().starts_with(['"', '“']);
+        if words.is_empty() {
+            return None;
+        }
+        // A vocative belongs to the person being spoken to, even if an earlier
+        // sentence declined an idea. Quoted, reported and hypothetical names
+        // cannot add a recipient to this turn.
+        let direct_name = draft.split(['.', '!', '?', '\n']).take_while(|s| {
+            let text = s.trim_start();
+            !text.starts_with('\'') && !text.contains(" '") && !text.contains(['"', '“', '”', '‘'])
+        })
+            .filter_map(|sentence| {
+                let (name, _) = sentence.trim().split_once(',')?;
+                let mut matching = people.iter().filter(|p|
+                    name.eq_ignore_ascii_case(&p.name) || name.eq_ignore_ascii_case(label(p, &people)));
+                let person = matching.next()?;
+                matching.next().is_none().then_some(person)
+            }).collect::<Vec<_>>();
+        let vocative = direct_name.first().copied()
+            .filter(|p| direct_name.iter().all(|other| other.id == p.id));
+        if indirect && vocative.is_none() {
+            return None;
+        }
+        let selected = people.iter().find(|p| p.id == speaker)?;
+        let mentions: Vec<_> = people
+            .iter()
+            .filter_map(|p| Some((at(&words, &p.name)?, p)))
+            .collect();
+        if mentions.is_empty() {
+            return None;
+        }
+        let trailing = draft.rsplit_once(',').and_then(|(_, tail)| {
+            let address = tokens(tail);
+            mentions
+                .iter()
+                .find(|(_, p)| {
+                    address == tokens(&p.name)
+                        || (address.len() == 1 && address.first() == tokens(&p.name).first())
+                })
+                .map(|(_, p)| *p)
+        });
+        let leading = vocative.or_else(|| mentions.iter().find(|(i, _)| *i == 0).map(|(_, p)| *p)).or(trailing);
+        let handing = [
+            "tell", "explain", "show", "describe", "share", "give", "walk", "talk", "relay",
+            "pass", "report", "repeat", "recount", "answer", "speak",
+        ];
+        let tell = words.iter().position(|w| handing.contains(&w.as_str()));
+        let hearsay = (words.iter().any(|w|w=="did")
+            && words.windows(2).any(|pair| matches!((pair[0].as_str(),pair[1].as_str()),("tell","you")|("say","to"))))
+            || ["told", "said", "heard", "hearsay", "secondhand", "reported"]
+            .iter()
+            .any(|w| words.iter().any(|t| t == w));
+        // Only an explicitly addressed recipient can gain access beyond the
+        // selected audience. References to an absent person confer no access.
+        let recipient = mentions
+            .iter()
+            .filter(|(_, p)| leading.is_none_or(|lead| lead.id != p.id))
+            .find(|(i, _)| {
+                tell.is_some_and(|v| {
+                    *i == v + 1
+                        || (*i > v
+                            && words
+                                .get(i - 1)
+                                .is_some_and(|w| w == "to" || w == "for" || w == "with"))
+                }) || words.get(i + 1).is_some_and(|w| w == "listening")
+            })
+            .map(|(_, p)| *p);
+        let witness = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "saw"
+                    | "seen"
+                    | "see"
+                    | "noticed"
+                    | "observed"
+                    | "witnessed"
+                    | "heard"
+                    | "account"
+                    | "firsthand"
+                    | "remember"
+                    | "remembered"
+                    | "happened"
+                    | "found"
+            )
+        });
+        // Skip gratuitous model calls when the names are only conversational scenery.
+        if leading.is_none() && recipient.is_none() && !hearsay {
+            return None;
+        }
+        let runtime = model.creator_voice_runtime();
+        let reading = runtime.as_ref().and_then(|(owner, profile)| {
+            let _permit = permits.try_acquire().ok()?;
+            let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(owner);
+            let raw = run_generation(owner, current, generation(&draft, &people)).ok()?;
+            serde_json::from_str::<Reading>(&raw)
+                .ok()
+                .map(|r| (r, profile.clone()))
+        });
+        let model_read = reading.as_ref().map(|(r, _)| r);
+        let resolved = leading
+            .or_else(|| {
+                model_read.and_then(|r| {
+                    mentions
+                        .iter()
+                        .find(|(_, p)| label(p, &people) == r.speaker)
+                        .map(|(_, p)| *p)
+                })
+            })
+            .unwrap_or(selected);
+        // Arranging a later delivery is private to the selected audience.
+        // Naming its future recipient does not let them hear the offer.
+        let later_delivery = tell.is_some_and(|i| words[i + 1..].iter().take(6)
+            .any(|w| matches!(w.as_str(),"later"|"tomorrow"|"afterward"|"afterwards"|"eventually")));
+        let receiver = recipient.filter(|p| !indirect && !later_delivery && p.id != resolved.id);
+        // A question about whether a job was offered, done, or accepted
+        // needs the work record. A mention of hearing is not itself a
+        // request for the most recent secondhand gesture.
+        let recalling = !indirect && !later_delivery && hearsay && draft.contains('?') && receiver.is_none()
+            && !super::division::work_question(&draft);
+        let sharing = receiver.is_some() && witness;
+        let mut group = listeners
+            .iter()
+            .filter(|id| **id != resolved.id)
+            .cloned()
+            .collect::<Vec<_>>();
+        // Changing who speaks does not dismiss a member of the selected audience.
+        if resolved.id != selected.id && listeners.contains(&resolved.id) {
+            group.push(selected.id.clone());
+        }
+        if let Some(to) = receiver.filter(|_| sharing) {
+            group.push(to.id.clone());
+        }
+        group.sort();
+        group.dedup();
+        // A person can pass on a report without claiming they witnessed
+        // the original. Resolve the exact consent, listener and source
+        // before expanding the effective audience or routing to testimony.
+        if !indirect && hearsay {
+            let mut hearers = group.clone();
+            if let Some(to) = receiver {
+                if !hearers.contains(&to.id) { hearers.push(to.id.clone()); }
+            }
+            if host.creator_wayfinding_scene(&session, &scope, revision, &resolved.id, &draft, &hearers)
+                .ok().is_some_and(|scene| scene.report_reply.is_some()) {
+                return Some(Parties {speaker:resolved.id.clone(),listeners:hearers,accepted:draft.clone(),
+                    label:"Discuss the reported account".into(),profile:None});
+            }
+        }
+        let (accepted, action_label) = if recalling {
+            (
+                format!("Recall a received account: {draft}"),
+                "Ask where the account came from",
+            )
+        } else if sharing {
+            (
+                format!("Share a firsthand account with {}: {draft}", receiver?.id),
+                "Ask the witness to tell the listener",
+            )
+        } else if resolved.id != selected.id && leading.is_some() {
+            (draft.clone(), "Address the named speaker")
+        } else {
+            return None;
+        };
+        if accepted.len() > 2048 || !lease.valid(epoch) {
+            return None;
+        }
+        // The engine independently checks speaker presence, witnesses, and
+        // whether the speaker has the requested firsthand/secondhand evidence.
+        if host
+            .creator_wayfinding_scene(&session, &scope, revision, &resolved.id, &draft, &group)
+            .is_err()
+        {
+            return None;
+        }
+        let profile = reading
+            .as_ref()
+            .filter(|(r, _)| {
+                r.speaker == label(resolved, &people)
+                    && (!sharing || receiver.is_some_and(|to| r.recipient == label(to, &people)))
+            })
+            .map(|(_, p)| p.clone());
+        Some(Parties {
+            speaker: resolved.id.clone(),
+            listeners: group,
+            accepted,
+            label: action_label.into(),
+            profile,
+        })
+    })
+    .await
+    .map_err(|_| "Transport".to_owned())
+}

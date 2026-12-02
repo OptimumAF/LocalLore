@@ -37,19 +37,22 @@ import type { EvaluationController } from "./evaluation-controller";
 import { TurnDebugger } from "./TurnDebugger";
 import { CapturePanel } from "./CapturePanel";
 import type { CaptureController } from "./capture-controller";
-import {
-    useCallback,
-    useEffect,
-    useRef,
-    useState,
-    useSyncExternalStore,
-} from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { Controller } from "./controller";
+import { AdventureReplay } from "./AdventureReplay";
+import { LanternAdventurePanel } from "./LanternAdventurePanel";
+import { LANTERN_ADVENTURE_SEED } from "./lantern-adventure";
 import { ModelPanel } from "./ModelPanel";
 import { QueryInspector } from "./QueryInspector";
 import { InspectionPanel } from "./InspectionPanel";
-import { PAGE_SIZE, composerShortcut } from "./model";
-import type { Action, FakeMode, Receipt } from "./model";
+import { LabAcknowledgement, NativeCloseNotice } from "./WorkspaceNotices";
+import {
+    PAGE_SIZE,
+    composerShortcut,
+    isAdventureStory,
+    sameScope,
+} from "./model";
+import type { Action, FakeMode, Receipt, Scope, State } from "./model";
 const actions: Record<Action, string> = {
     give: "Give last potion to Mira",
     wait: "Wait one tide tick",
@@ -94,36 +97,16 @@ function intent(r: Receipt) {
                   .join(", ")
             : r.request.intent.kind;
 }
-function LabAcknowledgement({ controller: c }: { controller: Controller }) {
-    const dialog = useRef<HTMLDialogElement>(null);
-    useEffect(() => {
-        dialog.current?.showModal();
-        return () => dialog.current?.close();
-    }, []);
-    return (
-        <dialog
-            ref={dialog}
-            className="spoiler-dialog"
-            aria-labelledby="spoiler-title"
-            onCancel={(event) => {
-                event.preventDefault();
-                c.acknowledgeLab(false);
-            }}
-        >
-            <h2 id="spoiler-title">Open Story Lab?</h2>
-            <p>
-                Private character and omniscient inspection can reveal spoilers.
-                This lens never grants characters knowledge or changes the
-                player.
-            </p>
-            <button autoFocus onClick={() => c.acknowledgeLab(true)}>
-                I understand; reveal spoilers
-            </button>
-            <button onClick={() => c.acknowledgeLab(false)}>
-                Stay in Play
-            </button>
-        </dialog>
-    );
+function narrationProvenance({ play }: Receipt) {
+    // Non-play receipts replay through the engine renderer and carry no profile.
+    if (!play)
+        return "Deterministic engine narration · Inference profile unrecorded";
+    const source = play.fallback
+        ? "Engine fallback narration after validation"
+        : play.profile.id === "scene-native-fixture-v1"
+          ? "Synthetic scene fixture narration"
+          : "Generated narration accepted by shared policy";
+    return `${source} · Local play v${play.version} · Repairs ${play.repairs} · Profile ${String(play.profile.id)}`;
 }
 function SelectedExperiment({
     comparison,
@@ -173,48 +156,145 @@ function SelectedExperiment({
         />
     );
 }
-function NativeCloseNotice({
-    controller,
+function WorkspaceTabs({
+    controller: c,
+    view,
 }: {
-    controller: NativeCloseController;
+    controller: Controller;
+    view: State["view"];
 }) {
-    const phase = useSyncExternalStore(
-        controller.subscribe,
-        controller.get,
-        controller.get,
-    );
-    if (phase === "open") return null;
     return (
-        <aside
-            role="status"
-            aria-live="assertive"
-            className="comparison-unavailable"
-            data-native-close={phase}
-        >
-            {phase === "close_failed" ? (
-                <>
-                    Worker cleanup is confirmed. LocalLore could not close its
-                    window.{" "}
-                    <button onClick={() => void controller.retry()}>
-                        Retry close
-                    </button>
-                </>
-            ) : phase === "cleanup_required" ? (
-                <>
-                    Worker cleanup is not confirmed. LocalLore is staying open
-                    and new work is blocked.{" "}
-                    <button onClick={() => void controller.retry()}>
-                        Retry cleanup and close
-                    </button>
-                </>
-            ) : phase === "closing" ? (
-                "Stopping work and confirming local worker cleanup…"
-            ) : (
-                "Cleanup confirmed. Closing LocalLore…"
-            )}
-        </aside>
+        <nav className="mode-tabs" aria-label="Workspace mode">
+            <button
+                aria-pressed={view === "play"}
+                onClick={() => c.setView("play")}
+            >
+                Play
+            </button>
+            <button
+                aria-pressed={view === "lab"}
+                onClick={() => c.requestLab()}
+            >
+                Story Lab · spoilers
+            </button>
+        </nav>
     );
 }
+function saveCode(scope: Scope) {
+    return scope.story
+        .slice("lantern-".length, "lantern-".length + 12)
+        .toUpperCase();
+}
+function StoryLibrary({
+    controller: c,
+    state: s,
+}: {
+    controller: Controller;
+    state: State;
+}) {
+    const selected = c.selected();
+    const continued = s.view === "play" ? c.continuation() : null;
+    const roots = s.workspace?.stories ?? [];
+    const saves = continued
+        ? [
+              continued,
+              ...roots.filter(
+                  (root) => !sameScope(root.scope, continued.scope),
+              ),
+          ]
+        : roots;
+    return (
+        <>
+            <h2>{s.ephemeral ? "Fixture sessions" : "Saved stories"}</h2>
+            <button
+                className="primary"
+                disabled={s.sessions.length >= 4 || s.starting || !s.workspace}
+                onClick={() => {
+                    if (s.view === "lab") c.setView("play");
+                    void c.createAdventure();
+                }}
+            >
+                New Story
+            </button>
+            <div className="session-list">
+                {saves.map((story) => {
+                    const adventure = isAdventureStory(story.scope);
+                    const isContinued = story === continued;
+                    const current =
+                        !!selected && sameScope(selected.scope, story.scope);
+                    const revision = current
+                        ? selected.revision
+                        : story.revision;
+                    const root = roots.find(
+                        (row) => row.scope.story === story.scope.story,
+                    );
+                    const alternate =
+                        root && !sameScope(root.scope, story.scope);
+                    const title = adventure
+                        ? `${story.title} · ${saveCode(story.scope)}`
+                        : story.title;
+                    return (
+                        <button
+                            className="session"
+                            key={`${story.scope.story}/${story.scope.branch}`}
+                            aria-current={current}
+                            onClick={() => {
+                                if (current && isContinued) {
+                                    const focus = adventure
+                                        ? "lantern-play"
+                                        : s.playV2
+                                          ? "v2-play"
+                                          : "composer";
+                                    document.getElementById(focus)?.focus();
+                                } else void c.resume(story.scope);
+                            }}
+                            disabled={s.starting}
+                        >
+                            <span>
+                                {isContinued
+                                    ? `Continue ${title}`
+                                    : adventure
+                                      ? `Resume ${title}`
+                                      : title}
+                            </span>
+                            <small>
+                                {alternate &&
+                                    `Timeline ${story.scope.branch} · `}
+                                {adventure
+                                    ? revision === 0
+                                        ? "At the beginning"
+                                        : `Progress ${revision}`
+                                    : `${story.scope.story} / ${story.scope.branch} | revision ${revision}`}
+                            </small>
+                        </button>
+                    );
+                })}
+            </div>
+        </>
+    );
+}
+export interface WorkspaceProps {
+    controller: Controller;
+    capture?: CaptureController;
+    evaluation?: EvaluationController;
+    comparison?: ComparisonReaderController;
+    selectedEvaluation?: SelectedEvaluationController;
+    comparisonRun?: ComparisonRunController;
+    nativeComparisonRun?: ComparisonRunController;
+    nativeClose?: NativeCloseController;
+    archive?: ArchiveController;
+    timeline?: TimelineController;
+    fork?: ForkController;
+    maintenance?: MemoryMaintenanceController;
+    maintenanceContext?: () => MemoryContext | null;
+    memoryInspection?: MemoryInspectionController;
+    memoryInspectionContext?: () => MemoryInspectionContext | null;
+    brokerRetention?: BrokerRetention;
+    author?: AuthorController;
+    authorContext?: () => AuthorContext | null;
+    v2?: V2PlayController;
+}
+
 export function App({
     controller: c,
     capture,
@@ -235,27 +315,7 @@ export function App({
     author,
     authorContext,
     v2,
-}: {
-    controller: Controller;
-    capture?: CaptureController;
-    evaluation?: EvaluationController;
-    comparison?: ComparisonReaderController;
-    selectedEvaluation?: SelectedEvaluationController;
-    comparisonRun?: ComparisonRunController;
-    nativeComparisonRun?: ComparisonRunController;
-    nativeClose?: NativeCloseController;
-    archive?: ArchiveController;
-    timeline?: TimelineController;
-    fork?: ForkController;
-    maintenance?: MemoryMaintenanceController;
-    maintenanceContext?: () => MemoryContext | null;
-    memoryInspection?: MemoryInspectionController;
-    memoryInspectionContext?: () => MemoryInspectionContext | null;
-    brokerRetention?: BrokerRetention;
-    author?: AuthorController;
-    authorContext?: () => AuthorContext | null;
-    v2?: V2PlayController;
-}) {
+}: WorkspaceProps) {
     const s = useSyncExternalStore(c.subscribe, c.get),
         selected = c.selected(),
         receipt = c.receipt();
@@ -388,10 +448,114 @@ export function App({
             await comparison.pickManaged({ runId, mode });
         else await comparison.pick(runId);
     };
+    const appClass = `app text-${s.textScale} side-${s.sidebarSize} detail-${s.inspectorSize}`;
+    const compactPlay =
+        s.view === "play" &&
+        (selected
+            ? isAdventureStory(selected.scope)
+            : s.workspace?.stories.some((story) =>
+                  isAdventureStory(story.scope),
+              ));
+    if (compactPlay) {
+        const adventure =
+            selected &&
+            s.play?.player.seed_source === LANTERN_ADVENTURE_SEED &&
+            s.play.player.observer === "player" &&
+            sameScope(selected.scope, s.play.scope)
+                ? s.play
+                : null;
+        return (
+            <div className={appClass}>
+                {nativeClose && <NativeCloseNotice controller={nativeClose} />}
+                <a href="#lantern-play" className="skip">
+                    Skip to story
+                </a>
+                <header className="brandbar">
+                    <strong className="brand">LocalLore</strong>
+                    <WorkspaceTabs controller={c} view={s.view} />
+                </header>
+                {s.labPending && <LabAcknowledgement controller={c} />}
+                <div className="workspace collapsed">
+                    <aside className="sidebar" aria-label="Story sessions">
+                        <StoryLibrary controller={c} state={s} />
+                        <div className="export-actions">
+                            {selected && (
+                                <button
+                                    disabled={s.starting}
+                                    onClick={() => void c.closeSession()}
+                                >
+                                    Close session | keep save
+                                </button>
+                            )}
+                            <button
+                                aria-expanded={s.modelShown}
+                                aria-controls="model-management"
+                                onClick={() => c.showModel()}
+                            >
+                                Local model management
+                            </button>
+                            {timeline && selected && (
+                                <TimelinePanel
+                                    timeline={timeline}
+                                    context={timelineContext(c)}
+                                />
+                            )}
+                        </div>
+                    </aside>
+                    <main className="play" id="lantern-play" tabIndex={-1}>
+                        <div id="model-management">
+                            <ModelPanel controller={c} state={s} />
+                        </div>
+                        {adventure && selected ? (
+                            <>
+                                <LanternAdventurePanel
+                                    key={selected.id}
+                                    controller={c}
+                                    play={adventure}
+                                    fork={fork}
+                                />
+                                {fork && (
+                                    <AdventureReplay
+                                        key={`${selected.id}-replay`}
+                                        fork={fork}
+                                        gameplay={c}
+                                        play={adventure}
+                                    />
+                                )}
+                            </>
+                        ) : (
+                            <div className="scene-head">
+                                <h1>Lantern Quay</h1>
+                                {s.visibleError ? (
+                                    <div role="alert">
+                                        <p>
+                                            Could not open the story.{" "}
+                                            {s.visibleError}
+                                        </p>
+                                        {selected && (
+                                            <button
+                                                onClick={() => void c.refresh()}
+                                            >
+                                                Retry opening story
+                                            </button>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <p role="status">
+                                        {selected || s.starting
+                                            ? "Opening story…"
+                                            : "Start a new story or resume a save."}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </main>
+                </div>
+            </div>
+        );
+    }
     return (
-        <div
-            className={`app text-${s.textScale} side-${s.sidebarSize} detail-${s.inspectorSize}`}
-        >
+        <div className={appClass}>
             {nativeClose && <NativeCloseNotice controller={nativeClose} />}
             <a
                 href={
@@ -415,20 +579,7 @@ export function App({
             </a>
             <header className="brandbar">
                 <strong className="brand">LocalLore</strong>
-                <nav className="mode-tabs" aria-label="Workspace mode">
-                    <button
-                        aria-pressed={s.view === "play"}
-                        onClick={() => c.setView("play")}
-                    >
-                        Play
-                    </button>
-                    <button
-                        aria-pressed={s.view === "lab"}
-                        onClick={() => c.requestLab()}
-                    >
-                        Story Lab · spoilers
-                    </button>
-                </nav>
+                <WorkspaceTabs controller={c} view={s.view} />
                 <span className="limitation">
                     Local Rust |{" "}
                     {s.playMode === "local"
@@ -451,23 +602,7 @@ export function App({
                 className={`workspace ${!s.playV2 && s.inspectorOpen && !s.query.shown && !s.trace.shown ? "" : "collapsed"}`}
             >
                 <aside className="sidebar" aria-label="Story sessions">
-                    <h2>
-                        {s.ephemeral ? "Fixture sessions" : "Saved stories"}
-                    </h2>
-                    {s.workspace?.stories.map((story) => (
-                        <button
-                            className="session"
-                            key={`${story.scope.story}/${story.scope.branch}`}
-                            onClick={() => void c.resume(story.scope)}
-                            disabled={s.starting}
-                        >
-                            <span>{story.title}</span>
-                            <small>
-                                {story.scope.story} / {story.scope.branch} |
-                                revision {story.revision}
-                            </small>
-                        </button>
-                    ))}
+                    <StoryLibrary controller={c} state={s} />
                     <div className="export-actions">
                         <button
                             onClick={() => void c.showQuery(!s.query.shown)}
@@ -945,17 +1080,9 @@ export function App({
                                             You: {intent(r)}
                                         </p>
                                         <p>{r.narration}</p>
-                                        {r.play && (
-                                            <p className="muted">
-                                                Local play v{r.play.version} -{" "}
-                                                {r.play.fallback
-                                                    ? "Engine fallback narration after validation"
-                                                    : "Generated narration accepted by shared policy"}
-                                                ; repairs {r.play.repairs}.
-                                                Profile{" "}
-                                                {String(r.play.profile.id)}
-                                            </p>
-                                        )}
+                                        <p className="muted">
+                                            {narrationProvenance(r)}
+                                        </p>
                                     </article>
                                 ))}
                             </div>

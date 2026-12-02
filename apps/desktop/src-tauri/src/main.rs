@@ -1,4 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(windows, not(feature = "dev-harness")),
+    windows_subsystem = "windows"
+)]
 use locallore::host::Host;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -22,6 +25,10 @@ mod comparison_reader_harness;
 mod comparison_run_commands;
 #[cfg(feature = "dev-harness")]
 mod comparison_run_native_harness;
+mod creator_portrait;
+mod creator_recovery;
+mod creator_voice;
+mod episode_recaps;
 mod evaluation;
 mod evaluation_commands;
 mod export_commands;
@@ -35,6 +42,10 @@ mod memory_inspection_commands;
 mod memory_maintenance_commands;
 mod model_commands;
 mod models;
+mod player_preferences;
+mod player_stdio;
+mod player_transfer;
+mod portable_title;
 #[cfg(feature = "dev-harness")]
 mod scene_harness;
 #[cfg(feature = "dev-harness")]
@@ -42,6 +53,7 @@ mod scene_model_guard_harness;
 mod selected_commands;
 #[cfg(feature = "dev-harness")]
 mod selected_harness;
+mod selected_story_preference;
 mod shutdown;
 #[cfg(feature = "dev-harness")]
 mod shutdown_harness;
@@ -77,6 +89,18 @@ struct WorkspaceState {
     author: std::sync::Mutex<Option<author_ipc::AuthorOwner>>,
 }
 impl WorkspaceState {
+    fn new(path: std::path::PathBuf) -> Result<Self, String> {
+        Ok(Self {
+            close_gate: std::sync::Mutex::new(close_gate::CloseGate::default()),
+            incarnation: exports::identifier()?,
+            path,
+            lease: Arc::new(WindowLease::default()),
+            host: tokio::sync::OnceCell::new(),
+            preview_cleanup: Arc::new(std::sync::Mutex::new(json!({"pending":true}))),
+            author: std::sync::Mutex::new(None),
+        })
+    }
+
     async fn get(&self, epoch: u64) -> Result<Arc<Host>, String> {
         self.host
             .get_or_try_init(|| async {
@@ -125,9 +149,23 @@ async fn host_call(
     permits: tauri::State<'_, Arc<tokio::sync::Semaphore>>,
     input: String,
 ) -> Result<Value, String> {
+    host_call_for_player(
+        window.label(),
+        workspace.inner(),
+        permits.inner(),
+        input,
+    ).await
+}
+
+pub(crate) async fn host_call_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    permits: &Arc<tokio::sync::Semaphore>,
+    input: String,
+) -> Result<Value, String> {
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     if input.len() > locallore::host::MAX_INPUT {
         return Err("TooLarge".into());
@@ -137,9 +175,7 @@ async fn host_call(
     // Only generation consumes the bounded permit; cancel/status can still run.
     let permit = if preparing {
         Some(
-            permits
-                .inner()
-                .clone()
+            permits.clone()
                 .try_acquire_owned()
                 .map_err(|_| "Busy".to_owned())?,
         )
@@ -163,6 +199,39 @@ fn allows_app_navigation(url: &tauri::Url) -> bool {
             (url.scheme(), url.host_str()),
             ("http", Some("tauri.localhost")) | ("tauri", Some("localhost"))
         )
+}
+
+// A portable edition keeps its library, preferences, model and WebView together.
+fn player_data_dir(
+    app: &tauri::AppHandle,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let executable = std::env::current_exe()?;
+    let folder = executable
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Missing game folder"))?;
+    let root = if folder.join("LocalLore.portable").try_exists()? {
+        folder.join("Player Data")
+    } else {
+        app.path().app_local_data_dir()?
+    };
+    // Keep the original location for existing players. A named profile isolates
+    // the entire catalog, including its WebView, drafts and model preferences.
+    for arg in std::env::args_os() {
+        let Some(name) = arg.to_str().and_then(|s| s.strip_prefix("--player-profile=")) else {
+            continue;
+        };
+        if name.is_empty()
+            || name.len() > 40
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Player profile names need 1â€“40 letters, digits, hyphens or underscores.",
+            ).into());
+        }
+        return Ok(root.join("Profiles").join(format!("player-{}", name.to_ascii_lowercase())));
+    }
+    Ok(root)
 }
 
 fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -277,8 +346,21 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
     } else {
         script
     };
+    let episode = std::env::args_os().find_map(|arg| {
+        let (story, branch) = arg.to_str()?.strip_prefix("--continue-episode=")?.split_once('/')?;
+        let valid = |id: &str| !id.is_empty() && id.len() <= 128
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        (valid(story) && valid(branch)).then(|| format!("{story}/{branch}"))
+    });
+    let script = match episode {
+        Some(target) if !testing => format!("{script}window.__LOCALLORE_CONTINUE__={};", serde_json::json!(target)),
+        _ => script,
+    };
     let builder =
         tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()));
+    // Use the existing Tauri profile location to retain any legacy WebView storage.
+    #[cfg(windows)]
+    let builder = builder.data_directory(player_data_dir(app)?);
     #[cfg(feature = "dev-harness")]
     let builder = if testing {
         let path = std::path::PathBuf::from(
@@ -298,17 +380,37 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
     } else {
         builder
     };
-    builder
-        .title("LocalLore · Play & Story Lab")
+    // Position the hidden window before showing it when a player shares a desktop.
+    let secondary = !testing && std::env::args_os().any(|arg| arg == "--secondary-display");
+    let window = builder
+        .title("LocalLore")
         .inner_size(1280.0, 900.0)
-        .min_inner_size(560.0, 500.0)
+        .min_inner_size(360.0, 480.0)
         // Harness builds never show, activate or capture the user's desktop.
-        .visible(!testing)
+        .visible(!testing && !secondary)
         .focused(false)
         .on_navigation(allows_app_navigation)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .initialization_script(script)
         .build()?;
+    if secondary {
+        let primary = app
+            .primary_monitor()?
+            .ok_or_else(|| std::io::Error::other("No primary display"))?;
+        let monitor = app
+            .available_monitors()?
+            .into_iter()
+            .find(|m| m.position() != primary.position())
+            .ok_or_else(|| std::io::Error::other("No secondary display"))?;
+        let origin = monitor.position();
+        let area = monitor.size();
+        window.set_size(tauri::PhysicalSize::new(
+            area.width.saturating_sub(80).min(1280),
+            area.height.saturating_sub(110).min(900),
+        ))?;
+        window.set_position(tauri::PhysicalPosition::new(origin.x + 24, origin.y + 40))?;
+        window.show()?;
+    }
     #[cfg(feature = "dev-harness")]
     shutdown_harness::phase("window_created", epoch);
     Ok(())
@@ -376,7 +478,24 @@ fn harness_reopen(
     });
     Ok(())
 }
+fn packaged_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|arg| arg == "--player-stdio") {
+        if args.len() != 2 || args[0] != "--player-stdio" {
+            eprintln!("Expected --player-stdio <absolute agent-profiles/NAME>");
+            std::process::exit(2);
+        }
+        if let Err(error) = player_stdio::run(std::path::PathBuf::from(&args[1])) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // Refuse mixed/invalid paging requests before any Host/model/fixture setup.
     #[cfg(feature = "dev-harness")]
     if v2_inspection_paging_harness::requested() {
@@ -424,6 +543,11 @@ fn main() {
             capture_exports::capture_save,
             capture_exports::capture_revoke,
             host_call,
+            selected_story_preference::selected_story_preference,
+            player_preferences::player_preferences,
+            creator_recovery::recover_creator_titles,
+            creator_recovery::publish_creator_assignment,
+            episode_recaps::episode_recaps,
             shutdown::application_close,
             archive_commands::archive_catalog,
             author_ipc::author_prepare_start,
@@ -470,6 +594,13 @@ fn main() {
             model_commands::harness_model_case,
             model_commands::model_status,
             model_commands::model_import,
+            creator_portrait::creator_portrait_pick,
+            creator_voice::creator_turn_voice,
+            creator_voice::creator_turn_interpret,
+            creator_voice::named_parties::creator_named_parties,
+            portable_title::portable_workshop_list,
+            portable_title::portable_title_select,
+            portable_title::portable_title_export,
             model_commands::model_load,
             model_commands::model_unload,
             model_commands::model_cancel,
@@ -495,6 +626,11 @@ fn main() {
         capture_exports::capture_save,
         capture_exports::capture_revoke,
         host_call,
+        selected_story_preference::selected_story_preference,
+        player_preferences::player_preferences,
+        creator_recovery::recover_creator_titles,
+        creator_recovery::publish_creator_assignment,
+        episode_recaps::episode_recaps,
         shutdown::application_close,
         archive_commands::archive_catalog,
         author_ipc::author_prepare_start,
@@ -529,6 +665,13 @@ fn main() {
         evaluation_commands::evaluation_rerun,
         model_commands::model_status,
         model_commands::model_import,
+        creator_portrait::creator_portrait_pick,
+        creator_voice::creator_turn_voice,
+        creator_voice::creator_turn_interpret,
+            creator_voice::named_parties::creator_named_parties,
+        portable_title::portable_workshop_list,
+        portable_title::portable_title_select,
+        portable_title::portable_title_export,
         model_commands::model_load,
         model_commands::model_unload,
         model_commands::model_cancel,
@@ -552,7 +695,7 @@ fn main() {
             app.manage(Arc::new(
                 comparison_run_native_harness::NativeComparisonHarness::default(),
             ));
-            let path = app.path().app_local_data_dir()?.join("stories-v1.sqlite");
+            let path = player_data_dir(app.handle())?.join("stories-v1.sqlite");
             #[cfg(feature = "dev-harness")]
             let path = if harness::active() {
                 std::path::PathBuf::from(
@@ -623,15 +766,7 @@ fn main() {
                     .ok_or_else(|| std::io::Error::other("InvalidInput"))?
                     .join("evaluation-runs-v1"),
             )));
-            app.manage(WorkspaceState {
-                close_gate: std::sync::Mutex::new(close_gate::CloseGate::default()),
-                incarnation: exports::identifier().map_err(std::io::Error::other)?,
-                path,
-                lease: Arc::new(WindowLease::default()),
-                host: tokio::sync::OnceCell::new(),
-                preview_cleanup: Arc::new(std::sync::Mutex::new(json!({"pending":true}))),
-                author: std::sync::Mutex::new(None),
-            });
+            app.manage(WorkspaceState::new(path).map_err(std::io::Error::other)?);
             #[cfg(feature = "dev-harness")]
             if harness::active() {
                 app.manage(harness::HarnessState::from_env().map_err(std::io::Error::other)?);
@@ -687,7 +822,7 @@ fn main() {
                 let _ = shutdown::destroyed(window.app_handle(), window.label());
             }
         })
-        .build(tauri::generate_context!())
+        .build(packaged_context())
         .expect("desktop startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {

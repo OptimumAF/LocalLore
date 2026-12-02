@@ -214,7 +214,9 @@ pub(super) fn visit_eligible_transcript_units_cancelled(
                 continue;
             }
             let input = match &receipt.request().intent {
-                Intent::Dialogue { text, .. } | Intent::FreeText { text, .. } => Some(text.clone()),
+                Intent::Dialogue { text, .. }
+                | Intent::GroupDialogue { text, .. }
+                | Intent::FreeText { text, .. } => Some(text.clone()),
                 _ => None,
             };
             (input, Some(receipt.narration().to_owned()))

@@ -44,6 +44,96 @@ fn op(h: &Host, id: &str, scope: &Value, turn: &str, op: &str) -> Value {
     call(h, json!({"op":op,"session":id,"scope":scope,"turn":turn}))
 }
 #[test]
+fn lantern_adventure_preserves_an_exact_choice_and_its_legacy_neighbor_after_restart() {
+    use locallore::lantern_adventure::SEED_ID;
+
+    let dir = Temp::new();
+    let h = dir.host();
+    let (_, legacy_scope) = create(&h);
+    let created = call(&h, json!({"op":"create","seed":SEED_ID}));
+    assert_eq!(created["status"], "ok", "{created}");
+    let id = created["data"]["session"].as_str().unwrap();
+    let scope = &created["data"]["scope"];
+    assert!(scope["story"].as_str().unwrap().starts_with("lantern-"));
+    let request = |turn, choices| {
+        json!({"version":1,"scope":scope,"turn":turn,"expected_revision":0,
+            "intent":{"kind":"actions","value":choices}})
+    };
+    let unsupported = request("fake", json!([{"op":"move","to":"tower"}]));
+    assert_eq!(
+        call(
+            &h,
+            json!({"op":"submit","session":id,"request":unsupported,"mode":"malformed"})
+        )["error"],
+        "Unsupported"
+    );
+    let invalid = request(
+        "invalid",
+        json!([
+            {"op":"move","to":"tower"},
+            {"op":"discover","fact":"shore-signals"}
+        ]),
+    );
+    assert_eq!(
+        call(
+            &h,
+            json!({"op":"submit","session":id,"request":invalid,"mode":"accepted"})
+        )["error"],
+        "Knowledge"
+    );
+    let choice = request(
+        "return-key",
+        json!([
+            {"op":"move","to":"pier"},
+            {"op":"give","item":"brass-key","to":"oren","quantity":1},
+            {"op":"complete_promise","id":"return-key"}
+        ]),
+    );
+    let submitted = call(
+        &h,
+        json!({"op":"submit","session":id,"request":choice,"mode":"accepted"}),
+    );
+    assert_eq!(submitted["data"]["phase"], "queued", "{submitted}");
+    assert_eq!(
+        op(&h, id, scope, "return-key", "prepare")["data"]["phase"],
+        "ready"
+    );
+    let accepted = op(&h, id, scope, "return-key", "commit");
+    assert_eq!(accepted["data"]["phase"], "committed", "{accepted}");
+    assert_eq!(accepted["data"]["receipt"]["request"], choice);
+    assert_eq!(
+        accepted["data"]["receipt"]["events"][2]["outcome"]["effect"],
+        "promise_completed"
+    );
+    drop(h);
+
+    let h = dir.host();
+    let resumed = call(&h, json!({"op":"resume","scope":scope}));
+    assert_eq!(resumed["data"]["revision"], 3);
+    let id = resumed["data"]["session"].as_str().unwrap();
+    let view = call(
+        &h,
+        json!({"op":"play_snapshot","session":id,"scope":scope,"expected_revision":3}),
+    );
+    assert_eq!(view["data"]["player"]["seed_source"], SEED_ID);
+    assert_eq!(view["data"]["player"]["self_state"]["location"], "pier");
+    assert_eq!(
+        view["data"]["receipts"],
+        json!([accepted["data"]["receipt"]])
+    );
+    assert!(view["data"]["inventory"].get("brass-key").is_none());
+    assert_eq!(op(&h, id, scope, "return-key", "commit"), accepted);
+
+    let resumed_legacy = call(&h, json!({"op":"resume","scope":legacy_scope}));
+    let id = resumed_legacy["data"]["session"].as_str().unwrap();
+    let view = call(
+        &h,
+        json!({"op":"play_snapshot","session":id,"scope":legacy_scope,"expected_revision":0}),
+    );
+    assert_eq!(view["data"]["player"]["seed_source"], "lantern-quay-v1");
+    assert_eq!(view["data"]["inventory"]["brass-key"]["owner"], "player");
+}
+#[test]
 fn real_shared_host_save_resume_and_original_turn_lookup() {
     let dir = Temp::new();
     let h = dir.host();

@@ -264,6 +264,18 @@ impl Persistence for Repository {
             .map_err(storage)?;
         self.resume(&scope)
     }
+    fn create_lantern_adventure(&mut self) -> Result<Engine, String> {
+        use locallore::lantern_adventure;
+        let scope = self
+            .store
+            .create_workspace_with_prefix(
+                lantern_adventure::TITLE,
+                lantern_adventure::seed(),
+                lantern_adventure::STORY_ID_PREFIX,
+            )
+            .map_err(storage)?;
+        self.resume(&scope)
+    }
     fn create_named(
         &mut self,
         starter: &locallore::story_setup::NamedStarter,

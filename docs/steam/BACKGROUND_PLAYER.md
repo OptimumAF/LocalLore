@@ -1,0 +1,65 @@
+# Play from a terminal
+
+From the repository root, start a named session and ask what the reader is showing. LocalLore opens a private headless Chromium reader and runs its native host and bundled Qwen worker in the background. The desktop, clipboard and Steam client are available to the person using the machine.
+
+~~~powershell
+node apps/desktop/player.mjs evening start
+node apps/desktop/player.mjs evening discover
+node apps/desktop/player.mjs evening title '{"title":"The Last Seat Under Saturn"}'
+node apps/desktop/player.mjs evening begin
+node apps/desktop/player.mjs evening send '{"text":"Cleo, what do you know about the drawing before you go to the back row?"}'
+node apps/desktop/player.mjs evening stop
+~~~
+
+On the prepared Windows PC the candidate binding is in D:\Dev\LocalLore-Agent\candidate.json. On another checkout, use the Node version and locked desktop dependencies in the [build guide](PLAY_AND_CREATE.md), install the pinned Playwright Chromium using its CLI, and provide the executable and compiled renderer explicitly on the first line. Use a package supporting the native player transport and its matching renderer directory.
+
+~~~powershell
+node apps/desktop/player.mjs evening start '{"exe":"D:/Games/LocalLore/LocalLore Desktop.exe","dist":"D:/Games/LocalLore/Agent renderer"}'
+~~~
+
+The CLI uses a Windows named pipe and a per-session secret. Each session has its own directory in D:\Dev\LocalLore-Agent\agent-profiles. Set LOCALLORE_AGENT_ROOT to use another physical D: directory. Stop calls the identified session, closes Chromium and sends EOF to the native host so its worker exits. It preserves the profile for the next start. A second reader can play concurrently using another name. Keep saved profiles, diagnostic JSON and screenshots private.
+
+## Read the turn the player saw
+
+A successful Send returns the saved turn ID, the exact rendered response, attributed speech, source-linked engine changes, witness IDs per event and the stored voice provenance. The saved reply can be local_model or authored_fallback. The native receipts say what was accepted. A pending result means the reader retained a question, an error or a clarification. Inspect the offered choices. Use send with a choice value containing the actual displayed label, or revise the draft. The optional after field rejects a send if the reader has moved past the expected final sequence. After an interrupted request, inspect the existing history before resending.
+
+~~~powershell
+node apps/desktop/player.mjs evening draft '{"text":"I have a different idea.\nMay I ask the child first?"}'
+node apps/desktop/player.mjs evening stop
+node apps/desktop/player.mjs evening start
+node apps/desktop/player.mjs evening library
+node apps/desktop/player.mjs evening resume
+node apps/desktop/player.mjs evening send
+~~~
+
+Use view for visible controls and draft details, inspect for the accessibility tree, and audience to choose a speaker and any additional listeners present in the scene. Travel, profiles, memories, timelines and Studio use the ordinary reader controls. Use click with an exact button name, details to open a disclosure, fill for a labeled text field, toggle for a checkbox and select for a list. An optional zero-based index disambiguates repeated controls. source opens a turn’s linked exchange by its end sequence. record takes a saved turn ID. viewport and layout inspect the private renderer at desktop or phone dimensions. capture stores a PNG under the session. Pass video:true to start to retain that session's rendered play as a WebM after stop.
+
+If the first action is committed but its voice needs recovery, Send returns `pending: true`, `committed: true` and the saved turn ID. Choose the displayed **Retry local reply** or **Use the story’s response** with the same send command’s `choice` argument. The game resumes that turn. Compare its ID with the original receipt.
+
+With a pending voice, run the following command in the same session. The first response and the recovered response identify the same saved turn. The returned `voice` records the wording source, and the speaker and witnesses are in the event receipt.
+
+~~~powershell
+node apps/desktop/player.mjs evening send '{"choice":"Retry local reply"}'
+~~~
+
+## Creator files
+
+Use a new session for each fresh catalog. The session's exchange directory stands in for an operating-system picker. Put the title to import there as story.locallore-title. Start the authored opening through Discover or Library after import. An adventure uses the archive preview, consent and import controls and the name adventure.json. Inspect the conflict preview before confirming. Export the private adventure only to someone who should receive its play history. The native transfer service limits its reads and writes to the session exchange.
+
+## MCP
+
+Set the local MCP server command to node with arguments pointing to the absolute path of apps/desktop/player.mjs followed by mcp. The locallore_player tool takes session, command and args and uses the same CLI operations. For example, send takes args with a text property. The transport is standard JSON-RPC over stdio. The CLI is available immediately without registering the server. [Native command contract](../../apps/desktop/PLAYER_STDIO.md) · [MCP stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+
+## Keep Windows background work off the interactive desktop
+
+For unattended Windows play and packaging, run each command through `scripts/windows-background.py`. Launch the Python process directly with a windowless process API (for Node, use `spawn` with `windowsHide: true`, `shell: false` and piped output). The helper starts the command on a separate, never-shown Windows desktop, inherits its output through pipes, and returns its exit code. Agent sessions keep separate profiles.
+
+~~~powershell
+python -B scripts/windows-background.py --probe
+python -B scripts/windows-background.py -- node apps/desktop/player.mjs evening start
+python -B scripts/windows-background.py -- node apps/desktop/player.mjs evening resume
+python -B scripts/windows-background.py -- node apps/desktop/player.mjs evening stop
+~~~
+
+Run these examples in an existing terminal. The probe checks the child desktop and console visibility and reports whether the foreground changed during the sample. A private desktop is for background tools; Steam, browser sign-in and user-interactive file pickers belong to their own authorized sessions.

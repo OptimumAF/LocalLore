@@ -7,6 +7,11 @@ prompts, model hashes or configuration. The native file picker selects a source;
 import copies only the exact approved artifact into app-local models storage.
 Missing/incompatible/corrupt sources are refused. Hash, byte count, available
 space, root/ancestor pinning and no-replace staged publication protect the copy.
+On Windows, import flushes the approved bytes and then creates an empty commit
+marker in the pinned model directory. Readers use the managed copy only after
+that marker exists. A later import can reclaim an interrupted copy after it
+opens the copy for deletion, excludes writers and confirms the marker is absent.
+The older fixed model filename remains supported and is never replaced.
 The source is opened read-only and is never changed. The packaged application and
 native worker remain a trusted installation boundary; a compromised package or
 operating system can replace code or read local data. Hash/provenance checks do
@@ -22,8 +27,9 @@ the first observed native operation ID, so delayed same-window cancellation cann
 cancel a newer job. Unload disables the shared
 provider, cancels this Host's local work, drains the owned runtime and preserves
 accepted history. Fixed enum errors and bounded progress are visible in the app.
-The imported status indicates file presence; a successful load re-verifies bytes
-and records actual locked-worker/profile identities.
+Imported status requires a regular file of the approved size without reparse
+attributes. A successful load re-verifies bytes and records actual locked-worker
+and profile identities.
 
 The composer explicitly selects deterministic fake fixtures or experimental local
 CPU inference. Local mode offers Action or Dialogue, retains the original free

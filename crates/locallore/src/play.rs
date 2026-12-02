@@ -17,7 +17,10 @@ use std::{
 pub mod authored_scene_narration;
 pub(crate) mod director_budget;
 mod director_construction;
+pub(crate) mod lesson_action;
 mod literal_director;
+mod mechanical_fallback;
+mod quay_narration;
 pub mod scene_narration;
 mod story_presentation;
 pub use director_budget::{
@@ -33,6 +36,28 @@ pub use story_presentation::{
     PlayStoryPresentationRecordV1, LITERAL_PRESENTATION_PROMPT_VERSION_V1,
     PRESENTATION_NARRATION_POLICY, PRESENTATION_PROMPT_VERSION,
 };
+/// Split a declarative account and a direct follow-up that share a sentence.
+/// A quoted or indirect question belongs to the account and is left intact.
+pub fn report_and_question(sentence: &str) -> Option<(&str, &str)> {
+    let sentence = sentence.trim();
+    if !sentence.ends_with('?') { return None; }
+    let breaks = sentence.match_indices([',', '—']).map(|(i, c)| (i, i + c.len()))
+        .chain(sentence.match_indices(" and ").map(|(i, c)| (i, i + c.len())));
+    for (end, start) in breaks {
+        let statement = sentence[..end].trim();
+        let tail = sentence[start..].trim();
+        let question = tail.strip_prefix("and ").or_else(|| tail.strip_prefix("but ")).unwrap_or(tail);
+        let first = question.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+        if statement.split_whitespace().count() >= 3 &&
+            !statement.ends_with(['“', '"']) &&
+            !matches!(statement.split_whitespace().last(), Some("asked" | "said" | "asks" | "says")) &&
+            matches!(first.as_str(), "can" | "could" | "would" | "should" | "will" | "do" | "does" |
+                "did" | "is" | "are" | "who" | "where" | "what" | "when" | "why" | "how") {
+            return Some((statement, question));
+        }
+    }
+    None
+}
 
 struct Trace<'a> {
     sink: Option<&'a mut dyn TraceSink>,
@@ -282,6 +307,13 @@ pub struct StageTiming {
     pub stage: String,
     pub elapsed_ms: u64,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayInterpretation {
+    ModelSelected,
+    GroundedFallback,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayRecord {
@@ -291,6 +323,9 @@ pub struct PlayRecord {
     pub profile: PlayProfile,
     pub repairs: u8,
     pub fallback: bool,
+    /// Source of the accepted action selection for a lesson turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpretation: Option<PlayInterpretation>,
     pub narration: NarrationDocument,
     pub stages: Vec<StageTiming>,
     /// Count-only construction provenance, never a cache proof or knowledge grant.
@@ -515,7 +550,10 @@ pub(crate) fn validate_interpretation(
             if proposal.commands.iter().any(|c| {
                 matches!(
                     c,
-                    Command::Say { .. } | Command::Promise { .. } | Command::CompletePromise { .. }
+                    Command::Say { .. }
+                        | Command::Promise { .. }
+                        | Command::CompletePromise { .. }
+                        | Command::GoalInteraction { .. }
                 )
             }) {
                 Err(Error::Agency)
@@ -645,7 +683,12 @@ fn validate_record_v25_inner(
         },
     )?;
     validate_memory_context_record(engine, approved, record)?;
-    validate_staged_record_contents(engine, approved, evidence, record, mode)
+    let location_label = if quay_narration::applies(engine, &record.profile) {
+        quay_narration::approved_place_name(engine, approved)
+    } else {
+        None
+    };
+    validate_staged_record_contents_inner(engine, approved, evidence, record, mode, location_label)
 }
 
 fn validate_memory_context_record(
@@ -898,7 +941,8 @@ fn validate_record_contents_with_location_label(
     mode: ProseMode,
     location_label: Option<&str>,
 ) -> Result<(), Error> {
-    if record.repairs > record.profile.repair_limit
+    if record.interpretation.is_some()
+        || record.repairs > record.profile.repair_limit
         || record.stages.len() > 8
         || record.stages.iter().any(|s| {
             !matches!(
@@ -922,20 +966,132 @@ fn validate_record_contents_with_location_label(
         return Err(Error::Narration);
     }
     if record.fallback {
-        if record.narration.text != approved.narration() {
+        // Preserve the exact recorded legacy summary, while admitting the
+        // current player-facing summary only when Core can derive it again.
+        if record.narration.text != approved.narration()
+            && mechanical_fallback::render(engine, approved, record).as_deref()
+                != Some(record.narration.text.as_str())
+            && quay_narration::fallback(engine, approved, evidence, record).as_deref()
+                != Some(record.narration.text.as_str())
+        {
             return Err(Error::Narration);
         }
     } else {
-        validate_prose(
-            engine,
-            approved,
-            &record.narration.text,
-            evidence,
-            mode,
-            location_label,
-        )?;
+        validate_prose(engine, approved, record, evidence, mode, location_label)?;
     }
     engine.validate_story_narration(&record.narration.text)
+}
+
+fn potion_transfer(approved: &Receipt) -> Option<(&str, &str)> {
+    // Stock free-text actions approve one command and resolve one effect.
+    let [event] = approved.events() else {
+        return None;
+    };
+    match event.outcome() {
+        Effect::Given { from, item, to, .. } if item == "potion" => {
+            Some((from.as_str(), to.as_str()))
+        }
+        _ => None,
+    }
+}
+
+fn actor_matches_subject(engine: &Engine, actor: &str, subject: &str) -> bool {
+    actor.to_lowercase() == subject
+        || engine
+            .state()
+            .actors
+            .get(actor)
+            .is_some_and(|actor| actor.name.to_lowercase() == subject)
+}
+
+fn narration_conflicts_with_gift_possession(
+    engine: &Engine,
+    approved: &Receipt,
+    lower: &str,
+    ordinary_current: bool,
+) -> bool {
+    let transfer = if ordinary_current {
+        potion_transfer(approved)
+    } else {
+        None
+    };
+    lower.split(['.', '!', '?', ';', '\n']).any(|clause| {
+        if ![
+            "still holds",
+            "still have",
+            "keeps the potion",
+            "retains the potion",
+        ]
+        .iter()
+        .any(|phrase| clause.contains(phrase))
+        {
+            return false;
+        }
+        // Exempt a whole clause that names the actual recipient and could not
+        // name the giver.
+        let Some((giver, recipient)) = transfer else {
+            return true;
+        };
+        let subject = [
+            " keeps the potion",
+            " retains the potion",
+            " still holds the potion",
+        ]
+        .iter()
+        .find_map(|predicate| clause.trim().strip_suffix(predicate));
+        !subject.is_some_and(|subject| {
+            actor_matches_subject(engine, recipient, subject)
+                && !actor_matches_subject(engine, giver, subject)
+        })
+    })
+}
+
+// In this single-transfer turn the potion was given. A direct clause
+// asserting that either participant consumed it contradicts that plan.
+fn narration_claims_unapproved_potion_consumption(
+    engine: &Engine,
+    approved: &Receipt,
+    text: &str,
+) -> bool {
+    let Some((giver, recipient)) = potion_transfer(approved) else {
+        return false;
+    };
+    text.split(['.', '!', '?', ';', ',', '\n']).any(|clause| {
+        let words = prose_words(clause);
+        words.iter().enumerate().any(|(index, verb)| {
+            if !matches!(
+                verb.as_str(),
+                "drink"
+                    | "drinks"
+                    | "drank"
+                    | "consume"
+                    | "consumes"
+                    | "consumed"
+                    | "swallow"
+                    | "swallows"
+                    | "swallowed"
+            ) {
+                return false;
+            }
+            let object = &words[index + 1..];
+            if object != ["it"]
+                && !matches!(object, [article, item] if article == "the" && item == "potion")
+            {
+                return false;
+            }
+            let mut subject = &words[..index];
+            if subject
+                .last()
+                .is_some_and(|word| matches!(word.as_str(), "then" | "now"))
+            {
+                subject = &subject[..subject.len() - 1];
+            }
+            let subject = subject.join(" ");
+            matches!(subject.as_str(), "i" | "you")
+                || actor_matches_subject(engine, giver, &subject)
+                || actor_matches_subject(engine, recipient, &subject)
+        })
+    })
 }
 
 // A conservative current-policy check for the observed post-gift ownership
@@ -1097,14 +1253,40 @@ fn time_only_narration_assigns_listener(approved: &Receipt, text: &str) -> bool 
     })
 }
 
+fn narration_claims_unapproved_ability_gain(approved: &Receipt, text: &str) -> bool {
+    // Match a complete affirmative clause with its punctuation intact.
+    // The same words can open a question or a conditional statement.
+    let words: Vec<_> = text.split_whitespace().collect();
+    words.windows(5).enumerate().any(|(start, phrase)| {
+        let [subject, verb, article, ability, ending] = phrase else {
+            return false;
+        };
+        let noun = ending.strip_suffix(['.', '!']).unwrap_or(ending);
+        let starts_clause = start == 0 || words[start - 1].ends_with(['.', '!', '?', ';']);
+        let ends_clause = noun != *ending || start + phrase.len() == words.len();
+        starts_clause
+            && ends_clause
+            && subject.eq_ignore_ascii_case("you")
+            && verb.eq_ignore_ascii_case("gain")
+            && article.eq_ignore_ascii_case("the")
+            && crate::engine::valid_id(ability)
+            && noun.eq_ignore_ascii_case("ability")
+            && !approved.events().iter().any(|event| {
+                matches!(event.outcome(), Effect::Learned { ability: learned, .. }
+                    if learned.eq_ignore_ascii_case(ability))
+            })
+    })
+}
+
 fn validate_prose(
     engine: &Engine,
     approved: &Receipt,
-    text: &str,
+    record: &PlayRecord,
     evidence: Option<&NarratorEvidenceV22>,
     mode: ProseMode,
     location_label: Option<&str>,
 ) -> Result<(), Error> {
+    let text = &record.narration.text;
     if text.trim().is_empty()
         || text.len() > 4096
         || text
@@ -1228,18 +1410,15 @@ fn validate_prose(
         }
     }
     if has("given")
-        && [
-            "still holds",
-            "still have",
-            "keeps the potion",
-            "retains the potion",
-            "refuses",
-            "refused",
-            "never gave",
-            "did not give",
-        ]
-        .iter()
-        .any(|w| lower.contains(w))
+        && (["refuses", "refused", "never gave", "did not give"]
+            .iter()
+            .any(|w| lower.contains(w))
+            || narration_conflicts_with_gift_possession(
+                engine,
+                approved,
+                &lower,
+                record.prompt_version == PROMPT_VERSION && mode == ProseMode::WholeEvidenceWordsV1,
+            ))
     {
         return Err(Error::Narration);
     }
@@ -1458,12 +1637,12 @@ fn director_schema_for(
     nearby: &BTreeMap<&String, &String>,
     inventory: &BTreeMap<&String, &Item>,
     player: &str,
-    guarded_action: Option<&Command>,
+    guarded_command: Option<&Command>,
 ) -> Result<Value, Error> {
     let mut schema = director_schema();
-    if let Some(command) = guarded_action {
-        // The same finite guard result already passed Engine preflight. Constrain generation
-        // to that request, but never substitute this value for the provider's actual output.
+    if let Some(command) = guarded_command {
+        // Constrain generation to the guarded intent. The resulting bytes still
+        // pass through normal proposal validation and resolution.
         let fields = serde_json::to_value(command).expect("typed command serializes");
         let fields = fields.as_object().expect("tagged command is an object");
         let properties: serde_json::Map<String, Value> = fields
@@ -1953,7 +2132,16 @@ impl NarrationPreparation {
         // existing fallback without changing recorded-policy replay.
         if !presentation
             && !literal
-            && time_only_narration_assigns_listener(staged.approved(), &record.narration.text)
+            && (time_only_narration_assigns_listener(staged.approved(), &record.narration.text)
+                || narration_claims_unapproved_potion_consumption(
+                    engine,
+                    staged.approved(),
+                    &record.narration.text,
+                )
+                || narration_claims_unapproved_ability_gain(
+                    staged.approved(),
+                    &record.narration.text,
+                ))
         {
             return Err(Error::Narration.into());
         }
@@ -2216,6 +2404,7 @@ fn execute_with_presentation_input(
         Stage::Validation,
         Outcome::Rejected,
         || {
+            director.validate_proposal(&proposal)?;
             let poll = &|| cancel.is_cancelled();
             match scene_recipe {
                 Some(SelectedSceneRecipe::V1(recipe)) => {
@@ -2243,6 +2432,10 @@ fn execute_with_presentation_input(
         },
     )?;
     let approved = staged.approved();
+    let quay_scene = scene_recipe.is_none()
+        && !literal
+        && quay_narration::applies(engine, profile)
+        && quay_narration::approved_place_name(engine, approved).is_some();
     trace.capture(crate::turn_capture::Artifact::ApprovedPlan(approved));
     stages.push(StageTiming {
         stage: "validation".into(),
@@ -2264,8 +2457,12 @@ fn execute_with_presentation_input(
     // Never attach the compiled Director context, seed truth or raw Receipt.
     let evidence = staged.narrator_evidence();
     crate::engine::check_json_budget(evidence, MAX_RECEIPT_BYTES)?;
-    let safe = serde_json::to_string(evidence).map_err(|_| Error::TooLarge)?;
-    let prompt=format!("Write brief natural story prose in second person from ONLY this approved evidence. The action has already resolved. Observation values describe ONLY discoveries actually made in this turn. No additional items, abilities, healing, movement, discoveries, hidden facts or NPC knowledge. Give is possession transfer, not consumption or healing. A delivered statement supplies no quotation or established fact. No NPC quotation or impersonation. Small sensory/emotional description is allowed. Return JSON text, event_ids and speaker narrator. Approved evidence: {safe}");
+    let prompt = if quay_scene {
+        quay_narration::prompt(engine, approved, evidence)?
+    } else {
+        let safe = serde_json::to_string(evidence).map_err(|_| Error::TooLarge)?;
+        format!("Write brief natural story prose in second person from ONLY this approved evidence. The action has already resolved. Observation values describe ONLY discoveries actually made in this turn. No additional items, abilities, healing, movement, discoveries, hidden facts or NPC knowledge. Give is possession transfer, not consumption or healing. A delivered statement supplies no quotation or established fact. No NPC quotation or impersonation. Small sensory/emotional description is allowed. Return JSON text, event_ids and speaker narrator. Approved evidence: {safe}")
+    };
     let prompt = story_presentation::narrator_prompt(engine, prompt)?;
     crate::engine::check_json_budget(&prompt, MAX_ROLE_INPUT_BYTES)?;
     let generation = role_request(
@@ -2310,6 +2507,7 @@ fn execute_with_presentation_input(
         profile: profile.clone(),
         repairs,
         fallback: false,
+        interpretation: None,
         narration: trace
             .run(Stage::Parsing, Outcome::Rejected, || {
                 crate::engine::parse_unique(&bytes)
@@ -2331,6 +2529,19 @@ fn execute_with_presentation_input(
         staged
             .validate_detailed(engine, &record, presentation, literal, &|| {
                 cancel.is_cancelled()
+            })
+            .and_then(|()| {
+                if quay_scene
+                    && !quay_narration::grounded(
+                        engine,
+                        approved,
+                        staged.narrator_evidence(),
+                        &record.narration.text,
+                    )
+                {
+                    return Err(Error::Narration.into());
+                }
+                Ok(())
             })
             .map_err(|failure| {
                 reason = failure.reason;
@@ -2361,7 +2572,14 @@ fn execute_with_presentation_input(
     if validation.is_err() {
         record.fallback = true;
         record.narration = NarrationDocument {
-            text: approved.narration().into(),
+            text: quay_narration::fallback(
+                engine,
+                approved,
+                Some(staged.narrator_evidence()),
+                &record,
+            )
+            .or_else(|| mechanical_fallback::render(engine, approved, &record))
+            .unwrap_or_else(|| approved.narration().into()),
             event_ids: approved.events().iter().map(|e| e.sequence()).collect(),
             speaker: "narrator".into(),
         };

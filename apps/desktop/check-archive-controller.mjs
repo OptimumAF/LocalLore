@@ -569,6 +569,64 @@ assert.equal(
     0,
     "wrong imported identity never refreshes as success",
 );
+
+const playerCalls = [];
+const playerArchive = new ArchiveController(
+    async (command, args) => {
+        playerCalls.push({ command, args });
+        if (command === "archive_import_preview") return complete(7, preview);
+        assert.equal(command, "archive_import");
+        return complete(8, {
+            version: 1,
+            status: "imported",
+            root: scope,
+            branches: 1,
+            committed_turns: 1,
+            staging_cleanup_complete: true,
+            pending_workflow_resumed: false,
+            model_loaded: false,
+        });
+    },
+    async () => {
+        refreshed++;
+    },
+);
+const playerContext = "A|play|player";
+playerArchive.contextChanged(playerContext, true, false);
+playerArchive.show();
+await playerArchive.previewExport("session", scope, 1);
+assert.deepEqual(playerCalls, []);
+await playerArchive.previewImport();
+const playerHtml = renderToStaticMarkup(
+    createElement(ArchivePanel, {
+        archive: playerArchive,
+        controller: {
+            get: () => ({ play: { revision: 1 } }),
+            selected: () => ({ id: "session", scope }),
+        },
+        context: playerContext,
+        allowed: true,
+        onOpenImportedStory: () => {},
+    }),
+);
+assert.match(playerHtml, /&lt;img/);
+assert.match(playerHtml, /disabled="">Import story<\/button>/);
+assert.match(
+    playerHtml,
+    /I reviewed this archive and want to import the full private story/,
+);
+assert.doesNotMatch(playerHtml, /Payload SHA256|Preview private export/);
+await playerArchive.confirm();
+assert.equal(playerCalls.length, 1);
+playerArchive.consent(true);
+await playerArchive.confirm();
+assert.deepEqual(playerCalls[1], {
+    command: "archive_import",
+    args: { token, consent: true },
+});
+assert.equal(playerArchive.get().result.status, "imported");
+assert.equal(refreshed, 1);
+
 console.log(
-    "PASS: actual archive controller stale-context/consent and strict private metadata fences; inert React preview with explicit staging/conflict/exclusion labels (native doubles).",
+    "PASS: actual archive controller stale-context/consent and strict private metadata fences; inert React previews, including import-only Play with explicit consent (native doubles).",
 );

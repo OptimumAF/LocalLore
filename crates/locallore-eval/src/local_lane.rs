@@ -370,6 +370,10 @@ struct Ledger {
     excluded_ms: u64,
     shared_setup: Option<(u64, u64)>,
 }
+#[cfg(test)]
+thread_local! {
+    static LEDGER_ELAPSED_OVERRIDE_MS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 fn shared_setup_shares(ms: u64) -> (u64, u64) {
     (ms / 2 + ms % 2, ms / 2)
 }
@@ -502,6 +506,10 @@ impl Ledger {
         Ok(())
     }
     fn elapsed(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(ms) = LEDGER_ELAPSED_OVERRIDE_MS.with(std::cell::Cell::get) {
+            return ms;
+        }
         self.active_elapsed(self.started.elapsed().as_millis().min(u64::MAX as u128) as u64)
     }
     fn remaining(&self) -> u64 {

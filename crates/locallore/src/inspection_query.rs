@@ -779,12 +779,11 @@ fn collect(engine: &Engine, lens: &Lens, view: View) -> Result<Vec<Row>, QueryEr
                         .iter()
                         .map(AcceptedEvent::sequence)
                         .collect::<Vec<_>>();
-                    let input = match &receipt.request().intent {
-                        Intent::FreeText { text, .. } | Intent::Dialogue { text, .. } => Some(text),
-                        _ => None,
-                    };
-                    for (kind, text) in input
-                        .map(|s| ("original_input", s.as_str()))
+                    for (kind, text) in receipt
+                        .request()
+                        .intent
+                        .original_input()
+                        .map(|s| ("original_input", s))
                         .into_iter()
                         .chain(std::iter::once(("narration", receipt.narration())))
                     {
@@ -866,6 +865,28 @@ fn knowledge_rows(engine: &Engine, lens: &Lens, rows: &mut Vec<Row>) -> Result<(
             text: fact.proposition.clone(),
             confidence: None,
             sources,
+            origin: ValueOrigin::CanonicalTruth,
+        });
+    }
+    for (id, fact) in &engine.state().world_facts {
+        let field = match &lens.actor {
+            Some(actor) if fact.known_by.contains(actor) => format!("fact:{id}:{actor}"),
+            Some(_) => continue,
+            None => format!("fact:{id}"),
+        };
+        let Some(sequence) = engine.state().progression_sources.get(&field) else {
+            continue;
+        };
+        if !lens.sees(*sequence) {
+            continue;
+        }
+        rows.push(Row::Knowledge {
+            key: key(&["truth", id]),
+            id: id.clone(),
+            subject: None,
+            text: fact.proposition.clone(),
+            confidence: None,
+            sources: vec![Source::Event(*sequence)],
             origin: ValueOrigin::CanonicalTruth,
         });
     }

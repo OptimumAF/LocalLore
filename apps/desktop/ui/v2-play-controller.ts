@@ -301,6 +301,9 @@ function receipt(value: unknown, request: Request): V2Receipt {
             "fallback",
             "narration",
             "stages",
+            ...(Object.hasOwn(play, "interpretation")
+                ? ["interpretation"]
+                : []),
             ...(Object.hasOwn(play, "context") ? ["context"] : []),
             ...(Object.hasOwn(play, "context_policy")
                 ? ["context_policy"]
@@ -311,6 +314,12 @@ function receipt(value: unknown, request: Request): V2Receipt {
                 : []),
         ]);
         if (integer(play.version) > 65535 || typeof play.fallback !== "boolean")
+            wire();
+        if (
+            Object.hasOwn(play, "interpretation") &&
+            play.interpretation !== "model_selected" &&
+            play.interpretation !== "grounded_fallback"
+        )
             wire();
         text(play.policy);
         text(play.prompt_version);

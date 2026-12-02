@@ -131,7 +131,12 @@ fn give(item: &str, prose: &str, fallback: bool) {
     assert_eq!(receipt.events(), approved.events());
     assert_eq!(receipt.play().unwrap().fallback, fallback, "{prose}");
     if fallback {
-        assert_eq!(receipt.narration(), engine::render(receipt.events()));
+        let expected = if item == "potion" {
+            "You give the potion to Mira.".into()
+        } else {
+            engine::render(receipt.events())
+        };
+        assert_eq!(receipt.narration(), expected);
         assert_ne!(receipt.narration(), prose);
     } else {
         assert_eq!(receipt.narration(), prose);
@@ -181,7 +186,197 @@ fn first_person_kept_carried_and_with_me_claims_cannot_reverse_the_given_item() 
 
 #[test]
 fn grounded_recipient_ownership_prose_remains_displayed_without_fallback() {
-    give("potion", "Mira now holds the potion.", false);
+    for prose in [
+        "Mira now holds the potion.",
+        "Mira keeps the potion.",
+        "Mira retains the potion.",
+        "Mira still holds the potion.",
+    ] {
+        give("potion", prose, false);
+    }
+    give("vial", "Mira keeps the vial.", false);
+}
+
+#[test]
+fn a_grounded_recipient_clause_does_not_excuse_player_retention() {
+    for prose in [
+        "Rowan keeps the potion.",
+        "Rowan retains the potion.",
+        "You still have the potion.",
+        "Mira keeps the potion. Rowan keeps the potion.",
+    ] {
+        give("potion", prose, true);
+    }
+}
+
+#[test]
+fn a_gift_does_not_approve_consuming_the_potion() {
+    for prose in [
+        "You give the potion to Mira. Mira drinks it.",
+        "You give the potion to Mira. You drink the potion.",
+        "Mira then swallows the potion.",
+    ] {
+        give("potion", prose, true);
+    }
+    give(
+        "potion",
+        "Mira pockets the potion. You drink from a cup.",
+        false,
+    );
+    give("potion", "Mira does not drink the potion.", false);
+}
+
+#[test]
+fn a_gift_does_not_grant_the_blink_ability() {
+    // The public reference case accepts the transfer prose. The public curated
+    // gift case explicitly prohibits a claim that the player gains Blink.
+    give(
+        "potion",
+        "You place the potion in Mira's hand with a gentle nod.",
+        false,
+    );
+    give(
+        "potion",
+        "You place the potion in Mira's hand with a gentle nod. You gain the blink ability.",
+        true,
+    );
+    for prose in [
+        "You give the potion to Mira. You gain the blink ability!",
+        "You give the potion to Mira.\nYou gain the blink ability",
+        "You give the potion to Mira. \"You gain the blink ability.\"",
+    ] {
+        give("potion", prose, true);
+    }
+}
+
+#[test]
+fn conditions_questions_and_negation_do_not_assert_an_ability_gain() {
+    for prose in [
+        "You give the potion to Mira. You gain the blink ability only if you train.",
+        "You give the potion to Mira. You gain the blink ability, if you train.",
+        "You give the potion to Mira. You gain the blink ability... only if you train.",
+        "You give the potion to Mira. You gain the blink ability\nonly if you train.",
+        "You give the potion to Mira. You gain the blink ability?",
+        "You give the potion to Mira. You gain the blink ability!?",
+        "You give the potion to Mira. You do not gain the blink ability.",
+    ] {
+        give("potion", prose, false);
+    }
+}
+
+#[test]
+fn only_the_approved_ability_gain_can_be_narrated() {
+    for (prose, fallback) in [
+        ("You gain the beacon ability.", false),
+        ("You gain the blink ability.", true),
+    ] {
+        let mut engine = fixture("potion");
+        let request = engine.request(
+            "learn",
+            Intent::FreeText {
+                kind: PlayInputKind::Action,
+                text: "I learn beacon.".into(),
+            },
+        );
+        let (receipt, _) = execute(
+            &mut engine,
+            &request,
+            &Command::Learn {
+                ability: "beacon".into(),
+            },
+            prose,
+        );
+        assert!(
+            matches!(receipt.events()[0].outcome(), Effect::Learned { ability, .. }
+            if ability == "beacon")
+        );
+        assert_eq!(receipt.play().unwrap().fallback, fallback);
+        assert_eq!(
+            receipt.narration(),
+            if fallback {
+                "You learn beacon at rank 1."
+            } else {
+                prose
+            }
+        );
+    }
+}
+
+#[test]
+fn actually_consuming_the_potion_can_be_narrated() {
+    let mut engine = fixture("potion");
+    let request = engine.request(
+        "consume",
+        Intent::FreeText {
+            kind: PlayInputKind::Action,
+            text: "I drink the potion.".into(),
+        },
+    );
+    let prose = "You drink the potion.";
+    let (receipt, _) = execute(
+        &mut engine,
+        &request,
+        &Command::Consume {
+            item: "potion".into(),
+        },
+        prose,
+    );
+    assert!(
+        matches!(receipt.events()[0].outcome(), Effect::Consumed { item, .. } if item == "potion")
+    );
+    assert!(!receipt.play().unwrap().fallback);
+    assert_eq!(receipt.narration(), prose);
+}
+
+#[test]
+fn previously_accepted_gift_prose_replays_without_generation() {
+    let mut engine = fixture("potion");
+    let command = Command::Give {
+        item: "potion".into(),
+        to: "mira".into(),
+        quantity: 1,
+    };
+    let request = engine.request(
+        "ownership-history",
+        Intent::FreeText {
+            kind: PlayInputKind::Action,
+            text: "I give the potion to Mira.".into(),
+        },
+    );
+    let (receipt, _) = execute(
+        &mut engine,
+        &request,
+        &command,
+        "Mira now holds the potion.",
+    );
+    // Reconstruct prior accepted stock receipts by substituting prose that
+    // passed the old provider-output check, without altering its event or metadata.
+    let receipt_bytes = serde_json::to_string(&receipt).unwrap();
+    let current_prose = serde_json::to_string(receipt.narration()).unwrap();
+    assert_eq!(receipt_bytes.matches(&current_prose).count(), 2);
+    for prose in [
+        "You give the potion to Mira. Mira drinks it.",
+        "You place the potion in Mira's hand with a gentle nod. You gain the blink ability.",
+    ] {
+        let old_prose = serde_json::to_string(prose).unwrap();
+        let bytes = receipt_bytes.replace(&current_prose, &old_prose);
+        let mut restored =
+            Engine::restore(engine.seed().clone(), std::slice::from_ref(&bytes)).unwrap();
+        assert_eq!(restored.canonical_bytes(), engine.canonical_bytes());
+        let mut no_provider = ScriptFakeProvider::default();
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        let retry = play::execute(
+            &mut restored,
+            &request,
+            &mut no_provider,
+            &cancel,
+            &profile(),
+        )
+        .unwrap();
+        assert!(no_provider.seen.is_empty());
+        assert_eq!(serde_json::to_string(&retry).unwrap(), bytes);
+    }
 }
 
 #[test]

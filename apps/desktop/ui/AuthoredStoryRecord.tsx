@@ -1,0 +1,521 @@
+import { createContext, useContext, type ReactNode } from "react";
+import type { CreatorTitle } from "./creator-library";
+import type {
+    CreatorExchange,
+    CreatorHistory,
+    CreatorTurnVoice,
+    CreatorVoiceFallbackReason,
+} from "./creator-play";
+import type { CreatorSceneValue } from "./creator-play-effects";
+import { sameScope, type Scope } from "./model";
+import { ReaderVoice } from "./ReaderTranscript";
+
+export function AuthoredSceneArt({
+    title,
+    image,
+}: {
+    title: CreatorTitle;
+    image?: string;
+}) {
+    const picture = image && title.sceneImages?.find(({ id }) => id === image);
+    if (!picture) return null;
+    return (
+        <details className="authored-art">
+            <summary>
+                <img src={picture.src} alt="" />
+                <span>{picture.label}</span>
+            </summary>
+            <img
+                className="authored-scene-art"
+                src={picture.src}
+                alt={picture.label}
+            />
+        </details>
+    );
+}
+
+export function AuthoredScene({
+    title,
+    scene,
+}: {
+    title: CreatorTitle;
+    scene: CreatorSceneValue;
+}) {
+    return (
+        <section className="authored-scene">
+            <h3>{scene.title}</h3>
+            <ReaderVoice speaker="Narrator" text={scene.text} />
+            <AuthoredSceneArt title={title} image={scene.image_id} />
+        </section>
+    );
+}
+
+function sourceExchange(history: CreatorHistory | null | undefined, event: number, scope?: Scope) {
+    const matches = (turn: CreatorExchange) => turn.eventIds.includes(event) &&
+        (!scope || (turn.originalScope && sameScope(turn.originalScope, scope)));
+    return history?.exchanges.find(matches) ?? history?.citedExchanges?.find(matches);
+}
+
+export function CreatorSource({
+    history,
+    source,
+    originalScope,
+    onOpen,
+}: {
+    history: CreatorHistory | null;
+    source?: number;
+    originalScope?: Scope;
+    onOpen: (boundary: number) => void;
+}) {
+    if (source === undefined) return null;
+    const exchange = sourceExchange(history, source, originalScope);
+    return exchange ? (
+        <button
+            type="button"
+            className="sheet-source"
+            onClick={() => onOpen(exchange.after)}
+        >
+            View exchange
+        </button>
+    ) : (
+        <small className="sheet-dim">Source event {source}</small>
+    );
+}
+
+export const EarlierExchangeContext = createContext<{
+    history: CreatorHistory | null;
+    open: (boundary: number, origin: HTMLButtonElement) => void;
+} | null>(null);
+
+export function EarlierExchange({
+    event,
+    label = "Read earlier exchange",
+}: {
+    event: number;
+    label?: string;
+}) {
+    const reader = useContext(EarlierExchangeContext);
+    const earlier = sourceExchange(reader?.history, event);
+    if (!reader || !earlier) return null;
+    return (
+        <button
+            type="button"
+            className="sheet-source"
+            onClick={(e) => reader.open(earlier.after, e.currentTarget)}
+        >
+            {label}
+        </button>
+    );
+}
+
+function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
+    const gameplay = exchange.creator?.gameplay;
+    if (!gameplay?.length) return null;
+    return (
+        <ul className="authored-receipt-events">
+            {gameplay.map(
+                (
+                    {
+                        kind,
+                        title,
+                        detail,
+                        source,
+                        agreement,
+                        trust,
+                        practical,
+                        handoff,
+                        division,
+                        conduct,
+                    },
+                    index,
+                ) => (
+                    <li key={`${source}-${kind}-${index}`}>
+                        <strong>{title}</strong>
+                        {division?.relay ? <>
+                            {division.relay.place_offer ? <>
+                                <span>{division.relay.place_offer.holder} · one return place</span>
+                                {division.relay.place_offer.condition && <span>{division.relay.place_offer.condition}</span>}
+                                {division.relay.place_offer.public_source != null &&
+                                    <span>{division.relay.place_offer.individual ? "Spoken to one person" : "Heard by the waiting group"} · {division.relay.place_offer.member_reply}</span>}
+                                {division.relay.place_offer.assigned_to &&
+                                    <span>Recognizing the person on return · {division.relay.place_offer.assigned_to}</span>}
+                                {division.relay.place_offer.returned && <span>The person reclaimed their place.</span>}
+                            </> : division.relay.finding ? <>
+                                {division.relay.inspection_part && <span>Inspected · {division.relay.inspection_part}</span>}
+                                <span>{division.speaker}’s finding · {division.relay.finding}</span>
+                            </> : <>
+                                <span>{division.relay.issuer}’s account of {division.relay.subject}</span>
+                                <span>{division.relay.delivery !== undefined
+                                    ? "Passed on by you" : "You asked to pass it on"}</span>
+                                {division.relay.recipient && <span>Recipient · {division.relay.recipient}</span>}
+                            </>}
+                        </> : division && <>
+                            <span>{division.helper} · {division.helper_task}</span>
+                            {division.player_task && <span>Your part · {division.player_task}</span>}
+                            {division.recipient && <span>Recipient · {division.recipient}</span>}
+                        </>}
+                        {practical ? (
+                            <>
+                                <span>
+                                    {practical.tool} · {practical.operation} ·{" "}
+                                    {practical.target}
+                                </span>
+                                <span>{practical.limit}</span>
+                                <small>
+                                    Witnessed by{" "}
+                                    {[
+                                        exchange.actor.name,
+                                        ...(exchange.witnesses ?? []),
+                                    ].join(", ")}
+                                </small>
+                            </>
+                        ) : (
+                            detail && <span>{detail}</span>
+                        )}
+                        <small>
+                            Event {source}
+                            {agreement !== undefined &&
+                                ` · Agreement ${agreement}`}
+                            {conduct?.account !== undefined && (
+                                <EarlierExchange
+                                    event={conduct.account}
+                                    label="Read the original observation"
+                                />
+                            )}
+                            {handoff && (
+                                <>
+                                    <EarlierExchange
+                                        event={handoff.work}
+                                        label="View the witnessed work"
+                                    />
+                                    <EarlierExchange
+                                        event={handoff.signed}
+                                        label="View the signed handoff"
+                                    />
+                                    {handoff.delivered !== source && (
+                                        <EarlierExchange
+                                            event={handoff.delivered}
+                                            label="View the delivery"
+                                        />
+                                    )}
+                                </>
+                            )}
+                            {trust?.basis !== undefined &&
+                                ` · Based on event ${trust.basis}`}
+                        </small>
+                        {trust?.basis !== undefined &&
+                            trust.basis !== source && (
+                                <EarlierExchange event={trust.basis} />
+                            )}
+                    </li>
+                ),
+            )}
+        </ul>
+    );
+}
+
+const voiceFallback: Record<CreatorVoiceFallbackReason, string> = {
+    rule_response:
+        "The story rules determined this answer from your shared history.",
+    witnessed_recall:
+        "Checked what you and this character heard on this timeline.",
+    model_unavailable: "No local model was ready.",
+    generation_failed: "The local model could not finish generating this reply.",
+    wording_rejected: "The generated wording did not pass the scene or dialogue checks.",
+    unsupported_turn: "Local phrasing was unavailable for this turn.",
+    busy: "The local model was busy.",
+    stale: "The active session changed during generation.",
+    unavailable: "The local model request could not be completed.",
+};
+
+export function AuthoredTurnReceipt({
+    exchange,
+    voice,
+    interpreted = false,
+    acceptedReply,
+}: {
+    exchange: CreatorExchange;
+    voice?: CreatorTurnVoice;
+    interpreted?: boolean;
+    acceptedReply?: ReactNode;
+}) {
+    const effects = exchange.creator;
+    const modelLabel = voice?.provenance === "local_model" && (
+        voice.suggested_lead ? "Local model suggestion"
+            : voice.presentation ? "Local model reaction" : "Local model dialogue"
+    );
+    return (
+        <div className="authored-turn-receipt">
+            <p className="authored-turn-source">
+                Accepted {exchange.eventIds.length === 1 ? "event" : "events"}{" "}
+                {exchange.eventIds.join(", ")} ·{" "}
+                {voice?.provenance === "local_model"
+                    ? `${modelLabel} · ${voice.model_profile}`
+                    : voice?.reason === "witnessed_recall"
+                      ? "Conversation memory"
+                      : exchange.arrival
+                        ? "Accepted world action"
+                        : "Authored response"}
+            </p>
+            {voice?.witnessed_event !== undefined && voice.witnessed_event <= exchange.before && (
+                <p className="authored-turn-source">Witnessed event {voice.witnessed_event}</p>
+            )}
+            {voice?.provenance === "local_model" && voice.suggested_lead && (
+                <p className="authored-turn-source">
+                    <strong>Lead behind the suggestion</strong>{" "}
+                    {voice.suggested_lead}
+                </p>
+            )}
+            {voice?.provenance === "authored_fallback" && (
+                <p className="authored-turn-source">
+                    {voiceFallback[voice.reason]}
+                </p>
+            )}
+            <GameplayRows exchange={exchange} />
+            {effects &&
+                (effects.notes.length > 0 ||
+                    effects.stats.length > 0 ||
+                    !!effects.scenes?.length ||
+                    effects.ending) && (
+                    <ul className="authored-receipt-events">
+                        {effects.notes.map(({ id, title, phrase }) => (
+                            <li key={`note-${id}`}>
+                                <strong>{title}</strong>
+                                <span>Note matched “{phrase}”.</span>
+                                <small>Event {effects.source}</small>
+                            </li>
+                        ))}
+                        {effects.stats.map(
+                            ({ id, name, previous, value, phrase }) => (
+                                <li key={`stat-${id}`}>
+                                    <strong>
+                                        {name} {previous} → {value}
+                                    </strong>
+                                    <span>Matched “{phrase}”.</span>
+                                    <small>Event {effects.source}</small>
+                                </li>
+                            ),
+                        )}
+                        {effects.scenes?.map(({ id, title, source }) => (
+                            <li key={`scene-${id}`}>
+                                <strong>{title}</strong>
+                                <span>Scene reached</span>
+                                <small>Event {source}</small>
+                            </li>
+                        ))}
+                        {effects.ending && (
+                            <li>
+                                <strong>{effects.ending.title}</strong>
+                                <span>{effects.ending.epilogue}</span>
+                                <small>
+                                    Ending · Event {effects.ending.source}
+                                </small>
+                            </li>
+                        )}
+                    </ul>
+                )}
+            {interpreted && (
+                <div className="reader-turn-option-group">
+                    <strong>Accepted interpretation</strong>
+                    <p>{exchange.input}</p>
+                    {exchange.interpretation?.model_profile && (
+                        <small className="reader-narration-source">
+                            Local model ·{" "}
+                            {exchange.interpretation.model_profile}
+                        </small>
+                    )}
+                </div>
+            )}
+            {acceptedReply && (
+                <div className="reader-turn-option-group">
+                    <strong>
+                        {exchange.reply
+                            ? "Accepted reply"
+                            : "Accepted narration"}
+                    </strong>
+                    {acceptedReply}
+                </div>
+            )}
+        </div>
+    );
+}
+
+export function AuthoredStoryRecord({
+    history,
+    title,
+    onOpenExchange,
+}: {
+    history: CreatorHistory | null;
+    title: CreatorTitle;
+    onOpenExchange: (boundary: number) => void;
+}) {
+    if (!history) return <p className="sheet-dim">Opening the story record.</p>;
+
+    const { goal, agreements, custody, ending, scenes, work } =
+        history.creator ?? {};
+    const clues = title.creator_rules?.endings.flatMap((ending) => {
+        const hint = ending.hint?.trim();
+        if (!hint) return [];
+        const stat = history.creator?.stats.find(
+            ({ id }) => id === ending.condition?.stat,
+        );
+        return [{ id: ending.id, hint, stat }];
+    });
+    const link = (source: number) => (
+        <CreatorSource
+            history={history}
+            source={source}
+            onOpen={onOpenExchange}
+        />
+    );
+
+    return (
+        <>
+            <section className="sheet-section">
+                <h3>Goal</h3>
+                {goal ? (
+                    <ul className="sheet-records">
+                        <li>
+                            <span>
+                                <strong>{goal.title}</strong> ·{" "}
+                                {goal.status === "completed"
+                                    ? "Completed"
+                                    : "Active"}
+                            </span>
+                            {link(goal.source)}
+                        </li>
+                    </ul>
+                ) : (
+                    <p className="sheet-dim">No goal has been set.</p>
+                )}
+            </section>
+            <section className="sheet-section">
+                <h3>Agreements and obligations</h3>
+                {agreements?.length ? (
+                    <ul className="sheet-records">
+                        {agreements.map(
+                            ({ id, partner, terms, status, source }) => (
+                                <li key={id}>
+                                    <span>
+                                        <strong>{partner}</strong> · {status}
+                                        <br />
+                                        {terms}
+                                    </span>
+                                    {link(source)}
+                                </li>
+                            ),
+                        )}
+                    </ul>
+                ) : (
+                    <p className="sheet-dim">
+                        No agreements have been recorded.
+                    </p>
+                )}
+            </section>
+            {!!custody?.length && (
+                <section className="sheet-section">
+                    <h3>Custody</h3>
+                    <ul className="sheet-records">
+                        {custody.map(
+                            ({ name, holder, allocation, source }, index) => (
+                                <li key={`${source}-${name}-${index}`}>
+                                    <span>
+                                        <strong>{name}</strong> · {holder}
+                                        <br />
+                                        {allocation}
+                                    </span>
+                                    {link(source)}
+                                </li>
+                            ),
+                        )}
+                    </ul>
+                </section>
+            )}
+            {!!work?.length && (
+                <section className="sheet-section">
+                    <h3>Objects</h3>
+                    <ul className="sheet-records">
+                        {work.map(({ name, condition, source }) => (
+                            <li key={`${source}-${name}`}>
+                                <span>
+                                    <strong>{name}</strong> · {condition}
+                                </span>
+                                {link(source)}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+            {!!clues?.length && !ending && (
+                <section className="sheet-section">
+                    <h3>Ending clues</h3>
+                    <ul className="sheet-records">
+                        {clues.map(({ id, hint, stat }) => (
+                            <li key={id}>
+                                <span>
+                                    {hint}
+                                    {stat && (
+                                        <>
+                                            <br />
+                                            <small>
+                                                {stat.name} · {stat.value} /{" "}
+                                                {stat.max}
+                                                {stat.unit && ` ${stat.unit}`}
+                                            </small>
+                                        </>
+                                    )}
+                                </span>
+                                {stat?.source !== undefined &&
+                                    link(stat.source)}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+            {(ending || !!scenes?.length) && (
+                <section className="sheet-section">
+                    <h3>Story milestones</h3>
+                    <ul className="sheet-records">
+                        {scenes?.map(({ id, title, source }) => (
+                            <li key={id}>
+                                <span>{title}</span>
+                                {link(source)}
+                            </li>
+                        ))}
+                        {ending && (
+                            <li>
+                                <span>
+                                    <strong>{ending.title}</strong>
+                                    <br />
+                                    {ending.epilogue}
+                                </span>
+                                {link(ending.source)}
+                            </li>
+                        )}
+                    </ul>
+                </section>
+            )}
+            <section className="sheet-section">
+                <h3>Turn receipts</h3>
+                {history.exchanges.length ? (
+                    <ul className="sheet-records authored-receipts">
+                        {history.exchanges
+                            .slice()
+                            .reverse()
+                            .map((exchange) => (
+                                <li key={exchange.id}>
+                                    <div>
+                                        <strong>{exchange.input}</strong>
+                                        <GameplayRows exchange={exchange} />
+                                    </div>
+                                    {link(exchange.after)}
+                                </li>
+                            ))}
+                    </ul>
+                ) : (
+                    <p className="sheet-dim">No turns have been accepted.</p>
+                )}
+            </section>
+        </>
+    );
+}

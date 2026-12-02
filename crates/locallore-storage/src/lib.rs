@@ -89,6 +89,15 @@ pub struct StoreInfo {
     pub sqlite_version: String,
 }
 
+/// Studio publishes the first supplement in its original format. Later
+/// publications carry their expected position so two editors cannot replace a job.
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum AssignmentPublication {
+    First(locallore::story_authoring::CreatorFollowOnRule),
+    Later { index: usize, rule: locallore::story_authoring::CreatorLaterAssignmentRule },
+}
+
 /// No connection, SQL executor or deserializer for accepted events crosses this boundary.
 pub struct Store {
     // Field order is intentional: SQLite closes BEFORE all staging reservations.
@@ -727,6 +736,76 @@ impl Store {
         )?;
         Ok(())
     }
+    /// Install a Studio supplement once. A new replay recipe activates it in play.
+    /// Original receipts, forks, player preferences and entity identifiers stay intact.
+    pub fn extend_creator_assignment(
+        &mut self,
+        scope: &Scope,
+        assignment: AssignmentPublication,
+    ) -> Result<()> {
+        self.extend_assignment_with_backup(scope, assignment, None)
+    }
+
+    /// The callback receives this one campaign before the supplement, captured
+    /// under the same write transaction as the compatibility replay.
+    pub fn extend_assignment_with_backup(
+        &mut self,
+        scope: &Scope,
+        assignment: AssignmentPublication,
+        backup: Option<&mut dyn FnMut(PlayableArchive, &Seed) -> Result<()>>,
+    ) -> Result<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (title, raw): (String, String) = tx.query_row(
+            "SELECT title, seed_json FROM stories WHERE story_id=?1 AND root_branch=?2",
+            (&scope.story, &scope.branch), |row| Ok((row.get(0)?, row.get(1)?))
+        ).optional()?.ok_or(StorageError::NotFound)?;
+        let mut seed: Seed = serde_json::from_str(&raw).map_err(|_| StorageError::Integrity)?;
+        if seed.scope != *scope { return Err(StorageError::Integrity); }
+        let origin = seed.initial_world.as_mut().ok_or(StorageError::InvalidInput)?;
+        if origin.creator_kind != Some(locallore::story_authoring::CreatorKindV1::Story) {
+            return Err(StorageError::InvalidInput);
+        }
+        let rules = origin.creator_rules.as_mut().ok_or(StorageError::InvalidInput)?;
+        match assignment {
+            AssignmentPublication::First(rule) => {
+                if let Some(installed) = &rules.follow_on {
+                    return if installed == &rule { Ok(()) } else { Err(StorageError::DuplicateStory) };
+                }
+                rules.follow_on = Some(rule);
+            }
+            AssignmentPublication::Later { index, rule } => {
+                if let Some(installed) = rules.later_assignments.get(index) {
+                    return if installed == &rule { Ok(()) } else { Err(StorageError::DuplicateStory) };
+                }
+                if rules.follow_on.is_none() || rules.later_assignments.len() != index {
+                    return Err(StorageError::InvalidInput);
+                }
+                rules.later_assignments.push(rule);
+            }
+        }
+        let (_, updated) = Self::validated_story_input(&title, seed)?;
+        let original = if backup.is_some() {
+            Some(Self::archive_snapshot(&tx, &scope.story, &|| false).map_err(|_| StorageError::BackupRequired)?)
+        } else { None };
+        tx.execute("UPDATE stories SET seed_json=?2 WHERE story_id=?1", (&scope.story, updated))?;
+        {
+            let mut branches = tx.prepare("SELECT branch_id FROM branches WHERE story_id=?1")?;
+            let rows = branches.query_map([&scope.story], |r| r.get::<_,String>(0))?;
+            for branch in rows {
+                // Replay each retained history against the supplemented seed before publishing.
+                // A change that invalidates even one recorded decision rolls back the update.
+                turns::read_engine_retained(&tx, &Scope { story: scope.story.clone(), branch: branch? })
+                    .map_err(|_| StorageError::Integrity)?;
+            }
+        }
+        if let (Some(write), Some(archive)) = (backup, original) {
+            let original_seed = serde_json::from_str(&raw).map_err(|_| StorageError::Integrity)?;
+            write(archive, &original_seed)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Loads only the requested root seed. It never trusts a cached projection as canon.
     pub fn load_seed(&self, scope: &Scope) -> Result<Seed> {
         let json: String = self

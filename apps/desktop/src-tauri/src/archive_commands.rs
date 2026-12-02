@@ -16,7 +16,7 @@ mod archive_authorization_tests;
 
 // Reuse Host's native grant and exact durable session/scope/head checks without
 // constructing the legacy readable-inspection bundle to authorize a transfer.
-fn authorize_export(
+pub(crate) fn authorize_export(
     host: &Host,
     session: &str,
     scope: &Scope,
@@ -152,10 +152,10 @@ pub async fn archive_export(
             let (path, fail) = if let Some(test) = test {
                 (test.output()?, test.fail_after())
             } else {
-                (crate::exports::choose_directory(owner)?, None)
+                (crate::exports::choose_archive_directory(owner)?, None)
             };
             #[cfg(not(feature = "dev-harness"))]
-            let (path, fail) = (crate::exports::choose_directory(owner)?, None);
+            let (path, fail) = (crate::exports::choose_archive_directory(owner)?, None);
             archive::publish(w, &token, path, fail)
         })
     })

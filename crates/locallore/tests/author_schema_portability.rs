@@ -62,6 +62,8 @@ fn origin() -> InitialWorldOriginV1 {
         reviewed: input,
         accepted: proposal,
         title: "Ashglass portable author schema".into(),
+        creator_kind: None,
+        creator_rules: None,
     }
 }
 fn scope() -> Scope {

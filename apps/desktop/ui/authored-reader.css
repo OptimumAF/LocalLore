@@ -1,0 +1,478 @@
+.reader-shell .authored-location {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.reader-shell .authored-location > button {
+    flex: 0 0 auto;
+}
+
+.reader-shell.authored-reader .reader-header-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.reader-shell .authored-openings-button {
+    min-height: 2.75rem;
+}
+
+.authored-composer-tools {
+    display: grid;
+    gap: 0.4rem;
+}
+
+.authored-reply-length {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.authored-reply-length select {
+    min-height: 2.75rem;
+}
+
+.authored-tool-actions,
+.authored-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.reader-shell.authored-reader .reader-composer {
+    position: relative;
+    z-index: 3;
+    overflow: visible;
+}
+
+.reader-shell.authored-reader .reader-composer-inner {
+    position: relative;
+}
+
+.reader-shell.authored-reader
+    .reader-compose-row:has(.reader-suggestions-toggle) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: clamp(0.2rem, 1.4vw, 0.45rem);
+}
+
+.reader-shell.authored-reader .reader-tools-panel {
+    position: absolute;
+    inset-inline: clamp(0.8rem, 3vw, 1.65rem);
+    bottom: calc(100% + 0.45rem);
+    box-shadow: 0 0.4rem 1.2rem #0007;
+}
+
+.reader-shell .reader-suggestions-toggle[aria-expanded="true"] {
+    border-color: var(--reader-accent);
+    color: var(--reader-accent);
+}
+
+.reader-shell .authored-tool-actions button,
+.reader-shell .authored-suggestions button {
+    min-height: 2.75rem;
+    white-space: normal;
+}
+
+.reader-shell .authored-turn-controls {
+    display: grid;
+    gap: 0.35rem;
+}
+
+.authored-turn-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.35rem;
+}
+
+.reader-shell .authored-turn-actions > button {
+    min-height: 2.75rem;
+    padding-inline: 0.62rem;
+    border-color: transparent;
+    color: var(--reader-muted);
+    background: transparent;
+    font-size: 0.82em;
+}
+
+.reader-shell .authored-turn-actions > button[aria-expanded="true"] {
+    border-color: var(--reader-line);
+    color: var(--reader-accent);
+    background: var(--reader-surface);
+}
+
+.authored-turn-panel:not([hidden]),
+.authored-turn-receipt {
+    display: grid;
+    gap: 0.65rem;
+}
+
+.authored-turn-panel {
+    min-width: 0;
+    padding: clamp(0.65rem, 2.6vw, 0.95rem);
+    border: 1px solid var(--reader-line);
+    border-radius: 0.7rem;
+    background: var(--reader-paper);
+}
+
+.authored-turn-source {
+    margin: 0;
+    color: var(--reader-muted);
+    font-size: 0.82em;
+}
+
+.authored-prose {
+    margin: 0;
+    padding-inline-start: 0.72rem;
+    border-inline-start: 1px solid var(--reader-line);
+    color: var(--reader-ink);
+    font:
+        1.03em/1.65 Georgia,
+        "Times New Roman",
+        serif;
+}
+
+.reader-shell.authored-reader .reader-voice-compact .reader-voice-body {
+    padding-block: 0.4rem;
+    border-block-color: transparent;
+    border-inline-end-color: transparent;
+    background: transparent;
+}
+
+.authored-opening-choice,
+.authored-scene,
+.authored-interpretation {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.authored-interpretation {
+    justify-items: start;
+}
+
+.authored-interpretation p {
+    margin-block: 0.35rem;
+    overflow-wrap: anywhere;
+}
+
+.authored-opening-choice > select {
+    min-height: 2.75rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--sheet-border);
+    border-radius: 0.35rem;
+    color: var(--sheet-text);
+    background: var(--sheet-raised);
+}
+
+.authored-scene-art {
+    display: block;
+    width: 100%;
+    max-height: min(24rem, 50dvh);
+    object-fit: contain;
+    border-radius: 0.55rem;
+    margin-block-start: 0.35rem;
+    background: var(--reader-narration);
+}
+
+.authored-art > summary {
+    display: flex;
+    width: fit-content;
+    max-width: 100%;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.75rem;
+    padding: 0.2rem 0.55rem 0.2rem 0.2rem;
+    border: 1px solid var(--reader-line);
+    border-radius: 0.6rem;
+    color: var(--reader-muted);
+    background: var(--reader-paper);
+    font-size: 0.85em;
+    list-style: none;
+    cursor: pointer;
+}
+
+.authored-art > summary::-webkit-details-marker {
+    display: none;
+}
+
+.authored-art > summary::after {
+    content: "";
+    flex: 0 0 auto;
+    width: 0.4rem;
+    height: 0.4rem;
+    border-inline-end: 1px solid currentColor;
+    border-block-end: 1px solid currentColor;
+    transform: rotate(45deg);
+}
+
+.authored-art[open] > summary::after {
+    transform: rotate(225deg);
+}
+
+.authored-art > summary img {
+    width: 2.5rem;
+    height: 2.2rem;
+    object-fit: cover;
+    border-radius: 0.3rem;
+}
+
+.authored-reader .reader-opening > h2,
+.authored-scene > h3 {
+    margin: 0;
+    font:
+        500 1.2rem Georgia,
+        serif;
+}
+
+.authored-receipt-events {
+    display: grid;
+    gap: 0.55rem;
+    padding: 0;
+    margin: 0.35rem 0 0;
+    list-style: none;
+}
+
+.authored-receipt-events > li {
+    display: grid;
+    gap: 0.15rem;
+    overflow-wrap: anywhere;
+}
+
+.authored-receipt-events small {
+    color: var(--sheet-muted, var(--reader-muted));
+}
+
+.authored-receipts > li > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.authored-sheet {
+    --reader-paper: var(--shell-raised);
+    --reader-surface: var(--shell-card);
+    --reader-ink: var(--shell-ink);
+    --reader-muted: var(--shell-soft);
+    --reader-line: var(--shell-line);
+    --reader-accent: var(--shell-gold);
+    --creator-accent: var(--shell-gold);
+}
+
+.authored-sheet .sheet-person .reader-portrait {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: clamp(3.25rem, 15vw, 5rem);
+    aspect-ratio: 1;
+    overflow: hidden;
+    border: 1px solid var(--sheet-border);
+    border-radius: 50%;
+    color: var(--sheet-accent);
+    background: var(--sheet-raised);
+    font:
+        1.4rem Georgia,
+        serif;
+}
+
+.authored-sheet .sheet-person .reader-portrait img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.authored-sheet .sheet-vitals dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.5rem;
+}
+
+.authored-sheet .authored-profile {
+    display: grid;
+    gap: 0.85rem;
+}
+
+.authored-profile fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.authored-profile-name {
+    display: grid;
+    flex: 1 1 auto;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.authored-profile-name input {
+    width: 100%;
+    border: 1px solid var(--sheet-border);
+    background: var(--sheet-raised);
+    color: var(--sheet-text);
+}
+
+.authored-profile input[type="file"] {
+    max-width: 100%;
+}
+
+.authored-reader .reader-voice-copy,
+.authored-sheet .sheet-body,
+.authored-reader .reader-turn-panel,
+.authored-reader .reader-clarification {
+    overflow-wrap: anywhere;
+}
+
+.authored-art:not([open]) > summary {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    align-items: end;
+    width: min(100%, 35rem);
+    height: clamp(5.5rem, 13vw, 8rem);
+    box-sizing: border-box;
+    padding: 0.65rem 0.8rem;
+    color: white;
+}
+
+.authored-art:not([open]) > summary::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(0deg, #100f18e6, #100f1800 85%);
+}
+
+.authored-art:not([open]) > summary img {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    width: 100%;
+    height: 100%;
+}
+
+.authored-art:not([open]) > summary::after {
+    margin: 0 0.15rem 0.38rem auto;
+}
+
+@media (max-width: 520px) {
+    .reader-shell.authored-reader .reader-compose-row:has(form) {
+        grid-template-columns: auto auto minmax(0, 1fr);
+        align-items: center;
+    }
+
+    .reader-shell.authored-reader .reader-compose-form {
+        grid-column: 1 / -1;
+    }
+
+    .reader-shell.authored-reader .reader-compose-row > button {
+        min-height: 2rem;
+        padding-inline: 0.55rem;
+        border-color: transparent;
+        color: var(--reader-muted);
+        background: transparent;
+    }
+
+    .authored-reader .reader-voice-player {
+        max-width: 94%;
+    }
+}
+
+.reader-model-line {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.75rem;
+    font-size: 0.8rem;
+    color: var(--reader-muted);
+}
+.reader-model-line button {
+    font: inherit;
+}
+.cast-availability {
+    margin: 0.15rem 0 0.5rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.authored-cast-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.65rem;
+    font-size: 0.85rem;
+    color: var(--reader-muted);
+}
+
+.reader-shell .authored-cast-links button {
+    min-height: 2rem;
+    padding: 0.15rem 0.45rem;
+    color: var(--reader-accent);
+    border-color: var(--reader-line);
+}
+
+.timeline-find {
+    display: grid;
+    gap: 0.45rem;
+    margin-bottom: 0.8rem;
+}
+.timeline-find input {
+    width: 100%;
+    padding: 0.65rem;
+    color: inherit;
+    border: 1px solid var(--border, #48444c);
+    background: transparent;
+    border-radius: 0.45rem;
+}
+.reader-timeline-list .timeline-exchange {
+    display: grid;
+    gap: 0.3rem;
+    width: 100%;
+    text-align: left;
+    color: inherit;
+    background: transparent;
+    padding: 0.55rem 0;
+    border: 0;
+    cursor: pointer;
+}
+.timeline-exchange strong span,
+.timeline-exchange small {
+    color: var(--muted, #b4abb8);
+    font-weight: 400;
+}
+.timeline-exchange:focus-visible,
+.timeline-exchange:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+}
+
+.authored-header-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 0.3rem;
+}
+.authored-header-actions button {
+    min-height: 2.75rem;
+}
+.character-status progress {
+    display: block;
+    width: 100%;
+    height: 0.45rem;
+    accent-color: var(--reader-accent);
+}
+.character-stats {
+    margin: 0;
+}
+.character-stats > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding-block: 0.4rem;
+}
+.character-stats dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}

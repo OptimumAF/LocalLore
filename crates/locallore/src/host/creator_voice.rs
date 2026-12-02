@@ -1093,6 +1093,8 @@ struct SharedCharacterContext {
     #[serde(skip)]
     situated_account: Option<Vec<(String, bool)>>,
     #[serde(skip)]
+    declared_cost: Option<Vec<String>>,
+    #[serde(skip)]
     location_name: Option<String>,
     #[serde(skip)]
     excerpt_source: Option<String>,
@@ -2282,6 +2284,7 @@ fn shared_character_context(
             eligible_facts.push(description.strip_prefix(&label).unwrap_or(description));
         }
     }
+    let declared_cost = evidence::declared_cost(&topic, &eligible_facts);
     let situated_account = evidence::situated_account(&topic, &eligible_facts);
     let perception_limits = evidence::perception_limits(&topic, &eligible_facts);
     let observation_under_constraint =
@@ -2489,6 +2492,7 @@ fn shared_character_context(
         shared_given_name: engine.state().actors.iter().any(|(id,other)|id!=speaker && other.name.split_whitespace().next()==actor.name.split_whitespace().next()),
         perception_limits,
         situated_account,
+        declared_cost,
         excerpt_source,
         location_name,
         speaker: bounded(&actor.name, 48),

@@ -26,6 +26,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub situated_account: Option<Vec<(String, bool)>>,
     #[serde(skip)]
+    pub declared_cost: Option<Vec<String>>,
+    #[serde(skip)]
     pub observation_under_constraint: Option<String>,
     #[serde(skip)]
     pub own_scene_statements: Vec<String>,
@@ -315,6 +317,7 @@ impl Host {
             own_scene_statements,
             perception_limits: character.perception_limits,
             situated_account: character.situated_account,
+            declared_cost: character.declared_cost,
             observation_under_constraint: character.observation_under_constraint,
             personal_words,
             witnessed_prompt,

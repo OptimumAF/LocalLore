@@ -60,6 +60,32 @@ pub(super) fn asks_personal_preference(draft: &str) -> bool {
             ["would you", "do you want", "would feel", "would suit you"].iter().any(|s|t.contains(s))
 }
 
+/// A hypothetical cost is public information only when an eligible world
+/// statement actually declares the exchange. Never inspect an action's
+/// unpublished success message or an ending to answer this question.
+pub(super) fn declared_cost(query: &[String], facts: &[&str]) -> Option<Vec<String>> {
+    let has = |word: &str| query.iter().any(|w| w==word);
+    if !(has("would") || has("if") || has("will")) ||
+        !(has("cost") || has("spend") || has("sacrifice") ||
+          has("many") && has("how") && (has("happens") || has("take") || has("need"))) {
+        return None;
+    }
+    let topic: Vec<_>=query.iter().filter(|w| voice_keyword(w) && !matches!(w.as_str(),
+        "would"|"actually"|"cost"|"costs"|"takes"|"what"|"that"|"this"|"will"|"many"|"happens"|
+        "there"|"your"|"spend"|"need"|"take"|"sacrifice"|"could"|"were")).map(|w|noun_key(w)).collect();
+    let mut matches=Vec::new();
+    for s in facts.iter().flat_map(|f| f.split_inclusive(['.','!','?'])).map(str::trim) {
+        let w:Vec<_>=words(s).collect();
+        if !s.ends_with('.') || s.len()>230 || !w.iter().any(|w| matches!(w.as_str(),
+            "costs"|"cost"|"requires"|"consumes"|"spends"|"takes"|"leaves"|"forgoes"|"sacrifices")) {continue;}
+        let score=topic.iter().filter(|q|w.iter().any(|t|noun_key(t)==**q)).count();
+        if score>0 { matches.push((score,s)); }
+    }
+    let best=matches.iter().map(|(score,_)|*score).max().unwrap_or(0);
+    let unique:std::collections::BTreeSet<_>=matches.into_iter().filter(|(score,_)| *score==best).map(|(_,s)|s).collect();
+    Some(unique.into_iter().take(3).map(str::to_owned).collect())
+}
+
 /// A request for the limits of a position differs from asking what to do there.
 /// Keep only shared sentences about the subject or an explicit observation boundary.
 pub(super) fn situated_account(query: &[String], facts: &[&str]) -> Option<Vec<(String, bool)>> {

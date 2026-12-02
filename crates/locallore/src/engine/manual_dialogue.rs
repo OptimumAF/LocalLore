@@ -203,12 +203,24 @@ pub(super) enum CreatorRecipe {
     ActiveLoanTitle,
     ActiveLoanPlain,
     CheckedToolTitle,
+    LocatedTitle,
+    LocatedPlain,
+    LocatedWatch(u8),
 }
 
 impl CreatorRecipe {
     pub(super) fn for_seed(seed: &Seed) -> Self {
         let rules = seed.initial_world.as_ref().and_then(|o| o.creator_rules.as_ref());
         let has_objects = rules.is_some_and(|rules| !rules.practical_objects.is_empty());
+        let placement = rules.is_some_and(|r| r.stats.iter().flat_map(|s| &s.changes)
+            .any(|c| c.action.is_some() && creator_gameplay::located_deed::placement(&c.phrase)));
+        if placement {
+            return match rules.filter(|r| r.follow_on.is_some()) {
+                Some(r) => Self::LocatedWatch(r.later_assignments.len() as u8),
+                None if has_objects => Self::LocatedTitle,
+                None => Self::LocatedPlain,
+            };
+        }
         match rules.filter(|r| r.follow_on.is_some()) {
             Some(rules) => Self::ActiveLoanWatch(rules.later_assignments.len() as u8),
             None if has_objects => Self::CheckedToolTitle,
@@ -260,6 +272,18 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
+            (true, Some(649)) => &[Self::LocatedTitle],
+            (true, Some(650)) => &[Self::LocatedPlain],
+            (true, Some(version @ 651..=659)) => {
+                const WATCHES: [CreatorRecipe; 9] = {
+                    let mut entries = [CreatorRecipe::LocatedWatch(0); 9];
+                    let mut depth = 0;
+                    while depth < entries.len() { entries[depth] = CreatorRecipe::LocatedWatch(depth as u8); depth += 1; }
+                    entries
+                };
+                let index = (version-651) as usize;
+                &WATCHES[index..=index]
+            }
             (true, Some(648)) => &[Self::CheckedToolTitle],
             (true, Some(647)) => &[Self::ActiveLoanPlain],
             (true, Some(646)) => &[Self::ActiveLoanTitle],
@@ -1154,8 +1178,10 @@ impl CreatorRecipe {
     pub(super) fn early_tool_history(self) -> bool {
         matches!(self, Self::EarlyToolsV29 | Self::EarlyToolsV30)
     }
+    pub(super) fn located_deeds(self) -> bool { matches!(self, Self::LocatedTitle | Self::LocatedPlain | Self::LocatedWatch(_)) }
+
     pub(super) fn checked_title_tools(self) -> bool {
-        self == Self::CheckedToolTitle
+        matches!(self, Self::CheckedToolTitle | Self::LocatedTitle)
     }
     pub(super) fn practical_methods(self) -> bool {
         matches!(self, Self::GroundedV29 | Self::EarlyToolsV29) || self.job_credit()
@@ -1260,7 +1286,7 @@ impl CreatorRecipe {
         matches!(self, Self::SituatedWatch(_) | Self::SituatedTitle | Self::SituatedPlain) || self.directed_scene()
     }
     pub(super) fn active_loan_return(self) -> bool {
-        matches!(self, Self::ActiveLoanWatch(_) | Self::ActiveLoanTitle | Self::ActiveLoanPlain | Self::CheckedToolTitle)
+        self.located_deeds() || matches!(self, Self::ActiveLoanWatch(_) | Self::ActiveLoanTitle | Self::ActiveLoanPlain | Self::CheckedToolTitle)
     }
     pub(super) fn attributed_report_questions(self) -> bool {
         self.active_loan_return() || matches!(self, Self::ObserverAccountWatch(_) | Self::ObserverAccountTitle | Self::ObserverAccountPlain)
@@ -1385,7 +1411,7 @@ impl CreatorRecipe {
     }
     pub(super) fn later_assignment_count(self) -> usize {
         match self {
-            Self::Watch(count) | Self::ContextualWatch(count) | Self::WitnessedWatch(count) | Self::NegotiatedWatch(count) | Self::PracticalWatch(count) | Self::WitnessHandoffWatch(count) | Self::DirectedHandoffWatch(count) | Self::OpenTrialWatch(count) | Self::ComparativeWatch(count) | Self::RoleAssentWatch(count) | Self::SceneInquiryWatch(count) | Self::ControlledTrialWatch(count) | Self::KeeperCueWatch(count) | Self::SceneAccountWatch(count) | Self::AttestedWatch(count) | Self::ReportWatch(count) | Self::InitialSetupWatch(count) | Self::SituatedWatch(count) | Self::DirectedSceneWatch(count) | Self::WitnessDirectionWatch(count) | Self::OpenEpisodeWatch(count) | Self::SceneContinuationWatch(count) | Self::VerifiedVoiceWatch(count) | Self::ObservedActionWatch(count) | Self::WitnessedMotionWatch(count) | Self::PairedMotionWatch(count) | Self::IndependentMotionWatch(count) | Self::PositionedMotionWatch(count) | Self::LocatedMotionWatch(count) | Self::SituatedAdviceWatch(count) | Self::ScopedReturnWatch(count) | Self::WorkDivisionWatch(count) | Self::SeparateWorkWatch(count) | Self::AddressedWorkWatch(count) | Self::SpokenDeliveryWatch(count) | Self::CoveredShiftWatch(count) | Self::ReportRelayWatch(count) | Self::ConfirmedInspectionWatch(count) | Self::DetailedInspectionWatch(count) | Self::SecondLookWatch(count) | Self::OfferedLookWatch(count) | Self::LivedWatch(count) | Self::AddressedPlacesWatch(count) | Self::SpokenTermsWatch(count) | Self::SignalTermsWatch(count) | Self::NamedSignalWatch(count) | Self::StudioPledgeWatch(count) | Self::QualifiedActionWatch(count) | Self::TaskReplyWatch(count) | Self::NamedDeedWatch(count) | Self::ObserverSetupWatch(count) | Self::PositionedTrialWatch(count) | Self::ObserverAccountWatch(count) | Self::ActiveLoanWatch(count) => usize::from(count),
+            Self::Watch(count) | Self::ContextualWatch(count) | Self::WitnessedWatch(count) | Self::NegotiatedWatch(count) | Self::PracticalWatch(count) | Self::WitnessHandoffWatch(count) | Self::DirectedHandoffWatch(count) | Self::OpenTrialWatch(count) | Self::ComparativeWatch(count) | Self::RoleAssentWatch(count) | Self::SceneInquiryWatch(count) | Self::ControlledTrialWatch(count) | Self::KeeperCueWatch(count) | Self::SceneAccountWatch(count) | Self::AttestedWatch(count) | Self::ReportWatch(count) | Self::InitialSetupWatch(count) | Self::SituatedWatch(count) | Self::DirectedSceneWatch(count) | Self::WitnessDirectionWatch(count) | Self::OpenEpisodeWatch(count) | Self::SceneContinuationWatch(count) | Self::VerifiedVoiceWatch(count) | Self::ObservedActionWatch(count) | Self::WitnessedMotionWatch(count) | Self::PairedMotionWatch(count) | Self::IndependentMotionWatch(count) | Self::PositionedMotionWatch(count) | Self::LocatedMotionWatch(count) | Self::SituatedAdviceWatch(count) | Self::ScopedReturnWatch(count) | Self::WorkDivisionWatch(count) | Self::SeparateWorkWatch(count) | Self::AddressedWorkWatch(count) | Self::SpokenDeliveryWatch(count) | Self::CoveredShiftWatch(count) | Self::ReportRelayWatch(count) | Self::ConfirmedInspectionWatch(count) | Self::DetailedInspectionWatch(count) | Self::SecondLookWatch(count) | Self::OfferedLookWatch(count) | Self::LivedWatch(count) | Self::AddressedPlacesWatch(count) | Self::SpokenTermsWatch(count) | Self::SignalTermsWatch(count) | Self::NamedSignalWatch(count) | Self::StudioPledgeWatch(count) | Self::QualifiedActionWatch(count) | Self::TaskReplyWatch(count) | Self::NamedDeedWatch(count) | Self::ObserverSetupWatch(count) | Self::PositionedTrialWatch(count) | Self::ObserverAccountWatch(count) | Self::ActiveLoanWatch(count) | Self::LocatedWatch(count) => usize::from(count),
             _ => 0,
         }
     }
@@ -1566,6 +1592,9 @@ impl CreatorRecipe {
             Self::ActiveLoanTitle => Some(646),
             Self::ActiveLoanPlain => Some(647),
             Self::CheckedToolTitle => Some(648),
+            Self::LocatedTitle => Some(649),
+            Self::LocatedPlain => Some(650),
+            Self::LocatedWatch(n) => Some(651 + u16::from(n)),
             Self::AddressedPlacesWatch(n) => Some(516 + u16::from(n)),
             Self::AddressedPlacesTitle => Some(525),
             Self::AddressedPlacesPlain => Some(526),

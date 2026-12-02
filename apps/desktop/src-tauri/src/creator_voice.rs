@@ -458,6 +458,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { wait.accepted(&profile) } else { fallback(Fallback::Stale) };
                 }
             }
+            if let Some(answer)=scoped_question::cost_answer(&scene,&draft,&profile,
+                |r|run_generation(&owner,current,r),checked_work) {
+                return if current(){answer}else{fallback(Fallback::Stale)};
+            }
             if let Some(answer) = task_scope::interpret(&scene, &draft, &profile,
                 |request| run_generation(&owner,current,request),
                 |clause| host.creator_checked_dialogue_summary(&session,&scope,revision,&speaker,&listeners,clause,None)

@@ -13,6 +13,32 @@ pub(super) fn observation_for_question<'a>(scene: &'a WayfindingScene, draft: &s
     scene.observation_under_constraint.as_deref()
 }
 
+pub(super) fn cost_answer(
+    scene: &WayfindingScene, draft: &str, profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let question=draft.trim().strip_suffix('?')?;
+    if question.contains(['.','!','?',';','\n']) { return None; }
+    let facts=scene.declared_cost.as_ref()?;
+    let lines=match facts.as_slice() {
+        [fact] => vec![fact.to_owned(),format!("Here's what it would mean. {fact}")],
+        _ => vec!["Which arrangement are you asking me to price?".into(),
+            "Which of the proposed terms do you mean?".into()],
+    };
+    let raw=generate(Generation{role:Role::Narrator,max_tokens:100,
+        prompt:format!("Speak as {}. The visitor asks {}. This is a discussion before anyone acts. State the cost you know, or ask them to identify the terms when unclear.",scene.speaker,json!(draft)),
+        schema:Some(json!({"type":"object","properties":{"line":{"enum":lines}},"required":["line"],"additionalProperties":false}))}).ok()?;
+    let chosen:Value=serde_json::from_str(&raw).ok()?;
+    let line=lines.iter().find(|s|Some(s.as_str())==chosen["line"].as_str())?;
+    let mut wire=json!({"act":"respond","original":draft,"line":line});
+    if let [source]=facts.as_slice() {wire["basis"]=json!(source);}
+    let text=format!("Open scene: {wire}");
+    let label="Ask about a possible cost";
+    (checked(&text,label).as_deref()==Some("Scene conversation")).then(||
+        CreatorInterpretation::LocalModel{candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile.into()})
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,

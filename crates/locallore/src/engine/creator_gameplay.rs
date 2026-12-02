@@ -1,3 +1,5 @@
+#[path = "creator_located_deed.rs"]
+pub(super) mod located_deed;
 use super::*;
 use crate::story_authoring::{creator_noun_key as noun_key, words};
 
@@ -1163,6 +1165,13 @@ fn resolve_checked_change(
     }
     let direct = terms(pledge.or(request).unwrap_or_else(|| direct_tokens(&input)));
     let qualified = affirmative.map(|clause| terms(direct_tokens(clause)));
+    // A creator may have authored a more specific placement at this exact
+    // destination. Its own permission, costs and outcome take precedence.
+    let exact_authored = names.recipe.located_deeds() && rules.stats.iter().flat_map(|stat| &stat.changes)
+        .filter(|change| change.action.is_some()).any(|change| {
+            let pattern = words(&change.phrase).collect::<Vec<_>>();
+            terms(direct_tokens(&pattern)) == direct
+        });
     for (stat, definition) in state.stats.iter().zip(&rules.stats) {
         for change in &definition.changes {
             let Some(check) = &change.action else {
@@ -1175,7 +1184,11 @@ fn resolve_checked_change(
                 &pattern
             };
             let trigger = terms(trigger);
-            if (direct != trigger && qualified.as_ref() != Some(&trigger)) || request.is_some() && check.promise.is_none() {
+            let located = if names.recipe.located_deeds() && !exact_authored && request.is_none() && pledge.is_none() &&
+                qualified.is_none() && direct!=trigger {
+                located_deed::assess(names,origin,text,&trigger,&direct)
+            } else { None };
+            if (direct != trigger && qualified.as_ref() != Some(&trigger) && located.is_none()) || request.is_some() && check.promise.is_none() {
                 continue;
             }
             turn.input_kind = if request.is_some() || pledge.is_some() {
@@ -1195,6 +1208,10 @@ fn resolve_checked_change(
                         return true;
                     }
                 }
+            }
+            if let Some(Err(clarification)) = located {
+                turn.setback(&clarification, source);
+                return true;
             }
             if state.completed_actions.contains(&change.id) {
                 turn.setback(

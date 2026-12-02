@@ -455,6 +455,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 |request| run_generation(&owner, current, request), checked_work) {
                 return if current() { answer } else { fallback(Fallback::Stale) };
             }
+            if scene.observation_under_constraint.is_some()
+                && draft.trim().strip_suffix('?').is_some_and(|q| !q.contains(['.', '?', '!', ';', '\n'])) {
+                // Keep the original source-grounded question when generation fails.
+                return fallback(Fallback::Grounded);
+            }
             // A visible opening can answer a direct identity question even
             // when the general dialogue preview would route it as a new trial.
             if let Some((text,label)) = opening_question::answer(&scene, &draft, |r| run_generation(&owner,current,r)) {

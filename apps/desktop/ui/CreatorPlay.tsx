@@ -936,10 +936,14 @@ function CreatorConversation({
             (actor.placeId === title.placeId ||
                 person.placeId === title.placeId),
     );
-    const destinations = [...reachable, ...creatorCast(title).filter(person =>
-        person.placeId !== actor.placeId && Object.values(history?.creator?.direction?.partners ?? {})
-            .some(partner => partner.role === "visiting" && partner.location === actor.placeId && partner.home === person.placeId)
-    )];
+    // The studio connects every secondary place to the authored opening.
+    // A place is still reachable when its usual resident is working elsewhere.
+    const emptyPlaces = creatorCast(title).filter(home =>
+        home.placeId !== actor.placeId && (actor.placeId === title.placeId || home.placeId === title.placeId)
+        && !cast.some(person => person.placeId === home.placeId)
+    );
+    const destinations = [...reachable, ...emptyPlaces];
+    const aloneHere = !!history && !present.length;
     const writtenDestinations = destinations.map(person =>
         reachable.includes(person) ? person : { ...person, name: person.place }
     );
@@ -980,7 +984,7 @@ function CreatorConversation({
     const writtenDestination = readDestination(draft);
     const deferredHandoff = writtenDestination ? undefined : creatorTravelHandoff(draft, readDestination);
     const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
-        !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
+        !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
         !session || waitingForModel);
     const selectedOpening = creatorSessionOpening(title, branch);
     const openingArt = title.sceneImages?.find(
@@ -1187,7 +1191,7 @@ function CreatorConversation({
                     attempt?.slot === "action" && restored.text.action;
                 const pendingMove =
                     destination &&
-                    cast.some(({ placeId }) => placeId === destination);
+                    creatorCast(title).some(({ placeId }) => placeId === destination);
                 if (
                     attempt &&
                     (pendingMove || attempt.slot === slots.reply) &&
@@ -1578,6 +1582,11 @@ function CreatorConversation({
             return;
         }
         if (selectedMove) destination = selectedMove.placeId;
+        if (aloneHere && !pending && !destination && !deferredHandoff) {
+            setError("Nobody is here to hear that. Choose a place to visit or edit your draft.");
+            composer.current?.focus({ preventScroll: true });
+            return;
+        }
         if (
             !session ||
             busy ||
@@ -2065,7 +2074,7 @@ function CreatorConversation({
                 header={
                     <>
                         <div className="reader-location authored-location">
-                            <button
+                            {!aloneHere && <button
                                 className="reader-speaker-link reader-speaker-portrait"
                                 type="button"
                                 aria-haspopup="dialog"
@@ -2078,7 +2087,7 @@ function CreatorConversation({
                                     speaker={actor.name}
                                     portraitSrc={actor.portrait ?? null}
                                 />
-                            </button>
+                            </button>}
                             <div>
                                 <h1>{title.title}</h1>
                                 <p>
@@ -2086,7 +2095,7 @@ function CreatorConversation({
                                 </p>
                                 {(cast.length > 1 || Boolean(title.castDirectory?.length)) && (
                                     <div className="authored-cast-links">
-                                        <span>With {actor.name}</span>
+                                        <span>{aloneHere ? "You are here alone" : `With ${actor.name}`}</span>
                                         {(title.castDirectory?.length || reachable.length) ? (
                                             <button type="button" aria-haspopup="dialog"
                                                 onClick={event => openSheet("cast", event.currentTarget)}>
@@ -2255,6 +2264,7 @@ function CreatorConversation({
                         label={
                             direct
                                 ? `Message ${actor.name}`
+                                : aloneHere ? "No one here to hear you · Choose a place to visit"
                                 : cast.length > 1
                                   ? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
                                   : "Your turn"

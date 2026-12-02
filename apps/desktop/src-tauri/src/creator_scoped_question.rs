@@ -14,6 +14,33 @@ pub(super) fn answer(
     if question.contains(['.', '?', '!', ';', '\n']) {
         return None;
     }
+    if let Some(fact) = scene.observation_under_constraint.as_deref() {
+        let label = "Ask what the evidence establishes";
+        // The same source and its limitation must survive interpretation and
+        // speech. A question about a thing introduces no new physical detail.
+        let mut lines = vec![fact.to_owned()];
+        if fact.len() < 145 {
+            lines.push(format!("Here's what I know. {fact}"));
+        }
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 112,
+            prompt: format!("You are {}. {} The visitor asks {}. Answer using the shared observation, including its limit. Choose how to say it.", scene.speaker, scene.own_persona, json!(draft)),
+            schema: Some(json!({"type":"object","properties":{"reply":{"enum":lines}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let line = parsed["reply"].as_str()?;
+        if !lines.iter().any(|candidate| candidate == line) {
+            return None;
+        }
+        let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+        return (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+            CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            }
+        });
+    }
     let lower = question.to_lowercase();
     let words: Vec<_> = lower
         .split(|c: char| !c.is_alphanumeric())

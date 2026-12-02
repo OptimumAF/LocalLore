@@ -617,14 +617,20 @@ export async function readCreatorHistory(
     const creator = parseCreatorState(raw.player.creator);
     const homes = creatorCast(title);
     const cast = creatorCast(title, creator?.direction);
-    const actor =
+    let actor =
         cast.length === 1
             ? cast[0]
             : cast.find(
                   ({ placeId }) => placeId === raw.player.self_state.location,
               );
-    if (!actor)
-        throw new Error("The accepted story location could not be read.");
+    if (!actor) {
+        // A companion may be working away from home. Keep the player's
+        // actual location available for navigation and their private draft.
+        const place = homes.find(home => home.placeId === raw.player.self_state.location);
+        if (!place) throw new Error("The accepted story location could not be read.");
+        actor = { id: raw.player.observer, name: raw.player.self_state.name,
+            place: place.place, placeId: place.placeId, opening: "" };
+    }
     if (
         creator &&
         ((creator.ending?.source ?? 0) > session.revision ||

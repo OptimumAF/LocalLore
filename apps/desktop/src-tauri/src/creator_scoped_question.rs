@@ -3,6 +3,16 @@
 use super::*;
 use locallore::host::creator_voice::WayfindingScene;
 
+pub(super) fn observation_for_question<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<&'a str> {
+    let question = draft.trim().strip_suffix('?')?;
+    let first = question.split_whitespace().next()?.to_ascii_lowercase();
+    if question.contains(['.', '?', '!', ';'])
+        || !matches!(first.as_str(), "what" | "which" | "how" | "can" | "could" | "do" | "does" | "would") {
+        return None;
+    }
+    scene.observation_under_constraint.as_deref()
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -11,6 +21,33 @@ pub(super) fn answer(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let question = draft.trim().strip_suffix('?')?;
+    if let Some(fact) = observation_for_question(scene, draft) {
+        let label = "Ask what the evidence establishes";
+        // The same source and its limitation must survive interpretation and
+        // speech. A question about a thing introduces no new physical detail.
+        let mut lines = vec![fact.to_owned()];
+        if fact.len() < 145 {
+            lines.push(format!("Here's what I know. {fact}"));
+        }
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 112,
+            prompt: format!("You are {}. {} The visitor asks {}. Answer using the shared observation, including its limit. Choose how to say it.", scene.speaker, scene.own_persona, json!(draft)),
+            schema: Some(json!({"type":"object","properties":{"reply":{"enum":lines}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let line = parsed["reply"].as_str()?;
+        if !lines.iter().any(|candidate| candidate == line) {
+            return None;
+        }
+        let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+        return (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+            CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            }
+        });
+    }
     if question.contains(['.', '?', '!', ';', '\n']) {
         return None;
     }

@@ -821,6 +821,9 @@ pub(super) fn interpret(
         let mut wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
         if !plain {
             data["step"] = json!(next);
+            if next == "accept" {
+                data["honor_visit_terms"] = json!(true);
+            }
             wire["division"] = data.clone();
         }
         let title = match next.as_str() {

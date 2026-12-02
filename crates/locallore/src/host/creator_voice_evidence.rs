@@ -84,13 +84,45 @@ pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String>
     }).take(4).map(str::to_owned).collect()
 }
 
+// For “what can this record tell us?”, match the subject of the question to
+// the subject of an authored observation. Keep its exclusions with its claims.
+fn named_record_evidence<'a>(query: &[String], facts: &[&'a str]) -> Option<&'a str> {
+    let modal = query.iter().position(|w| matches!(w.as_str(), "can" | "could" | "do" | "does"))?;
+    let tail = &query[modal + 1..];
+    let predicate = tail.iter().position(|w| matches!(
+        w.as_str(), "tell" | "show" | "say" | "list" | "record" | "establish" | "reveal" | "indicate" | "measure" | "prove"
+    ))?;
+    let subject = &tail[..predicate];
+    // Asking someone to tell or show us something is a different speech act.
+    if subject.is_empty() || subject.iter().any(|w| matches!(w.as_str(), "i" | "you" | "we" | "he" | "she" | "they")) {
+        return None;
+    }
+    let mut matches = facts.iter().flat_map(|fact| fact.split_inclusive(['.', '!', '?']))
+        .map(str::trim)
+        .filter(|sentence| sentence.ends_with('.') && sentence.chars().count() <= 235)
+        .filter(|sentence| {
+            let terms: Vec<_> = words(sentence).collect();
+            let Some(verb) = terms.iter().position(|w| matches!(w.as_str(),
+                "shows" | "lists" | "records" | "reveals" | "indicates" | "measures" | "displays" | "tracks"
+            )) else { return false };
+            let Some(head) = terms[..verb].last() else { return false };
+            subject.iter().any(|w| noun_key(w) == noun_key(head))
+                && terms[verb + 1..].iter().any(|w| matches!(w.as_str(), "not" | "only" | "cannot" | "except"))
+        });
+    let first = matches.next()?;
+    matches.all(|line| line == first).then_some(first)
+}
+
 pub(super) fn observation_under_constraint<'a>(
     query: &[String],
     facts: &[&'a str],
 ) -> Option<&'a str> {
-    let boundary = query
+    let Some(boundary) = query
         .iter()
-        .position(|w| matches!(w.as_str(), "without" | "before" | "while"))?;
+        .position(|w| matches!(w.as_str(), "without" | "before" | "while"))
+    else {
+        return named_record_evidence(query, facts);
+    };
     if !query[..boundary].iter().any(|w| {
         matches!(
             w.as_str(),

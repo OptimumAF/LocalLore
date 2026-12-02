@@ -12,6 +12,9 @@ pub(in crate::engine) use shift::{departure_checkpoint, stays_on_post};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Reading {
+    // Older agreements retain the travel semantics saved in their original request.
+    #[serde(default)]
+    honor_visit_terms: bool,
     step: String,
     helper_task: Option<String>,
     player_task: Option<String>,
@@ -954,6 +957,7 @@ pub(in crate::engine) fn raw_recall(
         },
     );
     let r = Reading {
+        honor_visit_terms: false,
         step: "recall".into(),
         source: known.map(|k| k.source),
         choice: None,
@@ -1382,6 +1386,19 @@ pub(super) fn accept(
     turn.effects.last_mut().ok_or(Error::Rule)?.division = Some(rec.clone());
     turn.reply = Some(line.into());
     let direction = state.direction.get_or_insert_with(Default::default);
+    if r.honor_visit_terms && rec.step == "accept" && rec.recipient.is_none()
+        && rec.condition.is_none() && shift::staying_at_current_place(engine, &actor.location, &rec.helper_task)
+    {
+        if let Some(partner) = direction.partners.get_mut(speaker).filter(|p|
+            p.location == actor.location && matches!(p.role, direction::Role::Visiting | direction::Role::Companion)
+        ) {
+            // Remaining behind retires the older invitation. It does not constitute
+            // starting a shift, performing the work, or witnessing the visitor's journey.
+            partner.role = direction::Role::Stationary;
+            partner.terms = rec.helper_task.clone();
+            partner.source = source;
+        }
+    }
     direction.source = source;
     direction.decision = format!("{title}. {description}");
     direction.next = match rec.step.as_str() {

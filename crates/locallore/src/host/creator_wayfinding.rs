@@ -24,6 +24,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub perception_limits: Vec<String>,
     #[serde(skip)]
+    pub observation_under_constraint: Option<String>,
+    #[serde(skip)]
     pub own_scene_statements: Vec<String>,
     pub recent: Vec<String>,
     pub open_threads: Vec<String>,
@@ -310,6 +312,7 @@ impl Host {
             report_reply: engine.report_reply(speaker, &audience, draft),
             own_scene_statements,
             perception_limits: character.perception_limits,
+            observation_under_constraint: character.observation_under_constraint,
             personal_words,
             witnessed_prompt,
             // The speaker can use their own public character sheet before

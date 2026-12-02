@@ -444,6 +444,20 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 Some(spoken.title)
             };
+            // A reason on the first line can look like a new goal. Present the
+            // explicit time instruction before recording that speculative goal.
+            if open_scene::ends_with_elapsed_interval(&draft)
+                && current_record.as_ref().is_none_or(|effect| {
+                    matches!(effect.title.as_str(), "Goal set" | "Speaker's priority" | "Shared observation" | "Work still open")
+                })
+            {
+                if let Some(wait) = open_scene::propose(&scene, &draft, &profile,
+                    |request| run_generation(&owner, current, request),
+                    |text, _, label, _| checked_work(text, label))
+                {
+                    return if current() { wait.accepted(&profile) } else { fallback(Fallback::Stale) };
+                }
+            }
             if let Some(answer) = task_scope::interpret(&scene, &draft, &profile,
                 |request| run_generation(&owner,current,request),
                 |clause| host.creator_checked_dialogue_summary(&session,&scope,revision,&speaker,&listeners,clause,None)
@@ -452,6 +466,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             if let Some(answer)=choice_question::account(&scene,&draft,&profile, |r|run_generation(&owner,current,r),checked_work) {
                 return if current() {answer} else {fallback(Fallback::Stale)};
+            }
+            // Reports and obligations above own their permissions. An explicit new preference
+            // otherwise belongs to the addressee, even if an older choice is in memory.
+            if scene.division.as_ref().is_none_or(|role| role.relay_intent.is_none()) {
+                if let Some(answer) = choice_question::offered_preference(&scene, &draft, &profile,
+                    |r| run_generation(&owner,current,r), checked_work) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
             }
             if let Some((text,label)) = two_part_question::answer(&scene,&draft,|r| run_generation(&owner,current,r)) {
                 if current() && checked_work(&text,label).as_deref()==Some("Scene conversation") {

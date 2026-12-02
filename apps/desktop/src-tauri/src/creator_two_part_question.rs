@@ -99,6 +99,21 @@ fn supported_possessions(question: &str, evidence: &str) -> bool {
             || evidence.contains(&format!("{owner} {}", pair[1]))
     })
 }
+/// A request to suggest a question is addressed to this speaker. Quoting the
+/// question here does not deliver it to its eventual recipient.
+fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
+    let question = draft.trim_end().strip_suffix('?')?.rsplit([',', '.', '!', '?', ';', '\n']).next()?.trim();
+    let lower = question.to_ascii_lowercase();
+    let lead = ["what do you want to ask ", "what would you like to ask ", "what would you ask ",
+        "what will you ask ", "what might you ask ", "which question would you ask "]
+        .iter().find(|lead| lower.starts_with(**lead))?;
+    let (recipient, _) = lower[lead.len()..].split_once(" about ")?;
+    if recipient.is_empty() || recipient.split_whitespace().count() > 6 { return None; }
+    let end = lead.len() + recipient.len();
+    let topic = &question[end + 7..];
+    (!topic.is_empty() && topic.split_whitespace().count() <= 12).then_some((&question[lead.len()..end], topic))
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -125,12 +140,13 @@ pub(super) fn answer(
     ]
     .iter()
     .any(|q| lower.contains(q));
-    if paired.is_none() && !(contextual && perspective) {
+    let proposed_question = question_for_someone(draft);
+    if paired.is_none() && proposed_question.is_none() && !(contextual && perspective) {
         return None;
     }
     let wants_question =
-        paired.is_some() || lower.contains("would you like") && lower.contains("show");
-    let inquiry = paired.map_or(draft, |(first, _)| first);
+        proposed_question.is_some() || paired.is_some() || lower.contains("would you like") && lower.contains("show");
+    let inquiry = paired.map_or_else(|| proposed_question.map_or(draft, |(_, topic)| topic), |(first, _)| first);
     let topic: Vec<_> = observation_topic(inquiry)
         .into_iter()
         .filter(|term| !scene.speaker.to_lowercase().split_whitespace().any(|name| name == term))
@@ -150,6 +166,7 @@ pub(super) fn answer(
             .count()
     };
     let best = facts.iter().map(|s| score(s)).max()?;
+    if best == 0 && proposed_question.is_some() { return None; }
     if best > 0 {
         facts.retain(|s| score(s) == best)
     }
@@ -168,6 +185,9 @@ pub(super) fn answer(
         // Generate as though addressing that person directly. Repeating the
         // player's wording here makes a small model ask for instructions.
         let prompt=format!("You are {} at {}. Here is what you personally have to go on: {}. Speak to the person with firsthand knowledge. Ask them ONE short question about the visible detail. What did THEY see, intend or notice? Use “you” for the maker or witness. Ask what they noticed without assuming any other physical detail. Say just your own direct question.",scene.speaker,scene.here,json!(fact));
+        let prompt = if let Some((recipient, topic)) = proposed_question {
+            format!("You are {}. Your own evidence is {}. You want to ask {} about {}. What do YOU want to learn from them about that subject? Write your exact proposed question as if speaking to them directly. Use the subject in the question. Stick to the facts you have.", scene.speaker, json!(fact), json!(recipient), json!(topic))
+        } else { prompt };
         let form = r"^(What did you|What was|Where did you|Which part|How did you|Did you|Was the|When did you|Could you show me) [^.!?\n]{5,93}\?$";
         let gen=generate(Generation{role:Role::Narrator,prompt,max_tokens:70,schema:Some(json!({"type":"object","properties":{"ask":{"type":"string","pattern":form}},"required":["ask"],"additionalProperties":false}))}).ok();
         let free = gen
@@ -176,7 +196,8 @@ pub(super) fn answer(
             .filter(|ask| {
                 let words = observation_topic(ask);
                 let low = ask.to_lowercase();
-                supported_possessions(ask, fact)
+                proposed_question.is_none_or(|_| words.iter().any(|w| topic.iter().any(|t| stem(t)==stem(w))))
+                    && supported_possessions(ask, fact)
                     && !low.contains("the person")
                     && !low.contains("would you like to")
                     && !low.contains("what did you mean")
@@ -187,18 +208,24 @@ pub(super) fn answer(
         let question = match free {
             Some(q) => q,
             None => {
-                let options = [
+                let options = if let Some((_, topic)) = proposed_question {
+                    [format!("What do you want me to know about {topic}?"),
+                        format!("Which detail about {topic} matters most to you?"),
+                        format!("What did you notice about {topic}?")]
+                } else { [
                     "Which part would you show me first?",
                     "Could you show me exactly where you noticed it?",
                     "What did it look like from where you were?",
-                ];
+                ].map(String::from) };
                 let r=generate(Generation{role:Role::Narrator,max_tokens:48,prompt:format!("You are {}. You have this observation: {}. Choose what you most want the other person to show or explain.",scene.speaker,json!(fact)),
                     schema:Some(json!({"type":"object","properties":{"ask":{"enum":options}},"required":["ask"],"additionalProperties":false}))}).ok()?;
                 let v: Value = serde_json::from_str(&r).ok()?;
-                options.into_iter().find(|s| Some(*s) == v["ask"].as_str())?.to_string()
+                options.into_iter().find(|s| Some(s.as_str()) == v["ask"].as_str())?
             }
         };
-        format!("{fact} I'd ask: {question}")
+        if let Some((recipient, _))=proposed_question.filter(|_| paired.is_none()) {
+            format!("I'd ask {recipient}: {question}")
+        } else { format!("{fact} I'd ask: {question}") }
     } else {
         let choices = [fact.to_string(), format!("Here's what I can point to: {fact}")];
         let r=generate(Generation{role:Role::Narrator,max_tokens:90,prompt:format!("You are {}. Answer {} using the visible evidence {}. Choose the phrasing that fits without guessing what anybody else saw.",scene.speaker,json!(draft),json!(fact)),

@@ -206,6 +206,7 @@ fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String
         .to_lowercase();
     if line.split_whitespace().count() < 4
         || line.len() > 270
+        || spoken_question::narrates_own_mind(line, speaker)
         || !spoken_question::displayable_speech(line, &scene.own_persona)
         || line.chars().any(char::is_control)
         || draft.to_lowercase().contains(content)
@@ -409,6 +410,41 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
 
 /// Incidental waiting belongs to the surrounding conversation. A temporal
 /// action starts an independent clause and is chosen by the player.
+// A terminal instruction to let an interval elapse is an action even when a
+// preceding sentence explains why the player is waiting. Other people and
+// objects can also "pass"; only an actual interval takes this path.
+pub(super) fn ends_with_elapsed_interval(draft: &str) -> bool {
+    let text = draft.trim_end().to_lowercase().replace('’', "'");
+    if text.ends_with('?') {
+        return false;
+    }
+    let Some(last) = text.split(['.', '!', '?', ';', '\n']).map(str::trim).rfind(|s| !s.is_empty()) else {
+        return false;
+    };
+    let last = last.strip_prefix("then ").unwrap_or(last);
+    let Some(rest) = ["let ", "i let ", "we let ", "let's let "].iter().find_map(|p| last.strip_prefix(p)) else {
+        return false;
+    };
+    let (subject, verb) = match rest.split_once(" pass") {
+        Some(parts) => parts,
+        None => match rest.split_once(" go by").or_else(|| rest.split_once(" elapse")) {
+            Some(parts) => parts,
+            None => return false,
+        },
+    };
+    if !matches!(verb.trim(), "" | "here" | "quietly" | "in silence") {
+        return false;
+    }
+    let mut words = subject.split_whitespace().rev();
+    let unit = words.next().unwrap_or("").trim_end_matches('s');
+    matches!(unit, "time" | "moment" | "second" | "minute" | "hour" | "day" | "night" | "beat")
+        && words.all(|word| {
+            word.parse::<u32>().is_ok() || matches!(word,
+                "a" | "an" | "the" | "next" | "another" | "few" | "some" | "more"
+                | "little" | "one" | "two" | "three" | "four" | "five" | "ten" | "couple" | "of")
+        })
+}
+
 fn chooses_time_passage(draft:&str)->bool {
     let text=draft.to_lowercase().replace('’',"'");
     text.split(['.', '!', '?', ';', '\n']).any(|sentence| {
@@ -693,27 +729,36 @@ pub(super) fn propose(
     preview: impl FnOnce(&str, &str, &str, &str) -> Option<String>,
 ) -> Option<SceneReading> {
     let shared = basis(scene);
-    let phrases = detail_slate(scene, draft, &shared);
-    let schema = json!({"type":"object","additionalProperties":false,
-        "properties":{"act":{"enum":["respond","observe","wait","delegate","withdraw","finish"]},
+    let elapsed_interval = ends_with_elapsed_interval(draft);
+    let proposed: Proposal = if elapsed_interval {
+        Proposal { act: Act::Wait, detail: String::new(), purpose: String::new() }
+    } else {
+        let phrases = detail_slate(scene, draft, &shared);
+        let schema = json!({"type":"object","additionalProperties":false,
+            "properties":{"act":{"enum":["respond","observe","wait","delegate","withdraw","finish"]},
 
-        "detail":{"enum":phrases}, "purpose":{"type":"string","maxLength":120}},
-        "required":["act","detail","purpose"]});
-    let prompt=format!("Extract the player's action as JSON. A new mundane prop is a short quote from the message. Respond means talk/change subject. Observe means dealing with a thing in sight. Delegate means ask someone else to handle a responsibility. Wait means choose to advance time. Withdraw means stop doing a job. Finish means explicitly close the episode. Purpose is a verbatim NEW objective or empty. Player says: {}.",json!(draft));
-    let raw = generate(Generation {
-        role: Role::Director,
-        prompt,
-        schema: Some(schema),
-        max_tokens: 85,
-    })
-    .ok()?;
-    let proposed: Proposal = serde_json::from_str(&raw).ok()?;
+            "detail":{"enum":phrases}, "purpose":{"type":"string","maxLength":120}},
+            "required":["act","detail","purpose"]});
+        let prompt=format!("Extract the player's action as JSON. A new mundane prop is a short quote from the message. Respond means talk/change subject. Observe means dealing with a thing in sight. Delegate means ask someone else to handle a responsibility. Wait means choose to advance time. Withdraw means stop doing a job. Finish means explicitly close the episode. Purpose is a verbatim NEW objective or empty. Player says: {}.",json!(draft));
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt,
+            schema: Some(schema),
+            max_tokens: 85,
+        })
+        .ok()?;
+        serde_json::from_str(&raw).ok()?
+    };
     let selected = quotes_from(draft, &proposed.detail, 72);
     let explicit = personal_purpose(draft);
     // In a compound turn the player may retire a method and then state a
     // different objective. Consider the last stated purpose independently.
     let retiring_tactic = scene.retires_tactic(explicit.unwrap_or(draft));
-    let mut act = directed_act(proposed.act, draft, selected, explicit);
+    let mut act = if elapsed_interval {
+        Act::Wait
+    } else {
+        directed_act(proposed.act, draft, selected, explicit)
+    };
     if retiring_tactic && act == Act::Withdraw {
         act = Act::Respond;
     }
@@ -722,7 +767,7 @@ pub(super) fn propose(
     } else {
         ""
     };
-    let purpose = if retiring_tactic {
+    let purpose = if retiring_tactic || elapsed_interval {
         ""
     } else {
         explicit.unwrap_or_else(|| {
@@ -763,7 +808,7 @@ pub(super) fn propose(
             "Decide whether to take this job. Say what you personally are willing to do or decline."
         }
         Act::Wait => {
-            "Say what you could do while the player waits, without inventing a completed test."
+            "Speak as yourself. Say what YOU want to do with this time. Use I or me for yourself. Do not describe anyone else thinking, speaking, finishing or leaving."
         }
         Act::Withdraw | Act::Finish => {
             "Respond to the player's choice to leave the activity or end this episode."
@@ -792,6 +837,17 @@ pub(super) fn propose(
                 break;
             }
         }
+    }
+    if line.is_none() && elapsed_interval {
+        // The interval is the player's decision. Recover the speaker's reaction
+        // independently when unconstrained dialogue confuses the participants.
+        let options = ["I'd like a little time to think.", "I can wait here with you.",
+            "I'll give you a moment."];
+        let raw = generate(Generation {role:Role::Narrator, max_tokens:32,
+            prompt:format!("You are {} at {}. {}. The player is waiting. Would you like thinking time, to keep them company, or to give them a moment?",scene.speaker,scene.here,scene.disposition),
+            schema:Some(json!({"type":"object","properties":{"reply":{"enum":options}},"required":["reply"],"additionalProperties":false}))}).ok()?;
+        let parsed:Value=serde_json::from_str(&raw).ok()?;
+        line=options.into_iter().find(|opt|Some(*opt)==parsed["reply"].as_str()).map(String::from);
     }
     let Some(line) = line else {
         return (act == Act::Delegate).then_some(SceneReading {

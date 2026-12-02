@@ -1,0 +1,38 @@
+name: Broken story listing
+description: Report a public title or a fictional example that fails to open or shows the wrong edition.
+title: "[Listing] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submitting this form creates a public GitHub issue. Use a public title and edition, or make up a title that reproduces the problem. Leave out private story names, paths, usernames, campaign files, transcripts, passwords and screenshots of your library.
+        For a Steam Community report or a rights complaint, use the appropriate [reporting channel](https://github.com/OptimumAF/LocalLore/blob/main/docs/community/REPORTING_AND_REMOVAL.md).
+  - type: input
+    id: edition
+    attributes:
+      label: Which public title and edition, or fictional example, is affected?
+      placeholder: "Example: Sample Observatory, edition 2"
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Discover or Library
+        - Title import
+        - Downloaded Workshop titles
+        - Another screen
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you try and what appeared?
+      description: Give the shortest steps someone can repeat and what you expected to see. Summarize any error in your own words.
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: LocalLore build or source revision, if known

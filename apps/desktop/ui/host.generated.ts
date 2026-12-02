@@ -20,6 +20,14 @@ export type HostCommand =
           title: string;
       }
     | {
+          creator_kind?: CreatorKindV1 | null;
+          creator_rules?: CreatorRulesV1 | null;
+          input: InitialStoryInputV1;
+          op: "authoring_manual_review";
+          proposal: InitialWorldProposalV1;
+          title: string;
+      }
+    | {
           creation_id: string;
           job: string;
           op: "authoring_create";
@@ -248,10 +256,18 @@ export type HostCommand =
 export type StoryTone = "plain" | "warm" | "brisk";
 export type InitialRuleProfileV1 = "fantasy_v1" | "narrative_v1";
 export type InitialConfidenceV1 = "uncertain" | "suspected" | "believed";
+export type CreatorKindV1 = "story" | "character";
+export type CreatorKeeperRoleV1 =
+    "lead" | "supporting" | "third" | "fourth" | "fifth" | "sixth";
+export type CreatorEndingOperatorV1 = "at_least" | "at_most" | "equals";
+export type CreatorEndingDecisionV1 = "witness_signs" | "witness_keeps_private";
+export type CreatorMeasurementModeV1 = "visual" | "sound" | "contact" | "count";
+export type CreatorComparisonGateV1 =
+    "any" | "unchanged" | "inconclusive" | "difference";
 export type Mode =
     "accepted" | "delayed" | "malformed" | "rejected" | "failed" | "cancelled";
 /**
- * This comes from explicit UI selection/clarification, never the model's interpretation alone.
+ * The input selected by the player or resolved through the grounded play flow.
  */
 export type Intent =
     | {
@@ -262,6 +278,16 @@ export type Intent =
           kind: "dialogue";
           value: {
               audience: string[];
+              interpretation?: DialogueInterpretation | null;
+              text: string;
+          };
+      }
+    | {
+          kind: "group_dialogue";
+          value: {
+              audience: string[];
+              interpretation?: DialogueInterpretation | null;
+              speaker: string;
               text: string;
           };
       }
@@ -276,6 +302,10 @@ export type Intent =
     | {
           kind: "author_correction";
           value: string;
+      }
+    | {
+          kind: "goal";
+          value: PlayerGoalAction;
       }
     | {
           kind: "free_text";
@@ -308,6 +338,10 @@ export type Command =
           to: string;
       }
     | {
+          op: "move_alone";
+          to: string;
+      }
+    | {
           audience: string[];
           op: "say";
           text: string;
@@ -335,7 +369,46 @@ export type Command =
     | {
           op: "wait";
           ticks: number;
+      }
+    | {
+          id: string;
+          op: "goal_interaction";
+          text?: string | null;
       };
+export type PlayerGoalAction =
+    | {
+          family: PlayerGoalFamily;
+          op: "start";
+          rules?: PlayerGoalRules | null;
+          target: string;
+          text: string;
+      }
+    | {
+          family: PlayerGoalFamily;
+          op: "revise";
+          rules?: PlayerGoalRules | null;
+          target: string;
+          text: string;
+      }
+    | {
+          op: "abandon";
+      }
+    | {
+          op: "confirm";
+      };
+export type PlayerGoalFamily =
+    | "passage"
+    | "tower"
+    | "recover"
+    | "teach"
+    | "inquiry"
+    | "personal"
+    | "survey"
+    | "commission"
+    | "fieldwork"
+    | "learn"
+    | "work";
+export type PlayerGoalRules = "lantern_v2" | "lantern_v3";
 export type PlayInputKind = "action" | "dialogue";
 export type Observer =
     | {
@@ -424,6 +497,181 @@ export interface InitialRouteV1 {
     from: number;
     to: number;
 }
+/**
+ * Local dialogue rules reviewed with an immutable manually authored origin.
+ */
+export interface CreatorRulesV1 {
+    advancement?: CreatorAdvancementRule | null;
+    alternate_openings?: CreatorAlternateOpeningV1[];
+    endings: CreatorEndingV1[];
+    field_equipment?: CreatorFieldInstrumentV1[];
+    follow_on?: CreatorFollowOnRule | null;
+    keeper_loan?: CreatorKeeperLoanV1 | null;
+    keyword_book: CreatorKeywordV1[];
+    later_assignments?: CreatorLaterAssignmentRule[];
+    practical_objects?: CreatorPracticalObjectV1[];
+    scenes?: CreatorSceneV1[];
+    speaker_agendas?: CreatorSpeakerAgendasV1 | null;
+    stats: CreatorStatV1[];
+}
+export interface CreatorAdvancementRule {
+    ability: string;
+    assessment: string;
+    assignment_place: string;
+    award_stat: string;
+    beneficiary?: CreatorKeeperRoleV1 | null;
+    effort_stat: string;
+    evidence: string;
+    evidence_objects?: string[];
+    instructor: CreatorKeeperRoleV1;
+    invitation: string;
+    marks: number;
+    result: string;
+    xp: number;
+    xp_per_level: number;
+}
+export interface CreatorAlternateOpeningV1 {
+    id: string;
+    image_id?: string | null;
+    opening: string;
+    title: string;
+}
+export interface CreatorEndingV1 {
+    condition?: CreatorEndingConditionV1 | null;
+    decision?: CreatorEndingDecisionV1 | null;
+    epilogue: string;
+    hint?: string | null;
+    id: string;
+    min_turns: number;
+    phrase: string;
+    title: string;
+}
+export interface CreatorEndingConditionV1 {
+    operator: CreatorEndingOperatorV1;
+    stat: string;
+    value: number;
+}
+export interface CreatorFieldInstrumentV1 {
+    cost_stat?: string | null;
+    limit: string;
+    mode: CreatorMeasurementModeV1;
+    name: string;
+    place?: string | null;
+    reads_stat?: string | null;
+}
+/**
+ * A later assignment builds on the ability earned in the original course.
+ */
+export interface CreatorFollowOnRule {
+    evidence: string;
+    independent_result: string;
+    keeper: CreatorKeeperRoleV1;
+    limit: string;
+    name: string;
+    object: string;
+    place: string;
+    problem: string;
+    supervised_result: string;
+    xp: number;
+}
+export interface CreatorKeeperLoanV1 {
+    keeper: CreatorKeeperRoleV1;
+    repair: string;
+    resource: string;
+    use_on: string;
+}
+export interface CreatorKeywordV1 {
+    id: string;
+    note: string;
+    /**
+     * An empty ID selects the default opening. Unscoped notes apply to all openings.
+     */
+    opening_id?: string | null;
+    phrases: string[];
+    title: string;
+}
+/**
+ * An assignment published after the keeper's commission. The authority and
+ * crew can act on the previous disposition when the player reaches their room.
+ */
+export interface CreatorLaterAssignmentRule {
+    authority: CreatorKeeperRoleV1;
+    crew: CreatorKeeperRoleV1[];
+    evidence: string;
+    held_consequence: string;
+    limit: string;
+    name: string;
+    place: string;
+    problem: string;
+    released_consequence: string;
+    xp: number;
+}
+export interface CreatorPracticalObjectV1 {
+    affordances: string[];
+    cost_stat?: string | null;
+    keeper?: CreatorKeeperRoleV1 | null;
+    name: string;
+    place?: string | null;
+}
+export interface CreatorSceneV1 {
+    condition: CreatorEndingConditionV1;
+    id: string;
+    image_id?: string | null;
+    text: string;
+    title: string;
+}
+export interface CreatorSpeakerAgendasV1 {
+    fifth?: CreatorSpeakerAgendaV1 | null;
+    fourth?: CreatorSpeakerAgendaV1 | null;
+    lead?: CreatorSpeakerAgendaV1 | null;
+    sixth?: CreatorSpeakerAgendaV1 | null;
+    supporting?: CreatorSpeakerAgendaV1 | null;
+    third?: CreatorSpeakerAgendaV1 | null;
+}
+export interface CreatorSpeakerAgendaV1 {
+    stakes?: string | null;
+    voice_examples?: string[];
+    want?: string | null;
+}
+export interface CreatorStatV1 {
+    changes: CreatorStatChangeV1[];
+    id: string;
+    initial: number;
+    max: number;
+    min: number;
+    name: string;
+    unit: string;
+}
+export interface CreatorStatChangeV1 {
+    /**
+     * When present, only a committed, direct action can apply this change.
+     */
+    action?: CreatorActionCheckV1 | null;
+    delta: number;
+    id: string;
+    phrase: string;
+}
+export interface CreatorActionCheckV1 {
+    condition?: CreatorEndingConditionV1 | null;
+    field_study?: CreatorFieldStudyV1 | null;
+    promise?: string | null;
+    refusal: string;
+    required_comparison?: CreatorComparisonGateV1 | null;
+    required_credit?: string | null;
+    required_finding?: string | null;
+    speaker?: CreatorKeeperRoleV1 | null;
+    success: string;
+    trust_witness?: CreatorKeeperRoleV1 | null;
+}
+export interface CreatorFieldStudyV1 {
+    finding: string;
+    limit: string;
+    observable: string;
+    /**
+     * Available medium for a voluntary response test, independent of the player's method.
+     */
+    response_channel?: string | null;
+}
 export interface Scope {
     branch: string;
     story: string;
@@ -434,6 +682,15 @@ export interface Request {
     scope: Scope;
     turn: string;
     version: number;
+}
+/**
+ * The player's wording and its accepted scene interpretation. The label and model
+ * profile record provenance; only the intent's text and audience reach the rules.
+ */
+export interface DialogueInterpretation {
+    label: string;
+    model_profile?: string | null;
+    original: string;
 }
 export interface Query {
     at_revision?: number | null;

@@ -65,6 +65,7 @@ fn fixture(h: &Host) -> (String, Scope) {
     for (n, intent) in [
         Intent::Actions(vec![Command::Wait { ticks: 1 }]),
         Intent::Dialogue {
+            interpretation: None,
             text: "Recorded harbor promise: café 灯 🧭.".into(),
             audience: ["mira".into()].into(),
         },

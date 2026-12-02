@@ -1,0 +1,287 @@
+.sheet-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.sheet-actions > button {
+    min-height: 2.75rem;
+}
+
+.memory-sheet {
+    --sheet-background: var(--reader-paper, #1d2520);
+    --sheet-raised: var(--reader-surface, #26312a);
+    --sheet-text: var(--reader-ink, #f1eee3);
+    --sheet-muted: var(--reader-muted, #c3cbbf);
+    --sheet-border: var(--reader-line, #5c6a60);
+    --sheet-accent: var(--reader-accent, #d8bb83);
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(100%, 32rem);
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: solid var(--sheet-border);
+    border-width: 0 0 0 1px;
+    background: var(--sheet-background);
+    color: var(--sheet-text);
+    box-shadow: -0.8rem 0 3rem #0005;
+    overflow-wrap: anywhere;
+}
+
+.memory-sheet[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.memory-sheet::backdrop {
+    background: #0c130fbd;
+}
+
+.sheet-header {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.9rem clamp(0.8rem, 4vw, 1.5rem);
+    border-bottom: 1px solid var(--sheet-border);
+}
+
+.memory-sheet :is(h2, h3, p) {
+    margin: 0;
+}
+
+.sheet-header h2 {
+    font-family: Georgia, serif;
+    font-size: clamp(1.3rem, 4vw, 1.7rem);
+    font-weight: 500;
+}
+
+.sheet-header > button {
+    flex: 0 0 auto;
+}
+
+.memory-sheet button {
+    min-height: 2.75rem;
+    color: var(--sheet-text);
+    background: var(--sheet-raised);
+    border-color: var(--sheet-border);
+}
+
+.memory-sheet :is(button, textarea):focus-visible {
+    outline-color: var(--sheet-accent);
+}
+
+.sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 1rem clamp(0.8rem, 4vw, 1.5rem)
+        max(1.5rem, env(safe-area-inset-bottom));
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--sheet-border) var(--sheet-background);
+}
+
+.sheet-content,
+.sheet-character {
+    display: grid;
+    align-content: start;
+    gap: 1.15rem;
+}
+
+.sheet-content[hidden] {
+    display: none;
+}
+
+.sheet-person {
+    display: flex;
+    align-items: center;
+    gap: clamp(0.7rem, 3vw, 1rem);
+}
+
+.sheet-person h3,
+.sheet-character-name h3 {
+    font-family: Georgia, serif;
+    font-size: 1.5rem;
+    font-weight: 500;
+}
+
+.sheet-portrait {
+    display: block;
+    flex: 0 0 auto;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 0.45rem;
+    border: 1px solid var(--sheet-border);
+    object-fit: cover;
+    object-position: center 38%;
+    background: var(--sheet-raised);
+}
+
+.sheet-portrait-placeholder {
+    display: grid;
+    place-items: center;
+    color: var(--sheet-accent);
+    font:
+        1.4rem Georgia,
+        serif;
+}
+
+.sheet-person .sheet-portrait {
+    width: clamp(4rem, 19vw, 6rem);
+}
+
+.sheet-vitals {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0.4rem 0 0;
+}
+
+.sheet-vitals > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.55rem;
+}
+
+.sheet-vitals dt,
+.sheet-dim {
+    color: var(--sheet-muted);
+}
+
+.sheet-vitals dd {
+    margin: 0;
+}
+
+.sheet-section {
+    display: grid;
+    gap: 0.45rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--sheet-border);
+}
+
+.sheet-section > h3,
+.sheet-note label {
+    font-size: 1rem;
+    font-weight: 650;
+}
+
+.sheet-records {
+    display: grid;
+    gap: 0.45rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.sheet-records li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.7rem;
+    padding: 0.55rem 0.65rem;
+    border: 1px solid var(--sheet-border);
+    border-radius: 0.45rem;
+    background: var(--sheet-raised);
+    line-height: 1.45;
+}
+
+.sheet-records li > :first-child {
+    flex: 1 1 12rem;
+    min-width: 0;
+    white-space: pre-wrap;
+}
+
+.memory-sheet .sheet-source {
+    height: auto;
+    min-height: 2.75rem;
+    margin-inline-start: auto;
+    border: 0;
+    padding: 0.2rem 0.25rem;
+    color: var(--sheet-accent);
+    background: transparent;
+    font-size: 0.9rem;
+    text-decoration: underline;
+    text-underline-offset: 0.17em;
+}
+
+.memory-sheet .sheet-source:hover {
+    color: var(--sheet-text);
+}
+
+.sheet-cast {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 4rem), 1fr));
+    gap: 0.5rem;
+}
+
+.sheet-cast button {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 0.35rem;
+    min-width: 0;
+    padding: 0.35rem;
+}
+
+.sheet-cast button[aria-pressed="true"] {
+    border-color: var(--sheet-accent);
+    box-shadow: inset 0 0 0 1px var(--sheet-accent);
+    font-weight: 650;
+}
+
+.sheet-notes {
+    gap: 0.9rem;
+}
+
+.sheet-note {
+    display: grid;
+    gap: 0.35rem;
+}
+
+.sheet-note textarea {
+    width: 100%;
+    min-height: 5rem;
+    resize: vertical;
+    border: 1px solid var(--sheet-border);
+    border-radius: 0.35rem;
+    padding: 0.65rem;
+    background: var(--sheet-raised);
+    color: var(--sheet-text);
+    line-height: 1.5;
+}
+
+.sheet-note-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+    font-size: 0.84rem;
+}
+
+.sheet-error {
+    color: var(--sheet-text);
+    font-weight: 650;
+}
+
+@media (max-width: 520px) {
+    .memory-sheet[closedby="any"] {
+        inset: auto 0 0;
+        box-sizing: border-box;
+        width: 100%;
+        height: auto;
+        max-height: 78dvh;
+        border-width: 1px 0 0;
+        border-radius: 1rem 1rem 0 0;
+        box-shadow: 0 -1rem 3rem #0005;
+    }
+
+    .memory-sheet[closedby="any"]::backdrop {
+        background: #0c130f8f;
+    }
+}

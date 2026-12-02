@@ -1,3 +1,4 @@
+import { refreshImportedResponses } from "./desktop-preferences";
 import {
     archiveErrors,
     archiveBinding,
@@ -32,6 +33,7 @@ export class ArchiveController {
     private epoch = 0;
     private context = "";
     private allowed = false;
+    private exportAllowed = false;
     constructor(
         private invoke: Invoke,
         private refreshLibrary: () => Promise<unknown>,
@@ -73,10 +75,16 @@ export class ArchiveController {
                 operationId: operation.operation_id,
             }).catch(() => {});
     }
-    contextChanged(context: string, allowed: boolean) {
-        if (this.context === context && this.allowed === allowed) return;
+    contextChanged(context: string, allowed: boolean, exportAllowed = allowed) {
+        if (
+            this.context === context &&
+            this.allowed === allowed &&
+            this.exportAllowed === exportAllowed
+        )
+            return;
         this.context = context;
         this.allowed = allowed;
+        this.exportAllowed = exportAllowed;
         this.invalidate();
     }
     dispose() {
@@ -97,7 +105,12 @@ export class ArchiveController {
         return archiveErrors.has(n) ? n : "Wire";
     }
     private async action(command: ArchiveCommand, basis?: ExportBasis) {
-        if (!this.allowed || this.state.busy) return;
+        if (
+            !this.allowed ||
+            this.state.busy ||
+            (!this.exportAllowed && command.startsWith("archive_export"))
+        )
+            return;
         const isPreview = command.endsWith("preview"),
             preview = this.state.preview;
         if (!isPreview && (!preview || !this.state.consent)) return;
@@ -173,6 +186,15 @@ export class ArchiveController {
                 throw Error(status.error);
             }
             const result = completion(status);
+            let wordingLoaded = true;
+            if (result.status === "imported" && result.root) {
+                try {
+                    await refreshImportedResponses(result.root.story);
+                } catch {
+                    wordingLoaded = false;
+                }
+                if (epoch !== this.epoch) return;
+            }
             if (result.token) {
                 const p = decodePreview(result);
                 this.patch({
@@ -195,7 +217,9 @@ export class ArchiveController {
                             : null,
                     notice:
                         result.status === "imported"
-                            ? "Imported as a saved story. Open it explicitly; old pending operations and model selections were not resumed."
+                            ? wordingLoaded
+                                ? "Imported as a saved story. Open it to continue."
+                                : "Adventure imported. Restart LocalLore to read its saved dialogue."
                             : result.status === "exported"
                               ? "Private playable archive published. This file preserves the captured history; later play does not update it."
                               : result.status === "cancelled"

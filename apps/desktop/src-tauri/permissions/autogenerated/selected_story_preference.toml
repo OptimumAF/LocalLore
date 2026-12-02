@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-selected-story-preference"
+description = "Enables the selected_story_preference command without any pre-configured scope."
+commands.allow = ["selected_story_preference"]
+
+[[permission]]
+identifier = "deny-selected-story-preference"
+description = "Denies the selected_story_preference command without any pre-configured scope."
+commands.deny = ["selected_story_preference"]

@@ -264,6 +264,7 @@ fn request_and_response_budgets_leave_no_partial_intent_or_canon() {
     let mut large = engine.request(
         "too-large",
         Intent::Dialogue {
+            interpretation: None,
             text: "x".repeat(MAX_PROPOSAL_BYTES + 1),
             audience: ["mira".into()].into_iter().collect(),
         },
@@ -338,6 +339,7 @@ fn replay_byte_budget_is_checked_before_loading_individual_requests() {
     let request = engine.request(
         "history-bytes",
         Intent::Dialogue {
+            interpretation: None,
             text: "x".repeat(24000),
             audience: ["mira".into()].into_iter().collect(),
         },

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-creator-turn-voice"
+description = "Enables the creator_turn_voice command without any pre-configured scope."
+commands.allow = ["creator_turn_voice"]
+
+[[permission]]
+identifier = "deny-creator-turn-voice"
+description = "Denies the creator_turn_voice command without any pre-configured scope."
+commands.deny = ["creator_turn_voice"]

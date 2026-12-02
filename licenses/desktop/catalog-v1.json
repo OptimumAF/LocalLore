@@ -279,6 +279,20 @@
         "url": "https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/vendor/nlohmann/json.hpp"
       },
       "sha256": "c81b7f95cf00d14e71d32c3586e690cc012e6f3bb9eee9dc914d6a2154bda24e"
+    },
+    {
+      "bytes": 3266,
+      "origin": "project",
+      "output": "COMMERCIAL_AND_CREATOR_TERMS.md",
+      "path": "COMMERCIAL_AND_CREATOR_TERMS.md",
+      "sha256": "02d8cf33cf9cec505c62e83fc21c6d7f7d991bb7a63af66e4237f8c424aaff17"
+    },
+    {
+      "bytes": 11358,
+      "origin": "project",
+      "output": "LICENSE-APACHE-2.0.txt",
+      "path": "LICENSE-APACHE-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     }
   ],
   "distribution_approved": false,
@@ -3168,15 +3182,15 @@
     },
     {
       "checksum": null,
-      "license": "Apache-2.0",
+      "license": "PolyForm-Noncommercial-1.0.0",
       "name": "locallore",
       "notices": [
         {
-          "bytes": 11358,
+          "bytes": 4955,
           "origin": "project",
           "output": "LICENSE",
           "path": "LICENSE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          "sha256": "4acc5d99c4ad2df2da19961441b14d00f4d555cc2382b454162eefd3652d94b0"
         }
       ],
       "repository": null,
@@ -3186,15 +3200,15 @@
     },
     {
       "checksum": null,
-      "license": "Apache-2.0",
+      "license": "PolyForm-Noncommercial-1.0.0",
       "name": "locallore-desktop-spike",
       "notices": [
         {
-          "bytes": 11358,
+          "bytes": 4955,
           "origin": "project",
           "output": "LICENSE",
           "path": "LICENSE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          "sha256": "4acc5d99c4ad2df2da19961441b14d00f4d555cc2382b454162eefd3652d94b0"
         }
       ],
       "repository": null,
@@ -3204,15 +3218,15 @@
     },
     {
       "checksum": null,
-      "license": "Apache-2.0",
+      "license": "PolyForm-Noncommercial-1.0.0",
       "name": "locallore-eval",
       "notices": [
         {
-          "bytes": 11358,
+          "bytes": 4955,
           "origin": "project",
           "output": "LICENSE",
           "path": "LICENSE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          "sha256": "4acc5d99c4ad2df2da19961441b14d00f4d555cc2382b454162eefd3652d94b0"
         }
       ],
       "repository": null,
@@ -3222,15 +3236,15 @@
     },
     {
       "checksum": null,
-      "license": "Apache-2.0",
+      "license": "PolyForm-Noncommercial-1.0.0",
       "name": "locallore-local-runtime",
       "notices": [
         {
-          "bytes": 11358,
+          "bytes": 4955,
           "origin": "project",
           "output": "LICENSE",
           "path": "LICENSE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          "sha256": "4acc5d99c4ad2df2da19961441b14d00f4d555cc2382b454162eefd3652d94b0"
         }
       ],
       "repository": null,
@@ -3240,15 +3254,15 @@
     },
     {
       "checksum": null,
-      "license": "Apache-2.0",
+      "license": "PolyForm-Noncommercial-1.0.0",
       "name": "locallore-storage",
       "notices": [
         {
-          "bytes": 11358,
+          "bytes": 4955,
           "origin": "project",
           "output": "LICENSE",
           "path": "LICENSE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          "sha256": "4acc5d99c4ad2df2da19961441b14d00f4d555cc2382b454162eefd3652d94b0"
         }
       ],
       "repository": null,
@@ -3258,15 +3272,15 @@
     },
     {
       "checksum": null,
-      "license": "Apache-2.0",
+      "license": "PolyForm-Noncommercial-1.0.0",
       "name": "locallore-workspace",
       "notices": [
         {
-          "bytes": 11358,
+          "bytes": 4955,
           "origin": "project",
           "output": "LICENSE",
           "path": "LICENSE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          "sha256": "4acc5d99c4ad2df2da19961441b14d00f4d555cc2382b454162eefd3652d94b0"
         }
       ],
       "repository": null,
@@ -7628,7 +7642,7 @@
   "runtime_profile_sha256": "77ca04648f1d1a232b2f950d71d5e489494145e314a56a0d9a9fdb1cb1eb9d80",
   "schema": "locallore-desktop-license-catalog-v1",
   "scope": "windows-x64-normal-developer-folder-component-notices-v1",
-  "selected_graph_sha256": "4bfe994c87c0c04b8046ad1a0b82db4ed235f37d1e19bf952f585263e96bb0b1",
+  "selected_graph_sha256": "62189ae98e88c86849fe1d178f6d3adce602172eb036e562128d5ad7d2772405",
   "source_archives_byte_cap": 262144,
   "source_archives_each_byte_cap": 131072,
   "target": "x86_64-pc-windows-msvc",

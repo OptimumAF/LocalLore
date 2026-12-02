@@ -16,7 +16,8 @@ use crate::local_lane::{
         scene_v4 as source4,
         selected::{SelectedIntent, SelectedLane},
     },
-    LaneFactory, Ledger, TestFault,
+    LaneFactory, Ledger, TestFault, CLEANUP_RESERVE_MS, LEDGER_ELAPSED_OVERRIDE_MS, PREPARATION_MS,
+    TURN_MS,
 };
 use crate::memory_comparison_v4::{self as v4, TurnReportV4};
 use crate::{digest, encode, engine, Result};
@@ -928,7 +929,23 @@ fn fixed_after_arm_cancellation_retains_real_parity_winner_and_completed_resume_
 
 #[test]
 fn real_unknown_reservations_preflight_both_arms_without_refunds_or_extra_invocations() {
+    const INVOCATION_ELAPSED_MS: u64 = 5_000;
+
+    struct ResetLedgerElapsed;
+    impl Drop for ResetLedgerElapsed {
+        fn drop(&mut self) {
+            LEDGER_ELAPSED_OVERRIDE_MS.with(|clock| clock.set(None));
+        }
+    }
+
     let f = Fixture::new("budget", comparison::ComparisonKind::PairedSnapshots);
+    // Keep real reservation writes while controlling both preparation settlements.
+    // This makes the right arm's retained reservations the reason resume refuses.
+    LEDGER_ELAPSED_OVERRIDE_MS.with(|clock| {
+        assert!(clock.get().is_none());
+        clock.set(Some(INVOCATION_ELAPSED_MS));
+    });
+    let _reset_elapsed = ResetLedgerElapsed;
     let (target, _) = half(&f, INDEX);
     let binding = selected_binding(&target);
     let right = target.join("right");
@@ -942,12 +959,17 @@ fn real_unknown_reservations_preflight_both_arms_without_refunds_or_extra_invoca
     }
     ledger.finish().unwrap();
     drop(ledger);
+    Ledger::load(&target.join("left"), &binding)
+        .unwrap()
+        .preflight_invocation(false)
+        .unwrap();
     let unknown = Ledger::load(&right, &binding).unwrap();
+    assert_eq!(unknown.invocations, 2);
     assert_eq!(unknown.admissions, 27);
     assert_eq!(unknown.charged_roles, 81);
-    assert!(
-        unknown.remaining() >= 120_000 && unknown.remaining_after_reservation(120_000) < 63_000
-    );
+    assert_eq!(unknown.charged_ms, 27 * TURN_MS + 2 * INVOCATION_ELAPSED_MS);
+    assert!(unknown.remaining() >= PREPARATION_MS);
+    assert!(unknown.remaining_after_reservation(PREPARATION_MS) < TURN_MS + CLEANUP_RESERVE_MS);
     drop(unknown);
     let before = inventory(&f.root);
     assert_eq!(

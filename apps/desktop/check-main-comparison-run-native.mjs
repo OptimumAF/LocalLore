@@ -37,7 +37,7 @@ const mainSource = await readFile(
     "utf8",
 );
 const hookSource = `
-const stores=new Map(); let current=null,i=0,effects=[];
+const stores=new Map(); let current=null,i=0,effects=[],nextId=0;
 export function begin(key,reset=false){if(reset||!stores.has(key))stores.set(key,[]);current=stores.get(key);i=0;effects=[];}
 const same=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,n)=>Object.is(v,b[n]));
 export function useState(initial){const n=i++,s=current;if(!(n in s))s[n]=typeof initial==='function'?initial():initial;
@@ -45,10 +45,17 @@ export function useState(initial){const n=i++,s=current;if(!(n in s))s[n]=typeof
 export function useRef(value){const n=i++;if(!(n in current))current[n]={current:value};return current[n];}
 export function useCallback(fn,deps){const n=i++;if(!(n in current)||!same(current[n].deps,deps))current[n]={deps,fn};return current[n].fn;}
 export function useMemo(fn,deps){const n=i++;if(!(n in current)||!same(current[n].deps,deps))current[n]={deps,value:fn()};return current[n].value;}
+export const useId=()=>useMemo(()=>"review-id-"+nextId++,[]);
 export function useEffect(fn,deps){const n=i++,s=current;const old=s[n];if(!old||!same(old.deps,deps))effects.push(()=>{
  old?.cleanup?.();s[n]={deps,cleanup:fn()};});}
 export function flush(){const work=effects;effects=[];for(const run of work)run();}
 export const useLayoutEffect=useEffect;
+export function useImperativeHandle(ref,create,deps){useLayoutEffect(()=>{
+ if(!ref)return;
+ const handle=create();
+ if(typeof ref==='function')return ref(handle)??(()=>ref(null));
+ ref.current=handle;return()=>{ref.current=null;};
+},deps&&[...deps,ref]);}
 export const useSyncExternalStore=(subscribe,get)=>get();
 `;
 const jsxSource =

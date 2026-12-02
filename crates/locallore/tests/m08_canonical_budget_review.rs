@@ -16,6 +16,7 @@ fn fixture() -> Engine {
 
 fn dialogue(text: &str) -> Intent {
     Intent::Dialogue {
+        interpretation: None,
         text: text.into(),
         audience: ["mira".into()].into(),
     }

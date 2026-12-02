@@ -119,6 +119,7 @@ fn build(kind: PlayInputKind, guard: bool) -> Fixture {
     let history = first.request(
         "history",
         Intent::Dialogue {
+            interpretation: None,
             text: HISTORY.into(),
             audience: ["mira".into()].into(),
         },
@@ -679,6 +680,7 @@ fn actual_guard_absence_empty_recording_and_refused_source_identity_are_never_po
     let r = e.request(
         "history",
         Intent::Dialogue {
+            interpretation: None,
             text: HISTORY.into(),
             audience: ["mira".into()].into(),
         },

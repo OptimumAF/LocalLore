@@ -1,9 +1,30 @@
-use crate::{contracts::*, scope::Lineage};
+use crate::{contracts::*, player_goal, scope::Lineage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 #[path = "author_correction.rs"]
 pub mod author_correction;
+mod creator_dialogue;
+pub use creator_dialogue::{
+    CreatorDialogueEffects, CreatorEndingValue, CreatorNoteMatch, CreatorNoteValue,
+    CreatorSceneValue, CreatorStatEffect, CreatorStatValue, CreatorState,
+};
+mod creator_gameplay;
+pub use creator_gameplay::conduct::ConductKind;
+pub use creator_gameplay::work_division::{WorkDivisionView,ShiftView,RelayView};
+pub use creator_gameplay::coordination::CreatorPlacement;
+#[cfg(feature = "host")]
+pub(crate) use creator_gameplay::literal_creator_action;
+pub(crate) use creator_gameplay::social_accord::Stage as SocialAccordStage;
+mod creator_inquiry;
+mod creator_report_reply;
+pub use creator_report_reply::ReportReply;
+pub use creator_gameplay::{
+    CreatorAgreement, CreatorAgreementStatus, CreatorCustody, CreatorGameplayEffect,
+    CreatorGameplayKind, CreatorGoal, CreatorGoalStatus, CreatorInputKind, CreatorWorkRecord,
+};
+mod manual_dialogue;
+use manual_dialogue::CreatorRecipe;
 #[path = "engine/staged_authored_scene_play.rs"]
 pub mod staged_authored_scene_play;
 #[path = "engine/staged_play.rs"]
@@ -24,6 +45,9 @@ pub struct Engine {
     canonical_record_bytes: usize,
     knowledge: KnowledgeProjectionV2,
     receipt_cache: OnceLock<Vec<Receipt>>,
+    // The two transitional policies shared a wire format. A prior exact
+    // match is a replay-order hint and never replaces receipt equality.
+    creator_replay_hint: CreatorRecipe,
 }
 
 /// Opaque native identity of an accepted source prefix. No serialized value can
@@ -183,6 +207,24 @@ impl Engine {
             progression_sources: BTreeMap::new(),
             story_time: seed.story_time,
             item_transfers: BTreeMap::new(),
+            goal: None,
+            goal_evidence: BTreeMap::new(),
+            world_locations: BTreeMap::new(),
+            world_abilities: BTreeMap::new(),
+            world_facts: BTreeMap::new(),
+            creator: seed
+                .initial_world
+                .as_ref()
+                .and_then(|world| {
+                    let rules = world.creator_rules.as_ref()?;
+                    let mut state = CreatorState::new(Some(rules));
+                    if let (Some(course), Some(rule)) = (&mut state.advancement, &rules.advancement) {
+                        course.instructor = world.accepted.characters.get(rule.instructor.index())?.name.clone();
+                    }
+                    Some(state)
+                }),
+            legacy_rescue_evidence: None,
+            legacy_beacon_evidence: None,
         };
         Ok(Self {
             scope: seed.scope.clone(),
@@ -193,6 +235,7 @@ impl Engine {
             canonical_record_bytes: 0,
             knowledge: KnowledgeProjectionV2::default(),
             receipt_cache: OnceLock::new(),
+            creator_replay_hint: CreatorRecipe::GroundedV1,
         })
     }
 
@@ -317,13 +360,17 @@ impl Engine {
     pub fn proposal(request: &Request) -> Result<Proposal, Error> {
         let commands = match &request.intent {
             Intent::Actions(commands) => commands.clone(),
-            Intent::Dialogue { text, audience } => vec![Command::Say {
+            Intent::Dialogue { text, audience, .. }
+            | Intent::GroupDialogue { text, audience, .. } => vec![Command::Say {
                 text: text.clone(),
                 audience: audience.clone(),
             }],
+            // Only the confirmed request carries goal authority. Inference's
+            // proposal parser continues to reject empty command lists.
+            Intent::Goal(_) => vec![],
             Intent::AuthorCorrection(_) => return Err(Error::AuthorUiRequired),
             Intent::Thought(_) | Intent::Ambiguous(_) | Intent::FreeText { .. } => {
-                return Err(Error::ClarificationRequired)
+                return Err(Error::ClarificationRequired);
             }
         };
         Ok(Proposal {
@@ -377,6 +424,55 @@ impl Engine {
         }
         let _ = self.recorded(request)?;
         check_json_budget(request, MAX_PROPOSAL_BYTES)?;
+        if let Intent::GroupDialogue {
+            speaker, audience, ..
+        } = &request.intent
+        {
+            if !(2..=6).contains(&audience.len())
+                || !audience.contains(speaker)
+                || audience.contains(&self.seed.player)
+                || !self
+                    .seed
+                    .initial_world
+                    .as_ref()
+                    .is_some_and(crate::story_authoring::InitialWorldOriginV1::is_manual)
+            {
+                return Err(Error::Rule);
+            }
+        }
+        if let Intent::GroupDialogue {
+            interpretation: Some(interpretation),
+            ..
+        }
+        | Intent::Dialogue {
+            interpretation: Some(interpretation),
+            ..
+        } = &request.intent
+        {
+            if interpretation.original.trim().is_empty()
+                || interpretation.original.len() > MAX_TEXT_BYTES
+                || interpretation
+                    .original
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
+                || interpretation.label.trim().is_empty()
+                || interpretation.label.len() > 640
+                || interpretation.label.chars().count() > 160
+                || interpretation.label.chars().any(char::is_control)
+                || interpretation
+                    .model_profile
+                    .as_ref()
+                    .is_some_and(|profile| {
+                        profile.is_empty()
+                            || profile.len() > 64
+                            || !profile.bytes().all(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-')
+                            })
+                    })
+            {
+                return Err(Error::Rule);
+            }
+        }
         if let Intent::FreeText { text, .. } = &request.intent {
             if text.trim().is_empty()
                 || text.len() > MAX_TEXT_BYTES
@@ -406,6 +502,25 @@ impl Engine {
     // One resolver for legacy preview and the native, source-bound Play2.5 stage.
     // This private entry does not change public preview's version admission.
     fn preview_resolved(&self, request: &Request, proposal: &Proposal) -> Result<Receipt, Error> {
+        self.preview_bound(request, proposal, false)
+    }
+
+    fn preview_bound(
+        &self,
+        request: &Request,
+        proposal: &Proposal,
+        lesson_selection: bool,
+    ) -> Result<Receipt, Error> {
+        self.preview_bound_with_recipe(request, proposal, lesson_selection, CreatorRecipe::for_seed(&self.seed))
+    }
+
+    fn preview_bound_with_recipe(
+        &self,
+        request: &Request,
+        proposal: &Proposal,
+        lesson_selection: bool,
+        creator_recipe: CreatorRecipe,
+    ) -> Result<Receipt, Error> {
         self.preflight(request)?;
         if request.version != VERSION || proposal.version != VERSION {
             return Err(Error::Version);
@@ -421,28 +536,69 @@ impl Engine {
         if proposal.turn != request.turn || !valid_id(&request.turn) {
             return Err(Error::Rule);
         }
-        if matches!(request.intent, Intent::FreeText { .. }) {
+        if lesson_selection {
+            crate::play::lesson_action::validate_proposal(self, request, proposal)?;
+        } else if matches!(request.intent, Intent::FreeText { .. }) {
             crate::play::validate_interpretation(self, request, proposal)?;
         } else if Self::proposal(request)?.commands != proposal.commands {
             return Err(Error::Agency);
         }
-        if proposal.commands.is_empty() || proposal.commands.len() > MAX_COMMANDS {
+        if proposal.commands.len() > MAX_COMMANDS
+            || (proposal.commands.is_empty() && !matches!(request.intent, Intent::Goal(_)))
+        {
             return Err(Error::TooLarge);
         }
+        let (_, events) = self.resolve_turn(request, proposal, creator_recipe)?;
+        let narration = manual_dialogue::narration(&self.seed, request, &events)
+            .unwrap_or_else(|| render(&events));
+        Ok(Receipt {
+            request: request.clone(),
+            proposal: proposal.clone(),
+            events,
+            narration,
+            play: None,
+        })
+    }
+
+    fn resolve_turn(
+        &self,
+        request: &Request,
+        proposal: &Proposal,
+        creator_recipe: CreatorRecipe,
+    ) -> Result<(Projection, Vec<AcceptedEvent>), Error> {
         let mut staged = self.state.clone();
         let mut events = vec![];
+        let mut sequence = self.revision().checked_add(1).ok_or(Error::Rule)?;
+        if let Intent::Goal(action) = &request.intent {
+            let outcome = player_goal::change(&self.seed, &mut staged, action, sequence)?;
+            events.push(self.goal_event(request, sequence, staged.story_time, outcome));
+            return Ok((staged, events));
+        }
         for command in &proposal.commands {
-            let sequence = self
-                .revision()
-                .checked_add(events.len() as u64 + 1)
-                .ok_or(Error::Rule)?;
+            let spoken;
+            let command = match command {
+                Command::Say { text, audience } if creator_recipe.open_episode() && creator_gameplay::open_episode::is_wire(text) => {
+                    let original = creator_gameplay::open_episode::original(request,text)?;
+                    spoken = Command::Say { text:original.to_owned(), audience:audience.clone() };
+                    &spoken
+                }
+                _ => command
+            };
             let (outcome, participants, witnesses) = resolve(
                 &self.seed,
                 &mut staged,
                 command,
                 sequence,
                 self.domain_version() == 2,
+                request.expected_revision,
             )?;
+            player_goal::observe_world(
+                &self.seed,
+                &mut staged,
+                &outcome,
+                sequence,
+                &proposal.commands,
+            );
             events.push(AcceptedEvent {
                 version: VERSION,
                 scope: self.scope.clone(),
@@ -455,15 +611,76 @@ impl Engine {
                 witnesses,
                 outcome,
             });
+            sequence = sequence.checked_add(1).ok_or(Error::Rule)?;
         }
-        let narration = render(&events);
-        Ok(Receipt {
-            request: request.clone(),
-            proposal: proposal.clone(),
-            events,
-            narration,
-            play: None,
-        })
+        let mut departure = None;
+        // A resident's invitation is part of the arrival receipt. The pending
+        // invitation was established by accepting a witnessed duty on this branch.
+        if let (Intent::Actions(_), [movement @ (Command::Move { to } | Command::MoveAlone { to })]) = (&request.intent, proposal.commands.as_slice()) {
+            if let Some(Effect::Moved { from, .. }) = events.last().map(|e| &e.outcome) {
+                let from = from.clone();
+                if matches!(movement, Command::Move { .. }) {
+                    self.move_companions(&mut staged, request, &from, to, &mut sequence, &mut events)?;
+                }
+                if creator_recipe.covered_shift(){
+                    departure = Some((from, to));
+                }
+            }
+            if let Some((speaker, text)) = creator_gameplay::watch::arrival(&mut staged, &self.seed.player, to) {
+                let claim = Claim {
+                    speaker: speaker.clone(),
+                    text,
+                    audience: BTreeSet::from([self.seed.player.clone()]),
+                    source: sequence,
+                };
+                staged.claims.push(claim.clone());
+                let mut event = self.goal_event(request, sequence, staged.story_time, Effect::Said(claim));
+                event.participants.insert(speaker.clone());
+                event.witnesses.insert(speaker);
+                events.push(event);
+                sequence = sequence.checked_add(1).ok_or(Error::Rule)?;
+            }
+        }
+        events.extend(self.manual_reply(&mut staged, request, sequence, creator_recipe)?);
+        let explicit = matches!(request.intent, Intent::Actions(_))
+            || crate::play::lesson_action::is_lesson_proposal(proposal);
+        if let Some(outcome) = player_goal::complete_from_world(
+            &self.seed,
+            &mut staged,
+            request.expected_revision,
+            explicit.then_some(sequence),
+        ) {
+            if explicit {
+                events.push(self.goal_event(request, sequence, staged.story_time, outcome));
+            }
+        }
+        if let Some((from,to))=departure {
+            sequence=events.last().ok_or(Error::Rule)?.sequence.checked_add(1).ok_or(Error::Rule)?;
+            creator_gameplay::work_division::departure_checkpoint(self,&staged,request,&from,to,&mut sequence,&mut events,creator_recipe)?;
+        }
+        Ok((staged, events))
+    }
+
+    fn goal_event(
+        &self,
+        request: &Request,
+        sequence: u64,
+        story_time: u64,
+        outcome: Effect,
+    ) -> AcceptedEvent {
+        let player = BTreeSet::from([self.seed.player.clone()]);
+        AcceptedEvent {
+            version: VERSION,
+            scope: self.scope.clone(),
+            sequence,
+            turn: request.turn.clone(),
+            rules: self.seed.profile.clone(),
+            seed: self.seed.id.clone(),
+            story_time,
+            participants: player.clone(),
+            witnesses: player,
+            outcome,
+        }
     }
 
     /// In-memory atomic replacement only. SQLite durability and concurrent writers belong to M04.
@@ -473,20 +690,63 @@ impl Engine {
         proposal: &Proposal,
         narration: &str,
     ) -> Result<Receipt, Error> {
+        self.commit_with_creator_recipe(request, proposal, narration, CreatorRecipe::for_seed(&self.seed))
+    }
+
+    fn commit_with_creator_recipe(
+        &mut self,
+        request: &Request,
+        proposal: &Proposal,
+        narration: &str,
+        recipe: CreatorRecipe,
+    ) -> Result<Receipt, Error> {
         if let Some(receipt) = self.recorded(request)? {
             return Ok(receipt);
         }
         if matches!(request.intent, Intent::FreeText { .. }) {
             return Err(Error::Agency);
         }
-        let receipt = self.preview(request, proposal)?;
+        let receipt = self.preview_bound_with_recipe(request, proposal, false, recipe)?;
         // The fake-provider proof accepts only exact engine-rendered prose. No semantic oracle claim.
         if narration != receipt.narration {
             return Err(Error::Narration);
         }
         self.validate_story_narration(narration)?;
-        self.append_play(receipt.clone())?;
+        self.append_play_with_creator_recipe(receipt.clone(), recipe)?;
         Ok(receipt)
+    }
+
+    fn restore_exact_receipt(
+        &mut self,
+        request: &Request,
+        proposal: &Proposal,
+        value: &serde_json::Value,
+        versions: &[CreatorRecipe],
+    ) -> Result<Receipt, Error> {
+        if matches!(request.intent, Intent::FreeText { .. }) {
+            return Err(Error::CorruptHistory);
+        }
+        let reverse = versions.len() == 2 && self.creator_replay_hint == CreatorRecipe::GroundedV2;
+        for index in 0..versions.len() {
+            let recipe = versions[if reverse {
+                versions.len() - 1 - index
+            } else {
+                index
+            }];
+            let Ok(receipt) = self.preview_bound_with_recipe(request, proposal, false, recipe)
+            else {
+                continue;
+            };
+            if serde_json::to_value(&receipt).map_err(|_| Error::CorruptHistory)? == *value {
+                self.validate_story_narration(receipt.narration())?;
+                self.append_play_with_creator_recipe(receipt.clone(), recipe)?;
+                if versions.len() == 2 {
+                    self.creator_replay_hint = recipe;
+                }
+                return Ok(receipt);
+            }
+        }
+        Err(Error::CorruptHistory)
     }
 
     /// Only a versioned generated-play record can relax v1's exact-rendered narration rule.
@@ -505,6 +765,12 @@ impl Engine {
         record: &crate::play::PlayRecord,
         recorded_history: bool,
     ) -> Result<Receipt, Error> {
+        if record.prompt_version == crate::play::lesson_action::PROMPT_VERSION {
+            if !recorded_history {
+                return Err(Error::Agency);
+            }
+            return self.commit_lesson_action(request, proposal, record);
+        }
         if matches!(
             record.prompt_version.as_str(),
             crate::play::authored_scene_narration::AUTHORED_SCENE_PROMPT_VERSION_V2
@@ -631,10 +897,46 @@ impl Engine {
     /// Revalidate a prepared engine value; callers cannot supply accepted events as authority.
     pub fn commit_prepared(&mut self, receipt: &Receipt) -> Result<Receipt, Error> {
         if let Some(play) = receipt.play() {
+            if play.prompt_version == crate::play::lesson_action::PROMPT_VERSION {
+                return self.commit_lesson_action(receipt.request(), receipt.proposal(), play);
+            }
             self.commit_play(receipt.request(), receipt.proposal(), play)
         } else {
             self.commit(receipt.request(), receipt.proposal(), receipt.narration())
         }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn prepare_lesson_action(
+        &self,
+        request: &Request,
+        proposal: &Proposal,
+        profile: &crate::play::PlayProfile,
+        interpretation: crate::play::PlayInterpretation,
+        started: std::time::Instant,
+    ) -> Result<Receipt, Error> {
+        let mut approved = self.preview_bound(request, proposal, true)?;
+        let play =
+            crate::play::lesson_action::record(self, &approved, profile, interpretation, started)?;
+        crate::play::lesson_action::validate_record(self, &approved, &play)?;
+        approved.play = Some(play);
+        Ok(approved)
+    }
+
+    fn commit_lesson_action(
+        &mut self,
+        request: &Request,
+        proposal: &Proposal,
+        play: &crate::play::PlayRecord,
+    ) -> Result<Receipt, Error> {
+        if let Some(receipt) = self.recorded(request)? {
+            return Ok(receipt);
+        }
+        let mut approved = self.preview_bound(request, proposal, true)?;
+        crate::play::lesson_action::validate_record(self, &approved, play)?;
+        approved.play = Some(play.clone());
+        self.append_play(approved.clone())?;
+        Ok(approved)
     }
 
     // History paths alone retain the explicitly supported recorded prompt. A
@@ -643,7 +945,12 @@ impl Engine {
         if let Some(play) = receipt.play() {
             self.commit_play_history(receipt.request(), receipt.proposal(), play, true)
         } else {
-            self.commit(receipt.request(), receipt.proposal(), receipt.narration())
+            self.restore_exact_receipt(
+                receipt.request(),
+                receipt.proposal(),
+                &serde_json::to_value(receipt).map_err(|_| Error::CorruptHistory)?,
+                CreatorRecipe::replay_event_versions(receipt.events(), &receipt.request().intent),
+            )
         }
     }
 
@@ -690,13 +997,47 @@ impl Engine {
         if total > MAX_HISTORY_BYTES {
             return Err(Error::TooLarge);
         }
-        for receipt in history {
-            // Value normally accepts repeated object keys. Reject them recursively before typed
-            // parsing so hidden first/last-wins fields cannot survive archive validation.
-            let raw: UniqueJson =
-                serde_json::from_str(receipt).map_err(|_| Error::CorruptHistory)?;
-            self.restore_record_value(&raw.0)?;
+        let records = history
+            .iter()
+            .map(|receipt| {
+                // Value normally accepts repeated object keys. Reject them recursively before typed
+                // parsing so hidden first/last-wins fields cannot survive archive validation.
+                serde_json::from_str::<UniqueJson>(receipt)
+                    .map(|raw| raw.0)
+                    .map_err(|_| Error::CorruptHistory)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let restore = |engine: &mut Self| {
+            records
+                .iter()
+                .try_for_each(|raw| engine.restore_record_value(raw))
+        };
+        let ambiguous = records.iter().any(|raw| {
+            let value = raw.get("receipt").unwrap_or(raw);
+            value["events"].as_array().is_some_and(|events| {
+                events.iter().any(|event| {
+                    let outcome = &event["outcome"];
+                    outcome["effect"] == "creator_dialogue"
+                        && outcome["input_kind"].is_string()
+                        && outcome.get("gameplay_version").is_none()
+                })
+            })
+        });
+        if !ambiguous {
+            return restore(self);
         }
+        let mut candidate = self.clone();
+        if restore(&mut candidate).is_err() {
+            candidate = self.clone();
+            candidate.creator_replay_hint = if self.creator_replay_hint == CreatorRecipe::GroundedV1
+            {
+                CreatorRecipe::GroundedV2
+            } else {
+                CreatorRecipe::GroundedV1
+            };
+            restore(&mut candidate)?;
+        }
+        *self = candidate;
         Ok(())
     }
 
@@ -729,6 +1070,7 @@ impl Engine {
         }
         let mut result = Self::new(self.seed.clone())?;
         result.lineage = self.lineage.clone();
+        result.creator_replay_hint = self.creator_replay_hint;
         for record in &self.records {
             if record.last_revision() > at {
                 break;
@@ -858,6 +1200,7 @@ impl Engine {
             .seed
             .facts
             .iter()
+            .chain(self.state.world_facts.iter())
             .filter(|(id, fact)| {
                 fact.known_by.contains(observer)
                     || self
@@ -1052,6 +1395,7 @@ fn resolve(
     command: &Command,
     sequence: u64,
     domain_two: bool,
+    after: u64,
 ) -> Result<Resolved, Error> {
     let player = &seed.player;
     let actor = state
@@ -1064,10 +1408,15 @@ fn resolve(
     }
     let mut participants: BTreeSet<String> = [player.clone()].into();
     let mut witnesses = participants.clone();
+    let protected_custody = |item: &str| {
+        player_goal::supports(seed)
+            && !seed.items.contains_key(item)
+            && player_goal::frontier_custody_item(item)
+    };
     let effect = match command {
         Command::Give { item, to, quantity } => {
             colocated(state, player, to)?;
-            if to == player {
+            if to == player || protected_custody(item) {
                 return Err(Error::Inventory);
             }
             let held = state.items.get_mut(item).ok_or(Error::Inventory)?;
@@ -1116,6 +1465,9 @@ fn resolve(
             }
         }
         Command::Consume { item } => {
+            if protected_custody(item) {
+                return Err(Error::Inventory);
+            }
             let held = state.items.get(item).ok_or(Error::Inventory)?;
             if held.owner != *player || held.quantity == 0 || held.return_to.is_some() {
                 return Err(Error::Inventory);
@@ -1156,7 +1508,11 @@ fn resolve(
             if seed.profile != Profile::FantasyV1 || !actor.abilities.contains_key(ability) {
                 return Err(Error::Ability);
             }
-            let definition = seed.abilities.get(ability).ok_or(Error::Ability)?;
+            let definition = seed
+                .abilities
+                .get(ability)
+                .or_else(|| state.world_abilities.get(ability))
+                .ok_or(Error::Ability)?;
             if definition
                 .prerequisite
                 .as_ref()
@@ -1186,7 +1542,11 @@ fn resolve(
             if seed.profile != Profile::FantasyV1 {
                 return Err(Error::Ability);
             }
-            let definition = seed.abilities.get(ability).ok_or(Error::Ability)?;
+            let definition = seed
+                .abilities
+                .get(ability)
+                .or_else(|| state.world_abilities.get(ability))
+                .ok_or(Error::Ability)?;
             colocated(state, player, &definition.teacher)?;
             if !state.actors[&definition.teacher]
                 .abilities
@@ -1225,7 +1585,13 @@ fn resolve(
                 rank,
             }
         }
-        Command::Move { to } => {
+        Command::Move { to } | Command::MoveAlone { to } => {
+            // A creator scene needs a resident to receive the visitor. An
+            // absent resident's home cannot host a solo conversation.
+            if matches!(command, Command::MoveAlone { .. }) && state.creator.is_some()
+                && !state.actors.iter().any(|(id, actor)| id != player && &actor.location == to) {
+                return Err(Error::Location);
+            }
             if !seed.routes.contains(&(actor.location.clone(), to.clone())) {
                 return Err(Error::Location);
             }
@@ -1387,6 +1753,37 @@ fn resolve(
                 to: state.story_time,
             }
         }
+        Command::GoalInteraction { id, text } => {
+            if text
+                .as_ref()
+                .is_some_and(|text| text.len() > MAX_TEXT_BYTES)
+            {
+                return Err(Error::TooLarge);
+            }
+            if text.as_ref().is_some_and(|text| {
+                text.trim().is_empty()
+                    || text
+                        .chars()
+                        .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+            }) {
+                return Err(Error::Rule);
+            }
+            if let Some(action) = crate::lantern_adventure::written_action(id) {
+                if !player_goal::supports(seed) || text.is_none() {
+                    return Err(Error::Rule);
+                }
+                return resolve(seed, state, &action, sequence, domain_two, after);
+            }
+            let (effect, contact) = player_goal::interaction(seed, state, id, sequence, after)?;
+            if let Some(contact) = contact {
+                participants.insert(contact.clone());
+                witnesses.insert(contact);
+            }
+            if let Some(arrival) = player_goal::frontier_travel_witness(state, id) {
+                witnesses.insert(arrival.into());
+            }
+            effect
+        }
     };
     Ok((effect, participants, witnesses))
 }
@@ -1426,6 +1823,7 @@ pub fn render(events: &[AcceptedEvent]) -> String {
             Effect::Learned { ability, rank, .. } => format!("You learn {ability} at rank {rank}."),
             Effect::Moved { to, .. } => format!("You move to {to}."),
             Effect::Said(_) => "Your words are heard by the chosen listeners.".into(),
+            Effect::CreatorDialogue(_) => "The conversation advances.".into(),
             Effect::Believed(_) => "You consider the statement uncertain.".into(),
             Effect::Discovered { .. } => "You discover evidence here.".into(),
             Effect::Promised { .. } => "Your promise is recorded.".into(),
@@ -1433,6 +1831,23 @@ pub fn render(events: &[AcceptedEvent]) -> String {
             Effect::TimeAdvanced { from, to } => {
                 format!("Story time advances from {from} to {to}.")
             }
+            Effect::GoalChanged { change, .. } => match change {
+                PlayerGoalChange::Started => "You set a goal.",
+                PlayerGoalChange::Revised => "You revise your goal.",
+                PlayerGoalChange::Abandoned => "You set your goal aside.",
+                PlayerGoalChange::Completed => "You complete your goal.",
+            }
+            .into(),
+            Effect::GoalInteracted { id } if id == player_goal::PERSONAL_REPORT => {
+                "You check in at your chosen endpoint.".into()
+            }
+            Effect::GoalInteracted { id } => player_goal::personal_inspection(id)
+                .map(|(_, _, line)| line)
+                .or_else(|| player_goal::frontier_outcome_line(id))
+                .map(str::to_owned)
+                .or_else(|| player_goal::field_places::narration(id))
+                .or_else(|| player_goal::skill_outcome_line(id))
+                .unwrap_or_else(|| "You act on your goal.".into()),
         })
         .collect::<Vec<_>>()
         .join(" ")

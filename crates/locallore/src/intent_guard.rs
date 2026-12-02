@@ -89,6 +89,67 @@ fn actor(engine: &Engine, words: &[&str]) -> Result<String, Error> {
     literal(&reference)
 }
 
+fn movement(engine: &Engine, verb: &str, arguments: &[&str]) -> Option<Command> {
+    let stock_verb = word(verb, "move") || word(verb, "go");
+    let lantern = engine.seed().id == crate::lantern_adventure::SEED_ID;
+    if !stock_verb
+        && !(lantern
+            && ["walk", "head", "return", "travel"]
+                .iter()
+                .any(|form| word(verb, form)))
+    {
+        return None;
+    }
+    let arguments = match arguments {
+        [direction, rest @ ..]
+            if lantern
+                && ["back", "down", "up", "over"]
+                    .iter()
+                    .any(|form| word(direction, form)) =>
+        {
+            rest
+        }
+        _ => arguments,
+    };
+    let (preposition, destination) = arguments.split_first()?;
+    if !word(preposition, "to") {
+        return None;
+    }
+    let destination = match destination {
+        [article, rest @ ..] if word(article, "the") => rest,
+        _ => destination,
+    };
+    if lantern {
+        // Only ordinary routes already available from this head are candidates.
+        // Crossings and site developments require their explicit native action.
+        let name = destination.join(" ").to_ascii_lowercase();
+        let to = match name.as_str() {
+            "quay" | "lantern quay" => Some("quay"),
+            "pier" | "ferry pier" => Some("pier"),
+            "tower" | "lantern tower" => Some("tower"),
+            "dry-well" | "dry well" => Some("dry-well"),
+            "old-ruins" | "old ruins" => Some("old-ruins"),
+            _ => None,
+        };
+        let current = &engine.state().actors.get(&engine.seed().player)?.location;
+        if let Some(to) = to.filter(|to| {
+            engine
+                .seed()
+                .routes
+                .iter()
+                .any(|(from, destination)| from == current && destination == *to)
+        }) {
+            return Some(Command::Move { to: to.into() });
+        }
+    }
+    if let (true, [id]) = (stock_verb, destination) {
+        return Some(Command::Move {
+            to: literal(id).ok()?,
+        });
+    }
+    None
+}
+
 /// Compile exactly one documented supported-English form. Unsupported syntax must be clarified;
 /// it is never guessed into a different valid command. This function does not mutate the Engine.
 pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
@@ -156,22 +217,8 @@ pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
             ability: ability(arguments)?,
         });
     }
-    if word(verb, "move") || word(verb, "go") {
-        let Some((prefix, rest)) = arguments.split_first() else {
-            return Err(Error::ClarificationRequired);
-        };
-        if !word(prefix, "to") {
-            return Err(Error::ClarificationRequired);
-        }
-        let rest = if rest.first().is_some_and(|s| word(s, "the")) {
-            &rest[1..]
-        } else {
-            rest
-        };
-        return match rest {
-            [id] => Ok(Command::Move { to: literal(id)? }),
-            _ => Err(Error::ClarificationRequired),
-        };
+    if let Some(command) = movement(engine, verb, arguments) {
+        return Ok(command);
     }
     if word(verb, "wait") {
         let arguments = if arguments.first().is_some_and(|s| word(s, "for")) {

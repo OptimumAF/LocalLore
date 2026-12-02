@@ -1,0 +1,68 @@
+# Play a local story
+
+Extract your Windows candidate to a writable folder and open **LocalLore Desktop.exe**. Keep the runtime folder and the default model beside it. In **Discover**, choose a title, read the opening and select **Start**. The audience below the composer identifies who will hear you. Try an honest question or a solution of your own, then choose **Send** when local dialogue is ready. You can write while it starts. A weak reply can be edited or revisited on a fork. Use **Library → Continue** to return, and open a character's memory to see an earlier exchange.
+
+When someone offers to inspect something, you can name the part you care about and say what you want to find out. After their reply, open the source link beneath it to read the agreement behind the check. You can act on a partial observation, ask for another opinion, or change your mind.
+
+**Find a play style.** In Discover or Library, search for *progression* to find authored skill or stat gains, or *relationships* for witness decisions, trust or promises. The play style appears on the title, the Studio publishing preview and an imported title’s preview. With multiple titles in Library, **Title order → Title A–Z** lists editions of the same name newest first. Your most recent episode stays under Continue.
+
+**Separate players on one PC.** To open a separate library and reader, add `--player-profile=guest` in Steam’s game launch options, or pass it to the standalone executable. Choose a short name using letters, digits, hyphens or underscores. Removing the option reopens your usual saves. Each profile has its own settings and can use the bundled model.
+
+**Local model.** The bundled CPU profile is Qwen3-0.6B-Q8_0, 639,446,688 bytes. Manual recovery remains available in Settings. Choose the model file, wait for its hash check, load it and return to the draft. The pinned publisher file has SHA-256 9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031. If the model worker is missing, restore the original runtime directory and try again. A blank reader or failure to launch on a new PC may require Microsoft WebView2 Evergreen; the worker requires the compatible Visual C++ x64 runtime including OpenMP. [Qwen pinned download](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf?download=true) · [WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) · [Visual C++ runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+
+**Create and share.** Open **Studio → New Story**. Start with a blank form or choose a narrative, progression or relationship example and edit it. Give each participant a reason to care, define one tool's possible use, keeper and limit, and decide what each person can witness. For example, a hall keeper can damp a handbell in a booth; an usher hears from the doorway. Leave the player's method unwritten. Save a draft and playtest it privately. Try a line the author never wrote, return to Create, and revise the situation before publishing locally. Start a fresh episode from the published title to see what a player receives. Ask another player to try the problem in their own words, revise and play it again.
+
+Use **Export title file** on the title and send the resulting .locallore-title file. The recipient chooses **Library → Import title file** and starts at the authored opening. Share only material for which you have permission. A **played adventure** instead includes player dialogue, private character knowledge and branches. On title details, choose the episode to open on import and use **Export saved adventure**. In Story Lab, review the export and select the folder. This file includes the other timelines, even when you choose one as the starting branch. The recipient uses **Settings → Save archives → Choose archive file…**, previews it and confirms the private import. Keep a private backup of a running campaign before changing program files; the portable copy uses the entire Player Data folder. A title revision's compatibility and the fate of a running campaign should be verified on a disposable copy. Free local publication and manual sharing are available; prospective Workshop and commerce terms are tracked in [#557](https://github.com/OptimumAF/LocalLore/issues/557) and [#558](https://github.com/OptimumAF/LocalLore/issues/558).
+
+**Read a record outside the game.** For a compatible story session, Story Lab’s **Inspection snapshots → Privacy scope** offers counts-only diagnostics or a private player-visible record. Preview the snapshot, check the scope, and save the folder to inspect its manifest and JSON files. Use the title or adventure transfer above when someone wants to play. [Snapshot contents and supported views](../desktop/D03_NATIVE_EXPORT.md)
+
+**Get help.** Report the Windows edition, source/ZIP hash, title version and smallest steps someone can repeat, using invented text. Do not post Player Data, adventure archives, credentials or complete transcripts publicly. Use [issues for product bugs](https://github.com/OptimumAF/LocalLore/issues) and [private vulnerability reporting](https://github.com/OptimumAF/LocalLore/security).
+
+## Build the Windows player
+
+Use a Windows x64 Visual Studio C++/Windows SDK build environment, Git, Python 3.14.9, Rust 1.93.1 and Node 24.22.1 with npm 11.19.1. Check out the exact release-candidate source commit. First-time dependency provisioning uses the internet. The package builder then builds Rust offline from the locks and embeds the frontend. For the release profile use the reviewed worker matching SHA-256 b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434 from the same frozen artifact, or reproduce it using the pinned llama.cpp source and recipe. An arbitrary worker build does not satisfy this package profile. [Pinned Windows inputs and commands](../desktop/D09_BUILD_AND_PACKAGE.md) · [Worker recipe and adoption](../desktop/D09_WORKER_ADOPTION_2026-10-23.md)
+
+Clone the public repository with `git clone https://github.com/OptimumAF/LocalLore.git`. In that checkout use `git switch --detach <published-candidate-commit>` once the owner publishes the reviewed revision. A local-only owner-review commit is available to someone holding its review bundle; fetching public main alone cannot retrieve unpublished objects. Keep the selected source and its worker recipe together. The public repository's [Releases](https://github.com/OptimumAF/LocalLore/releases) page identifies any published assets.
+
+For a private review, open the public clone and run `git bundle verify "$bundle"`, where `$bundle` is the absolute path supplied in the handoff. Run `git bundle list-heads "$bundle"` and compare its full hash with the release notes. Fetch the specific review branch using `git fetch "$bundle" refs/heads/<review-branch>`, then `git switch --detach FETCH_HEAD` and `git rev-parse HEAD`. An incremental bundle needs the public base commit named by the verification output. Fetch it from the project remote before retrying. Keeping the checkout detached preserves your development branch.
+
+Use empty build and output directories outside your checkout. Set TEMP, TMP and build caches to a volume with sufficient space. In the commands below set $node, $npmCli and $worker to the installed Node executable, its npm-cli.js and the approved worker executable. Set $gguf to the pinned publisher file, $targetDir to a Cargo build directory, $outputDir to a new base package path and $standaloneZip to the desired final ZIP. The [player guide](QUICK_START.md) is shipped inside the release package.
+
+```powershell
+& $node $npmCli --prefix apps/desktop ci --ignore-scripts --no-audit --no-fund
+cargo +1.93.1 fetch --locked
+$env:LOCALLORE_FEATURED_TITLE = (Resolve-Path 'content/stories/the-last-seat-under-saturn.locallore-title').Path
+$river = (Resolve-Path 'content/stories/when-the-river-runs-backwards.locallore-title').Path
+$env:LOCALLORE_SHELF_TITLES = ConvertTo-Json -InputObject @($river) -Compress
+python scripts/desktop-package.py build --play-build --archive-only --node $node --npm-cli $npmCli --worker $worker --target-dir $targetDir --output $outputDir
+python scripts/assemble-free-windows.py --base ([IO.Path]::ChangeExtension($outputDir, '.zip')) --model $gguf --output $standaloneZip
+```
+
+Check the assembled package against its documented hash before transferring it. Contributor builds need neither Steam nor an App ID. The standalone ZIP keeps local inference, private saves, Studio and manual import. The Steam-specific layout is applied only after the same player binary is built. To contribute, read [AGENTS.md](../../AGENTS.md), inspect the active issue and claims, keep changes focused, link the stable task ID and submit reproducible evidence for owner review. Do not commit weights or private titles, sessions or captures.
+# Studio title import limits
+
+Library’s **Import title file** previews a `.locallore-title` before you add it. The 512 KiB file contains the authored beginning. To move an ongoing branch, use the private adventure export in Settings and its separate import preview.
+
+| Studio field | Accepted limit |
+| --- | --- |
+| Description | 240 characters, 480 UTF-8 bytes |
+| Opening, world and a speaker's opening | 400 characters, 512 bytes each |
+| Speaker persona | 280 characters, 512 bytes |
+| Scene image label | 40 characters, 120 bytes |
+| Scene images | Four embedded WebP images up to 600 × 600 pixels, with 240,000 bytes total across their **encoded data URLs** |
+| Practical object affordance | 1–4 words, 32 characters, 80 bytes |
+| Keyword note | 240 characters and 240 bytes |
+| Stat name | 20 characters, 80 bytes |
+| Ending hint / epilogue | 160 / 400 characters and 320 / 512 bytes |
+
+The character and byte limits both apply. Use one line per text field with single spaces between words. A secondary speaker at a place already defined by another speaker can leave their opening empty. Correct the named field and select the file again. Existing episodes retain their original starting content when you import a revised edition.
+
+**Return to an earlier edition.** Library shows an edition suffix and opening excerpt on each imported title. Choose its title card to start fresh. Use Continue on the named campaign to keep its earlier opening, dialogue and branch. A private adventure carries the saved exchanges and witnesses. Draft text, selection and personal notes live in the original local profile.
+
+**Check a downloaded Workshop title.** Under Library, expand Downloaded Workshop titles and choose Check downloads. Preview a completed download before adding the edition. Once imported, the campaign keeps a local snapshot. A missing or invalid file has its own item-level message. Use **Prepare a report for item** on that row to preview its Workshop ID and the import message, even when the title cannot open. Open an imported title's details to prepare a report with the edition, category and your description. Review the text before sharing it through the applicable support channel.
+
+**Revise a Studio title.** On its details choose **Revise this title in Studio**. This carries the original public title identifier and creator credit into the next numbered edition. **Edit a copy in Studio** gives your adaptation a fresh title identifier and an empty credit. The optional public credit is supplied by the author. Matching names, credits, or identifiers grant no authority to replace a file or change a saved campaign. Library keeps independent content-addressed editions, even when two authors declare the same edition number. Older title files retain their original content identifiers and start points.
+
+**Publish under a consistent creator ID.** In Studio, open **Public listing and credits** and choose **Use my Studio creator ID** when you want to link a title with your other work. It creates a random, shareable identifier for this Studio profile. You can transfer that public identifier to another device by copying it into the field. Reader search and title details use the ID independently of the display credit. It is self-declared and carries no publishing, moderation or payment authority. Revisions retain it. **Edit a copy in Studio** clears it. Each blank title starts with the field empty.
+
+Legacy and edition-only files retain format versions 1 and 2. An explicitly linked title exports as version 3. Readers predating that format will reject it before adding a story. The manual, bundled and private staging paths understand format 3. Catalog publication metadata is separate from story dialogue, private player identity and file locations.

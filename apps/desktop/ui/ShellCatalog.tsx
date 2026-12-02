@@ -1,0 +1,1499 @@
+import { useRef, useState, type ReactNode } from "react";
+import { TitleReport } from "./TitleReport";
+import { ListingMetadata, storyFocus } from "./ListingMetadata";
+import { creatorCast } from "./creator-play";
+import { creatorOpenings, creatorSessionOpening } from "./authored-sessions";
+import type { CreatorDraft, CreatorTitle } from "./creator-library";
+import { isAdventureStory } from "./model";
+import { CastDirectory, sceneCast } from "./CastDirectory";
+import { titleCover } from "./title-art";
+import { featuredStory, shelfTitles } from "./featured-story";
+import { EpisodePersonaPicker, type Persona } from "./AuthoredPersona";
+import { OpeningPreview } from "./OpeningPreview";
+import {
+    authoredSessionLabel,
+    cast,
+    castConversation,
+    lantern,
+    lanternPlaces,
+    nativeSessionIdentity,
+    sessionIdentity,
+    type CastMember,
+    type LibraryItem,
+} from "./shell-catalog";
+
+export type CatalogFilter = "all" | "stories" | "characters";
+type LibraryFilter = "all" | "stories" | "conversations";
+
+function FilterTabs<T extends string>({
+    name,
+    choices,
+    current,
+    onChange,
+}: {
+    name: string;
+    choices: readonly (readonly [T, string])[];
+    current: T;
+    onChange: (value: T) => void;
+}) {
+    return (
+        <div className="shell-filters" aria-label={name} role="group">
+            {choices.map(([value, label]) => (
+                <button
+                    key={value}
+                    type="button"
+                    aria-pressed={current === value}
+                    onClick={() => onChange(value)}
+                >
+                    {label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function CatalogSearch({
+    label,
+    query,
+    onSearch,
+}: {
+    label: string;
+    query: string;
+    onSearch: (value: string) => void;
+}) {
+    const input = useRef<HTMLInputElement>(null);
+    const clear = () => {
+        onSearch("");
+        input.current?.focus();
+    };
+    return (
+        <div className="shell-search">
+            <span className="shell-search-mark" aria-hidden="true" />
+            <input
+                ref={input}
+                type="search"
+                aria-label={label}
+                placeholder={label}
+                value={query}
+                onChange={(event) => onSearch(event.target.value)}
+                onKeyDown={(event) => {
+                    if (
+                        event.key === "Escape" &&
+                        !event.nativeEvent.isComposing &&
+                        query
+                    ) {
+                        event.preventDefault();
+                        clear();
+                    }
+                }}
+            />
+            {query && (
+                <button
+                    type="button"
+                    className="shell-search-clear"
+                    aria-label="Clear search"
+                    onClick={clear}
+                >
+                    <span aria-hidden="true">×</span>
+                </button>
+            )}
+        </div>
+    );
+}
+
+function matchesSearch(words: string[], ...parts: (string | undefined)[]) {
+    const text = parts.join(" ").toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+}
+
+function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft) {
+    const publication = title.publication;
+    return matchesSearch(
+        words, title.title, title.description, title.opening, title.id, title.kind,
+        title.kind === "character" ? "Character chat" : "Interactive story",
+        publication?.genre, publication?.creator, publication?.creatorId,
+        publication?.language, publication?.advisories,
+        ...storyFocus(title),
+        ...sceneCast(title).map((person) => person.name + " " + person.place),
+        ...(title.castDirectory ?? []).map((person) => person.name + " " + person.role),
+        ...(title.creator_rules?.alternate_openings ?? []).map((opening) => opening.title),
+    );
+}
+
+function Gallery({
+    heading,
+    children,
+    covers = false,
+}: {
+    heading: string;
+    children: ReactNode;
+    covers?: boolean;
+}) {
+    return (
+        <section
+            className={
+                covers ? "shell-gallery shell-cover-shelf" : "shell-gallery"
+            }
+        >
+            <h2>{heading}</h2>
+            <div className="shell-card-grid">{children}</div>
+        </section>
+    );
+}
+
+function Cover({ image, title }: { image?: string; title: string }) {
+    if (image)
+        return (
+            <img
+                src={image}
+                alt=""
+                onLoad={({ currentTarget: cover }) => {
+                    cover.classList.toggle(
+                        "portrait-cover",
+                        cover.naturalHeight > cover.naturalWidth,
+                    );
+                }}
+            />
+        );
+    let tone = 0;
+    for (const character of title)
+        tone = (tone * 31 + character.codePointAt(0)!) % 4;
+    return (
+        <span
+            className={`shell-card-art shell-cover-tone-${tone}`}
+            aria-hidden="true"
+        >
+            <span className="shell-cover-title">{title}</span>
+            <span className="shell-cover-initial">
+                {Array.from(title.trim())[0]}
+            </span>
+        </span>
+    );
+}
+
+function CatalogCard({
+    title,
+    category,
+    description,
+    image,
+    onClick,
+}: {
+    title: string;
+    category: string;
+    description?: string;
+    image?: string;
+    onClick: () => void;
+}) {
+    return (
+        <button className="shell-card" type="button" onClick={onClick}>
+            <Cover image={image} title={title} />
+            <span className="shell-card-copy">
+                <strong>{title}</strong>
+                <small>{category}</small>
+                {description && (
+                    <span className="shell-card-description">
+                        {description}
+                    </span>
+                )}
+            </span>
+        </button>
+    );
+}
+
+function titleCategory(title: CreatorTitle) {
+    if (title.kind === "story") return "Interactive story";
+    if (title.kind === "character") return "Character conversation";
+    return "Published title";
+}
+
+function titleSource(title: CreatorTitle) {
+    if (title.id === featuredStory.id) return "Featured in this edition";
+    if (shelfTitles.some((entry) => entry.id === title.id)) return "Included in this edition";
+    return "Local creator title";
+}
+
+function hasOtherEdition(title: CreatorTitle, catalog: readonly CreatorTitle[]) {
+    return catalog.some((other) =>
+        other.id !== title.id &&
+        !other.id.startsWith("cast-") &&
+        other.title.trim().toLowerCase() === title.title.trim().toLowerCase()
+    );
+}
+
+function TitleCard({
+    title,
+    savedEdition = false,
+    distinguishEdition = false,
+    onClick,
+}: {
+    savedEdition?: boolean;
+    distinguishEdition?: boolean;
+    title: CreatorTitle;
+    onClick: () => void;
+}) {
+    const category = savedEdition
+        ? "Your edition · " + titleCategory(title)
+        : titleCategory(title);
+    const openingCount = creatorOpenings(title).length + 1;
+    const metadata = [category, titleSource(title)];
+    if (openingCount > 1) metadata.push(`${openingCount} openings`);
+    if (title.publication) {
+        metadata.push(`Edition ${title.publication.edition}`);
+        if (title.publication.creator) metadata.push(title.publication.creator);
+        if (distinguishEdition) metadata.push(title.id.slice(-8));
+    } else if (distinguishEdition) metadata.push(`Edition ${title.id.slice(-8)}`);
+    return (
+        <CatalogCard
+            title={title.title}
+            category={metadata.join(" · ")}
+            image={titleCover(title)}
+            description={
+                distinguishEdition && title.opening ? title.opening : title.description
+            }
+            onClick={onClick}
+        />
+    );
+}
+
+type Resume = (item: LibraryItem) => void;
+
+function sessionDetails(item: LibraryItem) {
+    if (item.save) {
+        const save = item.save;
+        return {
+            title: save.title,
+            image: isAdventureStory(save.scope) ? lantern.image : undefined,
+            ...nativeSessionIdentity(save),
+        };
+    }
+    const opening = creatorSessionOpening(item.title, item.branch);
+    const preview = item.preview;
+    const repeatsGoal =
+        !!item.recap?.lead_speaker &&
+        !!item.recap.goal &&
+        preview?.exchange
+            ?.toLocaleLowerCase()
+            .includes(item.recap.goal.toLocaleLowerCase());
+    const atPlace =
+        item.recap &&
+        creatorCast(item.title).find(
+            (person) => person.placeId === item.recap?.location,
+        )?.place;
+    return {
+        title: item.title.title,
+        image: titleCover(item.title),
+        ...sessionIdentity({
+            ...item,
+            place: atPlace ?? item.title.place,
+            preview: atPlace
+                ? {
+                      ...preview,
+                      revision: item.revision,
+                      place: atPlace,
+                      exchange: repeatsGoal ? undefined : preview?.exchange,
+                  }
+                : preview,
+            fallback: opening
+                ? `${authoredSessionLabel(item.title, item.branch)} · ${opening.title}`
+                : authoredSessionLabel(item.title, item.branch),
+        }),
+    };
+}
+
+function resumeLabel({
+    title,
+    heading,
+    context,
+    fallback,
+}: ReturnType<typeof sessionDetails>) {
+    return `Resume ${[title, heading, context || (fallback !== heading && fallback)].filter(Boolean).join(", ")}`;
+}
+
+function EpisodeReturn({
+    item,
+    compact = false,
+}: {
+    item: LibraryItem;
+    compact?: boolean;
+}) {
+    const recap = item.title && item.recap;
+    if (!recap) return null;
+    const business = recap.other_business ?? [];
+    return (
+        <div
+            className={
+                compact
+                    ? "episode-return-container compact"
+                    : "episode-return-container"
+            }
+        >
+            <dl className="episode-return">
+                {recap.goal && (
+                    <div>
+                        <dt>
+                            {recap.completed ? "Goal completed" : "Your goal"}
+                        </dt>
+                        <dd>{recap.goal}</dd>
+                    </div>
+                )}
+                {recap.last_change && (
+                    <div>
+                        <dt>Last change</dt>
+                        <dd>{recap.last_change}</dd>
+                    </div>
+                )}
+                {recap.waiting && (
+                    <div>
+                        <dt>Unfinished business</dt>
+                        <dd>{recap.waiting}</dd>
+                    </div>
+                )}
+                {recap.lead && (
+                    <div className="episode-next">
+                        <dt>{recap.lead_speaker ?? "From this episode"}</dt>
+                        <dd>
+                            {recap.lead_speaker
+                                ? `“${recap.lead}”`
+                                : recap.lead}
+                        </dd>
+                    </div>
+                )}
+            </dl>
+            {business.length > 0 && (
+                <details className="episode-obligations">
+                    <summary>
+                        {business.length} other{" "}
+                        {business.length === 1 ? "open thread" : "open threads"}
+                    </summary>
+                    <ul>
+                        {business.map((text, index) => (
+                            <li key={index}>{text}</li>
+                        ))}
+                    </ul>
+                </details>
+            )}
+            {recap.speaker && recap.speaker !== recap.lead_speaker && (
+                <p className="episode-contact">
+                    Last spoke with {recap.speaker}
+                </p>
+            )}
+        </div>
+    );
+}
+
+function SaveList({
+    items,
+    onResume,
+    onDetails,
+    showTitle = true,
+    opening,
+}: {
+    items: readonly LibraryItem[];
+    onResume: Resume;
+    onDetails?: (item: LibraryItem) => void;
+    showTitle?: boolean;
+    opening?: boolean;
+}) {
+    return (
+        <ul className="shell-saves">
+            {items.map((item) => {
+                const details = sessionDetails(item);
+                const { title, image, heading, context, fallback } = details;
+                return (
+                    <li key={item.recentKey}>
+                        <Cover image={image} title={title} />
+                        <div className="shell-session-copy">
+                            {showTitle &&
+                                (onDetails &&
+                                (item.title ||
+                                    isAdventureStory(item.save.scope)) ? (
+                                    <button
+                                        type="button"
+                                        className="shell-session-title"
+                                        onClick={() => onDetails(item)}
+                                        aria-label={`View details for ${title}`}
+                                    >
+                                        {title}
+                                    </button>
+                                ) : (
+                                    <small>{title}</small>
+                                ))}
+                            <strong>{heading}</strong>
+                            {context && <p>{context}</p>}
+                            <EpisodeReturn item={item} compact />
+                            {fallback !== heading && <small>{fallback}</small>}
+                        </div>
+                        <button
+                            className="shell-secondary shell-session-resume"
+                            type="button"
+                            disabled={opening}
+                            onClick={() => onResume(item)}
+                            aria-label={resumeLabel(details)}
+                        >
+                            Resume
+                        </button>
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}
+
+function ResumeCard({
+    item,
+    onResume,
+    onDetails,
+    onNew,
+    opening,
+}: {
+    item: LibraryItem;
+    onResume: Resume;
+    onDetails?: (item: LibraryItem) => void;
+    onNew?: () => void;
+    opening?: boolean;
+}) {
+    const details = sessionDetails(item);
+    const { title, image, heading, context } = details;
+    return (
+        <section
+            className="shell-resume"
+            aria-labelledby="shell-resume-heading"
+        >
+            <Cover image={image} title={title} />
+            <div className="episode-intro">
+                <h2 id="shell-resume-heading">
+                    {item.title?.kind === "character"
+                        ? "Continue your conversation"
+                        : "Continue your story"}
+                </h2>
+                {onDetails &&
+                (item.title || isAdventureStory(item.save.scope)) ? (
+                    <button
+                        type="button"
+                        className="shell-session-title"
+                        onClick={() => onDetails(item)}
+                        aria-label={`View details for ${title}`}
+                    >
+                        {title}
+                    </button>
+                ) : (
+                    <strong>{title}</strong>
+                )}
+                <p>{heading}</p>
+                {context && <p>{context}</p>}
+            </div>
+            <EpisodeReturn item={item} />
+            <div className="episode-resume-actions">
+                <button
+                    className="shell-primary"
+                    type="button"
+                    disabled={opening}
+                    onClick={() => onResume(item)}
+                    aria-label={`Continue ${title} from ${heading}`}
+                >
+                    Continue
+                </button>
+                {onNew && (
+                    <button
+                        type="button"
+                        className="shell-secondary"
+                        disabled={opening}
+                        onClick={onNew}
+                    >
+                        New episode
+                    </button>
+                )}
+            </div>
+        </section>
+    );
+}
+
+export function Discover({
+    filter,
+    onFilter,
+    query,
+    onSearch,
+    titles,
+    latest,
+    onLantern,
+    onFeaturedStory,
+    modelSetup,
+    onModelSettings,
+    onResume,
+    onCast,
+    onTitle,
+    opening,
+}: {
+    filter: CatalogFilter;
+    onFilter: (value: CatalogFilter) => void;
+    query: string;
+    onSearch: (value: string) => void;
+    titles: readonly CreatorTitle[];
+    latest?: LibraryItem;
+    onLantern: () => void;
+    onFeaturedStory: (draft?: CreatorDraft) => void;
+    modelSetup?: string;
+    onModelSettings: () => void;
+    onResume: Resume;
+    onCast: (member: CastMember) => void;
+    onTitle: (title: CreatorTitle) => void;
+    opening: boolean;
+}) {
+    const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const searching = words.length > 0;
+    const matches = (...parts: string[]) => matchesSearch(words, ...parts);
+    const showFeatured =
+        filter !== "characters" &&
+        matches(
+            lantern.title,
+            lantern.description,
+            "interactive story fantasy harbor",
+        );
+    const members =
+        filter !== "stories"
+            ? cast.filter(({ name, role, description }) =>
+                  matches(name, role, description, "Lantern Quay cast"),
+              )
+            : [];
+    const authored = titles.filter((entry) =>
+        !entry.id.startsWith("cast-") &&
+        !shelfTitles.some((bundled) => bundled.id === entry.id) &&
+        (filter === "all" ||
+            (filter === "stories" && entry.kind !== "character") ||
+            (filter === "characters" && entry.kind === "character")) &&
+        matchesTitle(words, entry)
+    );
+    const showStory =
+        filter !== "characters" &&
+        !titles.some(({ id }) => id === featuredStory.id) &&
+        matchesTitle(words, featuredStory);
+    const installedFeature = titles.find(({ id }) => id === featuredStory.id);
+    const feature = installedFeature ?? featuredStory;
+    const openFeature = () =>
+        installedFeature ? onTitle(installedFeature) : onFeaturedStory();
+    const sampleCard = showStory && (
+        <CatalogCard
+            title={featuredStory.title}
+            category="Featured in this edition"
+            description={featuredStory.description}
+            image={titleCover(featuredStory)}
+            onClick={() => onFeaturedStory()}
+        />
+    );
+    const shelfCards = shelfTitles
+        .filter(
+            (entry) =>
+                (filter === "all" ||
+                    (filter === "stories") === (entry.kind === "story")) &&
+                matchesTitle(words, entry),
+        )
+        .map((entry) => {
+            const installed = titles.find((title) => title.id === entry.id);
+            return (
+                <CatalogCard
+                    key={entry.id}
+                    title={entry.title}
+                    description={entry.description}
+                    image={titleCover(entry)}
+                    category={
+                        entry.kind === "character"
+                            ? "Included character chat"
+                            : "Included story"
+                    }
+                    onClick={() =>
+                        installed ? onTitle(installed) : onFeaturedStory(entry)
+                    }
+                />
+            );
+        });
+    const resultCount =
+        Number(showFeatured) +
+        Number(showStory) +
+        shelfCards.length +
+        authored.length +
+        members.length;
+    const titleCards = authored
+        .filter((title) => searching || title.id !== featuredStory.id)
+        .map((title) => (
+            <TitleCard
+                key={title.id}
+                title={title}
+                distinguishEdition={hasOtherEdition(title, titles)}
+                savedEdition={[featuredStory, ...shelfTitles].some(
+                    (bundled) =>
+                        bundled.id !== title.id &&
+                        bundled.title === title.title,
+                )}
+                onClick={() => onTitle(title)}
+            />
+        ));
+    const castCards = members.map((member) => (
+        <CatalogCard
+            key={member.id}
+            title={member.name}
+            category={
+                castConversation(member, titles)
+                    ? `${member.role} · Conversation saved`
+                    : member.role
+            }
+            image={member.portrait}
+            description={member.description}
+            onClick={() => onCast(member)}
+        />
+    ));
+    return (
+        <div className="shell-page shell-discover">
+            <header className="shell-page-header">
+                <h1>Discover</h1>
+                {modelSetup && (
+                    <button type="button" className="shell-text-button" onClick={onModelSettings}>
+                        {modelSetup}
+                    </button>
+                )}
+                <CatalogSearch
+                    label="Search stories and characters"
+                    query={query}
+                    onSearch={onSearch}
+                />
+            </header>
+            <FilterTabs<CatalogFilter>
+                name="Discover categories"
+                choices={[
+                    ["all", "All"],
+                    ["stories", "Stories"],
+                    ["characters", "Characters"],
+                ]}
+                current={filter}
+                onChange={onFilter}
+            />
+            <div className="sr-only" role="status">
+                {searching &&
+                    `${resultCount} ${resultCount === 1 ? "result" : "results"}`}
+            </div>
+            {latest && !searching && filter === "all" && (
+                <ResumeCard
+                    item={latest}
+                    onResume={onResume}
+                    opening={opening}
+                />
+            )}
+            {filter !== "characters" && !searching && (
+                <section
+                    className="shell-feature"
+                    aria-labelledby="shell-feature-title"
+                >
+                    <Cover image={titleCover(feature)} title={feature.title} />
+                    <div className="shell-feature-copy">
+                        <small>Featured story</small>
+                        <h2 id="shell-feature-title">{feature.title}</h2>
+                        <p>{feature.description}</p>
+                        <div className="shell-actions">
+                            <button
+                                className="shell-primary"
+                                type="button"
+                                onClick={openFeature}
+                                disabled={opening}
+                            >
+                                Story details
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            )}
+            {searching && resultCount > 0 && (
+                <Gallery heading="Search results" covers>
+                    {showFeatured && (
+                        <CatalogCard
+                            title={lantern.title}
+                            category="Interactive story"
+                            description={lantern.description}
+                            image={lantern.image}
+                            onClick={onLantern}
+                        />
+                    )}
+                    {sampleCard}
+                    {shelfCards}
+                    {titleCards}
+                    {castCards}
+                </Gallery>
+            )}
+            {!searching && (showFeatured || shelfCards.length > 0) && (
+                <Gallery
+                    covers
+                    heading={
+                        filter === "characters"
+                            ? "Character chats"
+                            : "Explore more"
+                    }
+                >
+                    {shelfCards}
+                    {showFeatured && (
+                        <CatalogCard
+                            title={lantern.title}
+                            category="Interactive story"
+                            description={lantern.description}
+                            image={lantern.image}
+                            onClick={onLantern}
+                        />
+                    )}
+                </Gallery>
+            )}
+            {!searching && titleCards.length > 0 && (
+                <Gallery heading="From your library" covers>
+                    {titleCards}
+                </Gallery>
+            )}
+            {!searching && castCards.length > 0 && (
+                <Gallery heading="The people of Lantern Quay">
+                    {castCards}
+                </Gallery>
+            )}
+            {resultCount === 0 && (
+                <div className="shell-empty">
+                    <p>No stories or characters match your search.</p>
+                    {filter !== "all" && (
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            onClick={() => onFilter("all")}
+                        >
+                            Search all categories
+                        </button>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+export function PersonalLibrary({
+    query,
+    onSearch,
+    filter,
+    onFilter,
+    items,
+    latest,
+    titles,
+    onResume,
+    onDetails,
+    onTitle,
+    onDiscover,
+    onCreate,
+    hasDraft,
+    opening,
+    transfer,
+}: {
+    query: string;
+    onSearch: (value: string) => void;
+    filter: LibraryFilter;
+    onFilter: (value: LibraryFilter) => void;
+    items: readonly LibraryItem[];
+    latest?: LibraryItem;
+    titles: readonly CreatorTitle[];
+    onResume: Resume;
+    onDetails: (item: LibraryItem) => void;
+    onTitle: (title: CreatorTitle, fresh?: boolean) => void;
+    onDiscover: () => void;
+    onCreate: () => void;
+    hasDraft: boolean;
+    opening: boolean;
+    transfer?: ReactNode;
+}) {
+    const [genre, setGenre] = useState("");
+    const [titleOrder, setTitleOrder] = useState("library");
+    const genres = [...new Set(titles.map((entry) => entry.publication?.genre).filter((entry): entry is string => !!entry))].sort();
+    const isConversation = (item: LibraryItem) =>
+        item.title?.kind === "character";
+    const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const searching = words.length > 0;
+    const showLatest = filter === "all" && !searching && !genre && latest;
+    const listed = items.filter((item) => {
+        if (genre && item.title?.publication?.genre !== genre) return false;
+        if (showLatest && item.recentKey === latest.recentKey) return false;
+        if (!searching) return true;
+        const { title, heading, context, fallback } = sessionDetails(item);
+        return matchesSearch(
+            words,
+            title,
+            heading,
+            context,
+            fallback,
+            item.title ? (item.recap?.goal ?? "") : "",
+            item.title ? (item.recap?.waiting ?? "") : "",
+            item.title ? (item.recap?.lead ?? "") : "",
+            item.title ? (item.recap?.last_change ?? "") : "",
+            ...(item.title ? (item.recap?.other_business ?? []) : []),
+            item.title ? (item.recap?.speaker ?? undefined) : undefined,
+            item.title ? item.recap?.lead_speaker : undefined,
+        );
+    });
+    const stories = listed.filter((item) => !isConversation(item));
+    const conversations = listed.filter(isConversation);
+    const published = titles.filter((entry) =>
+        !entry.id.startsWith("cast-") &&
+        (!genre || entry.publication?.genre === genre) &&
+        matchesTitle(words, entry) &&
+        (filter === "all" ||
+            (filter === "conversations" && entry.kind === "character") ||
+            (filter === "stories" && entry.kind !== "character"))
+    );
+    if (titleOrder === "alphabetical") {
+        published.sort((left, right) =>
+            left.title.localeCompare(right.title) ||
+            (right.publication?.edition ?? 0) - (left.publication?.edition ?? 0)
+        );
+    }
+    const showStories = filter !== "conversations" && stories.length > 0;
+    const showConversations = filter !== "stories" && conversations.length > 0;
+    return (
+        <div className="shell-page shell-library">
+            <header className="shell-page-header">
+                <h1>Your library</h1>
+                <div className="shell-actions">
+                    {transfer}
+                    <button
+                        className="shell-secondary"
+                        type="button"
+                        onClick={onCreate}
+                    >
+                        {hasDraft ? "Continue editing" : "Create a title"}
+                    </button>
+                </div>
+            </header>
+            <div className="shell-library-browse">
+                {titles.filter((title) => !title.id.startsWith("cast-")).length > 1 && (
+                    <label>Title order
+                        <select value={titleOrder} onChange={(event) => setTitleOrder(event.target.value)}>
+                            <option value="library">Library order</option>
+                            <option value="alphabetical">Title A–Z</option>
+                        </select>
+                    </label>
+                )}
+                {genres.length > 0 && <label>Genre
+                    <select value={genre} onChange={(event) => setGenre(event.target.value)}>
+                        <option value="">All genres</option>
+                        {genres.map((value) => <option key={value}>{value}</option>)}
+                    </select>
+                </label>}
+                <FilterTabs<LibraryFilter>
+                    name="Library categories"
+                    choices={[
+                        ["all", "All"],
+                        ["stories", "Stories"],
+                        ["conversations", "Conversations"],
+                    ]}
+                    current={filter}
+                    onChange={onFilter}
+                />
+                {(items.length > 0 || titles.length > 0 || searching) && (
+                    <CatalogSearch
+                        label="Search your library"
+                        query={query}
+                        onSearch={onSearch}
+                    />
+                )}
+            </div>
+            {showLatest && (
+                <ResumeCard
+                    item={latest}
+                    onNew={
+                        latest.title && !latest.title.id.startsWith("cast-")
+                            ? () => onTitle(latest.title!, true)
+                            : undefined
+                    }
+                    onResume={onResume}
+                    onDetails={onDetails}
+                    opening={opening}
+                />
+            )}
+            {showStories && (
+                <section className="shell-gallery">
+                    <h2>Saved stories</h2>
+                    <SaveList
+                        items={stories}
+                        onResume={onResume}
+                        onDetails={onDetails}
+                        opening={opening}
+                    />
+                </section>
+            )}
+            {showConversations && (
+                <section className="shell-gallery">
+                    <h2>Saved conversations</h2>
+                    <SaveList
+                        items={conversations}
+                        onResume={onResume}
+                        onDetails={onDetails}
+                        opening={opening}
+                    />
+                </section>
+            )}
+            {!showStories &&
+                !showConversations &&
+                !showLatest &&
+                !published.length &&
+                (searching ? (
+                    <div className="shell-empty" role="status">
+                        <p>No matching titles or saved sessions.</p>
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            onClick={() => onSearch("")}
+                        >
+                            Clear library search
+                        </button>
+                    </div>
+                ) : (
+                    <div className="shell-empty shell-empty-library">
+                        <img src={lantern.image} alt="" />
+                        <div>
+                            <h2>
+                                {filter === "conversations"
+                                    ? "No saved conversations"
+                                    : "No saved stories"}
+                            </h2>
+                            <p>
+                                {filter === "conversations"
+                                    ? "Meet the characters in Discover to start a conversation."
+                                    : "Choose a story in Discover. You can pick up here after you start playing."}
+                            </p>
+                            <button
+                                className="shell-secondary"
+                                type="button"
+                                onClick={onDiscover}
+                            >
+                                Browse Discover
+                            </button>
+                        </div>
+                    </div>
+                ))}
+            {published.length > 0 && (
+                <Gallery heading="My titles">
+                    {published.map((title) => (
+                        <TitleCard
+                            key={title.id}
+                            title={title}
+                            distinguishEdition={hasOtherEdition(title, titles)}
+                            onClick={() => onTitle(title)}
+                        />
+                    ))}
+                </Gallery>
+            )}
+        </div>
+    );
+}
+
+function DetailSessions({
+    resume,
+    onResume,
+    onNew,
+    newLabel,
+    disabled,
+    opening,
+    limit,
+    openingPicker,
+    showSetup = false,
+}: {
+    resume?: LibraryItem;
+    onResume: Resume;
+    onNew: () => void;
+    newLabel: string;
+    disabled: boolean;
+    opening: boolean;
+    limit?: boolean;
+    openingPicker?: ReactNode;
+    showSetup?: boolean;
+}) {
+    const [settingUp, setSettingUp] = useState(showSetup);
+    const primary = resume ? sessionDetails(resume) : undefined;
+    const newButton = (
+        <button
+            className={
+                resume && !settingUp ? "shell-secondary" : "shell-primary"
+            }
+            type="button"
+            onClick={onNew}
+            disabled={disabled}
+        >
+            {newLabel}
+        </button>
+    );
+    return (
+        <div className="shell-detail-play" aria-label="Play">
+            {primary && (
+                <div className="shell-detail-current">
+                    <strong>{primary.heading}</strong>
+                    {primary.context && <p>{primary.context}</p>}
+                    {resume && <EpisodeReturn item={resume} />}
+                    {openingPicker && primary.fallback !== primary.heading && (
+                        <small>{primary.fallback}</small>
+                    )}
+                </div>
+            )}
+            {(resume || !openingPicker) && (
+                <div className="shell-actions">
+                    {resume && (
+                        <button
+                            type="button"
+                            className={
+                                settingUp ? "shell-secondary" : "shell-primary"
+                            }
+                            disabled={opening}
+                            onClick={() => onResume(resume)}
+                            aria-label={primary && resumeLabel(primary)}
+                        >
+                            {resume.title?.kind === "character"
+                                ? "Resume conversation"
+                                : "Resume story"}
+                        </button>
+                    )}
+                    {resume && openingPicker && (
+                        <button
+                            className="shell-secondary"
+                            type="button"
+                            disabled={opening}
+                            aria-expanded={settingUp}
+                            onClick={() => setSettingUp(!settingUp)}
+                        >
+                            {settingUp
+                                ? "Close new episode setup"
+                                : "New episode"}
+                        </button>
+                    )}
+                    {!openingPicker && newButton}
+                </div>
+            )}
+            {openingPicker && (!resume || settingUp) && (
+                <div className="shell-detail-new-opening">
+                    {openingPicker}
+                    <div className="shell-actions">{newButton}</div>
+                </div>
+            )}
+            {limit && (
+                <p>
+                    Close an open story in Settings to start a new playthrough.
+                </p>
+            )}
+        </div>
+    );
+}
+
+function OtherSessions({
+    items,
+    primary,
+    onResume,
+    opening,
+}: {
+    items: readonly LibraryItem[];
+    primary?: LibraryItem;
+    onResume: Resume;
+    opening: boolean;
+}) {
+    const alternatives = items.filter(
+        (item) => item.recentKey !== primary?.recentKey,
+    );
+    if (!alternatives.length) return null;
+    return (
+        <section
+            className="shell-detail-sessions"
+            aria-labelledby="shell-details-sessions"
+        >
+            <h2 id="shell-details-sessions">Other saved sessions</h2>
+            <SaveList
+                items={alternatives}
+                onResume={onResume}
+                showTitle={false}
+                opening={opening}
+            />
+        </section>
+    );
+}
+
+export function LanternDetails({
+    items,
+    onBack,
+    onResume,
+    onNew,
+    onCast,
+    canStart,
+    opening,
+    limit,
+}: {
+    items: readonly LibraryItem[];
+    onBack: () => void;
+    onResume: Resume;
+    onNew: () => void;
+    onCast: (member: CastMember) => void;
+    canStart: boolean;
+    opening: boolean;
+    limit: boolean;
+}) {
+    const resume = items[0];
+    return (
+        <div className="shell-page shell-details">
+            <BackButton onClick={onBack} />
+            <section
+                className="shell-detail-panel shell-lantern-details"
+                aria-labelledby="shell-story-title"
+            >
+                <div className="shell-detail-art">
+                    <Cover image="media/tower.webp" title={lantern.title} />
+                </div>
+                <div className="shell-detail-intro">
+                    <small>Interactive story</small>
+                    <h1 id="shell-story-title">{lantern.title}</h1>
+                    <p>
+                        You arrive at the harbor with a wounded hand and one
+                        potion. Mira is hurt, the beacon is out, and the evening
+                        ferry is already on its way.
+                    </p>
+                    <DetailSessions
+                        resume={resume}
+                        onResume={onResume}
+                        onNew={onNew}
+                        newLabel={
+                            resume ? "Start new playthrough" : "Start story"
+                        }
+                        disabled={!canStart}
+                        opening={opening}
+                        limit={limit && !canStart}
+                    />
+                </div>
+            </section>
+            <OtherSessions
+                items={items}
+                primary={resume}
+                onResume={onResume}
+                opening={opening}
+            />
+            <section className="shell-gallery shell-detail-facts">
+                <h2>About the story</h2>
+                <dl>
+                    <div>
+                        <dt>Your role</dt>
+                        <dd>A traveler on the quay.</dd>
+                    </div>
+                    <div>
+                        <dt>The first decision</dt>
+                        <dd>Use your only potion on yourself, or help Mira.</dd>
+                    </div>
+                    <div>
+                        <dt>What carries forward</dt>
+                        <dd>
+                            What you learn, who trusts you, and whether you keep
+                            your promises.
+                        </dd>
+                    </div>
+                </dl>
+            </section>
+            <Gallery heading="Cast">
+                {cast
+                    .filter(({ id }) => id !== "rowan")
+                    .map((member) => (
+                        <CatalogCard
+                            key={member.id}
+                            title={member.name}
+                            category={member.role}
+                            image={member.portrait}
+                            onClick={() => onCast(member)}
+                        />
+                    ))}
+            </Gallery>
+            <section className="shell-gallery">
+                <h2>Places in the story</h2>
+                <div className="shell-places">
+                    {lanternPlaces.map(({ title, image }) => (
+                        <figure key={title}>
+                            <Cover image={image} title={title} />
+                            <figcaption>{title}</figcaption>
+                        </figure>
+                    ))}
+                </div>
+            </section>
+        </div>
+    );
+}
+
+export function AuthoredDetails({
+    title,
+    items,
+    onBack,
+    onResume,
+    onFirst,
+    onNew,
+    opening,
+    transfer,
+    afterOpening,
+    setup = false,
+}: {
+    title: CreatorTitle;
+    items: readonly LibraryItem[];
+    onBack: () => void;
+    onResume: Resume;
+    onFirst: (persona: Persona) => void;
+    onNew: (openingId: string | undefined, persona: Persona) => void;
+    setup?: boolean;
+    opening: boolean;
+    transfer?: ReactNode;
+    afterOpening?: ReactNode;
+}) {
+    const resume = items[0];
+    const [persona, setPersona] = useState<Persona>({});
+    const [selectedOpening, setSelectedOpening] = useState("");
+    const alternatives = creatorOpenings(title);
+    const stats = title.creator_rules?.stats ?? [];
+    const defaultStarted = items.some(
+        (item) => item.title && item.branch === title.scope.branch,
+    );
+    return (
+        <div className="shell-page shell-details">
+            <BackButton onClick={onBack} />
+            <section
+                className="shell-detail-panel"
+                aria-labelledby="shell-title-heading"
+            >
+                <div className="shell-detail-art">
+                    <Cover image={titleCover(title)} title={title.title} />
+                </div>
+                <div className="shell-detail-intro">
+                    <small>{titleCategory(title)}</small>
+                    <h1 id="shell-title-heading">{title.title}</h1>
+                    <p>{title.description}</p>
+                    <p>{titleSource(title)}</p>
+                    <ListingMetadata title={title} />
+                    <DetailSessions
+                        resume={resume}
+                        onResume={onResume}
+                        onNew={() => {
+                            if (selectedOpening || defaultStarted)
+                                onNew(selectedOpening || undefined, persona);
+                            else onFirst(persona);
+                        }}
+                        newLabel={
+                            title.kind === "character"
+                                ? resume
+                                    ? "Start new conversation"
+                                    : `Chat with ${title.characterName}`
+                                : resume
+                                  ? "Start new playthrough"
+                                  : "Start story"
+                        }
+                        disabled={opening}
+                        opening={opening}
+                        showSetup={setup}
+                        openingPicker={
+                            <>
+                                <EpisodePersonaPicker
+                                    value={persona}
+                                    onChange={setPersona}
+                                    disabled={opening}
+                                />
+                                <OpeningPreview
+                                    text={title.opening}
+                                    alternatives={alternatives}
+                                    images={title.sceneImages}
+                                    selected={selectedOpening}
+                                    onSelect={setSelectedOpening}
+                                    disabled={opening}
+                                />
+                            </>
+                        }
+                    />
+                    <dl>
+                        <div>
+                            <dt>Featuring</dt>
+                            <dd>
+                                {new Intl.ListFormat("en", {
+                                    style: "long",
+                                    type: "conjunction",
+                                }).format(
+                                    sceneCast(title).map(
+                                        (member) => member.name,
+                                    ),
+                                )}
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Starting place</dt>
+                            <dd>{title.place}</dd>
+                        </div>
+                    </dl>
+                    {transfer}
+                    <TitleReport key={title.id} title={title.title} edition={title.id} />
+                </div>
+            </section>
+            <OtherSessions
+                items={items}
+                primary={resume}
+                onResume={onResume}
+                opening={opening}
+            />
+            {resume && title.opening && !alternatives.length && (
+                <section className="shell-gallery shell-opening">
+                    <h2>The opening</h2>
+                    <p>{title.opening}</p>
+                </section>
+            )}
+            {title.kind === "story" && (
+                <section className="shell-gallery">
+                    <h2>Cast</h2>
+                    <CastDirectory title={title} />
+                </section>
+            )}
+            {stats.length > 0 && (
+                <section className="shell-gallery shell-detail-facts">
+                    <h2>Starting stats</h2>
+                    <dl>
+                        {stats.map(({ id, name, initial, min, max, unit }) => (
+                            <div key={id}>
+                                <dt>{name}</dt>
+                                <dd>
+                                    {[initial, unit]
+                                        .filter((part) => part !== "")
+                                        .join(" ")}
+                                </dd>
+                                <dd>
+                                    Range {min} to {max}
+                                </dd>
+                            </div>
+                        ))}
+                    </dl>
+                </section>
+            )}
+            {afterOpening}
+        </div>
+    );
+}
+
+export function AuthoredDetailsSessions({
+    items,
+    onResume,
+    opening,
+}: {
+    items: readonly LibraryItem[];
+    onResume: Resume;
+    opening: boolean;
+}) {
+    return (
+        <OtherSessions
+            items={items}
+            primary={items[0]}
+            onResume={onResume}
+            opening={opening}
+        />
+    );
+}
+
+export function ProfileDetails({
+    title,
+    image,
+    category,
+    description,
+    session,
+    firstMeeting,
+    action,
+    disabled,
+    onPlay,
+    onBack,
+    onStory,
+    onNew,
+    children,
+}: {
+    title: string;
+    image?: string;
+    category: string;
+    description: string;
+    session?: LibraryItem;
+    firstMeeting: string;
+    action: string;
+    disabled?: boolean;
+    onPlay: () => void;
+    onBack: () => void;
+    onStory?: () => void;
+    onNew?: () => void;
+    children?: ReactNode;
+}) {
+    const recent = session && sessionDetails(session);
+    return (
+        <div className="shell-page shell-details">
+            <BackButton onClick={onBack} />
+            <section
+                className="shell-detail-panel shell-cast-profile"
+                aria-labelledby="shell-profile-title"
+            >
+                <div className="shell-detail-art">
+                    <Cover image={image} title={title} />
+                </div>
+                <div className="shell-detail-intro">
+                    <small>{category}</small>
+                    <h1 id="shell-profile-title">{title}</h1>
+                    <p>{description}</p>
+                    <div className="shell-profile-excerpt">
+                        <h2>
+                            {recent ? "Your conversation" : "First meeting"}
+                        </h2>
+                        <p>
+                            {recent
+                                ? [recent.heading, recent.context]
+                                      .filter(Boolean)
+                                      .join(" · ")
+                                : firstMeeting}
+                        </p>
+                    </div>
+                    <div className="shell-actions">
+                        <button
+                            className="shell-primary"
+                            type="button"
+                            onClick={onPlay}
+                            disabled={disabled}
+                        >
+                            {action}
+                        </button>
+                        {onNew && (
+                            <button
+                                className="shell-secondary"
+                                type="button"
+                                onClick={onNew}
+                                disabled={disabled}
+                            >
+                                Start new conversation
+                            </button>
+                        )}
+                        {onStory && (
+                            <button
+                                className="shell-secondary"
+                                type="button"
+                                onClick={onStory}
+                            >
+                                View Lantern Quay
+                            </button>
+                        )}
+                    </div>
+                </div>
+            </section>
+            {children}
+        </div>
+    );
+}
+
+export function BackButton({
+    onClick,
+    disabled,
+    label = "Back",
+}: {
+    onClick: () => void;
+    disabled?: boolean;
+    label?: string;
+}) {
+    return (
+        <button
+            className="shell-back"
+            type="button"
+            disabled={disabled}
+            onClick={onClick}
+        >
+            <span aria-hidden="true" />
+            {label}
+        </button>
+    );
+}

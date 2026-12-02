@@ -71,15 +71,17 @@ const mainBuild = await build({
     ],
 });
 const hookSource = `
-let values=[],index=0,subscriptions=[];
+let values=[],index=0,subscriptions=[],nextId=0;
 export function begin(){for(const s of subscriptions)s.release();subscriptions=[];index=0;}
 export function reads(){return subscriptions;}
 export function stop(){for(const s of subscriptions)s.release();subscriptions=[];}
 export function useState(initial){const n=index++;if(!(n in values))values[n]=typeof initial==='function'?initial():initial;
 return[values[n],next=>{values[n]=typeof next==='function'?next(values[n]):next;}];}
 export function useRef(value){const n=index++;if(!(n in values))values[n]={current:value};return values[n];}
+export function useId(){const id=useRef();return id.current??="review-id-"+nextId++;}
 export const useCallback=fn=>fn;export const useMemo=fn=>fn();
 export const useEffect=()=>{};export const useLayoutEffect=useEffect;
+export const useImperativeHandle=()=>{};
 export function useSyncExternalStore(subscribe,get){const value=get(),s={value,notifications:0,release:()=>{}};
 s.release=subscribe(()=>{s.notifications++;});subscriptions.push(s);return value;}
 `;

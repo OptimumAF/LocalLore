@@ -1,0 +1,156 @@
+.reader-turn-response {
+    white-space: pre-wrap;
+}
+
+.reader-shell .reader-turn-tools {
+    --turn-action-size: 2.25rem;
+    position: relative;
+    min-width: 0;
+}
+
+.reader-shell
+    .reader-turn-tools:has(> .reader-turn-options)
+    > .reader-turn-response {
+    min-height: var(--turn-action-size);
+}
+
+.reader-shell
+    .reader-turn-tools:has(> .reader-turn-options)
+    > .reader-turn-response
+    > :first-child {
+    min-height: var(--turn-action-size);
+    max-width: calc(100% - var(--turn-action-size) - 0.4rem);
+}
+
+.reader-shell .reader-turn-options {
+    color: var(--reader-muted, #bac5b8);
+}
+
+.reader-shell
+    .reader-turn-options:not(.reader-turn-tools > .reader-turn-options) {
+    margin-block: 0.5rem;
+}
+
+.reader-shell
+    .reader-turn-options:not(.reader-turn-tools > .reader-turn-options)
+    > summary {
+    width: fit-content;
+    max-width: 100%;
+    padding-block: 0.2rem;
+    cursor: pointer;
+}
+
+.reader-shell .reader-turn-tools > .reader-turn-options > summary {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    display: grid;
+    place-items: center;
+    width: var(--turn-action-size);
+    height: var(--turn-action-size);
+    border: 1px solid var(--reader-line);
+    border-radius: 0.55rem;
+    background: var(--reader-ground);
+    cursor: pointer;
+    list-style: none;
+}
+
+.reader-shell
+    .reader-turn-tools
+    > .reader-turn-options
+    > summary::-webkit-details-marker {
+    display: none;
+}
+
+.reader-shell
+    .reader-turn-tools
+    > .reader-turn-options
+    > summary:is(:hover, :focus-visible),
+.reader-shell .reader-turn-options[open] > summary {
+    border-color: var(--reader-accent);
+    color: var(--reader-accent);
+    background: var(--reader-surface);
+}
+
+.reader-shell .reader-turn-options-icon {
+    width: 0.2rem;
+    height: 0.2rem;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow:
+        -0.34rem 0 currentColor,
+        0.34rem 0 currentColor;
+}
+
+.reader-shell
+    .reader-turn-tools
+    > .reader-turn-options[open]
+    > .reader-turn-options-panel {
+    display: grid;
+    gap: 0.55rem;
+    margin-block-start: 0.65rem;
+    padding: clamp(0.65rem, 2.5vw, 1rem);
+    border: 1px solid var(--reader-line);
+    border-radius: 0.75rem;
+    background: var(--reader-paper);
+}
+
+.reader-turn-option-group {
+    border-inline-start: 1px solid var(--reader-border, #465247);
+    display: grid;
+    gap: 0.65rem;
+    justify-items: start;
+    min-width: 0;
+    padding: 0.25rem clamp(0.5rem, 2vw, 0.85rem);
+}
+
+.reader-turn-option-group > p {
+    margin: 0;
+}
+
+.reader-turn-option-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.6rem;
+}
+
+.reader-turn-option-field {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.reader-turn-option-field:has(textarea) {
+    width: min(100%, 36rem);
+}
+
+.reader-turn-option-field textarea {
+    width: 100%;
+    resize: vertical;
+}
+
+.reader-turn-option-group button,
+.reader-turn-option-group select {
+    max-width: 100%;
+}
+
+.reader-turn-response small {
+    display: block;
+    margin-top: 0.35rem;
+    white-space: normal;
+}
+
+@media (max-width: 650px), (pointer: coarse) {
+    .reader-shell .reader-turn-tools {
+        --turn-action-size: 2.75rem;
+    }
+}
+
+@media (forced-colors: active) {
+    .reader-shell .reader-turn-options-icon {
+        forced-color-adjust: none;
+        color: ButtonText;
+    }
+}

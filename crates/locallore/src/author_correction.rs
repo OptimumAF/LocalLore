@@ -420,12 +420,22 @@ impl Engine {
         Ok(bytes)
     }
     pub(super) fn append_play(&mut self, receipt: Receipt) -> Result<(), Error> {
+        self.append_play_with_creator_recipe(receipt, super::CreatorRecipe::Grounded)
+    }
+
+    pub(super) fn append_play_with_creator_recipe(
+        &mut self,
+        receipt: Receipt,
+        recipe: super::CreatorRecipe,
+    ) -> Result<(), Error> {
         let domain_two = self.domain_version() == 2;
-        let mut state = self.state.clone();
+        let (state, events) = self.resolve_turn(&receipt.request, &receipt.proposal, recipe)?;
+        if events != receipt.events {
+            return Err(Error::CorruptHistory);
+        }
         let mut knowledge = self.knowledge.clone();
         let mut observations = vec![];
-        for (command, event) in receipt.proposal.commands.iter().zip(&receipt.events) {
-            resolve(&self.seed, &mut state, command, event.sequence, domain_two)?;
+        for event in &receipt.events {
             if domain_two {
                 if let Effect::Discovered { actor, fact } = &event.outcome {
                     let source = EventRef {
@@ -637,7 +647,7 @@ impl Engine {
             let record: PersistedReceipt =
                 serde_json::from_value(value.clone()).map_err(|_| Error::CorruptHistory)?;
             if record.events.is_empty()
-                || record.events.len() > MAX_COMMANDS
+                || record.events.len() > MAX_COMMANDS + 1
                 || self
                     .recorded(&record.request)
                     .map_err(|_| Error::CorruptHistory)?
@@ -651,7 +661,16 @@ impl Engine {
                 }
                 self.commit_play_history(&record.request, &record.proposal, play, true)
             } else {
-                self.commit(&record.request, &record.proposal, &record.narration)
+                let versions = record.events.iter().find_map(|event| {
+                    let outcome = &event["outcome"];
+                    (outcome["effect"] == "creator_dialogue").then(|| {
+                        super::CreatorRecipe::recorded_versions(
+                            outcome["input_kind"].is_string(),
+                            outcome["gameplay_version"].as_u64(),
+                        )
+                    })
+                }).unwrap_or_else(|| super::CreatorRecipe::unmarked_versions(&record.request.intent));
+                self.restore_exact_receipt(&record.request, &record.proposal, value, versions)
             }
             .map_err(|_| Error::CorruptHistory)?;
         }
@@ -739,6 +758,38 @@ impl Engine {
                         fact: fact.clone(),
                         proposition,
                         observation,
+                    },
+                );
+            }
+        }
+        for (id, fact) in &self.state.world_facts {
+            if !fact.known_by.contains(observer) {
+                continue;
+            }
+            let sequence = *self
+                .state
+                .progression_sources
+                .get(&format!("fact:{id}:{observer}"))
+                .ok_or(Error::CorruptHistory)?;
+            let event = self
+                .records
+                .iter()
+                .filter_map(CanonicalRecord::receipt)
+                .flat_map(|receipt| &receipt.events)
+                .find(|event| event.sequence == sequence)
+                .ok_or(Error::CorruptHistory)?;
+            if self.actor_event_eligible(observer, scope, revision, event) {
+                values.insert(
+                    id.clone(),
+                    ObservedFactView {
+                        fact: id.clone(),
+                        proposition: fact.proposition.clone(),
+                        observation: ObservationSource::Event {
+                            source: EventRef {
+                                original_scope: event.scope.clone(),
+                                sequence,
+                            },
+                        },
                     },
                 );
             }

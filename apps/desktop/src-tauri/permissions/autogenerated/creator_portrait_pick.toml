@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-creator-portrait-pick"
+description = "Enables the creator_portrait_pick command without any pre-configured scope."
+commands.allow = ["creator_portrait_pick"]
+
+[[permission]]
+identifier = "deny-creator-portrait-pick"
+description = "Denies the creator_portrait_pick command without any pre-configured scope."
+commands.deny = ["creator_portrait_pick"]

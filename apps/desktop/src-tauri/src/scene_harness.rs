@@ -128,6 +128,7 @@ fn parent_fixture() -> Result<(Seed, Engine, Receipt), String> {
     let request = engine.request(
         "scene-parent-message",
         Intent::Dialogue {
+            interpretation: None,
             text: PRIVATE.into(),
             audience: ["mira".into()].into(),
         },

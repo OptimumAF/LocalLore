@@ -256,6 +256,7 @@ fn fixed_author_input() -> AuthorCorrectionInputV1 {
 }
 fn fixed_intent(player: &str, index: usize, other: bool) -> Intent {
     Intent::Dialogue {
+        interpretation: None,
         text: if other {
             "D05_OTHER_STORY_MESSAGE_516".into()
         } else {

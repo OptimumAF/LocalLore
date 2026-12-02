@@ -8,6 +8,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod creator_rules;
+pub(crate) mod field_proposal;
+pub use creator_rules::*;
+
 pub const PROMPT_VERSION: &str = "initial-world-v1.1";
 /// Historical initial-world records retain their original prompt provenance.
 pub const LEGACY_PROMPT_VERSION_V1: &str = "initial-world-v1";
@@ -37,7 +41,10 @@ pub enum InitialConfidenceV1 {
 pub enum InitialProviderKindV1 {
     Scripted,
     Local,
+    Manual,
 }
+
+const MANUAL_RECIPE_V1: &str = "manual-world-v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +181,24 @@ impl InitialModelConfigurationV1 {
     }
 }
 
+// The v1 origin envelope has a required provenance field. Manual review uses an
+// explicit empty model configuration, never a fabricated runtime or weight hash.
+fn manual_configuration() -> InitialModelConfigurationV1 {
+    InitialModelConfigurationV1 {
+        id: MANUAL_RECIPE_V1.into(),
+        model_sha256: String::new(),
+        runtime_revision: String::new(),
+        template_sha256: String::new(),
+        worker_sha256: String::new(),
+        profile_manifest_sha256: String::new(),
+        context_tokens: 0,
+        director_tokens: 0,
+        narrator_tokens: 0,
+        deadline_ms: 0,
+        repair_limit: 0,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "host", derive(schemars::JsonSchema))]
@@ -197,6 +222,48 @@ pub struct InitialWorldOriginV1 {
     pub reviewed: InitialStoryInputV1,
     pub accepted: InitialWorldProposalV1,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_kind: Option<CreatorKindV1>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_rules: Option<CreatorRulesV1>,
+}
+
+impl InitialWorldOriginV1 {
+    pub(crate) fn is_manual(&self) -> bool {
+        self.generation.provider == InitialProviderKindV1::Manual
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn manual(
+        input: &InitialStoryInputV1,
+        proposal: &InitialWorldProposalV1,
+        title: &str,
+        creator_kind: Option<CreatorKindV1>,
+        creator_rules: Option<CreatorRulesV1>,
+    ) -> Result<Self, String> {
+        validate_proposal(input, proposal)?;
+        let response = serde_json::to_string(proposal).map_err(|_| "InvalidInput".to_owned())?;
+        let response_sha256 = digest(response.as_bytes());
+        Ok(Self {
+            version: 1,
+            generation: InitialGenerationV1 {
+                input: input.clone(),
+                proposal: proposal.clone(),
+                model_profile: MANUAL_RECIPE_V1.into(),
+                model_configuration: manual_configuration(),
+                provider: InitialProviderKindV1::Manual,
+                prompt_version: MANUAL_RECIPE_V1.into(),
+                schema_version: SCHEMA_VERSION.into(),
+                response,
+                response_sha256,
+            },
+            reviewed: input.clone(),
+            accepted: proposal.clone(),
+            title: title.into(),
+            creator_kind,
+            creator_rules,
+        })
+    }
 }
 
 fn fail<T>(category: &str) -> Result<T, String> {
@@ -263,7 +330,7 @@ pub fn validate_input(input: &InitialStoryInputV1) -> Result<(), String> {
         || !safe_text(&input.premise, 2048, 1024, false)
         || !crate::story_setup::valid_player_name(&input.player_name)
         || !safe_text(&input.player_description, 512, 512, true)
-        || input.cast.len() > 3
+        || input.cast.len() > 6
         || !input.presentation.validate()
         || !unique_names(
             std::iter::once(input.player_name.as_str())
@@ -364,7 +431,7 @@ pub fn validate_proposal_detailed(
     if !(1..=4).contains(&locations) {
         return Err(LocationCount);
     }
-    if !(1..=3).contains(&proposal.characters.len()) {
+    if !(1..=6).contains(&proposal.characters.len()) {
         return Err(CharacterCount);
     }
     if usize::from(proposal.player_location) >= locations {
@@ -496,10 +563,6 @@ fn validate_record(origin: &InitialWorldOriginV1) -> Result<(), String> {
     sized(origin, MAX_ORIGIN_BYTES)?;
     if origin.version != 1
         || !crate::story_setup::valid_title(&origin.title)
-        || !matches!(
-            origin.generation.prompt_version.as_str(),
-            PROMPT_VERSION | LEGACY_PROMPT_VERSION_V1
-        )
         || origin.generation.schema_version != SCHEMA_VERSION
         || !profile_id(&origin.generation.model_profile)
         || origin.generation.response.len() > MAX_PROPOSAL_BYTES
@@ -507,7 +570,59 @@ fn validate_record(origin: &InitialWorldOriginV1) -> Result<(), String> {
     {
         return fail("InvalidOrigin");
     }
-    origin.generation.model_configuration.validate()?;
+    if let Some(rules) = &origin.creator_rules {
+        let creator_cast = origin.accepted.characters.len();
+        if origin.creator_kind.is_none()
+            || origin.reviewed.profile != InitialRuleProfileV1::NarrativeV1
+            || !(creator_cast == 1
+                || ((2..=6).contains(&creator_cast)
+                    && origin.creator_kind == Some(CreatorKindV1::Story)))
+            || (creator_cast < rules.required_cast())
+        {
+            return fail("InvalidCreatorRules");
+        }
+        rules.validate()?;
+        if let Some(rule) = &rules.follow_on {
+            let keeper = &origin.accepted.characters[rule.keeper.index()];
+            if !origin.accepted.locations.get(usize::from(keeper.location))
+                .is_some_and(|place| place.name.eq_ignore_ascii_case(&rule.place)) {
+                return fail("UnknownKeeperLocation");
+            }
+        }
+        for job in &rules.later_assignments {
+            for role in &job.crew {
+                let actor = &origin.accepted.characters[role.index()];
+                if !origin.accepted.locations.get(usize::from(actor.location))
+                    .is_some_and(|place| place.name.eq_ignore_ascii_case(&job.place)) {
+                    return fail("AssignmentCrewLocationMismatch");
+                }
+            }
+        }
+        if rules.advancement.as_ref().is_some_and(|course|
+            !origin.accepted.locations.iter().any(|place| place.name.eq_ignore_ascii_case(&course.assignment_place))) {
+            return fail("UnknownAssignmentLocation");
+        }
+    }
+    if !origin.is_manual() && origin.creator_kind.is_some() {
+        return fail("InvalidOrigin");
+    }
+    if origin.is_manual() {
+        if origin.generation.prompt_version != MANUAL_RECIPE_V1
+            || origin.generation.model_configuration != manual_configuration()
+            || origin.reviewed != origin.generation.input
+            || origin.accepted != origin.generation.proposal
+        {
+            return fail("InvalidOrigin");
+        }
+    } else {
+        if !matches!(
+            origin.generation.prompt_version.as_str(),
+            PROMPT_VERSION | LEGACY_PROMPT_VERSION_V1
+        ) {
+            return fail("InvalidOrigin");
+        }
+        origin.generation.model_configuration.validate()?;
+    }
     if origin.generation.model_configuration.id != origin.generation.model_profile {
         return fail("InvalidOrigin");
     }
@@ -567,7 +682,19 @@ pub fn materialize(origin: &InitialWorldOriginV1, scope: Scope) -> Result<Seed, 
     if !valid_id(&scope.story, 64) || !valid_id(&scope.branch, 64) {
         return fail("InvalidInput");
     }
-    let hash = origin_hash(origin)?;
+    // Actors, places and opening evidence retain the identity they had at enrollment.
+    // The review hash still covers the entire supplement as published.
+    let hash = if origin.creator_rules.as_ref().is_some_and(|rules| rules.follow_on.is_some()) {
+        validate_record(origin)?;
+        let mut opening = origin.clone();
+        if let Some(rules) = &mut opening.creator_rules {
+            rules.follow_on = None;
+            rules.later_assignments.clear();
+        }
+        origin_hash(&opening)?
+    } else {
+        origin_hash(origin)?
+    };
     let prefix = &hash[..20];
     let p = &origin.accepted;
     let input = &origin.reviewed;

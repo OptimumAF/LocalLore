@@ -91,6 +91,8 @@ fn authored_seed() -> Seed {
         reviewed: input,
         accepted,
         title: "Synthetic Android scene selection".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let seed = materialize(
         &origin,

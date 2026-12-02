@@ -73,6 +73,7 @@ if (mode === "native") {
             this.next = 0;
             this.pending = new Map();
             this.child = spawn(executable, ["--host-stdio"], {
+                windowsHide: true,
                 cwd: root,
                 stdio: ["pipe", "pipe", "ignore"],
                 env: { ...process.env, LOCALLORE_TEST_MEMORY: "1" },
@@ -176,6 +177,21 @@ if (mode === "native") {
         "injection",
         "disposed",
     ]);
+    const assets = new Map([
+        ["index.html", "text/html"],
+        ["app.js", "text/javascript"],
+        ["style.css", "text/css"],
+        ["media/bookplate.webp", "image/webp"],
+        ["media/island.webp", "image/webp"],
+        ["media/mira.webp", "image/webp"],
+        ["media/nell.webp", "image/webp"],
+        ["media/oren.webp", "image/webp"],
+        ["media/pier.webp", "image/webp"],
+        ["media/quay.webp", "image/webp"],
+        ["media/rowan.webp", "image/webp"],
+        ["media/sable.webp", "image/webp"],
+        ["media/tower.webp", "image/webp"],
+    ]);
     await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== "https://locallore.test") {
@@ -184,17 +200,14 @@ if (mode === "native") {
         }
         const name =
             url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-        if (!["index.html", "app.js", "style.css"].includes(name)) {
+        const contentType = assets.get(name);
+        if (!contentType) {
             unexpected.push("UnknownAsset");
             return route.abort();
         }
         await route.fulfill({
             body: await readFile(path.join(root, "dist", name)),
-            contentType: name.endsWith(".js")
-                ? "text/javascript"
-                : name.endsWith(".css")
-                  ? "text/css"
-                  : "text/html",
+            contentType,
         });
     });
     await page.exposeBinding(

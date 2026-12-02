@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-portable-workshop-list"
+description = "Enables the portable_workshop_list command without any pre-configured scope."
+commands.allow = ["portable_workshop_list"]
+
+[[permission]]
+identifier = "deny-portable-workshop-list"
+description = "Denies the portable_workshop_list command without any pre-configured scope."
+commands.deny = ["portable_workshop_list"]

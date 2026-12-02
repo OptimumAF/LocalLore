@@ -209,6 +209,7 @@ fn both_modes_use_actual_literal_rendered_director_bytes_and_sanitized_grounded_
             &mut e,
             "past",
             Intent::Dialogue {
+                interpretation: None,
                 text: "HISTORY_ONLY_CANARY 雪 \"quote\" \\".into(),
                 audience: ["mira".into()].into(),
             },

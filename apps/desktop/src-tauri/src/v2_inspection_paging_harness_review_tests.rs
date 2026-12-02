@@ -444,7 +444,7 @@ fn actual_recipe_has_exact_seed_fork_receipts_and_readonly_oracle_tuple_hashes()
             }]
             .into();
             match &saved.request.intent {
-                Intent::Dialogue { text, audience } => {
+                Intent::Dialogue { text, audience, .. } => {
                     assert_eq!(text, &expected_text);
                     assert_eq!(audience, &expected_audience);
                 }

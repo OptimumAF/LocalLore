@@ -62,6 +62,7 @@ fn engine() -> Engine {
         (
             "prior-dialogue",
             Intent::Dialogue {
+                interpretation: None,
                 text: "Mira, remember the harbor promise: café 灯 🧭.\nA second line.".into(),
                 audience: ["mira".into()].into(),
             },

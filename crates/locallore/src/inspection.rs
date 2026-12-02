@@ -244,7 +244,13 @@ pub(crate) fn capture(
             files.insert("state.json".into(), encode(engine.state())?);
             files.insert("characters.json".into(),encode(json!({"actors":engine.state().actors,"seed_source":engine.seed().id,"field_event_sources":engine.state().progression_sources}))?);
             files.insert("relationships.json".into(),encode(json!({"directed":engine.state().relationships,"seed_source":engine.seed().id,"field_event_sources":engine.state().progression_sources}))?);
-            files.insert("knowledge.json".into(),encode(json!({"reality":engine.seed().facts,"statements":engine.state().claims,"beliefs":engine.state().beliefs,"discoveries":engine.state().discoveries,"source_revision":revision}))?);
+            let reality: BTreeMap<_, _> = engine
+                .seed()
+                .facts
+                .iter()
+                .chain(engine.state().world_facts.iter())
+                .collect();
+            files.insert("knowledge.json".into(),encode(json!({"reality":reality,"statements":engine.state().claims,"beliefs":engine.state().beliefs,"discoveries":engine.state().discoveries,"source_revision":revision}))?);
             files.insert("threads.json".into(),encode(json!({"commitments":engine.state().commitments,"story_time":engine.state().story_time,"source_revision":revision}))?);
         } else {
             let inventory: BTreeMap<_, _> = engine

@@ -70,7 +70,7 @@ pub async fn author_context(
     workspace.author_context_value(epoch).await
 }
 fn epoch(
-    window: &tauri::WebviewWindow,
+    label: &str,
     workspace: &WorkspaceState,
     request: &str,
 ) -> Result<u64, String> {
@@ -79,7 +79,7 @@ fn epoch(
     }
     workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)
 }
 #[tauri::command]
@@ -89,8 +89,17 @@ pub async fn author_prepare_start(
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
     request: String,
 ) -> Result<Value, String> {
-    let epoch = epoch(&window, &workspace, &request)?;
-    let broker = broker.inner().clone();
+    author_prepare_start_for_player(window.label(), workspace.inner(), broker.inner(), request).await
+}
+
+pub(crate) async fn author_prepare_start_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    broker: &Arc<ArchiveBroker>,
+    request: String,
+) -> Result<Value, String> {
+    let epoch = epoch(label, workspace, &request)?;
+    let broker = broker.clone();
     let (host, manager) = workspace.author_manager(epoch, &broker).await?;
     let lease = workspace.lease.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -106,8 +115,17 @@ pub async fn author_commit_start(
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
     request: String,
 ) -> Result<Value, String> {
-    let epoch = epoch(&window, &workspace, &request)?;
-    let broker = broker.inner().clone();
+    author_commit_start_for_player(window.label(), workspace.inner(), broker.inner(), request).await
+}
+
+pub(crate) async fn author_commit_start_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    broker: &Arc<ArchiveBroker>,
+    request: String,
+) -> Result<Value, String> {
+    let epoch = epoch(label, workspace, &request)?;
+    let broker = broker.clone();
     let (host, manager) = workspace.author_manager(epoch, &broker).await?;
     let lease = workspace.lease.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -123,8 +141,17 @@ pub async fn author_lookup_start(
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
     request: String,
 ) -> Result<Value, String> {
-    let epoch = epoch(&window, &workspace, &request)?;
-    let broker = broker.inner().clone();
+    author_lookup_start_for_player(window.label(), workspace.inner(), broker.inner(), request).await
+}
+
+pub(crate) async fn author_lookup_start_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    broker: &Arc<ArchiveBroker>,
+    request: String,
+) -> Result<Value, String> {
+    let epoch = epoch(label, workspace, &request)?;
+    let broker = broker.clone();
     let (host, manager) = workspace.author_manager(epoch, &broker).await?;
     let lease = workspace.lease.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -140,8 +167,17 @@ pub async fn author_preview_discard(
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
     request: String,
 ) -> Result<bool, String> {
-    let epoch = epoch(&window, &workspace, &request)?;
-    let broker = broker.inner().clone();
+    author_preview_discard_for_player(window.label(), workspace.inner(), broker.inner(), request).await
+}
+
+pub(crate) async fn author_preview_discard_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    broker: &Arc<ArchiveBroker>,
+    request: String,
+) -> Result<bool, String> {
+    let epoch = epoch(label, workspace, &request)?;
+    let broker = broker.clone();
     let (host, manager) = workspace.author_manager(epoch, &broker).await?;
     let lease = workspace.lease.clone();
     tauri::async_runtime::spawn_blocking(move || {

@@ -1,4 +1,4 @@
-pub use locallore::{contracts, engine};
+pub use locallore::{contracts, engine, lantern_adventure};
 #[path = "../src/intent_guard.rs"]
 mod intent_guard;
 use contracts::*;
@@ -287,6 +287,7 @@ fn guard_never_grants_dialogue_or_privileged_intent_an_action() {
     let (request, p) = proposal(&e, "wait 1 tick", vec![Command::Wait { ticks: 1 }]);
     for intent in [
         Intent::Dialogue {
+            interpretation: None,
             text: "wait 1 tick".into(),
             audience: ["mira".into()].into(),
         },

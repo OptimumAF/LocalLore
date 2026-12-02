@@ -1,0 +1,33 @@
+import type { CreatorDraft } from "./creator-library";
+
+type Listing = Pick<CreatorDraft, "publication" | "creator_rules"> & {
+    kind?: CreatorDraft["kind"];
+};
+
+export function storyFocus({ kind, creator_rules: rules }: Listing) {
+    if (kind === "character") return ["Conversation"];
+    const focus = ["Narrative"];
+    if (!rules) return focus;
+    if (rules.advancement || rules.stats.some((stat) => stat.changes.some((change) => change.delta > 0))) {
+        focus.push("Progression");
+    }
+    if (
+        rules.endings.some((ending) => ending.decision) ||
+        rules.stats.some((stat) => stat.changes.some(({ action }) =>
+            action?.promise || action?.trust_witness || action?.required_credit
+        ))
+    ) focus.push("Relationships");
+    return focus;
+}
+
+export function ListingMetadata({ title }: { title: Listing }) {
+    const publication = title.publication;
+    const fields = [
+        ["Play style", storyFocus(title).join(" · ")],
+        ["Public creator ID", publication?.creatorId],
+        ["Language", publication?.language], ["Genre", publication?.genre],
+        ["Content advisories", publication?.advisories], ["Credits", publication?.credits],
+    ].filter(([, value]) => Boolean(value));
+    return <dl>{fields.map(([label, value]) =>
+        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
+}

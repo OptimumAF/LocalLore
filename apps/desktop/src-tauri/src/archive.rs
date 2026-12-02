@@ -486,6 +486,26 @@ pub fn capture(w: &Work, path: &Path, story: &str, branch: &str, expected: u64) 
     let captured = store
         .export_archive(story, &|| w.cancelled())
         .map_err(error)?;
+    let mut prefs = crate::player_preferences::archive_snapshot(
+        &path.with_file_name(crate::selected_story_preference::FILE_NAME),
+    )?;
+    let title = if story.starts_with("original-") {
+        prefs.insert(
+            format!("locallore.imported-episode.v1:{story}"),
+            branch.to_owned(),
+        );
+        let root = locallore::contracts::Scope {
+            story: story.to_owned(),
+            branch: captured.preview().root_branch.clone(),
+        };
+        let seed = store.load_seed(&root).map_err(error)?;
+        crate::portable_title::archive_title(&prefs, &seed, &captured.preview().title)
+    } else {
+        None
+    };
+    let captured = captured
+        .with_reader_presentation(&prefs, title, &|| w.cancelled())
+        .map_err(error)?;
     if captured.preview().branch_heads.get(branch) != Some(&expected) {
         return Err("Stale".into());
     }
@@ -501,6 +521,10 @@ pub fn preview_input(w: &Work, path: Option<PathBuf>) -> Result<Value> {
     w.phase("validating")?;
     let bytes = read_input(&path)?;
     let validated = validate_archive(&bytes, &|| w.cancelled()).map_err(error)?;
+    if let Some((file, seed)) = validated.reader_title() {
+        crate::portable_title::validate_archived_title(file, seed, &validated.preview().title)
+            .map_err(|_| "Malformed")?;
+    }
     w.preview(
         validated.preview().clone(),
         Data::Import {
@@ -688,7 +712,11 @@ pub fn import(w: &Work, token: &str, destination: &Path) -> Result<Value> {
     let _destination = pin(destination)?;
     let mut store = Store::open_application(destination).map_err(error)?;
     let outcome = store
-        .import_archive(*validated, &|| w.cancelled())
+        .import_archive_with_reader_preferences(
+            *validated,
+            &destination.with_file_name(crate::selected_story_preference::FILE_NAME),
+            &|| w.cancelled(),
+        )
         .map_err(error)?;
     #[cfg(any(test, feature = "dev-harness"))]
     if w.broker.drop_import_ack.swap(false, Ordering::SeqCst) {

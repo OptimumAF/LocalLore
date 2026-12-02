@@ -41,6 +41,9 @@ thread_local! {
 // process creation. A renderer or editable profile cannot select this identity.
 const APPROVED_WORKER_SHA256: &str =
     "b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434";
+const LEGACY_MODEL: &str = "Qwen3-0.6B-Q8_0.gguf";
+const MANAGED_COPY: &str = ".qwen3-0.6b-q8-v1.gguf";
+const COMMIT_MARKER: &str = ".qwen3-0.6b-q8-v1.ready";
 fn owner_failed<T>(owner: &Mutex<T>, failed: impl FnOnce(&T) -> bool) -> bool {
     match owner.try_lock() {
         Ok(runtime) => failed(&runtime),
@@ -122,6 +125,66 @@ fn shutdown_owner<T>(
 ) -> Result<(), String> {
     cleanup_owner(owner, shutdown).result
 }
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ImportStage {
+    Picker,
+    SourceAccess,
+    Verification,
+    Destination,
+    Publication,
+}
+
+impl ImportStage {
+    fn failed(self, code: impl Into<String>) -> ImportFailure {
+        ImportFailure {
+            details: ImportFailureDetails {
+                stage: self,
+                publication_reason: None,
+            },
+            code: code.into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ImportFailureDetails {
+    stage: ImportStage,
+    publication_reason: Option<exports::PublicationFailureReason>,
+}
+
+struct ImportFailure {
+    details: ImportFailureDetails,
+    code: String,
+}
+
+fn publication_failure(error: std::io::Error) -> ImportFailure {
+    use exports::PublicationFailureReason;
+    use std::io::ErrorKind;
+    #[cfg(windows)]
+    use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+    if error.kind() == ErrorKind::AlreadyExists {
+        return ImportStage::Publication.failed("ModelExists");
+    }
+    let mut failure = ImportStage::Publication.failed("Io");
+    failure.details.publication_reason = match error.raw_os_error() {
+        #[cfg(windows)]
+        Some(code)
+            if [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION]
+                .iter()
+                .any(|error| error.0 as i32 == code) =>
+        {
+            Some(PublicationFailureReason::FileInUse)
+        }
+        _ if error.kind() == ErrorKind::PermissionDenied => {
+            Some(PublicationFailureReason::AccessDenied)
+        }
+        _ => None,
+    };
+    failure
+}
+
 struct Inner {
     evaluation: Option<u64>,
     evaluation_sequence: u64,
@@ -134,6 +197,7 @@ struct Inner {
     phase: &'static str,
     percent: u64,
     error: Option<String>,
+    import_failure: Option<ImportFailureDetails>,
     job: u64,
     cancel: Arc<AtomicBool>,
     runtime: Option<SharedRuntime>,
@@ -170,6 +234,7 @@ impl EvaluationReservation {
         s.phase = "failed";
         s.percent = 0;
         s.error = Some("Cleanup".into());
+        s.import_failure = None;
         Ok(())
     }
 
@@ -294,6 +359,27 @@ impl Drop for EvaluationReservation {
     }
 }
 impl ModelManager {
+    pub(crate) fn creator_voice_runtime(&self) -> Option<(SharedRuntime, String)> {
+        let state = self.inner.lock().ok()?;
+        if state.phase != "loaded" || state.closing.is_some() || state.cleanup_uncertain {
+            return None;
+        }
+        Some((state.runtime.clone()?, state.profile.as_ref()?.id.clone()))
+    }
+
+    pub(crate) fn creator_voice_runtime_is_current(&self, owner: &SharedRuntime) -> bool {
+        self.inner.lock().is_ok_and(|state| {
+            state.phase == "loaded"
+                && state.closing.is_none()
+                && !state.cleanup_uncertain
+                && state.profile.is_some()
+                && state
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, owner))
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn selected_rejected_for_test(
         self: &Arc<Self>,
@@ -353,6 +439,7 @@ impl ModelManager {
                 phase: "unloaded",
                 percent: 0,
                 error: None,
+                import_failure: None,
                 job: 0,
                 cancel: Arc::new(AtomicBool::new(false)),
                 runtime: None,
@@ -360,11 +447,34 @@ impl ModelManager {
             }),
         }
     }
+    fn bundled_path(&self) -> PathBuf {
+        self.resource.join("models").join(LEGACY_MODEL)
+    }
     fn path(&self) -> PathBuf {
-        self.root.join("Qwen3-0.6B-Q8_0.gguf")
+        let legacy = self.root.join(LEGACY_MODEL);
+        if matches!(entry_exists(&legacy), Ok(false)) {
+            if fs::symlink_metadata(self.root.join(COMMIT_MARKER))
+                .is_ok_and(|meta| meta.is_dir() && !is_reparse(&meta))
+            {
+                return self.root.join(MANAGED_COPY);
+            }
+            // Keep an explicitly imported player copy ahead of the shipped default.
+            // The normal loader pins this file and checks its digest before startup.
+            let bundled = self.bundled_path();
+            if matches!(entry_exists(&bundled), Ok(true))
+                || self.resource.join("models/LICENSE-Qwen.txt").is_file()
+            {
+                return bundled;
+            }
+        }
+        legacy
     }
     pub fn status(&self) -> Result<Value, String> {
-        let imported = self.path().is_file();
+        // Status is polled during operations. Check the on-disk shape here;
+        // load verifies the approved digest on the held file.
+        let path = self.path();
+        let imported = fs::symlink_metadata(&path)
+            .is_ok_and(|meta| meta.is_file() && !is_reparse(&meta) && meta.len() == MODEL_BYTES);
         let mut s = self.inner.lock().map_err(|_| "Internal")?;
         let failed = s.runtime.as_ref().is_some_and(|owner| {
             owner_failed(owner, |runtime| {
@@ -391,9 +501,15 @@ impl ModelManager {
         } else {
             s.error.clone()
         };
-        Ok(
-            json!({"operation_id":s.job,"resident":s.runtime.is_some(),"phase":phase,"percent":s.percent,"error":error,"loaded":s.runtime.is_some()&&s.profile.is_some()&&!failed&&!s.cleanup_uncertain&&!external,"imported":imported,"profile":s.profile,"available_profile":{"id":PROFILE,"model_bytes":MODEL_BYTES,"model_sha256":MODEL_SHA256,"runtime_revision":RUNTIME_COMMIT,"device":"CPU: experimental Windows x64","qualification":"Experimental. Narrative quality and offline qualification remain pending."}}),
-        )
+        let mut status = json!({"operation_id":s.job,"resident":s.runtime.is_some(),"phase":phase,"percent":s.percent,"error":error,"loaded":s.runtime.is_some()&&s.profile.is_some()&&!failed&&!s.cleanup_uncertain&&!external,"imported":imported,"profile":s.profile,"available_profile":{"id":PROFILE,"model_bytes":MODEL_BYTES,"model_sha256":MODEL_SHA256,"runtime_revision":RUNTIME_COMMIT,"device":"CPU: experimental Windows x64","qualification":"Experimental. Narrative quality and offline qualification remain pending."}});
+        status["bundled"] = json!(path == self.bundled_path());
+        if let Some(details) = s.import_failure.filter(|_| !external) {
+            status["import_failure_stage"] = json!(details.stage);
+            if let Some(reason) = details.publication_reason {
+                status["import_publication_reason"] = json!(reason);
+            }
+        }
+        Ok(status)
     }
     fn begin(&self, phase: &'static str) -> Result<(u64, Arc<AtomicBool>), String> {
         let mut s = self.inner.lock().map_err(|_| "Internal")?;
@@ -421,6 +537,7 @@ impl ModelManager {
         s.phase = phase;
         s.percent = 0;
         s.error = None;
+        s.import_failure = None;
         if phase == "loading" {
             s.starting = Some(s.job);
         } else if phase == "unloading" {
@@ -490,6 +607,14 @@ impl ModelManager {
         }
     }
     fn finish(&self, job: u64, result: &Result<(), String>) {
+        self.finish_operation(job, result.as_ref().err().map(String::as_str), None);
+    }
+    fn finish_operation(
+        &self,
+        job: u64,
+        error: Option<&str>,
+        import_failure: Option<ImportFailureDetails>,
+    ) {
         if let Ok(mut s) = self.inner.lock() {
             let finished_startup = s.starting == Some(job);
             if finished_startup {
@@ -499,29 +624,24 @@ impl ModelManager {
                 s.closing = None;
             }
             if s.job == job {
+                s.import_failure = None;
                 if s.cleanup_uncertain {
                     s.phase = "failed";
                     s.error = Some("Cleanup".into());
                     s.percent = 0;
                     return;
                 }
+                let failure = error.filter(|&e| e != "Cancelled" && e != "Closed");
                 s.phase = if s.runtime.is_some() {
                     "loaded"
-                } else if result
-                    .as_ref()
-                    .err()
-                    .is_some_and(|e| e != "Cancelled" && e != "Closed")
-                {
+                } else if failure.is_some() {
                     "failed"
                 } else {
                     "unloaded"
                 };
-                s.error = result
-                    .as_ref()
-                    .err()
-                    .filter(|e| *e != "Cancelled" && *e != "Closed")
-                    .cloned();
-                s.percent = if result.is_ok() { 100 } else { 0 };
+                s.error = failure.map(str::to_owned);
+                s.import_failure = failure.and(import_failure);
+                s.percent = if error.is_none() { 100 } else { 0 };
             } else if finished_startup
                 && s.phase == "unloading"
                 && s.runtime.is_none()
@@ -557,14 +677,15 @@ impl ModelManager {
         epoch: u64,
         pick: impl FnOnce() -> Result<Option<PathBuf>, String>,
     ) -> Result<Value, String> {
+        use ImportStage::{Destination, Picker, Publication};
         let (job, cancel) = lease.dispatch(epoch, || self.begin("choosing"))?;
         let result = (|| {
-            reap_imports(&self.root)?;
+            reap_imports(&self.root).map_err(|code| Destination.failed(code))?;
             if cancel.load(Ordering::SeqCst) || !lease.valid(epoch) {
-                return Err("Closed".into());
+                return Err(Picker.failed("Closed"));
             }
-            let Some(source) = pick()? else {
-                return Err("Cancelled".into());
+            let Some(source) = pick().map_err(|code| Picker.failed(code))? else {
+                return Err(Picker.failed("Cancelled"));
             };
             let cancelled = || cancel.load(Ordering::SeqCst) || !lease.valid(epoch);
             copy_model(
@@ -572,27 +693,28 @@ impl ModelManager {
                 &self.root,
                 cancelled,
                 |phase, n| self.progress(job, phase, n),
-                |handle, staging, target| {
-                    lease.dispatch(epoch, || {
-                        if cancel.load(Ordering::SeqCst) {
-                            return Err("Cancelled".into());
-                        }
-                        exports::atomic_finalize(handle, staging, target).map_err(|e| {
-                            if e == "ExportExists" {
-                                "ModelExists".into()
-                            } else {
-                                e
+                || {
+                    lease
+                        .dispatch(epoch, || {
+                            if cancel.load(Ordering::SeqCst) {
+                                return Err("Cancelled".into());
                             }
+                            Ok(commit_model_copy(&self.root))
                         })
-                    })
+                        .map_err(|code| Publication.failed(code))?
                 },
             )
         })();
-        self.finish(job, &result);
+        let failure = result.as_ref().err();
+        self.finish_operation(
+            job,
+            failure.map(|error| error.code.as_str()),
+            failure.map(|error| error.details),
+        );
         match result {
             Ok(()) => self.status(),
-            Err(e) if e == "Cancelled" => self.status(),
-            Err(e) => Err(e),
+            Err(error) if error.code == "Cancelled" => self.status(),
+            Err(error) => Err(error.code),
         }
     }
     pub fn load(&self, host: &Host, lease: &WindowLease, epoch: u64) -> Result<Value, String> {
@@ -868,6 +990,7 @@ impl ModelManager {
         s.closing = Some(s.job);
         s.phase = "unloading";
         s.profile = None;
+        s.import_failure = None;
         Some((s.job, s.runtime.clone()))
     }
     pub fn close(&self, host: Option<&Host>, retired: Option<(u64, Option<SharedRuntime>)>) {
@@ -914,13 +1037,49 @@ impl ModelManager {
 fn runtime_error(error: locallore_local_runtime::Error) -> String {
     format!("{error:?}")
 }
-// A live import denies a second DELETE-access open. Reap only abandoned files
-// in this exact app-owned GUID namespace; never recurse or resolve a file after pinning.
+
+fn entry_exists(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("Io".into()),
+    }
+}
+
+fn is_reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn commit_model_copy(root: &Path) -> Result<(), ImportFailure> {
+    if entry_exists(&root.join(LEGACY_MODEL))
+        .map_err(|code| ImportStage::Publication.failed(code))?
+    {
+        return Err(ImportStage::Publication.failed("ModelExists"));
+    }
+    // All model bytes have been flushed. Creating the empty directory commits
+    // the fixed copy in one no-replace operation with no marker data to tear.
+    fs::create_dir(root.join(COMMIT_MARKER)).map_err(publication_failure)
+}
+
+// A live import denies a second DELETE-access open. Reap only the uncommitted
+// copy and abandoned files in the previous app-owned GUID namespace.
 fn reap_imports(root: &Path) -> Result<(), String> {
     if !root.exists() {
         return Ok(());
     }
     let _pins = exports::pin_directory(root)?;
+    let marker = root.join(COMMIT_MARKER);
+    if !entry_exists(&marker)? {
+        let _ = remove_abandoned_import(&root.join(MANAGED_COPY), Some(&marker));
+    }
     for entry in fs::read_dir(root).map_err(|_| "Io")?.take(128) {
         let entry = entry.map_err(|_| "Io")?;
         let name = entry.file_name();
@@ -942,23 +1101,14 @@ fn reap_imports(root: &Path) -> Result<(), String> {
         {
             continue;
         }
-        let _ = remove_abandoned_import(&entry.path());
+        let _ = remove_abandoned_import(&entry.path(), None);
     }
     Ok(())
 }
-fn remove_abandoned_import(path: &Path) -> Result<(), String> {
+fn remove_abandoned_import(path: &Path, commit_marker: Option<&Path>) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::os::windows::{
-            fs::{MetadataExt, OpenOptionsExt},
-            io::AsRawHandle,
-        };
-        use windows::Win32::{
-            Foundation::HANDLE,
-            Storage::FileSystem::{
-                FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
-            },
-        };
+        use std::os::windows::fs::OpenOptionsExt;
         let handle = OpenOptions::new()
             .read(true)
             .access_mode(0x80000000 | 0x00010000)
@@ -967,9 +1117,35 @@ fn remove_abandoned_import(path: &Path) -> Result<(), String> {
             .open(path)
             .map_err(|_| "Io")?;
         let meta = handle.metadata().map_err(|_| "Io")?;
-        if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() > MODEL_BYTES {
+        if !meta.is_file() || is_reparse(&meta) || meta.len() > MODEL_BYTES {
             return Err("InvalidInput".into());
         }
+        // Another importer may have committed between the first marker check
+        // and this open. No importer can publish while this handle denies writes.
+        if let Some(marker) = commit_marker {
+            if entry_exists(marker)? {
+                return Ok(());
+            }
+        }
+        mark_import_for_removal(&handle)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, commit_marker);
+        Err("Unsupported".into())
+    }
+}
+
+fn mark_import_for_removal(handle: &fs::File) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{
+                FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+            },
+        };
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };
         unsafe {
             SetFileInformationByHandle(
@@ -983,7 +1159,7 @@ fn remove_abandoned_import(path: &Path) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
+        let _ = handle;
         Err("Unsupported".into())
     }
 }
@@ -992,13 +1168,17 @@ fn copy_model(
     root: &Path,
     cancelled: impl Fn() -> bool,
     progress: impl Fn(&'static str, u64),
-    publish: impl FnOnce(&std::fs::File, &Path, &Path) -> Result<(), String>,
-) -> Result<(), String> {
+    publish: impl FnOnce() -> Result<(), ImportFailure>,
+) -> Result<(), ImportFailure> {
+    use ImportStage::{Destination, Publication, SourceAccess, Verification};
     progress("checking", 0);
     if cancelled() {
-        return Err("Cancelled".into());
+        return Err(SourceAccess.failed("Cancelled"));
     }
-    let _source_pins = exports::pin_directory(source.parent().ok_or("ModelInvalid")?)?;
+    let parent = source
+        .parent()
+        .ok_or_else(|| SourceAccess.failed("ModelInvalid"))?;
+    let _source_pins = exports::pin_directory(parent).map_err(|code| SourceAccess.failed(code))?;
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -1006,69 +1186,77 @@ fn copy_model(
         use std::os::windows::fs::OpenOptionsExt;
         options.share_mode(1).custom_flags(0x00200000);
     }
-    let mut input = options.open(source).map_err(|_| "ModelInvalid")?;
-    let meta = input.metadata().map_err(|_| "ModelInvalid")?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return Err("ModelInvalid".into());
-        }
+    let mut input = options
+        .open(source)
+        .map_err(|_| SourceAccess.failed("ModelInvalid"))?;
+    let meta = input
+        .metadata()
+        .map_err(|_| SourceAccess.failed("ModelInvalid"))?;
+    if is_reparse(&meta) {
+        return Err(SourceAccess.failed("ModelInvalid"));
     }
     if !meta.is_file() || meta.len() != MODEL_BYTES {
-        return Err("ModelInvalid".into());
+        return Err(Verification.failed("ModelInvalid"));
     }
-    fs::create_dir_all(root).map_err(|_| "Io")?;
-    let _pins = exports::pin_directory(root)?;
-    if root.join("Qwen3-0.6B-Q8_0.gguf").exists() {
-        return Err("ModelExists".into());
-    }
-    if available(root)? < MODEL_BYTES + 64 * 1024 * 1024 {
-        return Err("InsufficientSpace".into());
-    }
-    let staging = root.join(format!(".import-{}.part", exports::identifier()?));
-    let target = root.join("Qwen3-0.6B-Q8_0.gguf");
-    let result = (|| {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.access_mode(0x40000000 | 0x00010000).share_mode(1);
+    fs::create_dir_all(root).map_err(|_| Destination.failed("Io"))?;
+    let _pins = exports::pin_directory(root).map_err(|code| Destination.failed(code))?;
+    for name in [LEGACY_MODEL, COMMIT_MARKER] {
+        if entry_exists(&root.join(name)).map_err(|code| Destination.failed(code))? {
+            return Err(Destination.failed("ModelExists"));
         }
-        let mut output = options.open(&staging).map_err(|_| "Io")?;
+    }
+    if available(root).map_err(|code| Destination.failed(code))? < MODEL_BYTES + 64 * 1024 * 1024 {
+        return Err(Destination.failed("InsufficientSpace"));
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.access_mode(0x40000000 | 0x00010000).share_mode(1);
+    }
+    let mut output = options.open(root.join(MANAGED_COPY)).map_err(|error| {
+        Destination.failed(if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "ModelExists"
+        } else {
+            "Io"
+        })
+    })?;
+    let result = (|| {
         let mut digest = Sha256::new();
         let mut chunk = vec![0u8; 1024 * 1024];
         let mut count = 0;
         loop {
             if cancelled() {
-                return Err("Cancelled".into());
+                return Err(SourceAccess.failed("Cancelled"));
             }
-            let n = input.read(&mut chunk).map_err(|_| "Io")?;
+            let n = input
+                .read(&mut chunk)
+                .map_err(|_| SourceAccess.failed("Io"))?;
             if n == 0 {
                 break;
             }
             count += n as u64;
             if count > MODEL_BYTES {
-                return Err("ModelInvalid".into());
+                return Err(Verification.failed("ModelInvalid"));
             }
             digest.update(&chunk[..n]);
-            output.write_all(&chunk[..n]).map_err(|_| "Io")?;
+            output
+                .write_all(&chunk[..n])
+                .map_err(|_| Destination.failed("Io"))?;
             progress("copying", count * 100 / MODEL_BYTES);
         }
         if count != MODEL_BYTES || format!("{:x}", digest.finalize()) != MODEL_SHA256 {
-            return Err("ModelInvalid".into());
+            return Err(Verification.failed("ModelInvalid"));
         }
-        output.sync_all().map_err(|_| "Io")?;
+        output.sync_all().map_err(|_| Destination.failed("Io"))?;
         if cancelled() {
-            return Err("Cancelled".into());
+            return Err(Publication.failed("Cancelled"));
         }
-        // Windows rename never replaces an existing model. Existing imported artifact is immutable.
-        publish(&output, &staging, &target)?;
-        Ok(())
+        publish()
     })();
     if result.is_err() {
-        let _ = fs::remove_file(staging);
+        let _ = mark_import_for_removal(&output);
     }
     result
 }
@@ -1212,7 +1400,7 @@ mod tests {
             .0
             .join(format!(".import-{}.part", exports::identifier().unwrap()));
         let unrelated = root.0.join(".import-not-a-guid.part");
-        let approved = root.0.join("Qwen3-0.6B-Q8_0.gguf");
+        let approved = root.0.join(LEGACY_MODEL);
         for path in [&stale, &active, &unrelated, &approved] {
             fs::write(path, b"synthetic").unwrap();
         }
@@ -1230,6 +1418,46 @@ mod tests {
         reap_imports(&root.0).unwrap();
         assert!(!active.exists());
         assert_eq!(fs::read(&approved).unwrap(), b"synthetic");
+    }
+    #[test]
+    #[cfg(windows)]
+    fn managed_copy_recovery_preserves_active_and_committed_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = Root::new();
+        let manager = ModelManager::new(root.0.clone(), root.0.join("missing-runtime"));
+        let legacy = root.0.join(LEGACY_MODEL);
+        let copy = root.0.join(MANAGED_COPY);
+        let marker = root.0.join(COMMIT_MARKER);
+        let mut writer = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(1)
+            .open(&copy)
+            .unwrap();
+        writer.write_all(b"interrupted copy").unwrap();
+        assert_eq!(manager.path(), legacy);
+        reap_imports(&root.0).unwrap();
+        assert!(copy.exists());
+        drop(writer);
+        reap_imports(&root.0).unwrap();
+        assert!(!copy.exists());
+
+        fs::write(&copy, b"test copy").unwrap();
+        fs::write(&marker, b"unknown file").unwrap();
+        assert_eq!(manager.path(), legacy);
+        reap_imports(&root.0).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"test copy");
+        assert_eq!(fs::read(&marker).unwrap(), b"unknown file");
+        fs::remove_file(&marker).unwrap();
+        commit_model_copy(&root.0)
+            .map_err(|error| error.code)
+            .unwrap();
+        assert_eq!(manager.path(), copy);
+        // Exercise the second marker check used if recovery opened the file
+        // after a concurrent importer finished publication and closed it.
+        remove_abandoned_import(&copy, Some(&marker)).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"test copy");
+        assert_eq!(manager.status().unwrap()["imported"], false);
     }
     #[test]
     #[cfg(windows)]
@@ -1336,29 +1564,219 @@ mod tests {
         let lease = WindowLease::default();
         let epoch = lease.begin().unwrap();
         let manager = ModelManager::new(root.0.join("models"), root.0.join("missing-runtime"));
-        assert_eq!(
-            manager
-                .import(&lease, epoch, || Ok(Some(root.0.join("missing.gguf"))))
-                .unwrap_err(),
-            "ModelInvalid"
-        );
+        let missing = root.0.join("missing.gguf");
+        let missing_parent = root.0.join("missing directory").join("model.gguf");
         let corrupt = root.0.join("corrupt model.gguf");
         fs::write(&corrupt, b"not GGUF").unwrap();
-        assert_eq!(
-            manager
-                .import(&lease, epoch, || Ok(Some(corrupt.clone())))
-                .unwrap_err(),
-            "ModelInvalid"
-        );
+        for (source, code, stage) in [
+            (&missing, "ModelInvalid", "source_access"),
+            (&missing_parent, "Io", "source_access"),
+            (&corrupt, "ModelInvalid", "verification"),
+        ] {
+            assert_eq!(
+                manager
+                    .import(&lease, epoch, || Ok(Some(source.clone())))
+                    .unwrap_err(),
+                code
+            );
+            let status = manager.status().unwrap();
+            assert_eq!(status["phase"], "failed");
+            assert_eq!(status["error"], code);
+            assert_eq!(status["import_failure_stage"], stage);
+        }
         assert_eq!(fs::read(&corrupt).unwrap(), b"not GGUF");
-        assert_eq!(
-            manager.import(&lease, epoch, || Ok(None)).unwrap()["phase"],
-            "unloaded"
-        );
+        let cancelled = manager.import(&lease, epoch, || Ok(None)).unwrap();
+        assert_eq!(cancelled["phase"], "unloaded");
+        assert_eq!(cancelled["error"], Value::Null);
+        assert!(cancelled.get("import_failure_stage").is_none());
         assert!(!manager.path().exists());
         let host = Host::new(true);
         assert!(manager.load(&host, &lease, epoch).is_err());
-        assert_eq!(manager.status().unwrap()["loaded"], false);
+        let load_failed = manager.status().unwrap();
+        assert_eq!(load_failed["loaded"], false);
+        assert!(load_failed.get("import_failure_stage").is_none());
+    }
+    #[test]
+    fn import_status_distinguishes_picker_from_destination_and_clears_for_retry() {
+        let root = Root::new();
+        let lease = WindowLease::default();
+        let epoch = lease.begin().unwrap();
+        let models = root.0.join("models");
+        let manager = ModelManager::new(models.clone(), root.0.join("missing-runtime"));
+        assert_eq!(
+            manager
+                .import(&lease, epoch, || Err("PickerUnavailable".into()))
+                .unwrap_err(),
+            "PickerUnavailable"
+        );
+        assert_eq!(manager.status().unwrap()["import_failure_stage"], "picker");
+
+        fs::write(&models, b"unrelated file").unwrap();
+        assert_eq!(
+            manager
+                .import(&lease, epoch, || panic!(
+                    "destination check precedes picker"
+                ))
+                .unwrap_err(),
+            "UnsafeDestination"
+        );
+        let failed = manager.status().unwrap();
+        assert_eq!(failed["import_failure_stage"], "destination");
+        assert_eq!(failed["error"], "UnsafeDestination");
+        assert_eq!(fs::read(&models).unwrap(), b"unrelated file");
+        fs::remove_file(models).unwrap();
+
+        let retried = manager
+            .import(&lease, epoch, || {
+                let pending = manager.status()?;
+                assert!(pending.get("import_failure_stage").is_none());
+                manager.cancel(pending["operation_id"].as_u64().unwrap())?;
+                Ok(Some(root.0.join("source.gguf")))
+            })
+            .unwrap();
+        assert_eq!(retried["phase"], "unloaded");
+        assert_eq!(retried["error"], Value::Null);
+        assert!(retried.get("import_failure_stage").is_none());
+    }
+    #[test]
+    #[cfg(windows)]
+    fn publication_status_keeps_public_codes_and_clears_reason_on_retry() {
+        use windows::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NOT_SAME_DEVICE,
+            ERROR_SHARING_VIOLATION,
+        };
+        let root = Root::new();
+        let manager = ModelManager::new(root.0.join("models"), root.0.join("missing-runtime"));
+        for (native, code, reason) in [
+            (ERROR_ACCESS_DENIED, "Io", Some("access_denied")),
+            (ERROR_SHARING_VIOLATION, "Io", Some("file_in_use")),
+            (ERROR_NOT_SAME_DEVICE, "Io", None),
+            (ERROR_ALREADY_EXISTS, "ModelExists", None),
+        ] {
+            let (job, _) = manager.begin("choosing").unwrap();
+            let pending = manager.status().unwrap();
+            assert!(pending.get("import_failure_stage").is_none());
+            assert!(pending.get("import_publication_reason").is_none());
+
+            let failure = publication_failure(std::io::Error::from_raw_os_error(native.0 as i32));
+            manager.finish_operation(job, Some(&failure.code), Some(failure.details));
+            let status = manager.status().unwrap();
+            assert_eq!(status["error"], code);
+            assert_eq!(status["import_failure_stage"], "publication");
+            assert_eq!(
+                status
+                    .get("import_publication_reason")
+                    .and_then(Value::as_str),
+                reason
+            );
+        }
+    }
+    #[test]
+    fn truncated_model_at_managed_path_is_not_offered_for_load() {
+        let root = Root::new();
+        let models = root.0.join("models");
+        fs::create_dir(&models).unwrap();
+        let manager = ModelManager::new(models, root.0.join("missing-runtime"));
+        let target = manager.path();
+        let truncated = b"incomplete model";
+        fs::write(&target, truncated).unwrap();
+
+        assert_eq!(manager.status().unwrap()["imported"], false);
+        let lease = WindowLease::default();
+        let epoch = lease.begin().unwrap();
+        assert_eq!(
+            manager.load(&Host::new(true), &lease, epoch).unwrap_err(),
+            "ModelInvalid"
+        );
+        assert_eq!(manager.status().unwrap()["imported"], false);
+        assert_eq!(fs::read(&target).unwrap(), truncated);
+    }
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires an approved local GGUF and space for one verified copy"]
+    fn verified_import_preserves_atomic_publication_and_success_status() {
+        let root = Root::new();
+        let source = PathBuf::from(
+            std::env::var_os("LOCALLORE_IMPORT_TEST_MODEL")
+                .expect("explicit approved GGUF path required"),
+        )
+        .canonicalize()
+        .unwrap();
+        let models = root.0.join("models");
+        let failure = copy_model(
+            &source,
+            &models,
+            || false,
+            |_, _| {},
+            || Err(ImportStage::Publication.failed("Io")),
+        )
+        .err()
+        .expect("publication fault");
+        assert!(matches!(failure.details.stage, ImportStage::Publication));
+        assert_eq!(failure.code, "Io");
+        assert!(fs::read_dir(&models).unwrap().next().is_none());
+
+        let lease = WindowLease::default();
+        let epoch = lease.begin().unwrap();
+        let resource = root.0.join("missing-runtime");
+        let manager = ModelManager::new(models.clone(), resource.clone());
+        let success = manager
+            .import(&lease, epoch, || Ok(Some(source.clone())))
+            .unwrap();
+        assert_eq!(success["phase"], "unloaded");
+        assert_eq!(success["imported"], true);
+        assert_eq!(success["percent"], 100);
+        assert_eq!(success["error"], Value::Null);
+        assert!(success.get("import_failure_stage").is_none());
+        assert_eq!(fs::metadata(&source).unwrap().len(), MODEL_BYTES);
+        assert_eq!(fs::metadata(manager.path()).unwrap().len(), MODEL_BYTES);
+        drop(manager);
+
+        let reopened = ModelManager::new(models.clone(), resource.clone());
+        let status = reopened.status().unwrap();
+        assert_eq!(status["operation_id"], 0);
+        assert_eq!(status["phase"], "unloaded");
+        assert_eq!(status["imported"], true);
+        assert_eq!(status["resident"], false);
+        let lease = WindowLease::default();
+        let epoch = lease.begin().unwrap();
+        for selected in [source.clone(), reopened.path()] {
+            assert_eq!(
+                reopened
+                    .import(&lease, epoch, || Ok(Some(selected)))
+                    .unwrap_err(),
+                "ModelExists"
+            );
+            let status = reopened.status().unwrap();
+            assert_eq!(status["imported"], true);
+            assert_eq!(status["import_failure_stage"], "destination");
+        }
+        // Only the approved bytes can reach the deliberately absent worker.
+        assert_eq!(
+            reopened.load(&Host::new(true), &lease, epoch).unwrap_err(),
+            "WorkerUnavailable"
+        );
+        assert_eq!(fs::read_dir(&models).unwrap().count(), 2);
+        assert_eq!(reopened.path(), models.join(MANAGED_COPY));
+        assert!(models.join(COMMIT_MARKER).is_dir());
+
+        let occupied = root.0.join("occupied-models");
+        fs::create_dir(&occupied).unwrap();
+        let manager = ModelManager::new(occupied.clone(), resource);
+        let target = manager.path();
+        let truncated = b"incomplete model";
+        fs::write(&target, truncated).unwrap();
+        assert_eq!(
+            manager
+                .import(&lease, epoch, || Ok(Some(source)))
+                .unwrap_err(),
+            "ModelExists"
+        );
+        let status = manager.status().unwrap();
+        assert_eq!(status["imported"], false);
+        assert_eq!(status["import_failure_stage"], "destination");
+        assert_eq!(fs::read(&target).unwrap(), truncated);
+        assert_eq!(fs::read_dir(occupied).unwrap().count(), 1);
     }
     #[test]
     fn retirement_fences_late_metadata_and_new_loads_until_cleanup() {

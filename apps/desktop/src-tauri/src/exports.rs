@@ -490,7 +490,62 @@ impl Preview {
 }
 
 pub fn atomic_finalize(handle: &File, _staging: &Path, target: &Path) -> Result<(), String> {
-    // Rename the pinned directory itself. No FILE_SHARE_DELETE gap or path re-resolution.
+    atomic_finalize_detailed(handle, target).map_err(|error| error.code().into())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PublicationFailureReason {
+    AccessDenied,
+    FileInUse,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AtomicFinalizeError {
+    Exists,
+    Io(Option<PublicationFailureReason>),
+    TooLarge,
+    #[cfg(not(windows))]
+    Unsupported,
+}
+
+impl AtomicFinalizeError {
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::Exists => "ExportExists",
+            Self::Io(_) => "Io",
+            Self::TooLarge => "TooLarge",
+            #[cfg(not(windows))]
+            Self::Unsupported => "Unsupported",
+        }
+    }
+}
+
+#[cfg(windows)]
+fn atomic_finalize_io(code: Option<windows::core::HRESULT>) -> AtomicFinalizeError {
+    use windows::{
+        core::HRESULT,
+        Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION},
+    };
+    let reason = code.and_then(|code| {
+        if code == HRESULT::from_win32(ERROR_ACCESS_DENIED.0) {
+            Some(PublicationFailureReason::AccessDenied)
+        } else if [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION]
+            .iter()
+            .any(|error| code == HRESULT::from_win32(error.0))
+        {
+            Some(PublicationFailureReason::FileInUse)
+        } else {
+            None
+        }
+    });
+    AtomicFinalizeError::Io(reason)
+}
+
+pub(crate) fn atomic_finalize_detailed(
+    handle: &File,
+    target: &Path,
+) -> Result<(), AtomicFinalizeError> {
     #[cfg(windows)]
     {
         use std::{
@@ -509,17 +564,23 @@ pub fn atomic_finalize(handle: &File, _staging: &Path, target: &Path) -> Result<
         // staging handle and refuses replacement.
         let target = target
             .parent()
-            .ok_or("Io")?
+            .ok_or(AtomicFinalizeError::Io(None))?
             .canonicalize()
-            .map_err(|_| "Io")?
-            .join(target.file_name().ok_or("Io")?);
+            .map_err(|error| {
+                atomic_finalize_io(
+                    error
+                        .raw_os_error()
+                        .map(|code| windows::core::HRESULT::from_win32(code as u32)),
+                )
+            })?
+            .join(target.file_name().ok_or(AtomicFinalizeError::Io(None))?);
         let name = target
             .as_os_str()
             .encode_wide()
             .chain(Some(0))
             .collect::<Vec<_>>();
         if name.len() > 32768 {
-            return Err("TooLarge".into());
+            return Err(AtomicFinalizeError::TooLarge);
         }
         let size = offset_of!(FILE_RENAME_INFO, FileName) + name.len() * 2;
         let mut storage = vec![0u64; size.div_ceil(size_of::<u64>())];
@@ -546,18 +607,18 @@ pub fn atomic_finalize(handle: &File, _staging: &Path, target: &Path) -> Result<
                 size as u32,
             )
         }
-        .map_err(|_error| {
+        .map_err(|error| {
             if target.exists() {
-                "ExportExists".into()
+                AtomicFinalizeError::Exists
             } else {
-                "Io".into()
+                atomic_finalize_io(Some(error.code()))
             }
         })
     }
     #[cfg(not(windows))]
     {
-        let _ = (handle, _staging, target);
-        Err("Unsupported".into())
+        let _ = (handle, target);
+        Err(AtomicFinalizeError::Unsupported)
     }
 }
 fn pin_stage(path: &Path) -> Result<File, String> {
@@ -740,16 +801,29 @@ pub fn identifier() -> Result<String, String> {
 }
 #[cfg(windows)]
 pub fn choose_directory(owner: isize) -> Result<Option<PathBuf>, String> {
-    choose_directory_for(owner, false)
+    choose_directory_for(owner, DirectoryPickerPurpose::InspectionSnapshot)
+}
+#[cfg(windows)]
+pub fn choose_archive_directory(owner: isize) -> Result<Option<PathBuf>, String> {
+    choose_directory_for(owner, DirectoryPickerPurpose::PlayableArchive)
 }
 /// A successful native affirmation is consent to inspect this selected source.
 /// No renderer argument can change the purpose, warning or affirmative label.
 #[cfg(windows)]
 pub fn choose_comparison_directory(owner: isize) -> Result<Option<PathBuf>, String> {
-    choose_directory_for(owner, true)
+    choose_directory_for(owner, DirectoryPickerPurpose::ComparisonInspection)
 }
 #[cfg(windows)]
-fn choose_directory_for(owner: isize, comparison: bool) -> Result<Option<PathBuf>, String> {
+enum DirectoryPickerPurpose {
+    InspectionSnapshot,
+    PlayableArchive,
+    ComparisonInspection,
+}
+#[cfg(windows)]
+fn choose_directory_for(
+    owner: isize,
+    purpose: DirectoryPickerPurpose,
+) -> Result<Option<PathBuf>, String> {
     use windows::{
         core::HSTRING,
         Win32::{Foundation::HWND, System::Com::*, UI::Shell::*},
@@ -771,15 +845,21 @@ fn choose_directory_for(owner: isize, comparison: bool) -> Result<Option<PathBuf
                         | FOS_DONTADDTORECENT,
                 )
                 .map_err(|_| "PickerUnavailable")?;
-            let title = if comparison {
-                "Inspect a LocalLore comparison: private character truth, inputs, prompts and outputs may reveal spoilers"
-            } else {
-                "Choose a folder for this LocalLore inspection snapshot"
+            let title = match purpose {
+                DirectoryPickerPurpose::InspectionSnapshot => {
+                    "Choose a folder for this LocalLore inspection snapshot"
+                }
+                DirectoryPickerPurpose::PlayableArchive => {
+                    "Choose a folder for this full-private playable LocalLore archive"
+                }
+                DirectoryPickerPurpose::ComparisonInspection => {
+                    "Inspect a LocalLore comparison: private character truth, inputs, prompts and outputs may reveal spoilers"
+                }
             };
             dialog
                 .SetTitle(&HSTRING::from(title))
                 .map_err(|_| "PickerUnavailable")?;
-            if comparison {
+            if matches!(purpose, DirectoryPickerPurpose::ComparisonInspection) {
                 dialog
                     .SetOkButtonLabel(&HSTRING::from("Inspect private evidence"))
                     .map_err(|_| "PickerUnavailable")?;
@@ -805,6 +885,10 @@ fn choose_directory_for(owner: isize, comparison: bool) -> Result<Option<PathBuf
 }
 #[cfg(not(windows))]
 pub fn choose_directory(_: isize) -> Result<Option<PathBuf>, String> {
+    Err("Unsupported".into())
+}
+#[cfg(not(windows))]
+pub fn choose_archive_directory(_: isize) -> Result<Option<PathBuf>, String> {
     Err("Unsupported".into())
 }
 #[cfg(not(windows))]
@@ -1000,6 +1084,52 @@ mod tests {
     use super::*;
     #[cfg(windows)]
     #[test]
+    fn atomic_publication_maps_only_approved_win32_reasons() {
+        use windows::{
+            core::HRESULT,
+            Win32::Foundation::{
+                ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_NOT_SAME_DEVICE,
+                ERROR_SHARING_VIOLATION,
+            },
+        };
+        use PublicationFailureReason::{AccessDenied, FileInUse};
+        for (win32, reason) in [
+            (ERROR_ACCESS_DENIED, Some(AccessDenied)),
+            (ERROR_SHARING_VIOLATION, Some(FileInUse)),
+            (ERROR_LOCK_VIOLATION, Some(FileInUse)),
+            (ERROR_NOT_SAME_DEVICE, None),
+        ] {
+            let error = atomic_finalize_io(Some(HRESULT::from_win32(win32.0)));
+            assert_eq!(error, AtomicFinalizeError::Io(reason));
+            assert_eq!(error.code(), "Io");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn atomic_publication_reports_real_access_denial_and_preserves_legacy_io() {
+        let root = Root::new();
+        let stage = root.0.join("stage.partial");
+        let target = root.0.join("target");
+        fs::write(&stage, b"synthetic staging bytes").unwrap();
+        let _pins = pin_directory(&root.0).unwrap();
+        let read_only = File::open(&stage).unwrap();
+        assert_eq!(
+            atomic_finalize_detailed(&read_only, &target),
+            Err(AtomicFinalizeError::Io(Some(
+                PublicationFailureReason::AccessDenied
+            )))
+        );
+        assert_eq!(
+            atomic_finalize(&read_only, &stage, &target),
+            Err("Io".into())
+        );
+        assert!(!target.exists());
+        assert_eq!(fs::read(&stage).unwrap(), b"synthetic staging bytes");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn long_unicode_target_renames_the_actual_handle_without_replacing_an_existing_file() {
         use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
         let root = Root::new();
@@ -1040,6 +1170,10 @@ mod tests {
             .open(&stage)
             .unwrap();
         other.write_all(b"must never replace original").unwrap();
+        assert_eq!(
+            atomic_finalize_detailed(&other, &target),
+            Err(AtomicFinalizeError::Exists)
+        );
         assert_eq!(
             atomic_finalize(&other, &stage, &target).unwrap_err(),
             "ExportExists"

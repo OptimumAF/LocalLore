@@ -101,9 +101,10 @@ write/delete sharing, checks exact approved size, pins the destination root,
 checks space, uses create_new staging and hashes copied bytes. The final fixed
 name is published from the retained DELETE-capable handle without replacement,
 after sync and a cancellation/window check. No source write or renderer-selected
-destination is present. Presence alone marks imported; load independently
-re-verifies the complete artifact through the runtime's pinned handles. The
-fixed worker hash is recorded as provenance, not a package signature. Compromised
+destination is present. Imported status requires a regular file of the approved
+size without reparse attributes. Load independently re-verifies the complete
+artifact through the runtime's pinned handles. The fixed worker hash is recorded
+as provenance, not a package signature. Compromised
 installation/OS access, backups and arbitrary model choice are not solved by this
 boundary and the docs say so.
 

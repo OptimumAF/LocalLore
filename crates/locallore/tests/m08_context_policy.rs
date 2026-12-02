@@ -265,6 +265,7 @@ fn query2_whole_player_eligibility_and_npc_event_only_units_match_actual_core() 
         let r = e.request(
             &format!("dialogue-{n}"),
             Intent::Dialogue {
+                interpretation: None,
                 text: format!("ACTUAL_INPUT_{n}"),
                 audience: ["mira".into()].into(),
             },

@@ -1,0 +1,540 @@
+//! Two positions in one working scene, with separate accounts of the same trial.
+use super::*;
+
+fn position(clause: &[String]) -> Option<String> {
+    let prep = clause.iter().position(|s| {
+        matches!(
+            s.as_str(),
+            "at" | "from" | "beside" | "near" | "by" | "on" | "behind" | "under" | "in" | "to"
+        )
+    })?;
+    let words: Vec<_> = clause[prep + 1..]
+        .iter()
+        .skip_while(|w| matches!(w.as_str(), "the" | "a" | "an" | "my" | "your"))
+        .take_while(|w| {
+            !matches!(
+                w.as_str(),
+                "with"
+                    | "while"
+                    | "and"
+                    | "as"
+                    | "so"
+                    | "using"
+                    | "instead"
+                    | "then"
+                    | "before"
+                    | "until"
+                    | "i"
+                    | "you"
+                    | "we"
+                    | "to"
+            )
+        })
+        .collect();
+    if words.is_empty() || words.len() > 6 {
+        return None;
+    }
+    Some(
+        words
+            .into_iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn observing(words: &[String]) -> bool {
+    any(
+        words,
+        "stay stand sit watch observe listen wait remain move look work",
+    )
+}
+
+fn operator_has_tool(
+    state: &CreatorState,
+    origin: &InitialWorldOriginV1,
+    n: &Participants<'_>,
+    tool: &Tool,
+) -> bool {
+    if let Some(held) = state
+        .custody
+        .iter()
+        .find(|c| c.display_name.eq_ignore_ascii_case(&tool.name))
+    {
+        return held.quantity > 0 && held.holder_id == n.listener;
+    }
+    tool.keeper.is_none_or(|role| {
+        origin
+            .accepted
+            .characters
+            .get(role.index())
+            .is_some_and(|keeper| keeper.name == n.speaker_name)
+    })
+}
+
+fn other_scene(origin: &InitialWorldOriginV1, n: &Participants<'_>, position: &str) -> bool {
+    origin
+        .accepted
+        .locations
+        .iter()
+        .enumerate()
+        .any(|(i, room)| {
+            !n.location.ends_with(&format!("-{i}")) && contains(&tokens(position), &room.name)
+        })
+}
+
+fn ask_for_relay(turn: &mut GameplayTurn, source: u64) {
+    note(turn, CreatorGameplayKind::Lead, "Observers in different scenes",
+        "If we split up that far, we need someone to carry the signal. Which position here should we use, or would you like to move first?".into(), source);
+}
+
+fn agreement(p: &Plan, view: &PlayerView) -> String {
+    let purpose = view
+        .purpose
+        .as_ref()
+        .map_or_else(String::new, |reason| format!(" {reason}"));
+    let Some(action) = p.declared.as_ref() else {
+        return format!("I can take the {} to the {} while you stay at the {}.{purpose} What would you like me to check with it there?", p.tool, p.subject, view.position);
+    };
+    let action = action.to_lowercase();
+    format!(
+        "I'll {action} with the {} at the {}. You watch from the {}.{purpose} When you're in place we can try it. I can tell you what happens here; you'll have to tell me about your end.",
+        p.tool, p.subject, view.position
+    )
+}
+
+impl CreatorState {
+    /// Only the operator and people present for the report can use it as shared
+    /// context. The player's observation always remains attributed testimony.
+    pub(crate) fn observer_account(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        topic: &str,
+    ) -> Option<(String, u64)> {
+        let words = tokens(topic);
+        let personal = [
+            "my account",
+            "what i saw",
+            "what i heard",
+            "my reading",
+            "my end",
+        ]
+        .iter()
+        .any(|term| contains(&words, term));
+        for past in self.practical.finished.iter().rev() {
+            let Some(view) = &past.plan.observer else {
+                continue;
+            };
+            if past.plan.operator != speaker
+                || !past.plan.audience.contains(speaker)
+                || !audience.is_subset(&past.plan.audience)
+            {
+                continue;
+            }
+            let mine = contains(&words, &view.position);
+            let theirs = contains(&words, &past.plan.subject);
+            if !mine && !theirs && !personal {
+                continue;
+            }
+            let op = past.plan.declared.as_deref()?.to_lowercase();
+            let own = format!(
+                "I used the {} to {op} at the {}. I can speak for that position.",
+                past.plan.tool, past.plan.subject
+            );
+            if !mine && !personal {
+                return Some((own, past.source));
+            }
+            if let Some(report) = past
+                .player_account
+                .as_ref()
+                .filter(|r| r.listeners.contains(speaker) && audience.is_subset(&r.listeners))
+            {
+                return Some((
+                    format!(
+                        "{own} From the {} you told me, “{}” That's your account of it.",
+                        view.position, report.statement
+                    ),
+                    report.source,
+                ));
+            }
+            return Some((
+                format!(
+                    "{own} You watched from the {}. You can speak for that end.",
+                    view.position
+                ),
+                past.source,
+            ));
+        }
+        None
+    }
+}
+
+pub(in super::super) fn account(past: &Completed, n: &Participants<'_>) -> Option<String> {
+    let view = past.plan.observer.as_ref()?;
+    let op = past.plan.declared.as_deref()?.to_lowercase();
+    let other = match &past.player_account {
+        Some(report) if n.social.audience.is_subset(&report.listeners) => format!(
+            "You reported from the {}: “{}” I didn't see that end myself.",
+            view.position, report.statement
+        ),
+        _ => format!(
+            "You watched from the {}. I'd need your account before I could say what it looked like there.",
+            view.position
+        ),
+    };
+    Some(format!(
+        "I used the {} to {op} at the {}. I can speak for that position. {other}",
+        past.plan.tool, past.plan.subject
+    ))
+}
+
+/// An invited answer is the player's attributed testimony. It can report a
+/// miss, and need not repeat the position immediately after the witness asks.
+fn receive_report(
+    state: &mut CreatorState,
+    n: &Participants<'_>,
+    text: &str,
+    source: u64,
+    turn: &mut GameplayTurn,
+) -> bool {
+    let Some(past) = state
+        .practical
+        .finished
+        .iter_mut()
+        .rev()
+        .find(|trial| trial.plan.observer.is_some() && p_is_known(&trial.plan, n))
+    else {
+        return false;
+    };
+    let view = past
+        .plan
+        .observer
+        .as_ref()
+        .expect("filtered observer trial");
+    // A question after firsthand testimony is not itself an observation.
+    let mut parts = clauses(text).map(str::trim).filter(|s| !s.is_empty());
+    let first = parts.next().unwrap_or(text);
+    let follow_up = n.recipe.attributed_report_questions().then(|| parts.next()).flatten()
+        .filter(|q| !first.ends_with('?') && q.ends_with('?') && parts.next().is_none());
+    let statement = if follow_up.is_some() { first } else { text };
+    let words = tokens(statement);
+    if statement.contains('?')
+        || text.contains('“')
+        || text.contains('"')
+        || any(&words, "pretend imagine promise")
+        || ![
+            "i saw",
+            "i could see",
+            "i can see",
+            "i heard",
+            "i noticed",
+            "i could hear",
+            "i couldn t see",
+            "i couldn t hear",
+            "i did not see",
+            "i couldn t make out",
+            "i didn t see",
+            "i could make out",
+        ]
+        .iter()
+        .any(|p| contains(&words, p))
+    {
+        return false;
+    }
+    let immediately_after = n.social.engine.receipts().last().is_some_and(|receipt| {
+        receipt.events().iter().any(|event| match event.outcome() {
+            Effect::CreatorDialogue(fx) => fx
+                .gameplay
+                .iter()
+                .any(|g| g.source == past.source && g.practical.is_some()),
+            _ => false,
+        })
+    });
+    if !contains(&words, &view.position)
+        && !(immediately_after && !any(&words, "yesterday earlier before"))
+    {
+        return false;
+    }
+    let mut reply = format!(
+        "That's your reading from the {}, then. I'll credit it to you and keep my observation from the {} separate.",
+        view.position, past.plan.subject
+    );
+    if let Some(question) = follow_up {
+        let asking = tokens(question);
+        if any(&asking, "compare comparison match matched comparing same align") {
+            reply.push_str(&format!(" For a fair comparison, choose one detail you can identify from the {}. I'll check that same detail from the {} before I say it matches.", view.position, past.plan.subject));
+        } else if any(&asking, "see saw notice heard hear observed") {
+            reply.push_str(&format!(" I used the {} to {} at the {}. I can only speak for that position.", past.plan.tool, past.plan.declared.as_deref().unwrap_or("make the observation").to_lowercase(), past.plan.subject));
+        } else {
+            reply.push_str(&format!(" I can't settle that from my position alone. What would you like me to check from the {}?", past.plan.subject));
+        }
+    }
+    past.player_account = Some(PlayerAccount {
+        statement: statement.trim().chars().take(320).collect(),
+        listeners: n.social.audience.clone(),
+        source,
+    });
+    note(
+        turn,
+        CreatorGameplayKind::Lead,
+        "Player reports their view",
+        reply,
+        source,
+    );
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in super::super) fn observer_trial(
+    state: &mut CreatorState,
+    origin: &InitialWorldOriginV1,
+    n: &Participants<'_>,
+    sources: &[&str],
+    available: &[Tool],
+    text: &str,
+    source: u64,
+    turn: &mut GameplayTurn,
+) -> bool {
+    use CreatorGameplayKind as K;
+    if receive_report(state, n, text, source, turn) {
+        return true;
+    }
+    let w = tokens(text);
+    if text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
+        || negated(&w, n.recipe)
+        || any(&w, "pretend imagine rehearse promise cancel abandon")
+    {
+        return false;
+    }
+    let said: Vec<_> = clauses(text)
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    // A reporting/purpose clause must never turn a fresh proposed use into
+    // testimony about a previous trial. Resolve both roles in the proposal.
+    for (idx, sentence) in said.iter().enumerate() {
+        let words = tokens(sentence);
+        let Some(me) = words.iter().position(|w| w == "i") else {
+            continue;
+        };
+        let (request, mine) = words.split_at(me);
+        if !contains(request, "could you")
+            && !contains(request, "can you")
+            && !contains(request, "would you")
+            && !contains(request, "will you")
+            && !any(request, "please")
+        {
+            continue;
+        }
+        if !observing(mine) || any(request, "if unless") {
+            continue;
+        }
+        let tools: Vec<_> = available
+            .iter()
+            .filter(|t| tool_named(request, t))
+            .collect();
+        let [tool] = tools.as_slice() else { continue };
+        let op = operation(request, tool);
+        let carrying = n.recipe.observer_setup() && any(request, "take carry bring")
+            && request.iter().any(|w| w == "to") && !tool.declared.is_empty();
+        if op.is_none() && !carrying {
+            continue;
+        }
+        if !operator_has_tool(state, origin, n, tool) {
+            note(
+                turn,
+                K::Setback,
+                "Keeper needed",
+                format!(
+                    "I don't have the {} to try that. Shall we bring the keeper into this?",
+                    tool.name
+                ),
+                source,
+            );
+            return true;
+        }
+        let destination = carrying.then(|| position(request)).flatten()
+            .filter(|place| sources.iter().any(|s| contains(&tokens(s), place)));
+        let Some(site) = destination.or_else(|| reference(request, tool, sources)) else {
+            note(
+                turn,
+                K::Lead,
+                "Choose the operator's position",
+                format!(
+                    "Where here should I take the {} for my half of the comparison?",
+                    tool.name
+                ),
+                source,
+            );
+            return true;
+        };
+        let Some(player_site) = position(mine) else {
+            note(
+                turn,
+                K::Lead,
+                "Choose your position",
+                "Where will you be observing from while I try my side?".into(),
+                source,
+            );
+            return true;
+        };
+        if other_scene(origin, n, &player_site) {
+            ask_for_relay(turn, source);
+            return true;
+        }
+        let purpose = said
+            .get(idx + 1)
+            .and_then(|part| {
+                let w = tokens(part);
+                let reason: String = part.chars().take(210).collect();
+                if part.ends_with('?') { return None; }
+                if contains(&w, "we can") || contains(&w, "so we") || contains(&w, "so that") {
+                    Some(reason)
+                } else if n.recipe.observer_setup() && starts(&w, &["i", "want"]) {
+                    Some(format!("You said, “{reason}”"))
+                } else { None }
+            });
+        let view = PlayerView {
+            actor: n.player.into(),
+            position: player_site,
+            purpose,
+        };
+        let plan = Plan {
+            tool: tool.name.clone(),
+            subject: site,
+            destination: None,
+            method: Method::Declared,
+            location: n.location.into(),
+            operator: n.listener.into(),
+            audience: n.social.audience.clone(),
+            approved: true,
+            revised: true,
+            source,
+            partner: None,
+            support: None,
+            comparison: None,
+            declared: op.map(str::to_owned),
+            observer: Some(view.clone()),
+        };
+        let reply = agreement(&plan, &view);
+        state.practical.pending = Some(plan);
+        note(
+            turn,
+            K::Agreed,
+            "Observers agree on positions",
+            reply,
+            source,
+        );
+        return true;
+    }
+    if let Some(p) = state
+        .practical
+        .pending
+        .as_ref()
+        .filter(|p| p.observer.is_some() && p_is_known(p, n))
+    {
+        let Some(tool) = available.iter().find(|t| t.name == p.tool) else {
+            return false;
+        };
+        let view = p.observer.as_ref().expect("filtered observer plan");
+        let question = text.trim_end().ends_with('?');
+        if p.declared.is_none() && n.recipe.observer_setup() && !question {
+            if let Some(action) = operation(&w, tool) {
+                let mut agreed = p.clone();
+                agreed.declared = Some(action.into());
+                agreed.source = source;
+                let reply = agreement(&agreed, view);
+                state.practical.pending = Some(agreed);
+                note(turn, K::Agreed, "Observers agree on a method", reply, source);
+                return true;
+            }
+        }
+        if !question {
+            let player_clause = w
+                .iter()
+                .position(|s| s == "i" || s == "me")
+                .map(|i| &w[i..]);
+            let changed = player_clause.filter(|c| observing(c)).and_then(position);
+            if let Some(new_place) = changed.filter(|place| place != &view.position) {
+                if other_scene(origin, n, &new_place) {
+                    ask_for_relay(turn, source);
+                    return true;
+                }
+                let mut revised = p.clone();
+                let fresh = PlayerView {
+                    position: new_place,
+                    ..view.clone()
+                };
+                let reply = agreement(&revised, &fresh);
+                revised.observer = Some(fresh);
+                revised.source = source;
+                state.practical.pending = Some(revised);
+                note(turn, K::Agreed, "Observer changes position", reply, source);
+                return true;
+            }
+            // Stepping into the agreed position, signalling that one is ready,
+            // or beginning the observation are deeds in a two-person plan.
+            let in_position = contains(&w, "in position")
+                || contains(&w, "in place")
+                || contains(&w, &view.position) && any(&w, "take settle watch ready reach");
+            if present_cue(text, p, tool, n)
+                || !future_or_conditional(&w)
+                    && !states_intention(&w)
+                    && (any(&w, "ready") && any(&w, "i we")
+                        || in_position && any(&w, "i we")
+                        || contains(&w, "let s do it")
+                        || contains(&w, "let s try it"))
+            {
+                if p.declared.is_none() && n.recipe.observer_setup() {
+                    note(turn, K::Lead, "Choose what to observe", agreement(p, view), source);
+                    return true;
+                }
+                if !operator_has_tool(state, origin, n, tool) {
+                    note(
+                        turn,
+                        K::Setback,
+                        "Custody changed",
+                        format!("I'll need the {} back before we can try it.", tool.name),
+                        source,
+                    );
+                    return true;
+                }
+                finish(state, n, sources, tool, p.clone(), source, turn);
+                return true;
+            }
+        }
+        if question && !any(&w, "where who what how why") && any(&w, "ready begin start") {
+            note(turn, K::Lead, "Observer ready", agreement(p, view), source);
+            return true;
+        }
+    }
+    let Some(past) = state
+        .practical
+        .finished
+        .iter_mut()
+        .rev()
+        .find(|past| past.plan.observer.is_some() && p_is_known(&past.plan, n))
+    else {
+        return false;
+    };
+    let view = past.plan.observer.as_ref().expect("filtered observer plan");
+    if report_about_work(&w)
+        || text.contains('?')
+            && any(&w, "see saw hear heard observe observed")
+            && (contains(&w, &past.plan.subject) || contains(&w, &view.position))
+    {
+        if let Some(reply) = account(past, n) {
+            note(turn, K::Lead, "Firsthand trial account", reply, source);
+            turn.effects.last_mut().unwrap().conduct = Some(conduct::Conduct {
+                kind: conduct::ConductKind::AccountRecalled,
+                observer: n.listener.into(),
+                basis: past.source,
+                account: None,
+                goal: None,
+            });
+            return true;
+        }
+    }
+    false
+}

@@ -1,6 +1,6 @@
 # Relicensing proposal: noncommercial source terms with founder-controlled commercial rights
 
-**Status: owner chose PolyForm Noncommercial 1.0.0 on 2026-11-30; adoption is in this PR (LICENSE, LICENSE-APACHE-2.0.txt, COMMERCIAL_AND_CREATOR_TERMS.md, CONTRIBUTING, GOVERNANCE, README, LICENSING.md). Not yet merged. Still to do: lawyer review, header and manifest sweep, marketplace and creator agreement (#558), trademark.** This is an engineering analysis, not legal advice.
+**Decision record.** The owner adopted PolyForm Noncommercial 1.0.0 in [merged PR #567](https://github.com/OptimumAF/LocalLore/pull/567). The analysis below records the options and facts considered before adoption. [Current licensing policy](../LICENSING.md) tracks the outstanding rights, header and review work.
 
 ## Owner direction (recorded on #552 and #551)
 

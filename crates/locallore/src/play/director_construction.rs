@@ -161,6 +161,12 @@ impl PreparedDirector {
             Body::Literal(_) => Ok(()),
         }
     }
+    pub(super) fn validate_proposal(&self, proposal: &Proposal) -> Result<(), Error> {
+        match &self.0 {
+            Body::Memory(m) => m.frame.validate_proposal(proposal),
+            Body::Literal(_) => Ok(()),
+        }
+    }
     pub(super) fn render(
         &self,
         engine: &Engine,

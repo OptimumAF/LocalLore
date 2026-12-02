@@ -95,6 +95,8 @@ fn seed() -> Seed {
         reviewed: input,
         accepted,
         title: "Synthetic authored scene persistence".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let seed = materialize(
         &origin,

@@ -1,0 +1,485 @@
+import { TitleReport } from "./TitleReport";
+import { ListingMetadata } from "./ListingMetadata";
+import { useState } from "react";
+import {
+    creatorLibrary,
+    currentCreatorDraft,
+    newCreatorDraft,
+    saveCreatorDraft,
+    normalizedDraft,
+    previewCreatorDraft,
+    publishCreatorTitle,
+    recoverCreatorTitles,
+    syncCreatorAssignment,
+    type CreatorDraft,
+    type CreatorTitle,
+} from "./creator-library";
+import { titleCover } from "./title-art";
+import { OpeningPreview } from "./OpeningPreview";
+import { readCreatorPortrait } from "./creator-portrait";
+import { normalizeCreatorRules } from "./creator-rules";
+
+type Definition = Omit<CreatorDraft, "id">;
+type SelectedTitle = { definition: Definition; key: string };
+type CachedItem = { id: string; title?: string; edition?: string; error?: string };
+type CachePage = { items: CachedItem[]; more: boolean };
+
+const portraitPrefix = "data:image/webp;base64,";
+const bundledPortrait = /^\/?media\/[a-z0-9_-]+\.webp$/;
+
+function presentFailure(failure: unknown, action: "import" | "export") {
+    const code = failure instanceof Error ? failure.message : failure;
+    if (typeof code === "string" && code.startsWith("TitleField: ")) {
+        return code.slice("TitleField: ".length);
+    }
+    const messages: Record<string, string> = {
+        PickerUnavailable:
+            "The file picker couldn't be opened. Close any other file picker and try again.",
+        InvalidTitleFile: "Choose a valid LocalLore .locallore-title file.",
+        UnsupportedTitleVersion:
+            "This title file uses a newer format. Open it with a version of LocalLore that supports it.",
+        TitleFileTooLarge: "This title file exceeds the 512 KB limit.",
+        InvalidTitleDefinition:
+            "The title definition is incomplete or invalid.",
+        InvalidTitlePortrait: "The portrait in this title couldn't be opened.",
+        InvalidTitleSceneImage:
+            "A scene image in this title is missing or couldn't be opened.",
+        InvalidTitleRules: "The title's story rules are invalid.",
+        TitleReadFailed:
+            "The selected file couldn't be read. Try opening a local copy.",
+        WorkshopReadFailed: "The downloaded Workshop folder could not be read.",
+        WorkshopUnavailable: "There is no Workshop download folder for this installation.",
+        InvalidTitleExtension:
+            "Use the .locallore-title extension for the saved file.",
+        TitleWriteFailed:
+            "The title file couldn't be saved. Try another folder or check available space.",
+        TitleCleanupFailed:
+            "The title file couldn't be saved. Check the folder for an incomplete .partial file before retrying.",
+        ExportExists:
+            "A file already uses that name. Choose a new name to save the title.",
+        Io: "The title file couldn't be saved. Try another folder.",
+        Busy: "Another title is being prepared. Try again in a moment.",
+        InvalidInput: "This title's opening or story rules are invalid.",
+        InvalidProposal: "This title's opening couldn't be reviewed.",
+        InvalidOrigin: "This title's opening couldn't be reviewed.",
+        Conflict:
+            "A local title already uses this identity. Check My Titles before retrying.",
+        SessionLimit: "Close an open story session in Settings and try again.",
+        Transport:
+            "The local story store couldn't confirm the import. Retry to recover the title.",
+        Closed: "The app window closed before the transfer finished.",
+        Unsupported: "Title file transfer is available in the Windows app.",
+    };
+    return typeof code === "string" && Object.hasOwn(messages, code)
+        ? messages[code]
+        : action === "import"
+          ? "The title couldn't be imported. Check My Titles before you retry."
+          : "The title couldn't be exported. Try again.";
+}
+
+async function checkImage(src: string, errorCode: string) {
+    try {
+        if (!src.startsWith(portraitPrefix) || src.length > 240_000)
+            throw new Error();
+        const encoded = src.slice(portraitPrefix.length);
+        const bytes = Uint8Array.from(atob(encoded), (char) =>
+            char.charCodeAt(0),
+        );
+        const bitmap = await createImageBitmap(
+            new Blob([bytes], { type: "image/webp" }),
+        );
+        try {
+            if (
+                bitmap.width < 1 ||
+                bitmap.height < 1 ||
+                bitmap.width > 600 ||
+                bitmap.height > 600
+            )
+                throw new Error();
+        } finally {
+            bitmap.close();
+        }
+    } catch {
+        throw new Error(errorCode);
+    }
+}
+
+async function checkDefinitionImages(definition: Definition) {
+    for (const portrait of [
+        definition.portrait,
+        definition.supportingCharacter?.portrait,
+        ...(definition.ensemble ?? []).map((member) => member.portrait),
+        ...(definition.castDirectory ?? []).map((member) => member.portrait),
+    ]) {
+        if (portrait && !bundledPortrait.test(portrait))
+            await checkImage(portrait, "InvalidTitlePortrait");
+    }
+    for (const image of definition.sceneImages ?? [])
+        await checkImage(image.src, "InvalidTitleSceneImage");
+}
+
+async function portablePortrait(portrait?: string) {
+    if (portrait && bundledPortrait.test(portrait)) {
+        const image = await fetch(portrait);
+        if (!image.ok) throw new Error("InvalidTitlePortrait");
+        return readCreatorPortrait(await image.blob());
+    }
+    return portrait;
+}
+
+async function makeDefinition(entry: CreatorTitle): Promise<Definition> {
+    const title = await syncCreatorAssignment(entry);
+    const supporting = title.supportingCharacter;
+    const definition: Definition = {
+        publication: title.publication,
+        kind: title.kind ?? "story",
+        title: title.title,
+        description: title.description,
+        characterName: title.characterName,
+        persona: title.persona,
+        confidence: title.confidence,
+        opening: title.opening,
+        place: title.place,
+        world: title.world,
+        sharedWorld: title.sharedWorld,
+        portrait: await portablePortrait(title.portrait),
+        castDirectory:
+            title.castDirectory &&
+            (await Promise.all(
+                title.castDirectory.map(async (member) => ({
+                    name: member.name,
+                    role: member.role,
+                    portrait: await portablePortrait(member.portrait),
+                })),
+            )),
+        sceneImages: title.sceneImages?.map(({ id, label, src }) => ({
+            id,
+            label,
+            src,
+        })),
+        ensemble:
+            title.ensemble &&
+            (await Promise.all(
+                title.ensemble.map(async (person) => ({
+                    ...person,
+                    portrait: await portablePortrait(person.portrait),
+                })),
+            )),
+        supportingCharacter: supporting && {
+            name: supporting.name,
+            portrait: await portablePortrait(supporting.portrait),
+            persona: supporting.persona,
+            confidence: supporting.confidence,
+            place: supporting.place,
+            opening: supporting.opening,
+        },
+        creator_rules: normalizeCreatorRules(title.creator_rules),
+    };
+    await checkDefinitionImages(definition);
+    return definition;
+}
+
+function ImportPreview({ definition }: { definition: Definition }) {
+    const [selected, setSelected] = useState("");
+    return (
+        <article
+            className="portable-title-preview"
+            aria-label="Title file preview"
+        >
+            <header>
+                {titleCover(definition) && (
+                    <img src={titleCover(definition)} alt="" />
+                )}
+                <div>
+                    <small>
+                        {definition.kind === "story" ? "Story" : "Character"} ·{" "}
+                        {definition.place}
+                    </small>
+                    <h3>{definition.title}</h3>
+                    {definition.publication && <p>
+                        Edition {definition.publication.edition}{definition.publication.creator ? ` · ${definition.publication.creator}` : ""}
+                    </p>}
+                    <p>{definition.description}</p>
+                    <ListingMetadata title={definition} />
+                </div>
+            </header>
+            <p className="portable-title-cast">
+                With{" "}
+                {[
+                    definition.characterName,
+                    definition.supportingCharacter?.name,
+                    ...(definition.ensemble ?? []).map((person) => person.name),
+                ]
+                    .filter(Boolean)
+                    .join(" and ")}
+            </p>
+            <OpeningPreview
+                text={definition.opening}
+                alternatives={
+                    definition.creator_rules?.alternate_openings ?? []
+                }
+                images={definition.sceneImages}
+                selected={selected}
+                onSelect={setSelected}
+            />
+        </article>
+    );
+}
+
+function existingTitle(key: string) {
+    return creatorLibrary.get().titles.find((title) => title.id === key);
+}
+
+export function PortableTitleImport({
+    onImported,
+    onOpenTitle,
+}: {
+    onImported?: (title: CreatorTitle) => void;
+    onOpenTitle: (title: CreatorTitle) => void;
+}) {
+    const [selection, setSelection] = useState<SelectedTitle>();
+    const [ready, setReady] = useState<CreatorTitle>();
+    const [pending, setPending] = useState(false);
+    const [notice, setNotice] = useState("");
+    const [failure, setFailure] = useState("");
+    const [downloads, setDownloads] = useState<CachePage>();
+
+    async function scanDownloads(after?: string) {
+        setPending(true);
+        setFailure("");
+        try {
+            const page = await window.__TAURI__.core.invoke("portable_workshop_list", { after }) as CachePage;
+            setDownloads(prev => ({ items: after ? [...(prev?.items ?? []), ...page.items] : page.items, more: page.more }));
+        } catch (error) {
+            setFailure(presentFailure(error, "import"));
+        } finally { setPending(false); }
+    }
+
+    async function select(workshopItemId?: string) {
+        setSelection(undefined);
+        setReady(undefined);
+        setFailure("");
+        setNotice("");
+        setPending(true);
+        try {
+            const picked = (await window.__TAURI__.core.invoke(
+                "portable_title_select",
+                { workshopItemId },
+            )) as SelectedTitle | null;
+            if (!picked) return;
+            if (!/^[0-9a-f]{32}$/.test(picked.key))
+                throw new Error("InvalidTitleFile");
+            await checkDefinitionImages(picked.definition);
+            await recoverCreatorTitles();
+            const existing = existingTitle(picked.key);
+            if (existing) {
+                setNotice(
+                    `${picked.definition.title} is already in My Titles.`,
+                );
+                setReady(existing);
+                return;
+            }
+            setSelection(picked);
+        } catch (error) {
+            setFailure(presentFailure(error, "import"));
+        } finally {
+            setPending(false);
+        }
+    }
+
+    async function importSelected() {
+        if (!selection) return;
+        const { definition, key } = selection;
+        setPending(true);
+        setFailure("");
+        try {
+            await recoverCreatorTitles();
+            let title = existingTitle(key);
+            if (!title) {
+                const draft = normalizedDraft({ ...definition, id: key });
+                const review = await previewCreatorDraft(draft);
+                title = await publishCreatorTitle(draft, review);
+            }
+            setSelection(undefined);
+            setNotice(`${title.title} is ready to play in My Titles.`);
+            setReady(title);
+            onImported?.(title);
+        } catch (error) {
+            setFailure(presentFailure(error, "import"));
+        } finally {
+            setPending(false);
+        }
+    }
+
+    return (
+        <div className="portable-title-transfer">
+            {selection ? (
+                <>
+                    <ImportPreview definition={selection.definition} />
+                    <div className="portable-title-actions">
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            onClick={() => void importSelected()}
+                            disabled={pending}
+                        >
+                            {pending ? "Importing title" : "Add to My Titles"}
+                        </button>
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            onClick={() => {
+                                setSelection(undefined);
+                                setFailure("");
+                            }}
+                            disabled={pending}
+                        >
+                            Cancel
+                        </button>
+                    </div>
+                </>
+            ) : (
+                <button
+                    type="button"
+                    className="shell-secondary"
+                    onClick={() => void select()}
+                    disabled={pending}
+                >
+                    Import title file
+                </button>
+            )}
+            {notice && <p role="status">{notice}</p>}
+            {!selection && <details>
+                <summary>Downloaded Workshop titles</summary>
+                <p>Find title files already on this computer. Preview an edition before adding it to your library. Existing episodes keep their own copy.</p>
+                <button type="button" className="shell-secondary" disabled={pending} onClick={() => void scanDownloads()}>Check downloads</button>
+                {downloads && !downloads.items.length && <p role="status">No downloaded LocalLore Workshop title files were found.</p>}
+                {!!downloads?.items.length && <ul>{downloads.items.map(item =>
+                    <li key={item.id}>{item.title && item.edition ? <>
+                        <button type="button" className="shell-secondary" disabled={pending} onClick={() => void select(item.id)}>
+                            Preview {item.title} · {item.edition.slice(-8)}
+                        </button>
+                        <TitleReport item={item.id} title={item.title} edition={item.edition} />
+                    </> : <>
+                        <span>Item {item.id} · {presentFailure(item.error, "import")}</span>
+                        <TitleReport item={item.id} problem={presentFailure(item.error, "import")} />
+                    </>}</li>
+                )}</ul>}
+                {downloads?.more && <button type="button" disabled={pending}
+                    onClick={() => void scanDownloads(downloads.items.at(-1)?.id)}>Show more downloads</button>}
+            </details>}
+            {ready && (
+                <button
+                    type="button"
+                    className="shell-secondary"
+                    onClick={() => onOpenTitle(ready)}
+                >
+                    Open {ready.title}
+                </button>
+            )}
+            {failure && <p role="alert">{failure}</p>}
+        </div>
+    );
+}
+
+export function PortableTitleExport({
+    title,
+    onOpenStudio,
+}: {
+    title: CreatorTitle;
+    onOpenStudio: () => void;
+}) {
+    const [pending, setPending] = useState(false);
+    const [notice, setNotice] = useState("");
+    const [failure, setFailure] = useState("");
+
+    const [draftInUse, setDraftInUse] = useState(false);
+
+    async function editCopy(revise = false) {
+        setPending(true);
+        setFailure("");
+        setNotice("");
+        try {
+            const definition = await makeDefinition(title);
+            const existing = currentCreatorDraft();
+            if (existing) {
+                setDraftInUse(true);
+                setNotice(
+                    `Finish your Studio draft �${existing.title || existing.characterName || "Untitled"}� to start a copy.`,
+                );
+                return;
+            }
+            const fresh = newCreatorDraft();
+            const previous = definition.publication;
+            const publication = revise
+                ? { ...previous, titleId: previous?.titleId ?? (/^[0-9a-f]{32}$/.test(title.id) ? title.id : fresh.id),
+                    edition: (previous?.edition ?? 1) + 1, creator: previous?.creator }
+                : { ...previous, ...fresh.publication!, creator: undefined, creatorId: undefined };
+            await saveCreatorDraft({ ...definition, id: fresh.id, publication });
+            onOpenStudio();
+        } catch {
+            setFailure("The editable copy could not be saved. Try again.");
+        } finally {
+            setPending(false);
+        }
+    }
+
+    async function save() {
+        setPending(true);
+        setFailure("");
+        setNotice("");
+        try {
+            const definition = await makeDefinition(title);
+            const saved = await window.__TAURI__.core.invoke(
+                "portable_title_export",
+                { definition },
+            );
+            if (saved === true) setNotice("Title file saved.");
+            else if (saved !== false) throw new Error("TitleWriteFailed");
+        } catch (error) {
+            setFailure(presentFailure(error, "export"));
+        } finally {
+            setPending(false);
+        }
+    }
+
+    return (
+        <div className="portable-title-transfer">
+            <div className="portable-title-actions">
+                <button
+                    type="button"
+                    className="shell-secondary"
+                    onClick={() => void save()}
+                    disabled={pending}
+                >
+                    Export title file
+                </button>
+                <button type="button" className="shell-secondary"
+                    onClick={() => void editCopy(true)} disabled={pending}>
+                    Revise this title in Studio
+                </button>
+                <button
+                    type="button"
+                    className="shell-secondary"
+                    onClick={() => void editCopy()}
+                    disabled={pending}
+                >
+                    Edit a copy in Studio
+                </button>
+                {draftInUse && (
+                    <button
+                        type="button"
+                        className="shell-secondary"
+                        onClick={onOpenStudio}
+                        disabled={pending}
+                    >
+                        Resume Studio draft
+                    </button>
+                )}
+            </div>
+            <p>Shares the title's cast, places, openings, rules, and images.</p>
+            {notice && <p role="status">{notice}</p>}
+            {failure && <p role="alert">{failure}</p>}
+        </div>
+    );
+}

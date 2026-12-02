@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-publish-creator-assignment"
+description = "Enables the publish_creator_assignment command without any pre-configured scope."
+commands.allow = ["publish_creator_assignment"]
+
+[[permission]]
+identifier = "deny-publish-creator-assignment"
+description = "Denies the publish_creator_assignment command without any pre-configured scope."
+commands.deny = ["publish_creator_assignment"]

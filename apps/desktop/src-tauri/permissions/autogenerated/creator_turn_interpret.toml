@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-creator-turn-interpret"
+description = "Enables the creator_turn_interpret command without any pre-configured scope."
+commands.allow = ["creator_turn_interpret"]
+
+[[permission]]
+identifier = "deny-creator-turn-interpret"
+description = "Denies the creator_turn_interpret command without any pre-configured scope."
+commands.deny = ["creator_turn_interpret"]

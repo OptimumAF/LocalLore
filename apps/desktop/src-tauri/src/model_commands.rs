@@ -7,11 +7,23 @@ pub async fn model_status(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
+    model_status_for_player(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+    ).await
+}
+
+pub(crate) async fn model_status_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    models: &Arc<ModelManager>,
+) -> Result<Value, String> {
     workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
-    let manager = models.inner().clone();
+    let manager = models.clone();
     tauri::async_runtime::spawn_blocking(move || manager.status())
         .await
         .map_err(|_| "Internal".to_owned())?
@@ -23,15 +35,29 @@ pub async fn model_cancel(
     models: tauri::State<'_, Arc<ModelManager>>,
     operation_id: u64,
 ) -> Result<Value, String> {
+    model_cancel_for_player(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+        operation_id,
+    ).await
+}
+
+pub(crate) async fn model_cancel_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    models: &Arc<ModelManager>,
+    operation_id: u64,
+) -> Result<Value, String> {
     if operation_id == 0 || operation_id > 9_007_199_254_740_991 {
         return Err("InvalidInput".into());
     }
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     let lease = workspace.lease.clone();
-    let manager = models.inner().clone();
+    let manager = models.clone();
     tauri::async_runtime::spawn_blocking(move || {
         lease.dispatch(epoch, || manager.cancel(operation_id))
     })
@@ -107,6 +133,18 @@ pub async fn model_load(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
+    model_load_for_player(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+    ).await
+}
+
+pub(crate) async fn model_load_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    models: &Arc<ModelManager>,
+) -> Result<Value, String> {
     // Ordinary load also reaps staging. Scene comparisons use only their own
     // existing reservation/native-startup path on the reused publication.
     #[cfg(feature = "dev-harness")]
@@ -115,11 +153,11 @@ pub async fn model_load(
     }
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
-    let manager = models.inner().clone();
+    let manager = models.clone();
     tauri::async_runtime::spawn_blocking(move || manager.load(&host, &lease, epoch))
         .await
         .map_err(|_| "Internal".to_owned())?
@@ -130,13 +168,25 @@ pub async fn model_unload(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
+    model_unload_for_player(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+    ).await
+}
+
+pub(crate) async fn model_unload_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    models: &Arc<ModelManager>,
+) -> Result<Value, String> {
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
-    let manager = models.inner().clone();
+    let manager = models.clone();
     tauri::async_runtime::spawn_blocking(move || manager.unload(&host, &lease, epoch))
         .await
         .map_err(|_| "Internal".to_owned())?

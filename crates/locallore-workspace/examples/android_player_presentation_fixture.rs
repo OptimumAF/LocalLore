@@ -97,6 +97,7 @@ fn mixed(store: &mut Store) -> Scope {
         &scope,
         "original-dialogue",
         Intent::Dialogue {
+            interpretation: None,
             text: "I will check the quay survey myself.".into(),
             audience: ["mira".into()].into(),
         },
@@ -256,6 +257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &u64_scope,
         "statement-to-consider",
         Intent::Dialogue {
+            interpretation: None,
             text: "I heard the harbor bell.".into(),
             audience: ["mira".into()].into(),
         },

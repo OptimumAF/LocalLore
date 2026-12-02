@@ -64,6 +64,8 @@ fn fixture(copper: bool) -> InitialWorldOriginV1 {
         reviewed: input,
         accepted: proposal,
         title: title.into(),
+        creator_kind: None,
+        creator_rules: None,
     }
 }
 

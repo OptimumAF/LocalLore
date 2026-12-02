@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-creator-named-parties"
+description = "Enables the creator_named_parties command without any pre-configured scope."
+commands.allow = ["creator_named_parties"]
+
+[[permission]]
+identifier = "deny-creator-named-parties"
+description = "Denies the creator_named_parties command without any pre-configured scope."
+commands.deny = ["creator_named_parties"]

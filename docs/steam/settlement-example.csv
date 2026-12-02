@@ -1,0 +1,4 @@
+period,reference,adjusts,policy,currency,customer_paid_after_discounts,transaction_tax,actual_refunds_before_steam_share,steam_share,distributable_receipts,creator_allocation,locallore_allocation,creator_paid_by_valve,creator_balance_before_withholding
+2030-01,JAN-01,,draft-90-10,USD,120.00,10.00,10.00,28.00,72.00,64.80,7.20,0.00,64.80
+2030-02,FEB-01,JAN-01,draft-90-10,USD,0.00,0.00,10.00,-2.80,-7.20,-6.48,-0.72,0.00,-6.48
+2030-02,FEB-02,,draft-90-10,USD,10.00,0.00,0.00,2.80,7.20,6.48,0.72,4.00,2.48

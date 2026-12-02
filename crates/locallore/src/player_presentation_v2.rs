@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DISPLAY_TURNS: usize = 20;
+const MAX_CITED_TURNS: usize = 8;
 
 // This predicate consumes read-bound event identities, not purported accepted
 // receipts. A single visible event cannot disclose a partly hidden whole turn.
@@ -44,7 +45,18 @@ fn intent_wire(intent: &Intent) -> Result<Value, Error> {
     Ok(value)
 }
 
-pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
+struct DisplayReceipt<'a> {
+    receipt: &'a Receipt,
+    events: &'a [AcceptedEvent],
+}
+
+impl DisplayReceipt<'_> {
+    fn complete(&self) -> bool {
+        self.events.len() == self.receipt.events().len()
+    }
+}
+
+fn display_receipts(engine: &Engine) -> Result<Vec<DisplayReceipt<'_>>, Error> {
     let player = &engine.seed().player;
     // Reuse Core's current-scope/head/lineage/witness authority for both domains.
     // Neither the Host Story Lab grant nor a wire actor can widen this set.
@@ -54,50 +66,144 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         .flat_map(|receipt| receipt.events)
         .map(|event| (event.event.scope().clone(), event.event.sequence()))
         .collect::<BTreeSet<_>>();
-    let visible = engine
+    Ok(engine
         .canonical_records()
         .iter()
         .filter_map(|record| record.receipt())
-        .filter(|receipt| {
-            whole_visible(
-                receipt
-                    .events()
-                    .iter()
-                    .map(|event| (event.scope(), event.sequence())),
-                &eligible,
-            )
+        .filter_map(|receipt| {
+            let events = receipt.events();
+            if whole_visible(events.iter().map(|e| (e.scope(), e.sequence())), &eligible) {
+                return Some(DisplayReceipt { receipt, events });
+            }
+            // Show the traveler their own arrival if a keeper worked privately
+            // after they left. Never project the mixed receipt or its narration.
+            let Intent::Actions(actions) = &receipt.request().intent else { return None };
+            let [Command::Move { to } | Command::MoveAlone { to }] = actions.as_slice() else { return None };
+            let public_count = events.iter().take_while(|e| {
+                eligible.contains(&(e.scope().clone(), e.sequence()))
+            }).count();
+            let (public, private) = events.split_at(public_count);
+            if !public.iter().any(|e| matches!(e.outcome(), Effect::Moved { actor, to: dest, .. }
+                if actor == player && dest == to)) || private.is_empty() {
+                return None;
+            }
+            if !private.iter().all(|e| !e.witnesses().contains(player)
+                && matches!(e.outcome(), Effect::CreatorDialogue(c) if !c.gameplay.is_empty()
+                    && c.gameplay.iter().all(|g| g.division.as_ref().is_some_and(|d| d.step == "checkpoint"))))
+            {
+                return None;
+            }
+            Some(DisplayReceipt { receipt, events: public })
         })
+        .collect())
+}
+
+pub(crate) fn player_visible_receipts(engine: &Engine) -> Result<Vec<&Receipt>, Error> {
+    Ok(display_receipts(engine)?
+        .into_iter()
+        .filter(|turn| turn.complete())
+        .map(|turn| turn.receipt)
+        .collect())
+}
+
+fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Error> {
+    let player = &engine.seed().player;
+    let receipt = shown.receipt;
+    if !matches!(
+        receipt.request().intent,
+        Intent::Actions(_)
+            | Intent::Dialogue { .. }
+            | Intent::GroupDialogue { .. }
+            | Intent::FreeText { .. }
+    ) {
+        return Err(Error::CorruptHistory);
+    }
+    let event_ids = shown
+        .events
+        .iter()
+        .map(AcceptedEvent::sequence)
         .collect::<Vec<_>>();
+    if event_ids.first().is_none_or(|id| *id == 0)
+        || event_ids.last().is_some_and(|id| *id > engine.revision())
+        || event_ids.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(Error::CorruptHistory);
+    }
+    let intent = intent_wire(&receipt.request().intent)?;
+    let mut turn = json!({
+        "original_scope":receipt.request().scope,"turn":receipt.request().turn,
+        "event_ids":event_ids,"intent":intent,
+        "narration":if shown.complete() { receipt.narration() } else { "You arrive." }
+    });
+    if let Intent::Actions(actions) = &receipt.request().intent {
+        if matches!(actions.as_slice(), [Command::Move { .. } | Command::MoveAlone { .. }]) {
+            let mut arrivals = Vec::new();
+            for event in shown.events {
+                if let Effect::Said(claim) = event.outcome() {
+                    if claim.audience.contains(player) && &claim.speaker != player {
+                        arrivals.push(json!({"id":claim.speaker,"text":claim.text}));
+                    }
+                }
+            }
+            if let Some(last) = arrivals.pop() {
+                turn["arrival_voice"] = last;
+            }
+            if !arrivals.is_empty() {
+                turn["earlier_arrival_voices"] = json!(arrivals);
+            }
+        }
+    }
+    if !shown.complete() {
+        // The last public event is not a legal whole-turn fork boundary.
+        turn["can_fork_after"] = json!(false);
+        return Ok(turn);
+    }
+    if let Some(answer) = engine.witnessed_answer(receipt.request()) {
+        turn["witnessed_answer"] = json!(answer);
+    }
+    if let Some(effects) = receipt
+        .events()
+        .iter()
+        .find_map(|event| match event.outcome() {
+            Effect::CreatorDialogue(effects) => Some(effects),
+            _ => None,
+        })
+    {
+        turn["creator"] = json!(effects);
+        // The spoken report and its public agreement are the reader's sources.
+        // The keeper's private checkpoint id is only for validating that report.
+        if let Some(rows) = turn["creator"]
+            .get_mut("gameplay")
+            .and_then(Value::as_array_mut)
+        {
+            for row in rows {
+                if let Some(work) = row.get_mut("division").and_then(Value::as_object_mut) {
+                    work.remove("shift");
+                }
+            }
+        }
+        if effects.ending.is_some()
+            && effects.notes.is_empty()
+            && engine.terminal_continuation_prompt(receipt)
+        {
+            turn["creator"]["continuation_prompt"] = json!(true);
+        }
+    }
+    Ok(turn)
+}
+
+pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
+    let player = &engine.seed().player;
+    let visible = display_receipts(engine)?;
     let total = visible.len();
     if total > MAX_HISTORY_RECEIPTS {
         return Err(Error::TooLarge);
     }
     let start = total.saturating_sub(DISPLAY_TURNS);
-    let mut turns = Vec::with_capacity(total - start);
-    for receipt in &visible[start..] {
-        if !matches!(
-            receipt.request().intent,
-            Intent::Actions(_) | Intent::Dialogue { .. } | Intent::FreeText { .. }
-        ) {
-            return Err(Error::CorruptHistory);
-        }
-        let event_ids = receipt
-            .events()
-            .iter()
-            .map(AcceptedEvent::sequence)
-            .collect::<Vec<_>>();
-        if event_ids.first().is_none_or(|id| *id == 0)
-            || event_ids.last().is_some_and(|id| *id > engine.revision())
-            || event_ids.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            return Err(Error::CorruptHistory);
-        }
-        let intent = intent_wire(&receipt.request().intent)?;
-        turns.push(
-            json!({"original_scope":receipt.request().scope,"turn":receipt.request().turn,
-            "event_ids":event_ids,"intent":intent,"narration":receipt.narration()}),
-        );
-    }
+    let turns = visible[start..]
+        .iter()
+        .map(|r| display_turn(engine, r))
+        .collect::<Result<Vec<_>, _>>()?;
     let state = engine.state();
     let self_state = state.actors.get(player).ok_or(Error::UnknownReference)?;
     let inventory = state
@@ -107,12 +213,77 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         .collect::<BTreeMap<_, _>>();
     // Complete pairs and strings are preserved. Host/JNI retain their existing
     // independent reply caps and honestly reject an oversized fixed window.
-    Ok(
-        json!({"version":2,"domain_version":engine.domain_version(),"scope":engine.scope(),
+    let mut view = json!({"version":2,"domain_version":engine.domain_version(),"scope":engine.scope(),
         "revision":engine.revision(),"rules":engine.seed().profile,
         "player":{"observer":player,"self_state":self_state},"inventory":inventory,
-        "turns":turns,"window":{"total":total,"start":start,"end":total}}),
-    )
+        "turns":turns,"window":{"total":total,"start":start,"end":total}});
+    if let Some(creator) = &state.creator {
+        view["player"]["creator"] = json!(creator);
+        // Intersect every citation with whole player-visible turns on this lineage.
+        let mut cited = BTreeSet::new();
+        if let Some(watch) = &creator.watch {
+            cited.extend([
+                watch.responsibility_source,
+                watch.finding_source,
+                watch.offer_source,
+                watch.source,
+            ]);
+            cited.extend(
+                [
+                    watch.proposal_source,
+                    watch.approval_source,
+                    watch.terms_source,
+                    watch.check_source,
+                ]
+                .into_iter()
+                .flatten(),
+            );
+        } else if let Some(assignment) = &creator.follow_on {
+            cited.insert(assignment.source);
+            cited.extend(
+                [
+                    assignment.terms_source,
+                    assignment.history_source,
+                    assignment.finding_source,
+                ]
+                .into_iter()
+                .flatten(),
+            );
+            if let Some(signal) = &assignment.signal {
+                cited.insert(signal.source);
+                cited.extend(signal.briefing_source);
+            }
+        }
+        let earlier = &visible[..start];
+        let mut selected = BTreeSet::new();
+        for (index, receipt) in earlier.iter().enumerate().rev() {
+            if selected.len() >= MAX_CITED_TURNS { break; }
+            if receipt.complete() && receipt.events.iter().any(|e| cited.contains(&e.sequence())) {
+                selected.insert(index);
+            }
+        }
+        // An ordinary spoken account may refer to an exchange that has just
+        // scrolled out of the reader. Keep those sources within its existing budget.
+        let account_sources = visible[start..].iter().flat_map(|r| r.events).filter_map(|e| {
+            if let Effect::CreatorDialogue(turn) = e.outcome() { Some(turn) } else { None }
+        }).flat_map(|turn| &turn.gameplay).filter(|g| {
+            matches!(g.title.as_str(), "Work account" | "Advice about the account" | "Account needs checking" | "Attributed account")
+                || g.division.as_ref().is_some_and(|d| d.relay.is_some())
+        }).filter_map(|g| g.agreement).collect::<BTreeSet<_>>();
+        for (index, receipt) in earlier.iter().enumerate().rev() {
+            if selected.len() >= MAX_CITED_TURNS { break; }
+            if receipt.complete() && receipt.events.iter().any(|e| account_sources.contains(&e.sequence())) {
+                selected.insert(index);
+            }
+        }
+        let older = selected.into_iter()
+            .map(|index| display_turn(engine, &earlier[index]))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !older.is_empty() {
+            view["cited_turns"] = json!(older);
+        }
+    }
+    Ok(view)
 }
 
 #[cfg(test)]

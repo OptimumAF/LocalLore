@@ -95,6 +95,7 @@ fn dialogue(engine: &mut Engine, turn: &str, text: String) -> Receipt {
         engine,
         turn,
         Intent::Dialogue {
+            interpretation: None,
             text,
             audience: BTreeSet::from(["mira".to_owned()]),
         },

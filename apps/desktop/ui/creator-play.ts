@@ -1,0 +1,967 @@
+import {
+    creatorHost,
+    recordCreatorRevision,
+    rememberCreatorEnding,
+    type CreatorTitle,
+} from "./creator-library";
+import {
+    parseCreatorEffects,
+    parseCreatorState,
+    type CreatorDialogueEffects,
+    type CreatorState,
+} from "./creator-play-effects";
+import {
+    getPlayerPreferenceEdit,
+    replyLengthKey,
+    responsePrefix,
+} from "./desktop-preferences";
+import { sameScope, type Request, type Scope, type TurnStatus } from "./model";
+import { rememberSessionPreview } from "./shell-catalog";
+import {
+    checkedPageV2,
+    type InspectionQueryV2,
+    type SourceV2,
+} from "./v2-view-model";
+
+export type CreatorActor = {
+    id: string;
+    name: string;
+    place: string;
+    placeId?: string;
+    opening: string;
+    portrait?: string;
+    confidence?: string;
+};
+
+export function creatorCast(title: CreatorTitle, direction?: CreatorState["direction"]): CreatorActor[] {
+    const {
+        placeId,
+        supportingCharacter,
+        supportingSpeaker,
+        supportingPlaceId,
+    } = title;
+    const cast: CreatorActor[] = [
+        {
+            id: title.speaker,
+            name: title.characterName,
+            place: title.place,
+            opening: title.opening,
+            confidence: title.confidence,
+            portrait: title.portrait,
+            placeId,
+        },
+    ];
+    if (
+        placeId &&
+        supportingCharacter &&
+        supportingSpeaker &&
+        supportingPlaceId
+    ) {
+        cast.push({
+            id: supportingSpeaker,
+            name: supportingCharacter.name,
+            place: supportingCharacter.place,
+            opening: supportingCharacter.opening,
+            confidence: supportingCharacter.confidence,
+            portrait: supportingCharacter.portrait,
+            placeId: supportingPlaceId,
+        });
+    }
+    title.ensemble?.forEach((member, i) => {
+        const binding = title.ensembleCast?.[i];
+        if (binding) cast.push({ ...member, ...binding });
+    });
+    if (!direction) return cast;
+    return cast.map(actor => {
+        const location = direction.partners[actor.id]?.location;
+        const place = location && cast.find(p => p.placeId === location);
+        return place ? { ...actor, place: place.place, placeId: place.placeId } : actor;
+    });
+}
+
+export function creatorWrittenDestination(
+    draft: string,
+    destinations: readonly CreatorActor[],
+    present: readonly CreatorActor[],
+    partners: NonNullable<CreatorState["direction"]>["partners"],
+): (CreatorActor & { purpose: string; needsConsent?: string; alone?: boolean }) | undefined {
+    const normalize = (text: string) =>
+        text.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+    // A direct departure can have a second sentence for the next scene.
+    // Keep its wording in the arrival draft, including newlines and questions.
+    const clauses = /^([^.!?;\n]+)(?:[.!]|\r?\n|$)([\s\S]*)$/u.exec(draft.trim());
+    if (!clauses) return;
+    const travel = clauses[1].trim();
+    const following = clauses[2].trim();
+    if (/^(?:actually\b|unless\b|if\b|on second thought\b)/iu.test(following)) return;
+    const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:visit|approach)\s+)(.+)$/iu.exec(travel);
+    if (!intent) return;
+    const matchPlace = (name: string) => {
+        const label = normalize(name).replace(/^the /u, "");
+        const matches = destinations.filter(({ placeId, place, name }) =>
+            placeId && [place, name].some(value => normalize(value).replace(/^the /u, "") === label));
+        return new Set(matches.map(person => person.placeId)).size === 1 ? matches[0] : undefined;
+    };
+    const exact = matchPlace(intent[1]);
+    if (exact) return { ...exact, purpose: following };
+    const solo = /^(.+?)\s+(?:alone|on my own|by myself)$/iu.exec(intent[1]);
+    if (solo) {
+        const destination = matchPlace(solo[1]);
+        if (destination) return { ...destination, purpose: following, alone: true };
+    }
+    if (/\b(if|unless|when|before|after|or)\b/iu.test(intent[1])) return;
+    const parts = /^(.+?)(?:\s+with\s+(.+?))?(?:\s+(?:to|so i can)\s+(.+))?$/iu.exec(intent[1]);
+    if (!parts) return;
+    const destination = matchPlace(parts[1]);
+    if (!destination) return;
+    let needsConsent: string | undefined;
+    if (parts[2]) {
+        const named = normalize(parts[2]);
+        const matches = present.filter(person =>
+            [person.name, person.name.split(/\s+/u)[0]].some(name => normalize(name) === named));
+        if (matches.length !== 1) return;
+        const person = matches[0];
+        const terms = partners[person.id];
+        if (terms?.role !== "companion" && !(terms?.role === "visiting" && terms.home === destination.placeId))
+            needsConsent = person.name;
+    }
+    const purpose = parts[3] ? draft.trim().slice(travel.lastIndexOf(parts[3])) : following;
+    return { ...destination, purpose, needsConsent };
+}
+
+/** A named trip can be checked now. The ownership clause can wait in the
+ * arrival composer until the player decides who actually holds the item. */
+export function creatorTravelHandoff(
+    draft: string,
+    readTravel: (text: string) => ReturnType<typeof creatorWrittenDestination>,
+) {
+    const clauses = /^([^.!?;\n]+?)\s+and\s+((?:I\s+)?(?:leave|return|give|hand|pass|keep|put|place)\b[\s\S]*)$/iu.exec(draft.trim());
+    if (!clauses) return;
+    const [, departure, handoff] = clauses;
+    // An unspecified owner or an unnamed recipient is consequential. An
+    // explicitly named recipient can still use the ordinary gameplay route.
+    if (!/\b(?:owner|keeper|holder|custodian)\b|\b(?:their|her|his|its)\s+(?:hands|care|keeping)\b|\b(?:to|with)\s+(?:them|him|her)\b/iu.test(handoff)) return;
+    const destination = readTravel(departure);
+    if (!destination) return;
+    return { departure, handoff, destination };
+}
+
+export type CreatorExchange = {
+    id: string;
+    input: string;
+    response: string;
+    reply: boolean;
+    before: number;
+    after: number;
+    eventIds: number[];
+    actor: CreatorActor;
+    witnesses?: string[];
+    witnessedAnswer?: string;
+    arrival?: true;
+    canForkAfter?: false;
+    arrivalVoice?: { actor: CreatorActor; text: string };
+    earlierArrivalVoices?: { actor: CreatorActor; text: string }[];
+    firstMeeting?: boolean;
+    originalScope?: Scope;
+    interpretation?: CreatorInputOrigin;
+    creator?: CreatorDialogueEffects;
+};
+export function playerWords(exchange: CreatorExchange) {
+    if (exchange.interpretation?.original) return exchange.interpretation.original;
+    if (!exchange.input.startsWith("Open scene: {")) return exchange.input;
+    try {
+        const proposal = JSON.parse(exchange.input.slice("Open scene: ".length));
+        if (typeof proposal.original === "string" && proposal.original.trim()) return proposal.original;
+    } catch {
+        // Earlier records may not contain a recoverable player quotation.
+    }
+    return "Open the exchange to review this turn.";
+}
+
+export type CreatorSession = {
+    session: string;
+    scope: Scope;
+    revision: number;
+};
+export type CreatorHistory = {
+    exchanges: CreatorExchange[];
+    citedExchanges?: CreatorExchange[];
+    earlier: number;
+    playerName: string;
+    playerId: string;
+    actor: CreatorActor;
+    creator?: CreatorState;
+};
+
+type ObservedDetail = {
+    text: string;
+    source?: Extract<SourceV2, { kind: "scoped_event" }>["value"];
+};
+
+export type CreatorKnowledge = {
+    persona?: ObservedDetail;
+    facts: (ObservedDetail & { id: string })[];
+};
+
+const fallbackReasons = [
+    "rule_response",
+    "witnessed_recall",
+    "model_unavailable",
+    "generation_failed",
+    "wording_rejected",
+    "unsupported_turn",
+    "busy",
+    "stale",
+    "unavailable",
+] as const;
+export type CreatorVoiceFallbackReason = (typeof fallbackReasons)[number];
+export type CreatorTurnVoice =
+    | {
+          provenance: "local_model";
+          text: string;
+          model_profile: string;
+          presentation?: "reaction";
+          suggested_lead?: string;
+          witnessed_event?: number;
+      }
+    | {
+          provenance: "authored_fallback";
+          reason: CreatorVoiceFallbackReason;
+          witnessed_event?: number;
+          text?: string;
+      };
+const profileId = /^[A-Za-z0-9._-]{1,64}$/;
+
+function validVoiceText(text: unknown): text is string {
+    return (
+        typeof text === "string" &&
+        Boolean(text.trim()) &&
+        !/[\p{Cc}\u2028\u2029]/u.test(text) &&
+        [...text].length <= 300 &&
+        new TextEncoder().encode(text).length <= 600
+    );
+}
+
+function creatorTurnVoice(value: unknown): CreatorTurnVoice | undefined {
+    const reply = value as Partial<CreatorTurnVoice> | null;
+    const event = reply?.witnessed_event;
+    if (event !== undefined && (!Number.isSafeInteger(event) || event < 1)) return undefined;
+    const memory = event === undefined ? {} : { witnessed_event: event };
+    if (reply?.provenance === "authored_fallback") {
+        const reason = fallbackReasons.find(
+            (reason) => reason === reply.reason,
+        );
+        return (
+            reason && {
+                provenance: "authored_fallback",
+                ...memory,
+                reason,
+                ...(validVoiceText(reply.text) && { text: reply.text }),
+            }
+        );
+    }
+    if (
+        reply?.provenance !== "local_model" ||
+        !validVoiceText(reply.text) ||
+        typeof reply.model_profile !== "string" ||
+        !profileId.test(reply.model_profile) ||
+        (reply.suggested_lead !== undefined && !validVoiceText(reply.suggested_lead)) ||
+        (reply.presentation !== undefined && reply.presentation !== "reaction")
+    )
+        return undefined;
+    return {
+        provenance: "local_model",
+        ...memory,
+        text: reply.text,
+        model_profile: reply.model_profile,
+        ...(reply.presentation && { presentation: reply.presentation }),
+        ...(reply.suggested_lead && { suggested_lead: reply.suggested_lead }),
+    };
+}
+
+type Dialogue = Extract<Request["intent"], { kind: "dialogue" }>["value"];
+export type CreatorInputOrigin = NonNullable<Dialogue["interpretation"]>;
+export type CreatorCandidate = { label: string; text: string };
+type CreatorClarification = {
+    kind: "clarification";
+    candidates: CreatorCandidate[];
+    modelProfile?: string;
+};
+const interpretationFallbackReasons = [
+    ...fallbackReasons,
+    "grounded",
+    "uncertain",
+] as const;
+export type CreatorInterpretation =
+    | { kind: "local_model"; candidate: CreatorCandidate; modelProfile: string }
+    | CreatorClarification
+    | {
+          kind: "authored_fallback";
+          reason: (typeof interpretationFallbackReasons)[number];
+      };
+
+export type CreatorDraftClarification = CreatorClarification & {
+    original: string;
+    revision: number;
+};
+
+export type ConfirmedCreatorInterpretation = {
+    original: string;
+    accepted: string;
+    label?: string;
+    model_profile?: string;
+};
+
+const encoder = new TextEncoder();
+const validInput = (value: unknown): value is string =>
+    typeof value === "string" &&
+    Boolean(value.trim()) &&
+    encoder.encode(value).length <= 2048;
+const validLabel = (value: unknown): value is string =>
+    typeof value === "string" &&
+    Boolean(value.trim()) &&
+    [...value].length <= 160 &&
+    !/[\p{Cc}\u2028\u2029]/u.test(value);
+
+function candidateOf(value: unknown, original: string): CreatorCandidate | undefined {
+    const candidate = value as Partial<CreatorCandidate> | null;
+    if (
+        !validLabel(candidate?.label) ||
+        !validInput(candidate?.text) ||
+        // Native actions may carry the player's complete multiline quotation.
+        // Only that verbatim text may supply ordinary composer line breaks.
+        /[\p{Cc}\u2028\u2029]/u.test(candidate.text.replace(original, () => original.replace(/\r?\n/g, " ")))
+    )
+        return undefined;
+    return { label: candidate.label, text: candidate.text.trim() };
+}
+
+function candidateList(value: unknown, original: string): CreatorCandidate[] | undefined {
+    if (!Array.isArray(value) || value.length > 4) return undefined;
+    const candidates = value.map((candidate) => candidateOf(candidate, original));
+    if (!candidates.every((candidate) => candidate !== undefined))
+        return undefined;
+    return [
+        ...new Map(
+            candidates.map((candidate) => [candidate.text, candidate]),
+        ).values(),
+    ];
+}
+
+export function parseConfirmedCreatorInterpretation(
+    value?: string | null,
+): ConfirmedCreatorInterpretation | undefined {
+    if (!value) return undefined;
+    try {
+        const { original, accepted, label, model_profile } = JSON.parse(
+            value,
+        ) as Partial<ConfirmedCreatorInterpretation>;
+        if (
+            validInput(original) &&
+            validInput(accepted) &&
+            (label === undefined || validLabel(label)) &&
+            (model_profile === undefined ||
+                (typeof model_profile === "string" &&
+                    profileId.test(model_profile)))
+        )
+            return { original, accepted, label, model_profile };
+    } catch {
+        // Presentation metadata is optional on previously saved receipts.
+    }
+    return undefined;
+}
+
+export function parseCreatorDraftClarification(
+    value: string | undefined,
+    original: string,
+    revision: number,
+): CreatorDraftClarification | undefined {
+    if (!value) return undefined;
+    try {
+        const saved = JSON.parse(value) as Partial<CreatorDraftClarification>;
+        const candidates = candidateList(saved.candidates, original);
+        if (
+            saved.kind === "clarification" &&
+            saved.original === original &&
+            saved.revision === revision &&
+            candidates &&
+            (saved.modelProfile === undefined ||
+                (typeof saved.modelProfile === "string" &&
+                    profileId.test(saved.modelProfile)))
+        )
+            return {
+                kind: "clarification",
+                candidates,
+                modelProfile: saved.modelProfile,
+                original,
+                revision,
+            };
+    } catch {
+        // A damaged prompt can be regenerated without losing the player's draft.
+    }
+    return undefined;
+}
+
+export async function readCreatorInterpretation(
+    actor: CreatorActor,
+    session: CreatorSession,
+    draft: string,
+    listeners: string[] = [],
+): Promise<CreatorInterpretation> {
+    const reply = (await window.__TAURI__.core.invoke(
+        "creator_turn_interpret",
+        {
+            session: session.session,
+            scope: session.scope,
+            revision: session.revision,
+            speaker: actor.id,
+            draft,
+            listeners,
+        },
+    )) as {
+        provenance?: unknown;
+        candidate?: unknown;
+        candidates?: unknown;
+        model_profile?: unknown;
+        reason?: unknown;
+    } | null;
+    const profile = reply?.model_profile;
+    const modelProfile =
+        typeof profile === "string" && profileId.test(profile)
+            ? profile
+            : undefined;
+    if (reply?.provenance === "local_model") {
+        const candidate = candidateOf(reply.candidate, draft);
+        if (candidate && modelProfile)
+            return { kind: "local_model", candidate, modelProfile };
+    }
+    if (reply?.provenance === "clarification") {
+        const candidates = candidateList(reply.candidates, draft);
+        if (candidates && (profile === undefined || modelProfile))
+            return { kind: "clarification", candidates, modelProfile };
+    }
+    if (reply?.provenance === "authored_fallback") {
+        const reason = interpretationFallbackReasons.find(
+            (reason) => reason === reply.reason,
+        );
+        if (reason) return { kind: "authored_fallback", reason };
+    }
+    throw Error("InterpretationUnavailable");
+}
+
+function creatorTurnPreferenceKey(
+    kind: string,
+    scope: Scope,
+    playerId: string,
+    exchange: CreatorExchange,
+) {
+    return (
+        responsePrefix +
+        JSON.stringify([
+            kind,
+            (exchange.originalScope ?? scope).story,
+            (exchange.originalScope ?? scope).branch,
+            playerId,
+            exchange.id,
+            exchange.before,
+            exchange.after,
+        ])
+    );
+}
+
+export function creatorTurnVoiceKey(
+    scope: Scope,
+    playerId: string,
+    exchange: CreatorExchange,
+) {
+    return creatorTurnPreferenceKey(
+        "authored-model-v2",
+        scope,
+        playerId,
+        exchange,
+    );
+}
+
+export function creatorTurnInterpretationKey(
+    scope: Scope,
+    playerId: string,
+    exchange: CreatorExchange,
+) {
+    return creatorTurnPreferenceKey(
+        "authored-interpretation-v1",
+        scope,
+        playerId,
+        exchange,
+    );
+}
+
+export function parseSavedCreatorTurnVoice(value: string | null) {
+    try {
+        return creatorTurnVoice(value && JSON.parse(value));
+    } catch {
+        return undefined;
+    }
+}
+
+export function localReplyFailed(voice: CreatorTurnVoice): boolean {
+    return voice.provenance === "authored_fallback" &&
+        ["generation_failed", "wording_rejected", "model_unavailable", "busy", "unavailable", "stale"].includes(voice.reason);
+}
+
+export async function readCreatorTurnVoice(
+    session: CreatorSession,
+    turn: string,
+    direction?: "balanced" | "action" | "dialogue" | "consequences",
+): Promise<CreatorTurnVoice> {
+    try {
+        const reply = await window.__TAURI__.core.invoke("creator_turn_voice", {
+            session: session.session,
+            scope: session.scope,
+            revision: session.revision,
+            turn,
+            ...(direction && { direction }),
+            brief:
+                getPlayerPreferenceEdit(replyLengthKey(session.scope)).value ===
+                "brief",
+        });
+        return (
+            creatorTurnVoice(reply) ?? {
+                provenance: "authored_fallback",
+                reason: "generation_failed",
+            }
+        );
+    } catch {
+        return { provenance: "authored_fallback", reason: "unavailable" };
+    }
+}
+
+export async function resumeCreator(
+    title: CreatorTitle,
+    branch = title.scope.branch,
+): Promise<CreatorSession> {
+    const scope = { story: title.scope.story, branch };
+    const session = (await creatorHost.call({
+        op: "resume",
+        scope,
+    })) as CreatorSession;
+    if (
+        typeof session?.session !== "string" ||
+        !session.scope ||
+        !sameScope(session.scope, scope) ||
+        !Number.isSafeInteger(session.revision) ||
+        session.revision < 0
+    )
+        throw new Error("The saved title could not be verified.");
+    return session;
+}
+
+export async function closeCreator(session: CreatorSession) {
+    await creatorHost.call({
+        op: "close",
+        session: session.session,
+        scope: session.scope,
+    });
+}
+
+type PresentationTurn = {
+    turn: string;
+    original_scope?: Scope;
+    event_ids: number[];
+    can_fork_after?: false;
+    intent: Request["intent"];
+    narration: string;
+    witnessed_answer?: string;
+    arrival_voice?: { id: string; text: string };
+    earlier_arrival_voices?: { id: string; text: string }[];
+    creator?: unknown;
+};
+
+export async function readCreatorHistory(
+    title: CreatorTitle,
+    session: CreatorSession,
+): Promise<CreatorHistory> {
+    const raw = (await creatorHost.call({
+        op: "play_presentation_v2",
+        session: session.session,
+        scope: session.scope,
+        expected_revision: session.revision,
+    })) as {
+        version: number;
+        scope: Scope;
+        revision: number;
+        player: {
+            observer: string;
+            self_state: { name: string; location?: string };
+            creator?: unknown;
+        };
+        window: { start: number; end: number; total: number };
+        turns: PresentationTurn[];
+        cited_turns?: PresentationTurn[];
+    };
+    if (
+        raw?.version !== 2 ||
+        !raw.scope ||
+        raw.scope.story !== title.scope.story ||
+        !sameScope(raw.scope, session.scope) ||
+        raw.revision !== session.revision ||
+        typeof raw.player?.observer !== "string" ||
+        typeof raw.player?.self_state?.name !== "string" ||
+        !Array.isArray(raw.turns) ||
+        (raw.cited_turns !== undefined && (!Array.isArray(raw.cited_turns) || raw.cited_turns.length > 8)) ||
+        !Number.isSafeInteger(raw.window?.start) ||
+        raw.window.start < 0 ||
+        raw.window.end - raw.window.start !== raw.turns.length ||
+        raw.window.total !== raw.window.end
+    )
+        throw new Error("The accepted conversation could not be read.");
+    const creator = parseCreatorState(raw.player.creator);
+    const homes = creatorCast(title);
+    const cast = creatorCast(title, creator?.direction);
+    const actor =
+        cast.length === 1
+            ? cast[0]
+            : cast.find(
+                  ({ placeId }) => placeId === raw.player.self_state.location,
+              );
+    if (!actor)
+        throw new Error("The accepted story location could not be read.");
+    if (
+        creator &&
+        ((creator.ending?.source ?? 0) > session.revision ||
+            creator.notes.some((note) => note.source > session.revision) ||
+            creator.stats.some(
+                (stat) => (stat.source ?? 0) > session.revision,
+            ) ||
+            creator.practice?.some(
+                (entry) =>
+                    entry.source > session.revision ||
+                    entry.activities.some(
+                        ({ source }) => source > session.revision,
+                    ),
+            ) ||
+            (creator.goal?.source ?? 0) > session.revision ||
+            [
+                creator.agreements,
+                creator.custody,
+                creator.scenes,
+                creator.work,
+            ].some((list) =>
+                list?.some((entry) => entry.source > session.revision),
+            ))
+    )
+        throw new Error("The accepted play rules state could not be read.");
+    const met = new Set([title.speaker]);
+    const parseTurn = (turn: PresentationTurn): CreatorExchange[] => {
+        const intent = turn.intent;
+        const spoken =
+            (intent?.kind === "dialogue" ||
+                intent?.kind === "group_dialogue") &&
+            Array.isArray(intent.value?.audience) &&
+            intent.value.audience.length >= 1;
+        const movement =
+            intent?.kind === "actions" &&
+            Array.isArray(intent.value) &&
+            intent.value.length === 1 &&
+            (intent.value[0]?.op === "move" || intent.value[0]?.op === "move_alone") &&
+            intent.value[0];
+        const listener = spoken
+            ? cast.find(
+                  ({ id }) =>
+                      id ===
+                      (intent.kind === "group_dialogue"
+                          ? intent.value.speaker
+                          : intent.value.audience[0]),
+              )
+            : undefined;
+        const arrival = movement
+            ? homes.find(({ placeId }) => placeId === movement.to)
+            : undefined;
+        const participant = listener ?? arrival;
+        if (!participant) return [];
+        const firstMeeting = !met.has(participant.id);
+        met.add(participant.id);
+        const input = arrival
+            ? `Travel to ${arrival.place}`
+            : spoken
+              ? intent.value.text
+              : undefined;
+        if (
+            typeof turn.turn !== "string" ||
+            typeof input !== "string" ||
+            typeof turn.narration !== "string" ||
+            !Array.isArray(turn.event_ids) ||
+            !turn.event_ids.length ||
+            turn.event_ids.some(
+                (event, index, events) =>
+                    !Number.isSafeInteger(event) ||
+                    event < 1 ||
+                    event > session.revision ||
+                    (index > 0 && event !== events[index - 1] + 1),
+            )
+        )
+            throw new Error("An accepted exchange could not be read.");
+        const arrivalSpeaker = arrival && cast.find(
+            (person) => person.id === turn.arrival_voice?.id,
+        );
+        const effects = parseCreatorEffects(turn.creator);
+        if (
+            effects &&
+            (!turn.event_ids.includes(effects.source) ||
+                [effects.gameplay, effects.scenes].some((list) =>
+                    list?.some(
+                        (entry) => !turn.event_ids.includes(entry.source),
+                    ),
+                ))
+        )
+            throw new Error(
+                "The accepted play rules effects could not be read.",
+            );
+        return [
+            {
+                id: turn.turn,
+                input,
+                response: arrival
+                    ? `You arrive at ${arrival.place}.`
+                    : turn.narration,
+                // Manual dialogue accepts both the player's statement and the
+                // listener's spoken reply. Older one-event receipts display narration.
+                reply:
+                    !!listener && (turn.event_ids.length === (effects ? 3 : 2) ||
+                        effects?.gameplay?.some(g => g.title === "Time passed" || g.division?.step === "choose") === true),
+                before: turn.event_ids[0] - 1,
+                after: turn.event_ids[turn.event_ids.length - 1],
+                eventIds: turn.event_ids,
+                actor: participant,
+                witnessedAnswer:
+                    typeof turn.witnessed_answer === "string"
+                        ? turn.witnessed_answer
+                        : undefined,
+                witnesses: spoken
+                    ? cast
+                          .filter(
+                              (person) =>
+                                  person.id !== participant.id &&
+                                  intent.value.audience.includes(person.id),
+                          )
+                          .map((person) => person.name)
+                    : undefined,
+                arrival: arrival ? true : undefined,
+                canForkAfter: turn.can_fork_after,
+                earlierArrivalVoices: arrival && Array.isArray(turn.earlier_arrival_voices)
+                    ? turn.earlier_arrival_voices.flatMap(voice => {
+                        const actor = cast.find(person => person.id === voice?.id);
+                        return actor && typeof voice.text === "string" ? [{actor, text: voice.text}] : [];
+                    }) : undefined,
+                arrivalVoice: arrivalSpeaker && typeof turn.arrival_voice?.text === "string"
+                    ? { actor: arrivalSpeaker, text: turn.arrival_voice.text }
+                    : undefined,
+                firstMeeting,
+                originalScope:
+                    turn.original_scope?.story === session.scope.story &&
+                    typeof turn.original_scope.branch === "string"
+                        ? turn.original_scope
+                        : undefined,
+                creator: effects,
+                interpretation: spoken
+                    ? (intent.value.interpretation ?? undefined)
+                    : undefined,
+            },
+        ];
+    };
+    const exchanges = raw.turns.flatMap(parseTurn);
+    const citedExchanges = (raw.cited_turns ?? []).flatMap(parseTurn)
+        .map(turn => ({ ...turn, firstMeeting: false }));
+    if (creator?.ending) {
+        void rememberCreatorEnding(title, creator.ending).catch(() => {});
+    }
+    // The counter is a local card hint. Render the accepted native history
+    // independently of its save.
+    if (sameScope(title.scope, session.scope)) {
+        void recordCreatorRevision(title, session.revision).catch(() => {});
+    }
+    const latest = exchanges.at(-1);
+    rememberSessionPreview(session.scope, {
+        revision: session.revision,
+        place: actor.place,
+        exchange: latest ? playerWords(latest) : undefined,
+    });
+    return {
+        exchanges,
+        citedExchanges,
+        earlier: raw.window.start,
+        playerName: raw.player.self_state.name,
+        playerId: raw.player.observer,
+        actor: cast.find(p => p.id === latest?.actor.id && p.placeId === actor.placeId) ?? actor,
+        creator,
+    };
+}
+
+export async function readCreatorKnowledge(
+    actor: CreatorActor,
+    session: CreatorSession,
+    playerId: string,
+): Promise<CreatorKnowledge> {
+    const query: InspectionQueryV2 = {
+        version: 2,
+        scope: session.scope,
+        expected_head: session.revision,
+        at_revision: null,
+        observer: { kind: "player" },
+        view: "knowledge",
+        cursor: null,
+        limit: 16,
+        search: "known_as_observed",
+    };
+    const page = checkedPageV2(
+        await creatorHost.call({
+            op: "inspection_query",
+            session: session.session,
+            query,
+        }),
+        query,
+        playerId,
+    );
+    const match = /^a-([0-9a-f]{20})-(\d+)$/.exec(actor.id);
+    const characterFact =
+        match && `f-${match[1]}-character-${Number(match[2]) - 1}`;
+    const worldFact = match && `f-${match[1]}-world-`;
+    const characterPrefix = `Character ${actor.name}: `;
+    const facts: CreatorKnowledge["facts"] = [];
+    let persona: CreatorKnowledge["persona"];
+    for (const row of page.rows) {
+        if (
+            row.kind !== "knowledge" ||
+            row.origin !== "known_as_observed" ||
+            row.subject !== playerId
+        )
+            continue;
+        const source = row.sources.find(
+            (entry) => entry.kind === "scoped_event",
+        )?.value;
+        if (row.id === characterFact)
+            persona = {
+                text: row.text.startsWith(characterPrefix)
+                    ? row.text.slice(characterPrefix.length)
+                    : row.text,
+                source,
+            };
+        else if (worldFact && row.id.startsWith(worldFact))
+            facts.push({ id: row.id, text: row.text, source });
+    }
+    return { persona, facts };
+}
+
+export function creatorRequest(
+    actor: CreatorActor,
+    session: CreatorSession,
+    text: string,
+    interpretation?: CreatorInputOrigin,
+    listeners: string[] = [],
+): Request {
+    return {
+        version: 1,
+        scope: session.scope,
+        turn: `creator-${crypto.randomUUID()}`,
+        expected_revision: session.revision,
+        intent: listeners.length
+            ? {
+                  kind: "group_dialogue",
+                  value: {
+                      text,
+                      speaker: actor.id,
+                      audience: [actor.id, ...listeners],
+                      interpretation,
+                  },
+              }
+            : {
+                  kind: "dialogue",
+                  value: { text, audience: [actor.id], interpretation },
+              },
+    };
+}
+
+export function creatorTravelRequest(
+    session: CreatorSession,
+    place: string,
+    alone = false,
+): Request {
+    return {
+        version: 1,
+        scope: session.scope,
+        turn: `creator-${crypto.randomUUID()}`,
+        expected_revision: session.revision,
+        intent: { kind: "actions", value: [{ op: alone ? "move_alone" : "move", to: place }] },
+    };
+}
+
+export async function acceptCreatorExchange(
+    session: CreatorSession,
+    request: Request,
+    recover: boolean,
+) {
+    const selected = {
+        session: session.session,
+        scope: session.scope,
+        turn: request.turn,
+    };
+    function statusOf(value: unknown) {
+        const status = value as TurnStatus;
+        if (
+            typeof status?.phase !== "string" ||
+            status.turn !== request.turn ||
+            !status.scope ||
+            !sameScope(status.scope, session.scope)
+        )
+            throw new Error("Wire");
+        return status;
+    }
+    const submit = () =>
+        creatorHost.call({
+            op: "submit",
+            session: selected.session,
+            request,
+            mode: "accepted",
+        });
+    const first = recover
+        ? await creatorHost
+              .call({ op: "turn_status", ...selected })
+              .catch((error) => {
+                  if (error instanceof Error && error.message === "NotFound")
+                      return submit();
+                  throw error;
+              })
+        : await submit();
+    let status = statusOf(first);
+    if (status.phase === "queued")
+        status = statusOf(
+            await creatorHost.call({
+                op: "prepare",
+                ...selected,
+            }),
+        );
+    if (status.phase === "ready")
+        status = statusOf(
+            await creatorHost.call({
+                op: "commit",
+                ...selected,
+            }),
+        );
+    if (status.phase === "running") throw new Error("Busy");
+    if (status.phase !== "committed")
+        throw new Error(status.error ?? "ExchangeNotAccepted");
+}
+
+export function creatorPlayError(error: unknown) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "InterpretationUnavailable")
+        return "Couldn’t check this turn. Your draft is ready to send again.";
+    if (message === "InterpretationBusy")
+        return "The local model is busy. Send again in a moment.";
+    if (message === "Stale")
+        return "This conversation changed. The latest accepted exchanges have been reopened.";
+    if (message === "SessionLimit")
+        return "Close another open title before resuming this conversation.";
+    if (message === "NotFound")
+        return "This title could not be opened in the local library.";
+    return "The conversation could not be updated. Try again to recover the exchange.";
+}

@@ -1,5 +1,43 @@
 import type { Controller } from "./controller";
-import type { State } from "./model";
+import type { ModelState, State } from "./model";
+
+export function importFailureMessage(
+    model: ModelState,
+    chooseLabel = "Choose GGUF & import local copy",
+    loadLabel = "Load CPU model",
+): string | undefined {
+    switch (model.import_failure_stage) {
+        case "picker":
+            return `The file picker could not complete. Select “${chooseLabel}” to try again.`;
+        case "source_access":
+            return "LocalLore could not read the selected file. Choose a readable local copy of the approved GGUF and retry import.";
+        case "verification":
+            return "The selected file did not match the approved model. Choose the approved Qwen3-0.6B Q8_0 GGUF and retry import.";
+        case "destination":
+            if (model.error === "InsufficientSpace")
+                return "App storage is low on space. Free space on the drive that holds LocalLore’s app data and retry import.";
+            if (model.error !== "ModelExists")
+                return "LocalLore could not write the model to app storage. Check free space and that LocalLore can write to its app data, then retry import.";
+            break;
+        case "publication":
+            if (model.error === "ModelExists") break;
+            if (model.error === "Io") {
+                switch (model.import_publication_reason) {
+                    case "access_denied":
+                        return "Windows denied LocalLore access while saving the verified model. Check the app storage permissions, then retry import.";
+                    case "file_in_use":
+                        return "Windows reported a file in use while LocalLore was saving the verified model. Close other apps using LocalLore's model storage, then retry import.";
+                }
+            }
+            return "LocalLore verified the selected file and could not finish saving the copy to app storage. Check that LocalLore can write to its app data and retry import.";
+        default:
+            return undefined;
+    }
+    return model.imported
+        ? `A local model is already imported. Select “${loadLabel}”.`
+        : "A file already occupies the model storage location. Refresh status and check LocalLore’s app storage before retrying import.";
+}
+
 export function ModelPanel({
     controller: c,
     state: s,
@@ -82,11 +120,13 @@ export function ModelPanel({
                             model.
                         </>
                     ) : (
-                        <>
-                            {model.error}. Choose the approved artifact, free
-                            disk space or retry loading. Real-model failure
-                            never selects a fake provider.
-                        </>
+                        (importFailureMessage(model) ?? (
+                            <>
+                                {model.error}. Choose the approved artifact,
+                                free disk space or retry loading. Real-model
+                                failure never selects a fake provider.
+                            </>
+                        ))
                     )}
                 </p>
             )}

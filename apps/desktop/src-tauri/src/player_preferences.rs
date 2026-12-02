@@ -1,0 +1,319 @@
+use crate::{selected_story_preference, WorkspaceState};
+use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
+use std::{collections::BTreeMap, path::Path};
+
+const MAX_KEY_BYTES: usize = 512;
+const MAX_STORE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ENTRIES: usize = 32_768;
+
+type Snapshot = BTreeMap<String, String>;
+type Changes = BTreeMap<String, Option<String>>;
+
+fn allowed_key(key: &str) -> bool {
+    key.len() <= MAX_KEY_BYTES
+        && (matches!(
+            key,
+            "locallore.creator.v1"
+                | "locallore.model-on-launch.v1"
+                | "locallore.reading-size.v1"
+                | "locallore.recent-sessions.v1"
+                | "locallore.session-previews.v1"
+                | "locallore.reader-notes.v1.global"
+        ) || [
+            "locallore.creator.cast-art.v1:",
+            "locallore.reader-notes.v1.story:",
+            "locallore.reader-notes.v1.title:",
+            "locallore.timeline-name.v1:",
+            "locallore.imported-episode.v1:",
+            "locallore.reader.response.v1.",
+            "locallore.reader.persona.v1:",
+            "locallore.reader.draft.v1:",
+            "locallore.reader.bookmark.v1:",
+        ]
+        .iter()
+        .any(|prefix| {
+            key.strip_prefix(prefix)
+                .is_some_and(|suffix| !suffix.is_empty())
+        }))
+}
+
+fn validate<'a>(
+    entries: impl Iterator<Item = (&'a String, Option<&'a String>)>,
+) -> Result<(), &'static str> {
+    let mut bytes = 0;
+    for (index, (key, value)) in entries.enumerate() {
+        if !allowed_key(key) {
+            return Err("InvalidInput");
+        }
+        bytes += key.len() + value.map_or(0, String::len);
+        if index >= MAX_ENTRIES || bytes > MAX_STORE_BYTES {
+            return Err("TooLarge");
+        }
+    }
+    Ok(())
+}
+
+fn read(connection: &Connection) -> rusqlite::Result<Snapshot> {
+    let stored: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master
+         WHERE type = 'table' AND name = 'player_preferences')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !stored {
+        return Ok(Snapshot::new());
+    }
+    let mut statement = connection
+        .prepare("SELECT preference_key, value FROM player_preferences WHERE value IS NOT NULL")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
+/// The archive subsequently matches each candidate against a verified accepted turn.
+pub(crate) fn archive_snapshot(path: &Path) -> Result<Snapshot, String> {
+    exchange(path, Snapshot::new(), Changes::new()).map_err(str::to_owned)
+}
+
+fn exchange(path: &Path, seed: Snapshot, changes: Changes) -> Result<Snapshot, &'static str> {
+    validate(
+        seed.iter()
+            .map(|(key, value)| (key, Some(value)))
+            .chain(changes.iter().map(|(key, value)| (key, value.as_ref()))),
+    )?;
+    if seed.is_empty() && changes.is_empty() {
+        if !path.try_exists().map_err(|_| "Io")? {
+            return Ok(Snapshot::new());
+        }
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| "Io")?;
+        connection
+            .busy_timeout(selected_story_preference::BUSY_TIMEOUT)
+            .map_err(|_| "Io")?;
+        return read(&connection).map_err(|_| "Io");
+    }
+
+    let parent = path.parent().ok_or("InvalidInput")?;
+    std::fs::create_dir_all(parent).map_err(|_| "Io")?;
+    let mut connection = Connection::open(path).map_err(|_| "Io")?;
+    connection
+        .busy_timeout(selected_story_preference::BUSY_TIMEOUT)
+        .map_err(|_| "Io")?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "Io")?;
+    transaction
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS player_preferences (
+                preference_key TEXT PRIMARY KEY NOT NULL,
+                value TEXT
+            )",
+        )
+        .map_err(|_| "Io")?;
+    let seeded = !seed.is_empty();
+    // An existing row, including a deletion, owns the key after migration.
+    {
+        let mut insert = transaction
+            .prepare(
+                "INSERT INTO player_preferences (preference_key, value) VALUES (?1, ?2)
+                 ON CONFLICT(preference_key) DO NOTHING",
+            )
+            .map_err(|_| "Io")?;
+        for (key, value) in seed {
+            insert.execute(params![key, value]).map_err(|_| "Io")?;
+        }
+    }
+    {
+        let mut upsert = transaction
+            .prepare(
+                "INSERT INTO player_preferences (preference_key, value) VALUES (?1, ?2)
+                 ON CONFLICT(preference_key) DO UPDATE SET value = excluded.value",
+            )
+            .map_err(|_| "Io")?;
+        for (key, value) in &changes {
+            upsert.execute(params![key, value]).map_err(|_| "Io")?;
+        }
+    }
+    let too_large: bool = transaction
+        .query_row(
+            "SELECT count(*) > ?1 OR
+                    coalesce(sum(length(CAST(preference_key AS BLOB)) +
+                                 coalesce(length(CAST(value AS BLOB)), 0)), 0) > ?2
+             FROM player_preferences",
+            params![MAX_ENTRIES as i64, MAX_STORE_BYTES as i64],
+            |row| row.get(0),
+        )
+        .map_err(|_| "Io")?;
+    if too_large {
+        return Err("TooLarge");
+    }
+    let updated = if seeded {
+        read(&transaction).map_err(|_| "Io")?
+    } else {
+        changes
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value)))
+            .collect()
+    };
+    transaction.commit().map_err(|_| "Io")?;
+    Ok(updated)
+}
+
+#[tauri::command]
+pub(crate) async fn player_preferences(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, WorkspaceState>,
+    changes: Option<Changes>,
+    seed: Option<Snapshot>,
+) -> Result<Snapshot, String> {
+    player_preferences_for_player(
+        window.label(),
+        workspace.inner(),
+        changes,
+        seed,
+    ).await
+}
+
+pub(crate) async fn player_preferences_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    changes: Option<Changes>,
+    seed: Option<Snapshot>,
+) -> Result<Snapshot, String> {
+    let epoch = workspace
+        .lease
+        .capture(label)
+        .map_err(str::to_owned)?;
+    let lease = workspace.lease.clone();
+    let path = workspace
+        .path
+        .with_file_name(selected_story_preference::FILE_NAME);
+    tauri::async_runtime::spawn_blocking(move || {
+        lease.dispatch(epoch, || {
+            exchange(&path, seed.unwrap_or_default(), changes.unwrap_or_default())
+                .map_err(str::to_owned)
+        })
+    })
+    .await
+    .map_err(|_| "Transport".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reader_draft_and_bookmark_have_independent_scoped_rows() {
+        let draft = r#"locallore.reader.draft.v1:["story","main","player"]"#;
+        let branch_draft = r#"locallore.reader.draft.v1:["story","fork","player"]"#;
+        let bookmark = r#"locallore.reader.bookmark.v1:["story","main","player"]"#;
+        let path = std::env::temp_dir().join(format!(
+            "locallore-reader-preferences-{}.sqlite",
+            crate::exports::identifier().unwrap()
+        ));
+        exchange(
+            &path,
+            Snapshot::new(),
+            Changes::from([
+                (draft.into(), Some("main draft".into())),
+                (branch_draft.into(), Some("fork draft".into())),
+                (bookmark.into(), Some("bookmark".into())),
+            ]),
+        )
+        .unwrap();
+        exchange(
+            &path,
+            Snapshot::new(),
+            Changes::from([(draft.into(), None)]),
+        )
+        .unwrap();
+        assert_eq!(
+            exchange(&path, Snapshot::new(), Changes::new()).unwrap(),
+            Snapshot::from([
+                (branch_draft.into(), "fork draft".into()),
+                (bookmark.into(), "bookmark".into()),
+            ])
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn legacy_values_seed_once_and_deletions_survive_reopen() {
+        const NOTE: &str = "locallore.reader-notes.v1.story:lantern-test";
+        const DRAFT: &str = "locallore.creator.v1";
+        let path = std::env::temp_dir().join(format!(
+            "locallore-player-preferences-{}.sqlite",
+            crate::exports::identifier().unwrap()
+        ));
+        // Simulate the existing selected-story store before a preference upgrade.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE selected_story (branch TEXT);
+                 INSERT INTO selected_story VALUES ('main')",
+            )
+            .unwrap();
+        assert!(exchange(&path, Snapshot::new(), Changes::new())
+            .unwrap()
+            .is_empty());
+        let legacy = Snapshot::from([
+            (NOTE.into(), "old note".into()),
+            (DRAFT.into(), "old draft".into()),
+        ]);
+        let changes = Changes::from([(DRAFT.into(), Some("new draft".into()))]);
+        assert_eq!(
+            exchange(&path, legacy.clone(), changes).unwrap(),
+            Snapshot::from([
+                (NOTE.into(), "old note".into()),
+                (DRAFT.into(), "new draft".into())
+            ])
+        );
+        assert!(
+            exchange(&path, Snapshot::new(), Changes::from([(NOTE.into(), None)]))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            exchange(&path, legacy, Changes::new()).unwrap(),
+            Snapshot::from([(DRAFT.into(), "new draft".into())])
+        );
+        assert_eq!(
+            exchange(
+                &path,
+                Snapshot::new(),
+                Changes::from([("unknown".into(), Some("blocked".into()))])
+            ),
+            Err("InvalidInput")
+        );
+        assert_eq!(
+            exchange(
+                &path,
+                Snapshot::new(),
+                Changes::from([(DRAFT.into(), Some("x".repeat(MAX_STORE_BYTES)))])
+            ),
+            Err("TooLarge")
+        );
+        assert_eq!(
+            exchange(&path, Snapshot::new(), Changes::new()).unwrap(),
+            Snapshot::from([(DRAFT.into(), "new draft".into())])
+        );
+        let branch: String = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT branch FROM selected_story", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(branch, "main");
+        let title_note = "locallore.reader-notes.v1.title:lantern-quay";
+        exchange(
+            &path,
+            Snapshot::new(),
+            Changes::from([
+                (title_note.into(), Some("Shared title note".into())),
+                (NOTE.into(), Some("Playthrough note".into())),
+            ]),
+        )
+        .unwrap();
+        let notes = exchange(&path, Snapshot::new(), Changes::new()).unwrap();
+        assert_eq!(notes[title_note], "Shared title note");
+        assert_eq!(notes[NOTE], "Playthrough note");
+        std::fs::remove_file(path).unwrap();
+    }
+}

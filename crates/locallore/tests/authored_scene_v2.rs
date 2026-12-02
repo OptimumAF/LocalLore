@@ -142,6 +142,8 @@ fn presented_world(name: &str, presentation: StoryPresentationV1) -> World {
         reviewed: input,
         accepted: proposal,
         title: "Survey of two places".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let hash = origin_hash(&origin).unwrap();
     let prefix = &hash[..20];

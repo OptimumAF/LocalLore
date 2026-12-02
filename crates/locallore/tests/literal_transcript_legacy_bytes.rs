@@ -79,6 +79,7 @@ fn fixture() -> (Engine, Engine) {
         &mut main,
         "unicode-dialogue",
         Intent::Dialogue {
+            interpretation: None,
             text: UNICODE.into(),
             audience: ["mira".into()].into(),
         },
@@ -96,6 +97,7 @@ fn fixture() -> (Engine, Engine) {
         &mut child,
         "typed-unit",
         Intent::Dialogue {
+            interpretation: None,
             text: "Child harbor conversation: déjà vu 灯.".into(),
             audience: ["mira".into()].into(),
         },

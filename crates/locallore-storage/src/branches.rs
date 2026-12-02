@@ -223,7 +223,7 @@ pub(crate) fn insert_child(
     let at = i64::try_from(at).map_err(|_| TurnError::TooLarge)?;
     let head = i64::try_from(engine.revision()).map_err(|_| TurnError::TooLarge)?;
     connection.execute("INSERT INTO branches(story_id,branch_id,parent_branch,fork_revision,head_revision) VALUES(?1,?2,?3,?4,?5)",params![child.story,child.branch,parent.branch,at,head])?;
-    // Registry derives only from validated seed authority, never a parent cache.
+    // Registry uses the validated seed and the replayed facts at this fork.
     let seed = engine.seed();
     for (kind, ids) in [
         ("actor", seed.actors.keys().collect::<Vec<_>>()),
@@ -237,6 +237,7 @@ pub(crate) fn insert_child(
             connection.execute("INSERT INTO branch_entities(story_id,branch_id,kind,entity_id) VALUES(?1,?2,?3,?4)",params![child.story,child.branch,kind,id])?;
         }
     }
+    turns::register_world_actors(connection, child, turns::world_actor_ids(engine))?;
     check(cancel)?;
     turns::write_projection(connection, engine)?;
     check(cancel)

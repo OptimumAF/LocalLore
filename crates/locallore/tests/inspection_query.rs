@@ -473,6 +473,7 @@ fn history_exposes_only_completed_visible_messages_and_never_a_draft() {
     let request = engine.request(
         "speech",
         Intent::Dialogue {
+            interpretation: None,
             text: "<img src=https://invalid.example/> literal statement".into(),
             audience: ["mira".into()].into(),
         },
@@ -651,6 +652,7 @@ fn historical_v2_replay_preserves_original_input_without_an_inference_provider()
         },
         repairs: 0,
         fallback: true,
+        interpretation: None,
         narration: NarrationDocument {
             text: approved.narration().into(),
             event_ids: vec![1],

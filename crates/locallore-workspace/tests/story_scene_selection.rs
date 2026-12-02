@@ -80,6 +80,8 @@ fn authored_seed() -> Seed {
         reviewed: input,
         accepted,
         title: "Synthetic selection at the weather station".into(),
+        creator_kind: None,
+        creator_rules: None,
     };
     let seed = materialize(
         &origin,

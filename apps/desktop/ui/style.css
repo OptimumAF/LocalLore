@@ -1290,6 +1290,237 @@ summary {
     margin-block: 0.25rem;
     line-height: 1.35;
 }
+.lantern-adventure {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(13rem, 18rem);
+    gap: 2rem;
+    width: min(100%, 68rem);
+    margin-inline: auto;
+    padding: clamp(1rem, 4vw, 2.5rem);
+    overflow-wrap: anywhere;
+}
+.lantern-adventure .lantern-play {
+    min-width: 0;
+}
+.lantern-adventure .lantern-scene h1 {
+    font-size: 2em;
+    margin-bottom: 0.25em;
+}
+.lantern-adventure .lantern-presence {
+    color: #acb7ac;
+    margin-bottom: 1.15rem;
+}
+.lantern-adventure .lantern-presence span {
+    display: block;
+    color: #e7eae4;
+}
+.lantern-adventure .lantern-objective {
+    border-inline-start: 3px solid #91af7e;
+    background: #202921;
+    margin-bottom: 1.4rem;
+    padding: 0.65rem 0.85rem;
+}
+.lantern-adventure .lantern-objective h2 {
+    margin-bottom: 0.2rem;
+}
+.lantern-adventure .lantern-objective p {
+    margin: 0;
+}
+.lantern-adventure .lantern-objective .lantern-objective-detail {
+    color: #c6d5c3;
+    margin-top: 0.3rem;
+}
+.lantern-adventure .lantern-prose {
+    font-family: Georgia, serif;
+    font-size: 1.2em;
+    margin-bottom: 0.75rem;
+}
+.lantern-adventure .lantern-model-turn,
+.lantern-adventure .lantern-ending,
+.lantern-adventure .lantern-goal-entry,
+.lantern-adventure .lantern-goal-play,
+.lantern-adventure .lantern-goal-lead,
+.lantern-adventure .lantern-goal-result,
+.lantern-adventure .lantern-opportunities,
+.lantern-adventure .lantern-rescue-recap,
+.lantern-adventure .lantern-restart {
+    margin-top: 1.5rem;
+}
+.lantern-adventure .lantern-model-turn {
+    border-top: 1px solid #364238;
+    padding-top: 1rem;
+}
+.lantern-adventure .lantern-goal-entry,
+.lantern-adventure .lantern-goal-lead,
+.lantern-adventure .lantern-goal-result {
+    background: #202921;
+    border: 1px solid #465247;
+    border-radius: 5px;
+    padding: 0.8rem 1rem;
+}
+.lantern-adventure .lantern-goal-entry h2,
+.lantern-adventure .lantern-goal-play h2,
+.lantern-adventure .lantern-goal-lead h2,
+.lantern-adventure .lantern-goal-result h2 {
+    margin-bottom: 0.35rem;
+}
+.lantern-adventure .lantern-goal-entry p,
+.lantern-adventure .lantern-goal-lead p,
+.lantern-adventure .lantern-goal-result p {
+    margin-bottom: 0;
+}
+.lantern-adventure .lantern-goal-result .lantern-goal-result-lead {
+    margin-top: 0.5rem;
+}
+.lantern-adventure .lantern-goal-entry .lantern-input-actions,
+.lantern-adventure .lantern-goal-controls {
+    margin-top: 0.7rem;
+}
+.lantern-adventure .lantern-ending h2 {
+    font:
+        1.65em Georgia,
+        serif;
+    color: #d5e9bc;
+}
+.lantern-adventure .lantern-watch-ending {
+    border-inline-start: 3px solid #91af7e;
+    padding-inline-start: 0.85rem;
+}
+.lantern-adventure .lantern-rescue-recap h2 {
+    margin: 0.75rem 0 0.25rem;
+}
+.lantern-adventure .lantern-choices {
+    display: grid;
+    gap: 0.55rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.lantern-adventure .lantern-choices button {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0.65em 0.75em;
+    text-align: start;
+}
+.lantern-adventure .lantern-choices small {
+    display: block;
+    margin-top: 0.25em;
+    line-height: 1.4;
+}
+.lantern-adventure .lantern-free-text,
+.lantern-adventure .lantern-journal-archive {
+    margin-top: 1rem;
+}
+.lantern-adventure summary {
+    cursor: pointer;
+}
+.lantern-adventure .lantern-input {
+    border-top: 1px solid #364238;
+    margin-top: 1.35rem;
+    padding-top: 1rem;
+}
+.lantern-adventure .lantern-input-mode,
+.lantern-adventure .lantern-input-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.85rem;
+}
+.lantern-adventure .lantern-input-mode {
+    border: 0;
+    padding: 0;
+    margin: 0;
+}
+.lantern-adventure .lantern-input-mode input {
+    accent-color: #c3d7a9;
+}
+.lantern-adventure .lantern-input-review,
+.lantern-adventure .lantern-input-dialogue {
+    background: #202921;
+    padding: 0.65rem 0.85rem;
+    margin-top: 0.75rem;
+}
+.lantern-adventure .lantern-input-dialogue:empty {
+    display: none;
+}
+.lantern-adventure .lantern-input-review small {
+    display: block;
+    margin-top: 0.3rem;
+}
+.lantern-adventure .lantern-input-review li + li {
+    margin-top: 0.5rem;
+}
+.lantern-adventure .lantern-input-form,
+.lantern-adventure .lantern-free-text form {
+    display: grid;
+    gap: 0.55rem;
+    justify-items: start;
+    margin-top: 0.85rem;
+}
+.lantern-adventure .lantern-input textarea,
+.lantern-adventure .lantern-free-text textarea,
+.lantern-adventure .lantern-goal-entry textarea,
+.lantern-adventure .lantern-goal-play textarea {
+    width: 100%;
+    min-width: 0;
+    color: inherit;
+    background: #1c241f;
+    border: 1px solid #465247;
+    border-radius: 5px;
+    padding: 0.55em 0.7em;
+    resize: vertical;
+}
+.lantern-adventure .lantern-turn-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 1rem;
+}
+.lantern-adventure .lantern-notes {
+    min-width: 0;
+    align-self: start;
+    border: 1px solid #364238;
+    border-radius: 5px;
+    background: #1c241f;
+    padding: 1rem;
+}
+.lantern-adventure .lantern-notes section + section {
+    border-top: 1px solid #364238;
+    margin-top: 1rem;
+    padding-top: 1rem;
+}
+.lantern-adventure .lantern-notes ul {
+    padding-inline-start: 1.1em;
+}
+.lantern-adventure .lantern-notes li + li {
+    margin-top: 0.5em;
+}
+.lantern-adventure .lantern-notes p,
+.lantern-adventure .lantern-notes ul {
+    margin-bottom: 0;
+}
+.lantern-adventure .lantern-character {
+    margin: 0;
+}
+.lantern-adventure .lantern-character div + div {
+    margin-top: 0.65rem;
+}
+.lantern-adventure .lantern-character dt {
+    color: #acb7ac;
+    font-size: 0.9em;
+}
+.lantern-adventure .lantern-character dd {
+    margin: 0.15rem 0 0;
+}
+@media (max-width: 740px) {
+    .lantern-adventure {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1.25rem;
+    }
+}
 @media (max-width: 700px) {
     .comparison-reader dl,
     .comparison-run dl {

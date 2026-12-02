@@ -292,6 +292,17 @@ fn knowledge(engine: &Engine, lens: &ReadLens) -> Result<Vec<Row>, QueryError> {
                 origin: ValueOrigin::CanonicalTruth,
             });
         }
+        for (id, fact) in &engine.state().world_facts {
+            rows.push(Row::Knowledge {
+                key: key(&["truth", id]),
+                id: id.clone(),
+                subject: None,
+                text: fact.proposition.clone(),
+                confidence: None,
+                sources: vec![lens.scoped(&lens.base.field_source(engine, &format!("fact:{id}")))],
+                origin: ValueOrigin::CanonicalTruth,
+            });
+        }
     }
     for claim in engine
         .state()
@@ -377,13 +388,10 @@ fn history(engine: &Engine, lens: &ReadLens) -> Result<Vec<Row>, QueryError> {
                 .iter()
                 .map(AcceptedEvent::sequence)
                 .collect::<Vec<_>>();
-            let input = match &receipt.request().intent {
-                Intent::FreeText { text, .. } | Intent::Dialogue { text, .. } => {
-                    Some(text.as_str())
-                }
-                _ => None,
-            };
-            for (kind, text) in input
+            for (kind, text) in receipt
+                .request()
+                .intent
+                .original_input()
                 .map(|s| ("original_input", s))
                 .into_iter()
                 .chain(std::iter::once(("narration", receipt.narration())))

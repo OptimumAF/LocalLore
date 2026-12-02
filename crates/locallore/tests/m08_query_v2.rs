@@ -228,6 +228,7 @@ fn owning_player_messages_require_actual_whole_receipt_eligibility() {
     let r = e.request(
         "dialogue",
         Intent::Dialogue {
+            interpretation: None,
             text: "PLAYER_ORIGINAL".into(),
             audience: ["mira".into()].into(),
         },

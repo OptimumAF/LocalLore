@@ -1,5 +1,15 @@
 # Paid story route: public Steamworks evidence
 
+## Follow-up for App 5780070, December 2, 2026
+
+Valve describes a **Ready-To-Use Workshop** in which Steam can sell eligible contributions, collect author tax and banking information, and pay authors and the game developer. Its **Curated Workshop** instead places pricing with the developer. The November 30 inference below about who must pay creators applies only to the sources reviewed that day. [Ready-To-Use Workshop](https://partner.steamgames.com/doc/features/workshop/readytouse) · [Workshop types](https://partner.steamgames.com/doc/features/workshop)
+
+A published example of Valve’s revenue-sharing terms lets a publisher offer a contributor suggested price categories while retaining ultimate discretion. It measures a contributor’s share against adjusted gross revenue. LocalLore proposes 90% of the amount *remaining after Steam’s share*. Ask Valve to identify the enabled route, the supported creator price choices, the relevant percentage base and how a refund appears on each party’s statement. Another game's terms establish what questions to ask. The owner still needs the terms that apply to this app. [Published Workshop terms for another app](https://steamcommunity.com/workshop/workshoplegalagreement/?appid=730&l=english)
+
+If Valve recommends Inventory, the partner can test a configured Item Store privately using its documented sandbox and a priced item definition. That exercise checks an entitlement without charging a Wallet. Separately reconcile a redacted monthly statement and any author payment to the agreed terms. Steam describes gross sales, adjustments and contractual revenue share separately in monthly reporting. For a DLC route, the partner first needs a dedicated DLC App ID and package entitlement for the test account. [Item Store testing](https://partner.steamgames.com/doc/features/inventory/itemstore) · [Reporting and payments FAQ](https://partner.steamgames.com/doc/finance/payments_salesreporting/faq) · [DLC testing](https://partner.steamgames.com/doc/store/application/dlc)
+
+## Initial research, November 30, 2026
+
 **Status: research note for M13.07 (#558), 2026-11-30. Nothing here is verified against the partner dashboard, and no paid route is chosen or enabled.** It records what *public* Steamworks pages say and, equally important, what they do not. Do not advertise paid creator publishing from this note. Pages were fetched by an automated reader; for several long pages only the first part was read verbatim and the rest was summarized, so each claim carries its page and a confidence flag. Re-check against the live pages and the partner account before relying on any of it.
 
 ## What the public pages say

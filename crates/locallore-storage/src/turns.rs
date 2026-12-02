@@ -410,6 +410,36 @@ pub(crate) fn write_projection(connection: &Connection, engine: &Engine) -> Resu
     Ok(())
 }
 
+pub(crate) fn world_actor_ids(engine: &Engine) -> impl Iterator<Item = &str> {
+    engine
+        .state()
+        .actors
+        .keys()
+        .filter(|id| !engine.seed().actors.contains_key(*id))
+        .map(String::as_str)
+}
+
+/// Index engine-established observers in the same transaction as their events.
+pub(crate) fn register_world_actors<'a>(
+    connection: &Connection,
+    scope: &Scope,
+    actors: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    for actor in actors {
+        connection.execute(
+            "INSERT INTO entities(story_id,kind,entity_id) VALUES(?1,'actor',?2)
+             ON CONFLICT(story_id,kind,entity_id) DO NOTHING",
+            (&scope.story, actor),
+        )?;
+        connection.execute(
+            "INSERT INTO branch_entities(story_id,branch_id,kind,entity_id) VALUES(?1,?2,'actor',?3)
+             ON CONFLICT(story_id,branch_id,kind,entity_id) DO NOTHING",
+            (&scope.story, &scope.branch, actor),
+        )?;
+    }
+    Ok(())
+}
+
 /// Normalize actual play events within the caller's transaction. Callback
 /// positions preserve ordinary commit fault checkpoints and archive cancellation.
 pub(crate) fn insert_play_events(
@@ -685,7 +715,7 @@ impl Store {
             receipt.request(),
             receipt.proposal(),
             receipt.narration(),
-            receipt.play(),
+            Some(receipt),
             None,
         )
     }
@@ -700,7 +730,7 @@ impl Store {
             receipt.request(),
             receipt.proposal(),
             receipt.narration(),
-            receipt.play(),
+            Some(receipt),
             Some(basis),
         )
     }
@@ -709,7 +739,7 @@ impl Store {
         request: &Request,
         proposal: &Proposal,
         narration: &str,
-        play: Option<&locallore::play::PlayRecord>,
+        prepared: Option<&Receipt>,
         basis: Option<&locallore::engine::AcceptedHistoryBasis>,
     ) -> Result<Receipt> {
         let tx = self
@@ -746,11 +776,11 @@ impl Store {
             tx.commit()?;
             return Err(TurnError::Stale);
         }
-        let receipt = if let Some(play) = play {
-            if play.narration.text != narration {
+        let receipt = if let Some(prepared) = prepared {
+            if prepared.play().is_some_and(|play| play.narration.text != narration) {
                 return Err(TurnError::Integrity);
             }
-            resumed.engine.commit_play(request, proposal, play)
+            resumed.engine.commit_prepared(prepared)
         } else {
             resumed.engine.commit(request, proposal, narration)
         }
@@ -767,6 +797,7 @@ impl Store {
             return Err(TurnError::TooLarge);
         }
         checkpoint(0)?;
+        register_world_actors(&tx, &request.scope, world_actor_ids(&resumed.engine))?;
         insert_play_events(&tx, &receipt, &|| Ok(()), &|| checkpoint(1))?;
         checkpoint(2)?;
         write_projection(&tx, &resumed.engine)?;

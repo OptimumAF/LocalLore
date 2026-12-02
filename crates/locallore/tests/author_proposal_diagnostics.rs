@@ -271,6 +271,8 @@ fn origin(input: InitialStoryInputV1, proposal: InitialWorldProposalV1) -> Initi
         reviewed: input,
         accepted: proposal,
         title: "Reed ferry diagnostic fixture".into(),
+        creator_kind: None,
+        creator_rules: None,
     }
 }
 

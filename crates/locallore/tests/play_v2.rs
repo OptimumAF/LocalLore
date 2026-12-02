@@ -224,10 +224,7 @@ fn consequential_invention_foreign_speaker_and_unearned_healing_use_labeled_safe
         let receipt =
             play::execute(&mut e, &r, &mut p, &Cancellation::default(), &profile()).unwrap();
         assert!(receipt.play().unwrap().fallback);
-        assert_eq!(
-            receipt.narration(),
-            locallore::engine::render(receipt.events())
-        );
+        assert_eq!(receipt.narration(), "You give the potion to Mira.");
         assert_eq!(
             e.state().actors["mira"].injuries,
             BTreeSet::from(["sprained-ankle".into()])
@@ -316,6 +313,119 @@ fn spoken_claim_contents_do_not_reach_narration_or_become_established_truth() {
         .unwrap()
         .contains("PRIVATE-SPEECH-CANARY-918"));
     assert_eq!(e.seed().facts.len(), engine().seed().facts.len());
+}
+
+#[test]
+fn speech_fallback_names_only_a_single_approved_listener() {
+    let speech = "The code is PRIVATE-SPEECH-CANARY-918.";
+    let mut seed = engine().seed().clone();
+    let other = seed.actors.get_mut("oren").unwrap();
+    other.name = "Second Listener".into();
+    other.location = "quay".into();
+    for (audience, expected) in [
+        (vec!["mira"], "You speak to Mira."),
+        (
+            vec!["mira", "oren"],
+            "Your words are heard by the chosen listeners.",
+        ),
+    ] {
+        let mut e = Engine::new(seed.clone()).unwrap();
+        let r = e.request(
+            "speech-fallback",
+            Intent::FreeText {
+                kind: PlayInputKind::Dialogue,
+                text: speech.into(),
+            },
+        );
+        let mut provider = Script::new(vec![
+            json!({"commands":[{"op":"say","text":speech,"audience":audience}]}),
+            json!({"text":"Sable heard your words.","event_ids":[1],"speaker":"narrator"}),
+        ]);
+        let receipt = play::execute(
+            &mut e,
+            &r,
+            &mut provider,
+            &Cancellation::default(),
+            &profile(),
+        )
+        .unwrap();
+        assert!(receipt.play().unwrap().fallback);
+        assert_eq!(receipt.narration(), expected);
+        let Effect::Said(claim) = receipt.events()[0].outcome() else {
+            panic!("expected the approved speech event");
+        };
+        assert_eq!(
+            claim
+                .audience
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            audience
+        );
+        let Input::Structured { prompt, .. } = &provider.seen[1].input else {
+            panic!("narrator");
+        };
+        for private in [
+            "mira",
+            "second listener",
+            "sable",
+            "private-speech-canary-918",
+        ] {
+            assert!(!prompt.to_lowercase().contains(private));
+        }
+        let row = serde_json::to_string(&receipt).unwrap();
+        let restored = Engine::restore(seed.clone(), std::slice::from_ref(&row)).unwrap();
+        assert_eq!(serde_json::to_string(&restored.receipts()[0]).unwrap(), row);
+
+        let mut forged = receipt.play().unwrap().clone();
+        forged.narration.text = "You speak to Second Listener.".into();
+        let mut untouched = Engine::new(seed.clone()).unwrap();
+        assert_eq!(
+            untouched.commit_play(&r, receipt.proposal(), &forged),
+            Err(Error::Narration)
+        );
+        assert_eq!(untouched.revision(), 0);
+    }
+}
+
+#[test]
+fn stock_v25_fallback_history_replays_its_original_receipt_bytes() {
+    // Captured with a synthetic provider using the ordinary stock pipeline on
+    // 7513fe7541f5c073dc2e35b61ea57e953767d6a0 before the new display text.
+    let fixture = include_str!("fixtures/stock_fallback_v25_7513fe75.ndjson");
+    assert_eq!(
+        locallore::inspection::sha256(fixture.as_bytes()),
+        "b330b7d1fda06fcc663c7b8ac07da80236d6fe30efe5378a4d0997eee0a91805"
+    );
+    let rows: Vec<_> = fixture.lines().map(str::to_owned).collect();
+    let mut restored = Engine::restore(engine().seed().clone(), &rows).unwrap();
+    assert_eq!(restored.revision(), 2);
+    let mut no_provider = Script::new(vec![]);
+    let cancel = Cancellation::default();
+    cancel.cancel();
+    for (index, expected) in [
+        "You give 1 potion to mira.",
+        "Your words are heard by the chosen listeners.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let receipt = &restored.receipts()[index];
+        assert!(receipt.play().unwrap().fallback);
+        assert_eq!(receipt.narration(), expected);
+        assert_eq!(serde_json::to_string(receipt).unwrap(), rows[index]);
+        let request = receipt.request().clone();
+        let retry = play::execute(
+            &mut restored,
+            &request,
+            &mut no_provider,
+            &cancel,
+            &profile(),
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_string(&retry).unwrap(), rows[index]);
+    }
+    assert!(no_provider.seen.is_empty());
 }
 
 #[test]

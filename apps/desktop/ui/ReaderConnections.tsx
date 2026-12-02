@@ -1,0 +1,284 @@
+import { useState } from "react";
+import type { CreatorActor, CreatorHistory } from "./creator-play";
+import { CreatorSource } from "./AuthoredStoryRecord";
+
+type Props = {
+    history: CreatorHistory | null;
+    onOpen: (boundary: number) => void;
+};
+
+export function ReaderInventory({ history, onOpen }: Props) {
+    const custody = history?.creator?.custody ?? [];
+    const work = history?.creator?.work ?? [];
+    return (
+        <>
+            <section className="sheet-section">
+                <h3>Items and holders</h3>
+                {custody.length ? (
+                    <ul className="sheet-records">
+                        {custody.map((item) => (
+                            <li key={item.name + item.source}>
+                                <span>
+                                    <strong>{item.name}</strong>
+                                    <br />
+                                    {item.holder} · {item.allocation}
+                                </span>
+                                <CreatorSource
+                                    history={history}
+                                    source={item.source}
+                                    onOpen={onOpen}
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="sheet-dim">
+                        No items have changed hands yet.
+                    </p>
+                )}
+            </section>
+            {Boolean(work.length) && (
+                <section className="sheet-section">
+                    <h3>Equipment and objects</h3>
+                    <ul className="sheet-records">
+                        {work.map((item) => (
+                            <li key={item.name + item.source}>
+                                <span>
+                                    <strong>{item.name}</strong>
+                                    <br />
+                                    {item.condition}
+                                </span>
+                                <CreatorSource
+                                    history={history}
+                                    source={item.source}
+                                    onOpen={onOpen}
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+            {Boolean(history?.creator?.stats?.length) && (
+                <section className="sheet-section">
+                    <h3>Tracked resources and stats</h3>
+                    <ul className="sheet-records">
+                        {history?.creator?.stats.map((stat) => (
+                            <li key={stat.id}>
+                                <span>
+                                    <strong>{stat.name}</strong> · {stat.value}{" "}
+                                    {stat.unit}
+                                </span>
+                                <CreatorSource
+                                    history={history}
+                                    source={stat.source}
+                                    onOpen={onOpen}
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+        </>
+    );
+}
+
+const standing = {
+    agreed: "Open commitment",
+    broken: "Broken commitment",
+    proposed: "Proposed agreement",
+    declined: "Declined proposal",
+    fulfilled: "Kept agreement",
+} as const;
+
+export function ReaderRelationships({
+    cast,
+    history,
+    onOpen,
+}: Props & { cast: CreatorActor[] }) {
+    return (
+        <>
+            {cast.map((actor) => {
+                const agreements = (history?.creator?.agreements ?? []).filter(
+                    (item) => item.partner === actor.name,
+                );
+                const custody = (history?.creator?.custody ?? []).filter(
+                    (item) => item.holder === actor.name,
+                );
+                const decisions = (history?.exchanges ?? [])
+                    .filter(
+                        (turn) =>
+                            turn.actor.id === actor.id ||
+                            turn.witnesses?.includes(actor.name),
+                    )
+                    .flatMap((turn) =>
+                        (turn.creator?.gameplay ?? []).filter(
+                            (e) => e.trust?.observer === actor.id,
+                        ),
+                    )
+                    .reverse();
+                const practice = (history?.creator?.practice ?? []).filter(
+                    (skill) => skill.teacher_id === actor.id,
+                );
+                return (
+                    <section className="sheet-section" key={actor.id}>
+                        <h3>{actor.name}</h3>
+                        {agreements.length +
+                        custody.length +
+                        practice.length +
+                        decisions.length ? (
+                            <ul className="sheet-records">
+                                {decisions.map((item, i) => (
+                                    <li key={`trust-${item.source}-${i}`}>
+                                        <span>
+                                            <strong>{item.title}</strong>
+                                            <br />
+                                            {item.detail}
+                                        </span>
+                                        <CreatorSource
+                                            history={history}
+                                            source={item.source}
+                                            onOpen={onOpen}
+                                        />
+                                        {item.trust?.basis !== undefined && (
+                                            <span>
+                                                Earlier exchange{" "}
+                                                <CreatorSource
+                                                    history={history}
+                                                    source={item.trust.basis}
+                                                    onOpen={onOpen}
+                                                />
+                                            </span>
+                                        )}
+                                    </li>
+                                ))}
+                                {agreements.map((item) => (
+                                    <li key={"agreement-" + item.id}>
+                                        <span>
+                                            <strong>
+                                                {standing[item.status]}
+                                            </strong>
+                                            <br />
+                                            {item.terms}
+                                        </span>
+                                        <CreatorSource
+                                            history={history}
+                                            source={item.source}
+                                            onOpen={onOpen}
+                                        />
+                                    </li>
+                                ))}
+                                {custody.map((item) => (
+                                    <li key={"held-" + item.name}>
+                                        <span>
+                                            <strong>Current custody</strong>
+                                            <br />
+                                            {item.name} · {item.allocation}
+                                        </span>
+                                        <CreatorSource
+                                            history={history}
+                                            source={item.source}
+                                            onOpen={onOpen}
+                                        />
+                                    </li>
+                                ))}
+                                {practice.map((skill) => (
+                                    <li key={"practice-" + skill.source}>
+                                        <span>
+                                            <strong>Practiced together</strong>
+                                            <br />
+                                            {skill.name}
+                                        </span>
+                                        <CreatorSource
+                                            history={history}
+                                            source={skill.source}
+                                            onOpen={onOpen}
+                                        />
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : (
+                            <p className="sheet-dim">
+                                No shared commitments or exchanges recorded yet.
+                            </p>
+                        )}
+                    </section>
+                );
+            })}
+        </>
+    );
+}
+
+export function ReaderTimeline({ history, onOpen }: Props) {
+    const [query, setQuery] = useState("");
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const entries = (history?.exchanges ?? [])
+        .slice()
+        .reverse()
+        .filter((turn) => {
+            const text = [
+                turn.actor.name,
+                turn.actor.place,
+                turn.input,
+                turn.response,
+                ...(turn.creator?.gameplay ?? []).map(
+                    (effect) => effect.title + " " + effect.detail,
+                ),
+            ]
+                .join(" ")
+                .toLowerCase();
+            return terms.every((term) => text.includes(term));
+        });
+    return (
+        <section className="sheet-section">
+            <label className="timeline-find">
+                Find an exchange
+                <input
+                    type="search"
+                    value={query}
+                    placeholder="Speaker, place or remembered words"
+                    onChange={(event) => setQuery(event.currentTarget.value)}
+                />
+            </label>
+            {Boolean(history?.earlier) && (
+                <p className="sheet-dim">
+                    Showing the most recent exchanges. {history?.earlier}{" "}
+                    earlier turns are in the saved adventure.
+                </p>
+            )}
+            {entries.length ? (
+                <ol className="sheet-records reader-timeline-list">
+                    {entries.map((turn) => (
+                        <li key={turn.id}>
+                            <button
+                                className="timeline-exchange"
+                                type="button"
+                                onClick={() => onOpen(turn.after)}
+                            >
+                                <strong>
+                                    {turn.actor.name}{" "}
+                                    <span>· {turn.actor.place}</span>
+                                </strong>
+                                <span>
+                                    {turn.arrival
+                                        ? "Arrived at " + turn.actor.place
+                                        : turn.input}
+                                </span>
+                                {turn.creator?.gameplay?.[0] && (
+                                    <small>
+                                        {turn.creator?.gameplay?.[0]?.title}
+                                    </small>
+                                )}
+                            </button>
+                        </li>
+                    ))}
+                </ol>
+            ) : (
+                <p className="sheet-dim">
+                    {query
+                        ? "No exchanges match this search."
+                        : "Your exchanges will appear here."}
+                </p>
+            )}
+        </section>
+    );
+}

@@ -56,6 +56,7 @@ fn mixed() -> (Engine, Vec<Receipt>) {
         &mut engine,
         "accepted-dialogue",
         Intent::Dialogue {
+            interpretation: None,
             text: "I will inspect the survey notes myself.".into(),
             audience: ["mira".into()].into(),
         },
@@ -361,6 +362,7 @@ fn fork_keeps_original_ancestor_scope_and_excludes_unselected_parent_suffix() {
         &mut parent,
         "parent-only",
         Intent::Dialogue {
+            interpretation: None,
             text: "PRIVATE_UNSELECTED_PARENT_SUFFIX".into(),
             audience: ["mira".into()].into(),
         },
@@ -559,6 +561,7 @@ fn accepted_uint64_action_fields_use_exact_decimal_presentation_strings_only() {
         &mut engine,
         "statement-to-consider",
         Intent::Dialogue {
+            interpretation: None,
             text: "I heard the harbor bell.".into(),
             audience: ["mira".into()].into(),
         },

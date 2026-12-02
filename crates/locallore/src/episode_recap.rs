@@ -1,0 +1,1133 @@
+// Copyright 2026 LocalLore contributors. SPDX-License-Identifier: Apache-2.0
+//! A Library card for the accepted head. Only whole player-visible receipts qualify as sources.
+use crate::{
+    contracts::{Effect, Error, Scope},
+    engine::{
+        CreatorAgreementStatus, CreatorGameplayEffect, CreatorGameplayKind, CreatorGoalStatus,
+        Engine,
+    },
+    player_presentation_v2::player_visible_receipts,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Serialize)]
+pub struct EpisodeRecap {
+    pub scope: Scope,
+    pub revision: u64,
+    pub location: String,
+    pub speaker: Option<String>,
+    pub goal: Option<String>,
+    pub completed: bool,
+    pub waiting: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_change: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_business: Vec<String>,
+    pub lead: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead_speaker: Option<String>,
+    pub lead_source: Option<u64>,
+}
+
+/// Unfinished work the player actually discussed, paired with the next step they heard.
+struct OpenThread {
+    waiting: String,
+    next: String,
+    source: u64,
+}
+
+impl OpenThread {
+    fn heard(effect: &CreatorGameplayEffect, waiting: String) -> Self {
+        Self {
+            waiting,
+            next: effect.detail.clone(),
+            source: effect.source,
+        }
+    }
+}
+
+fn comparison_progress(
+    open: &mut Option<EpisodeProgress>,
+    speaker: &str,
+    effect: &CreatorGameplayEffect,
+) {
+    use CreatorGameplayKind::*;
+    let mark = (effect.kind, effect.title.as_str());
+    let update = match mark {
+        (Agreed, "Reference for the comparison") => Some((
+            format!("You gave {speaker} a reference for the comparison."),
+            false,
+        )),
+        (Lead, "Reference for the comparison" | "Bring the listeners in") => {
+            Some((format!("{speaker} asked about your comparison."), false))
+        }
+        (Agreed, "Helper joins the comparison") => Some((
+            format!("{speaker} agreed to help with the comparison."),
+            false,
+        )),
+        (Performed, "Paired observation") => {
+            Some((format!("{speaker} took part in the comparison."), true))
+        }
+        (Declined, "Comparison set aside") => Some((
+            format!("You set the comparison aside with {speaker}."),
+            true,
+        )),
+        _ => None,
+    };
+    if let Some((waiting, finished)) = update {
+        *open = Some(EpisodeProgress::said(effect, speaker, waiting, finished));
+        return;
+    }
+    let waiting = match mark {
+        (Proposed, "Comparison proposed" | "Comparison method") => {
+            if effect
+                .detail
+                .ends_with("What reference will you hold fixed?")
+            {
+                format!("{speaker} is waiting for your reference.")
+            } else if effect
+                .detail
+                .ends_with("Take the first reading when you're ready.")
+            {
+                format!("{speaker} asked for the first reading.")
+            } else {
+                format!("You and {speaker} are planning a comparison.")
+            }
+        }
+        (Performed, "First reading") => {
+            format!("{speaker} witnessed your first reading and is waiting for the second.")
+        }
+        (Performed, "Second reading") => {
+            *open = None;
+            return;
+        }
+        _ => return,
+    };
+    *open = Some(EpisodeProgress {
+        summary: OpenThread::heard(effect, waiting),
+        quoted_by: None,
+        finished: false,
+    });
+}
+
+struct EpisodeProgress {
+    quoted_by: Option<String>,
+    summary: OpenThread,
+    finished: bool,
+}
+
+impl EpisodeProgress {
+    fn said(
+        effect: &CreatorGameplayEffect,
+        speaker: &str,
+        waiting: String,
+        finished: bool,
+    ) -> Self {
+        Self {
+            quoted_by: Some(speaker.into()),
+            summary: OpenThread::heard(effect, waiting),
+            finished,
+        }
+    }
+}
+
+fn accord_progress(
+    decisions: &mut BTreeMap<(String, String), EpisodeProgress>,
+    effect: &CreatorGameplayEffect,
+    observer: &str,
+    speaker: &str,
+    observed: &BTreeSet<u64>,
+) {
+    use crate::engine::SocialAccordStage::*;
+    let Some(accord) = &effect.accord else { return };
+    if accord.authority != observer || !observed.contains(&accord.basis) {
+        return;
+    }
+    let issue = accord.issue.trim_end_matches('.');
+    let (waiting, finished) = match accord.kind {
+        Discussed => (format!("You and {speaker} discussed {issue}."), false),
+        Offered => (format!("{speaker} proposed terms for {issue}."), false),
+        Settled => (
+            format!("You reached an agreement with {speaker} about {issue}."),
+            true,
+        ),
+        Withdrawn => (format!("You left {issue} unresolved with {speaker}."), true),
+        Returned => (
+            format!("{speaker} offered you a part in the next decision."),
+            false,
+        ),
+        Delegated => (
+            format!("You took a role in {speaker}’s next decision."),
+            true,
+        ),
+        Passed => (format!("{speaker} will handle the decision."), true),
+        Reported | Recalled => return,
+    };
+    decisions.insert(
+        (accord.authority.clone(), accord.issue.clone()),
+        EpisodeProgress::said(effect, speaker, waiting, finished),
+    );
+}
+
+fn practical_progress(
+    engine: &Engine,
+    observed: &BTreeSet<u64>,
+    speaker: &str,
+    effect: &CreatorGameplayEffect,
+) -> Option<EpisodeProgress> {
+    use CreatorGameplayKind::*;
+    let (waiting, next, finished) = if let Some(conduct) = &effect.conduct {
+        use crate::engine::ConductKind::*;
+        if !observed.contains(&conduct.basis) {
+            return None;
+        }
+        match conduct.kind {
+            RoleOffered => (
+                format!("{speaker} offered a second check."),
+                effect.detail.clone(),
+                false,
+            ),
+            RoleReserved => (
+                format!("{speaker} is leaving the next check to you."),
+                effect.detail.clone(),
+                false,
+            ),
+            RoleTaken => (
+                format!("{speaker} agreed to check the work with you."),
+                effect.detail.clone(),
+                false,
+            ),
+            RoleReleased | RolePerformed => (
+                effect.detail.clone(),
+                format!("You can ask {speaker} about the earlier check."),
+                true,
+            ),
+            AccountCorrected | AccountRecalled => return None,
+        }
+    } else if let Some(report) = &effect.handoff {
+        if ![report.work, report.signed, report.delivered]
+            .iter()
+            .all(|seq| observed.contains(seq))
+        {
+            return None;
+        }
+        let supplier = &engine.state().actors.get(&report.supplier)?.name;
+        let recipient = &engine.state().actors.get(&report.recipient)?.name;
+        match (effect.kind, effect.title.as_str()) {
+            (Shared, "Report handed over") => (
+                format!(
+                    "{recipient} received {supplier}’s report for {}.",
+                    report.job
+                ),
+                format!("Decide whether {recipient} should arrange a relay from {supplier}."),
+                false,
+            ),
+            (Proposed | Setback, "Relay terms proposed") => (
+                format!("{recipient} is waiting for a signal {supplier} can actually observe."),
+                effect.detail.clone(),
+                false,
+            ),
+            (Proposed, "Relay terms revised") => (
+                format!("{recipient} is waiting for your decision about the limited relay."),
+                effect.detail.clone(),
+                false,
+            ),
+            (Declined, "Relay declined") => (
+                format!(
+                    "You asked {recipient} to handle {} without a relay.",
+                    report.job
+                ),
+                effect.detail.clone(),
+                true,
+            ),
+            (Agreed, "Relay arranged") => (
+                format!(
+                    "{recipient} requested a relay from {supplier} for {}.",
+                    report.job
+                ),
+                effect.detail.clone(),
+                false,
+            ),
+            (Applied, "Handoff used") => (
+                format!("{recipient} used {supplier}’s report for {}.", report.job),
+                effect.detail.clone(),
+                true,
+            ),
+            _ => return None,
+        }
+    } else {
+        match (effect.kind, effect.title.as_str()) {
+            (Proposed, "Practical method proposed") => (
+                format!("{speaker} discussed your proposed method."),
+                effect.detail.clone(),
+                false,
+            ),
+            (Agreed, "Witness ready") => (
+                format!("{speaker} agreed to witness the work."),
+                effect.detail.clone(),
+                false,
+            ),
+            (Agreed, "Revised practical method") => (
+                format!("You revised the method with {speaker}."),
+                effect.detail.clone(),
+                false,
+            ),
+            (Performed, "Practical work") => {
+                let mark = effect.practical.as_ref()?;
+                (
+                    effect.detail.clone(),
+                    format!(
+                        "Ask {speaker} whether they can help with the next job on the {}.",
+                        mark.target
+                    ),
+                    true,
+                )
+            }
+            (Proposed, "Crew offers a hand") => (
+                format!("{speaker} offered to help. “{}”", effect.detail),
+                format!("Tell {speaker} whether you want their help."),
+                false,
+            ),
+            (Fulfilled, "Crew follow-through") => (
+                format!("{speaker} signed the handoff. “{}”", effect.detail),
+                format!("Take {speaker}’s report to the person handling the next job."),
+                true,
+            ),
+            _ => return None,
+        }
+    };
+    Some(EpisodeProgress {
+        quoted_by: (effect.conduct.is_some() && next == effect.detail).then(|| speaker.to_owned()),
+        summary: OpenThread {
+            waiting,
+            next,
+            source: effect.source,
+        },
+        finished,
+    })
+}
+
+/// Follow the withdrawal back to the promise this speaker actually heard.
+#[derive(Default)]
+struct PromiseHistory {
+    promised: BTreeMap<(String, u64), String>,
+    withdrawn: BTreeMap<(String, u64), String>,
+}
+
+impl PromiseHistory {
+    fn remember(&mut self, speaker: &str, name: &str, effect: &CreatorGameplayEffect) {
+        if effect.kind == CreatorGameplayKind::Agreed && effect.title == "Your promise" {
+            if let Some(id) = effect.agreement {
+                if let Some(action) = effect
+                    .detail
+                    .strip_prefix(&format!("You promised {name} to "))
+                {
+                    self.promised.insert(
+                        (speaker.to_owned(), id),
+                        action.trim_end_matches('.').to_owned(),
+                    );
+                }
+            }
+        } else if effect.kind == CreatorGameplayKind::Declined
+            && effect.title == "Promise withdrawn"
+        {
+            let basis = effect
+                .trust
+                .as_ref()
+                .filter(|t| t.observer == speaker)
+                .and_then(|t| t.basis);
+            if let Some(action) = basis.and_then(|id| self.promised.get(&(speaker.to_owned(), id)))
+            {
+                self.withdrawn
+                    .insert((speaker.to_owned(), effect.source), action.clone());
+            }
+        }
+    }
+}
+
+struct WitnessRequest {
+    issuer: Option<(String, String)>,
+    thread: OpenThread,
+}
+
+fn witness_progress(
+    requests: &mut BTreeMap<String, WitnessRequest>,
+    engine: &Engine,
+    witnesses: &BTreeSet<String>,
+    history: &PromiseHistory,
+    effect: &CreatorGameplayEffect,
+) {
+    use CreatorGameplayKind::*;
+    let Some(trust) = effect
+        .trust
+        .as_ref()
+        .filter(|t| witnesses.contains(&t.observer))
+    else {
+        return;
+    };
+    let Some(subject) = &trust.subject else {
+        return;
+    };
+    let Some(actor) = engine.state().actors.get(&trust.observer) else {
+        return;
+    };
+    let Some(rules) = engine
+        .seed()
+        .initial_world
+        .as_ref()
+        .and_then(|w| w.creator_rules.as_ref())
+    else {
+        return;
+    };
+    let mut choices = rules
+        .stats
+        .iter()
+        .flat_map(|stat| &stat.changes)
+        .filter(|change| {
+            &change.id == subject
+                && change
+                    .action
+                    .as_ref()
+                    .is_some_and(|a| a.trust_witness.is_some())
+        });
+    let Some(change) = choices.next().filter(|_| choices.next().is_none()) else {
+        return;
+    };
+    let who = &actor.name;
+    let action = &change.phrase;
+    let mut issuer = requests.get(subject).and_then(|r| r.issuer.clone());
+    let (waiting, next) = match (effect.kind, effect.title.as_str()) {
+        (Setback, "Work still open") => {
+            let reason = trust
+                .basis
+                .and_then(|basis| history.withdrawn.get(&(trust.observer.clone(), basis)));
+            let waiting = match reason {
+                Some(task) => format!("You withdrew your promise to {task}. {who} now wants a witness for “{action}”."),
+                None => format!("{who} wants a witness for “{action}”."),
+            };
+            issuer = Some((who.clone(), waiting.clone()));
+            // The checked refusal ends with the concrete instruction the player heard.
+            let instruction = if reason.is_some() {
+                effect
+                    .detail
+                    .split_once(". ")
+                    .map(|(_, instruction)| instruction)
+                    .unwrap_or(&effect.detail)
+            } else {
+                &effect.detail
+            };
+            (waiting, instruction.to_owned())
+        }
+        (Agreed, "Witness agreed") => match &issuer {
+            Some((issuer, explanation)) => (
+                explanation.clone(),
+                format!("{who} agreed to witness. Include them when you return to {issuer}."),
+            ),
+            _ => (
+                format!("{who} agreed to witness “{action}”."),
+                format!("Bring {who} into the conversation when you do it."),
+            ),
+        },
+        (Declined, "Witness declined") => (
+            format!("{who} declined to witness “{action}”."),
+            effect.detail.clone(),
+        ),
+        (Performed, "Witness countersigned") | (Lead, "Personal clearance") => {
+            requests.remove(subject);
+            return;
+        }
+        _ => return,
+    };
+    requests.insert(
+        subject.clone(),
+        WitnessRequest {
+            issuer,
+            thread: OpenThread {
+                waiting,
+                next,
+                source: effect.source,
+            },
+        },
+    );
+}
+
+pub fn project(engine: &Engine) -> Result<Option<EpisodeRecap>, Error> {
+    project_with_suggestion(engine, |_| None)
+}
+
+/// Presentation text never establishes a new fact. Look up a suggested next
+/// step only by the displayed, player-visible receipt at this branch's head.
+pub fn project_with_suggestion(
+    engine: &Engine,
+    suggestion: impl FnOnce(&crate::host::creator_voice::WitnessedTurn) -> Option<String>,
+) -> Result<Option<EpisodeRecap>, Error> {
+    let state = engine.state();
+    let Some(creator) = state.creator.as_ref() else {
+        return Ok(None);
+    };
+    let player = &engine.seed().player;
+    let location = &state
+        .actors
+        .get(player)
+        .ok_or(Error::UnknownReference)?
+        .location;
+    let visible = player_visible_receipts(engine)?;
+    let observed: BTreeSet<_> = visible
+        .iter()
+        .flat_map(|r| r.events().iter().map(|event| event.sequence()))
+        .collect();
+    let goal = creator
+        .goal
+        .as_ref()
+        .filter(|g| observed.contains(&g.source));
+    let last_speaker = visible
+        .iter()
+        .rev()
+        .filter_map(|r| r.request().intent.addressed_dialogue())
+        .filter_map(|(_, speaker, _)| state.actors.get(speaker))
+        .find(|actor| actor.location == *location);
+    let agreements: Vec<_> = creator
+        .agreements
+        .iter()
+        .filter(|a| observed.contains(&a.source))
+        .filter(|a| {
+            matches!(
+                a.status,
+                CreatorAgreementStatus::Agreed | CreatorAgreementStatus::Proposed
+            )
+        })
+        .collect();
+    let open = agreements
+        .iter()
+        .copied()
+        .max_by_key(|a| (a.status == CreatorAgreementStatus::Agreed, a.source));
+    let agreement_text = |a: &crate::engine::CreatorAgreement| {
+        if a.terms.contains(&a.partner) {
+            a.terms.clone()
+        } else {
+            format!("{} · {}", a.partner, a.terms)
+        }
+    };
+    let mut waiting = open.map(agreement_text);
+    let mut history = PromiseHistory::default();
+    let mut comparison = None;
+    let mut practical: Option<EpisodeProgress> = None;
+    let mut decisions = BTreeMap::new();
+    let mut witness_requests = BTreeMap::new();
+    let mut witness_decision = None;
+    let mut witnessed_change = None;
+    let mut withdrawn_goal = false;
+    let mut latest_division = None;
+    let mut player_parts = BTreeMap::new();
+    let mut lead = None;
+    let mut prior_evidence: Option<(u64, String)> = None;
+    let goal_words: BTreeSet<_> = goal
+        .into_iter()
+        .flat_map(|g| crate::story_authoring::words(&g.title))
+        .filter(|w| {
+            w.len() > 3
+                && !matches!(
+                    w.as_str(),
+                    "that"
+                        | "this"
+                        | "what"
+                        | "with"
+                        | "from"
+                        | "about"
+                        | "find"
+                        | "have"
+                        | "should"
+                        | "want"
+                        | "they"
+                        | "them"
+                )
+        })
+        .collect();
+    let assignment = creator.follow_on.as_ref().filter(|job| observed.contains(&job.source));
+    let watch = creator.watch.as_ref().filter(|watch| observed.contains(&watch.source));
+    let handoff_sources: BTreeMap<_, _> = creator.trial_handoff_sources()
+        .filter(|(source, work)| observed.contains(source) && observed.contains(work))
+        .collect();
+    let mut handoffs = BTreeMap::new();
+    let mut keeper_memory = None;
+    for receipt in &visible {
+        let address = receipt.request().intent.addressed_dialogue();
+        for event in receipt.events() {
+            let Effect::CreatorDialogue(turn) = event.outcome() else {
+                continue;
+            };
+            for effect in &turn.gameplay {
+                if effect.kind == CreatorGameplayKind::GoalAbandoned
+                    && goal.is_some_and(|g| g.source == effect.source) {
+                    withdrawn_goal = true;
+                }
+                if let Some(work) = effect.division.as_ref().filter(|work| {
+                    observed.contains(&work.source) && observed.contains(&work.origin)
+                }) {
+                    if !work.player_task.is_empty() {
+                        player_parts.insert(work.origin, work.player_task.as_str());
+                    }
+                    latest_division = Some((work, effect.kind));
+                }
+                if matches!(effect.title.as_str(), "Witness demonstrates the movement" | "Witness keeps the account verbal" | "Witness considers the demonstration")
+                    && observed.contains(&effect.source)
+                {
+                    if let Some(actor) = address.and_then(|(_, id, _)| state.actors.get(id)) {
+                        witness_decision = Some((effect, &actor.name));
+                    }
+                }
+                if let Some(job) = assignment.filter(|job| job.history_source == Some(effect.source)) {
+                    if matches!(effect.title.as_str(), "Watch kept" | "Watch released" | "Handoff missed") {
+                        keeper_memory = Some(format!("{} · “{}”", job.keeper, effect.detail));
+                    }
+                }
+                if let Some(work) = handoff_sources.get(&effect.source) {
+                    if let Some(speaker) = address.and_then(|(_, id, _)| state.actors.get(id)) {
+                        let finding = visible.iter().flat_map(|r| r.events()).find(|e| e.sequence() == *work)
+                            .and_then(|e| match e.outcome() {
+                                Effect::CreatorDialogue(t) => t.gameplay.iter().find_map(|g| g.practical.as_ref()),
+                                _ => None,
+                            });
+                        if let Some(finding) = finding {
+                            let name = &speaker.name;
+                            let progress = match effect.title.as_str() {
+                                "Crew offers a hand" | "Witness offers a handoff" | "Witness reopens the handoff" => Some((
+                                    format!("{name} offered to help. “{}”", effect.detail),
+                                    format!("Tell {name} whether you want their help."), false)),
+                                "Witness signs the handoff" | "Crew follow-through" => Some((
+                                    format!("{name} signed the account of the {} at the {}.", finding.tool, finding.target),
+                                    format!("Decide who should see {name}’s account and what still needs checking."), true)),
+                                "Witness keeps the account private" => Some((
+                                    format!("{name} kept the account of the {} at the {} between you.", finding.tool, finding.target),
+                                    format!("You can revisit the decision to share it with {name}."), true)),
+                                _ => None,
+                            };
+                            if let Some((waiting, mut next, finished)) = progress {
+                                if let Some(ending) = turn.ending.as_ref().filter(|end| finished && observed.contains(&end.source)) {
+                                    next = format!("You reached “{}”. Continue here or try another decision on a fork.", ending.title);
+                                }
+                                handoffs.insert(*work, EpisodeProgress {
+                                    quoted_by: None,
+                                    summary: OpenThread { waiting, next, source: effect.source },
+                                    finished,
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if effect.accord.is_some() {
+                    if let Some((_, id, _)) = address {
+                        if let Some(speaker) = state
+                            .actors
+                            .get(id)
+                            .filter(|_| event.witnesses().contains(id))
+                        {
+                            accord_progress(&mut decisions, effect, id, &speaker.name, &observed);
+                        }
+                    }
+                } else if turn.practical || effect.handoff.is_some() || effect.conduct.is_some() {
+                    if let Some(speaker) = address.and_then(|(_, id, _)| state.actors.get(id)) {
+                        if let Some(progress) =
+                            practical_progress(engine, &observed, &speaker.name, effect)
+                        {
+                            practical = Some(progress);
+                        }
+                    }
+                } else if practical
+                    .as_ref()
+                    .is_some_and(|p| p.finished && p.summary.source < effect.source)
+                    && matches!(
+                        effect.kind,
+                        CreatorGameplayKind::GoalStarted
+                            | CreatorGameplayKind::GoalAbandoned
+                            | CreatorGameplayKind::GoalCompleted
+                            | CreatorGameplayKind::Performed
+                            | CreatorGameplayKind::Applied
+                            | CreatorGameplayKind::Fulfilled
+                            | CreatorGameplayKind::Entrusted
+                            | CreatorGameplayKind::Returned
+                    )
+                {
+                    practical = None;
+                }
+                if turn.comparison {
+                    if let Some(speaker) = address.and_then(|(_, id, _)| state.actors.get(id)) {
+                        comparison_progress(&mut comparison, &speaker.name, effect);
+                    }
+                }
+                if let Some((_, id, _)) = address {
+                    if let Some(actor) = state
+                        .actors
+                        .get(id)
+                        .filter(|_| event.witnesses().contains(id))
+                    {
+                        history.remember(id, &actor.name, effect);
+                        if observed.contains(&effect.source) && matches!(effect.title.as_str(),
+                            "Witness recalls demonstration" | "Listener recalls the account" | "Account unheard" | "Work account")
+                        {
+                            witnessed_change = Some((effect.source, format!("{} said “{}”", actor.name, effect.detail)));
+                        } else if observed.contains(&effect.source)
+                            && (effect.division.as_ref().is_some_and(|work| work.relay.is_some())
+                                || matches!(effect.title.as_str(), "Advice about the account" |
+                                    "Permission to report" | "Report kept private" | "Account delivered" |
+                                    "Account needs checking" | "Attributed account" | "Acted on the account" |
+                                    "Next task begun"))
+                        {
+                            witnessed_change = Some((effect.source, effect.detail.clone()));
+                        }
+                    }
+                }
+                witness_progress(
+                    &mut witness_requests,
+                    engine,
+                    event.witnesses(),
+                    &history,
+                    effect,
+                );
+                match effect.kind {
+                    CreatorGameplayKind::GoalStarted
+                    | CreatorGameplayKind::GoalCompleted
+                    | CreatorGameplayKind::GoalAbandoned => lead = None,
+                    CreatorGameplayKind::Lead | CreatorGameplayKind::Setback => {
+                        lead = Some((effect.source, effect.detail.clone()))
+                    }
+                    CreatorGameplayKind::Performed
+                    | CreatorGameplayKind::Fulfilled
+                    | CreatorGameplayKind::Entrusted
+                    | CreatorGameplayKind::Returned
+                    | CreatorGameplayKind::Applied
+                    | CreatorGameplayKind::Learned
+                    | CreatorGameplayKind::Shared => {
+                        let Some((_, speaker, audience)) = address else {
+                            continue;
+                        };
+                        let Some(speaker_name) = state.actors.get(speaker).map(|a| &a.name) else {
+                            continue;
+                        };
+                        let witnesses: Vec<_> = audience
+                            .iter()
+                            .filter(|id| *id != speaker && *id != player)
+                            .filter_map(|id| state.actors.get(id).map(|a| a.name.as_str()))
+                            .collect();
+                        let text = if let Some(movement) = &effect.demonstration {
+                            let observers: Vec<_> = event.witnesses().iter()
+                                .filter(|id| *id != player)
+                                .filter_map(|id| state.actors.get(id).map(|actor| actor.name.as_str()))
+                                .collect();
+                            let names = match observers.split_last() {
+                                Some((last, [])) => (*last).to_owned(),
+                                Some((last, others)) => format!("{} and {last}", others.join(", ")),
+                                None => continue,
+                            };
+                            format!("{names} saw that {movement}.")
+                        } else if let Some(account) = &effect.testimony {
+                            let listeners: Vec<_> = account.listeners.iter()
+                                .filter(|id| event.witnesses().contains(*id))
+                                .filter_map(|id| state.actors.get(id).map(|actor| actor.name.as_str()))
+                                .collect();
+                            if listeners.is_empty() {
+                                format!("{speaker_name} said “{}”", account.evidence)
+                            } else {
+                                format!("{} heard {speaker_name} say “{}”", listeners.join(" and "), account.evidence)
+                            }
+                        } else if witnesses.is_empty() {
+                            format!("Ask {speaker_name} about this: {}", effect.detail)
+                        } else {
+                            format!(
+                                "Ask {} what they heard from {speaker_name}: {}",
+                                witnesses.join(", "),
+                                effect.detail
+                            )
+                        };
+                        if observed.contains(&effect.source)
+                            && (effect.demonstration.is_some() || effect.testimony.is_some())
+                        {
+                            witnessed_change = Some((effect.source, text.clone()));
+                        }
+                        if crate::story_authoring::words(&text)
+                            .any(|word| goal_words.contains(&word))
+                        {
+                            prior_evidence = Some((effect.source, text.clone()));
+                        }
+                        lead = Some((effect.source, text));
+                    }
+                    _ => {}
+                }
+            }
+            for unlocked in &turn.notes {
+                if let Some(note) = creator
+                    .notes
+                    .iter()
+                    .find(|n| n.id == unlocked.id && n.source == event.sequence())
+                {
+                    lead = Some((note.source, note.note.clone()));
+                }
+            }
+        }
+    }
+    let mut lead = lead.or(prior_evidence);
+    if let Some(a) = open.filter(|a| lead.as_ref().is_none_or(|(source, _)| a.source >= *source)) {
+        let pledge = format!("You promised {} to ", a.partner);
+        let next = if a.promisor_id.as_deref() == Some(player.as_str()) {
+            a.terms
+                .strip_prefix(&pledge)
+                .map(|action| format!("Follow through with {}: {}", a.partner, action))
+        } else {
+            None
+        };
+        lead = Some((
+            a.source,
+            next.unwrap_or_else(|| {
+                format!(
+                    "Check in with {} about the agreement: {}",
+                    a.partner, a.terms
+                )
+            }),
+        ));
+    }
+    let mut last_change = None;
+    let mut lead_speaker = None;
+    let threads = comparison
+        .iter()
+        .chain(practical.iter())
+        .chain(handoffs.values())
+        .chain(decisions.values());
+    let next_thread = threads
+        .clone()
+        .filter(|p| !p.finished || goal.is_none_or(|g| g.source <= p.summary.source))
+        .map(|p| (&p.summary, p.finished, p.quoted_by.as_ref()))
+        .chain(witness_requests.values().map(|r| (&r.thread, false, None)))
+        .max_by_key(|(thread, _, _)| thread.source)
+        .filter(|(thread, _, _)| open.is_none_or(|agreement| thread.source >= agreement.source));
+    if let Some((thread, finished, quoted_by)) = next_thread {
+        if finished {
+            last_change = Some(thread.waiting.clone());
+            waiting = open
+                .filter(|a| a.source == thread.source)
+                .map(agreement_text);
+        } else {
+            waiting = Some(thread.waiting.clone());
+        }
+        lead = Some((thread.source, thread.next.clone()));
+        lead_speaker = quoted_by.cloned();
+    }
+    // A subsequent or unrelated open thread can coexist with completed work.
+    if last_change.is_none() {
+        last_change = handoffs.values().filter(|p| p.finished)
+            .max_by_key(|p| p.summary.source).map(|p| p.summary.waiting.clone());
+    }
+    let mut remaining: Vec<_> = agreements
+        .iter()
+        .map(|a| (a.source, agreement_text(a)))
+        .filter(|(_, text)| Some(text) != waiting.as_ref())
+        .collect();
+    for thread in threads
+        .filter(|p| !p.finished)
+        .map(|p| &p.summary)
+        .chain(witness_requests.values().map(|request| &request.thread))
+        .filter(|thread| Some(&thread.waiting) != waiting.as_ref())
+    {
+        remaining.push((thread.source, format!("{} {}", thread.waiting, thread.next)));
+    }
+    if let Some(advancement) = &creator.advancement {
+        if advancement.last_source.is_some_and(|source| observed.contains(&source)) {
+            last_change.clone_from(&advancement.last_change);
+        }
+        // The instructor offers the watch during the lesson. The invitation's
+        // own source is recorded later, when the player answers it.
+        if let Some(source) = advancement.training_source.filter(|source| {
+            advancement.invitation_answer.is_none() && observed.contains(source)
+        }) {
+            let invitation = format!("{} is waiting for your answer.", advancement.instructor);
+            if let Some(prior) = waiting.replace(invitation) {
+                if !remaining.iter().any(|(_, text)| text == &prior) {
+                    remaining.push((lead.as_ref().map_or(0, |(id, _)| *id), prior));
+                }
+            }
+            lead = Some((source, advancement.invitation.clone()));
+            lead_speaker = Some(advancement.instructor.clone());
+        }
+    }
+    if let Some(job) = assignment {
+        if job.finding_source.is_none() {
+            last_change = keeper_memory;
+        }
+        let custody = if job.holder == "You" {
+            format!("You are holding the {}.", job.object)
+        } else {
+            format!("{} is holding the {}.", job.holder, job.object)
+        };
+        let terms = job.obligation.as_deref().filter(|_| {
+            job.terms_source.is_some_and(|s| observed.contains(&s))
+        });
+        if let Some(prior) = waiting.take() {
+            if !remaining.iter().any(|(_, text)| text == &prior)
+                && !terms.is_some_and(|t| prior.contains(t))
+            {
+                remaining.push((lead.as_ref().map_or(0, |(id, _)| *id), prior));
+            }
+        }
+        waiting = Some(match terms {
+            Some(terms) => format!("{custody} {terms}"),
+            None => custody,
+        });
+        lead_speaker = None;
+        lead = Some((job.source, job.next.clone()));
+    }
+    if let Some(watch) = watch {
+        let custody = assignment.map(|j| format!("{} holds the {}.", j.holder, j.object));
+        let terms = watch.terms.as_ref().filter(|_| watch.outcome.is_none() && watch.terms_source.is_some_and(|s|observed.contains(&s))).cloned();
+        waiting = Some([(!watch.waiting.is_empty()).then(|| format!("{} is waiting.", watch.waiting)), custody, terms].into_iter().flatten().collect::<Vec<_>>().join(" "));
+        last_change = watch.outcome.clone().or_else(|| Some(format!("{} {}", watch.responsibility, watch.prior_condition)));
+        lead = Some((watch.source, watch.next.clone()));
+        lead_speaker = None;
+    }
+    if waiting.is_none() && last_change.is_none() && !goal.is_some_and(|g| g.status == CreatorGoalStatus::Completed) {
+        if let Some(receipt) = visible.last() {
+            let req = receipt.request();
+            if let Some((_, id, _)) = req.intent.addressed_dialogue() {
+                if let Some(event) = receipt.events().last().filter(|e| e.sequence() == engine.revision()
+                    && matches!(e.outcome(), Effect::Said(claim) if &claim.speaker == id && claim.audience.contains(player))) {
+                    let turn = crate::host::creator_voice::WitnessedTurn {
+                        original: req.scope.clone(), player: player.clone(), turn: req.turn.clone(),
+                        before: req.expected_revision, after: event.sequence(),
+                    };
+                    if let Some(words) = suggestion(&turn) {
+                        lead = Some((event.sequence(), words));
+                        lead_speaker = state.actors.get(id).map(|a| a.name.clone());
+                    }
+                }
+            }
+        }
+    }
+    // A player's current purpose owns the return card. Keep older promises accessible
+    // without treating them as an instruction to return to a previous assignment.
+    let direction = creator.direction.as_ref().filter(|d| d.source > 0 && observed.contains(&d.source));
+    let last_open = creator.open_scenes.last().filter(|beat| observed.contains(&beat.source));
+    // Earlier versions store a withdrawn goal as terminal. The witnessed
+    // withdrawal, not the terminal status alone, distinguishes it from success.
+    let goal = goal.filter(|_| !withdrawn_goal);
+    if withdrawn_goal {
+        if let Some(direction) = direction {
+            last_change = Some(direction.decision.clone());
+            lead_speaker = None;
+            lead = (!direction.next.is_empty()).then(|| (direction.source, direction.next.clone()));
+        }
+    }
+    let closed = last_open.is_some_and(|beat| goal.is_some_and(|g|g.source == beat.source && g.status == CreatorGoalStatus::Completed));
+    let player_focus = direction.zip(goal).filter(|(_, g)| g.status == CreatorGoalStatus::Active || closed);
+    if let Some((direction, focus)) = player_focus {
+        if let Some(prior) = waiting.take() {
+            if !remaining.iter().any(|(_, text)| text == &prior) {
+                remaining.push((focus.source, prior));
+            }
+        }
+        last_change = (!direction.decision.is_empty()).then(|| direction.decision.clone());
+        lead_speaker = None;
+        lead = if direction.next != focus.title && !direction.next.is_empty() {
+            Some((direction.source, direction.next.clone()))
+        } else {
+            lead.filter(|(source, _)| *source > focus.source)
+        };
+        if let Some((source, change)) = witnessed_change.as_ref()
+            .filter(|(source, _)| *source >= direction.source && *source >= focus.source)
+        {
+            last_change = Some(change.clone());
+            if lead.as_ref().is_some_and(|(prior, _)| prior < source) {
+                lead = None;
+            }
+        }
+    }
+    // A witness can answer or decline outside the open-scene narrator. When that
+    // is the latest decision, retain the larger goal and surface the actual reply.
+    if let Some((effect, name)) = witness_decision.filter(|(effect, name)| {
+        player_focus.is_some_and(|(d, _)| effect.source > d.source)
+            && witnessed_change.as_ref().is_none_or(|(at, _)| *at <= effect.source)
+            && lead.as_ref().is_none_or(|(source, _)| effect.source >= *source)
+            && last_speaker.is_some_and(|actor| &actor.name == *name)
+    }) {
+        last_change = Some(format!("{name} · {}", effect.detail));
+        lead_speaker = Some(name.clone());
+        let next = match effect.title.as_str() {
+            "Witness keeps the account verbal" => "Decide whether to explain what the movement meant to you.".to_owned(),
+            "Witness considers the demonstration" => format!("Decide whether to ask {name} to demonstrate."),
+            _ => format!("Decide what to do with {name}’s demonstration."),
+        };
+        lead = Some((effect.source, next));
+    }
+    // A new firsthand account can become the last change while an earlier
+    // counteroffer or delivered question is still unanswered.
+    if let Some((work, kind)) = latest_division {
+        if goal.is_none() && watch.is_none() && assignment.is_none() {
+            if let Some(d) = direction.filter(|d| d.source == work.source) {
+                last_change = Some(d.decision.clone());
+                lead = Some((d.source, d.next.clone()));
+                lead_speaker = None;
+            }
+        }
+        // The player can recall a witnessed start or a spoken report. A private
+        // checkpoint cannot advance this card while the player is away.
+        if matches!(work.step.as_str(), "cover" | "reported")
+            && (player_focus.is_some() || watch.is_none() && assignment.is_none())
+            && goal.is_none_or(|g| g.status == CreatorGoalStatus::Active && g.source <= work.source)
+            && direction.is_none_or(|d| d.source <= work.source)
+            && witnessed_change.as_ref().is_none_or(|(at, _)| *at <= work.source)
+            && lead.as_ref().is_none_or(|(at, _)| *at <= work.source)
+        {
+            let action = if work.step == "cover" { "took the post" } else { "reported back" };
+            last_change = Some(format!("{} {action}. “{}”", work.speaker, work.answer));
+            let next = player_parts.get(&work.origin).map_or_else(
+                || format!("Decide what to do with {}’s account.", work.speaker),
+                |part| format!("Your agreed part: {part}."),
+            );
+            lead = Some((work.source, next));
+            lead_speaker = None;
+        }
+        let part = player_parts.get(&work.origin).map(|task| format!("Your part is “{task}”."));
+        if (matches!(work.step.as_str(), "inspect_relay" | "decide_relay" | "reinspect_relay") || work.step.ends_with("_place_relay"))
+            && direction.is_none_or(|d| d.source <= work.source)
+            && lead.as_ref().is_none_or(|(at, _)| *at <= work.source)
+        {
+            if let Some((_, change)) = witnessed_change.as_ref().filter(|(at, _)| *at == work.source) {
+                last_change = Some(change.clone());
+            }
+        }
+        let relay_decision = work.relay.as_ref().and_then(|relay| {
+            let issuer = &relay.issuer;
+            let recipient = &relay.recipient;
+            let subject = &relay.subject;
+            if let Some(place) = &relay.place_offer {
+                let holder = &place.holder;
+                if place.returned { return None; }
+                return Some(if let Some(cue) = &place.return_signal {
+                    if place.awaiting_signal {
+                        format!("The person has come back. {holder} is holding their place and waiting for your signal, “{cue}”.")
+                    } else {
+                        format!("{holder} is holding a place. You agreed to say “{cue}” when you recognize the returning person.")
+                    }
+                } else if let Some(recognizer) = &place.assigned_to {
+                    format!("{recognizer} will recognize the person on return. Their place is held by {holder}.")
+                } else if place.volunteer.is_some() {
+                    format!("One person left with a place held by {holder}. Who will recognize them when they return?")
+                } else if place.public_source.is_some() {
+                    format!("One person chose to stay. Decide whether to make {holder}’s offer to anyone else.")
+                } else if place.agreed {
+                    format!("{holder} agreed to hold one place. Decide whether to tell the people waiting.")
+                } else if kind == CreatorGameplayKind::Declined {
+                    format!("{holder} declined the proposed terms. Decide whether to offer different ones.")
+                } else {
+                    format!("{holder} has an idea for the people waiting. Decide whether to ask for terms.")
+                });
+            }
+            Some(match work.step.as_str() {
+                "permit_relay" => format!("{issuer} gave you permission to tell {recipient} about the {subject}. Decide whether to pass on the account."),
+                "decline_relay" => format!("{issuer} wants to keep the account about the {subject} private."),
+                "deliver_relay" => format!("{recipient} heard {issuer}’s account from you. You can ask what it changes for {recipient}."),
+                "act_on_relay" if relay.next_task.is_some() =>
+                    format!("{recipient} offered to check the {}. Decide whether to ask them to start.", relay.next_task.as_deref()?),
+                "act_on_relay" if witnessed_change.as_ref().is_some_and(|(at, _)| *at == work.source) =>
+                    format!("You can follow up with {recipient} about the {subject}."),
+                "act_on_relay" => format!("After hearing {issuer}’s account from you, {recipient} said “{}”", work.answer),
+                "begin_relay" => format!("{recipient} has started checking the {}. You can ask what they find.", relay.next_task.as_deref()?),
+                "inspect_relay" => format!("Decide what to do with {recipient}’s finding about the {}.", relay.next_task.as_deref()?),
+                "reinspect_relay" => format!("Decide what to do after {recipient}’s second look at the {}.", relay.next_task.as_deref()?),
+                "decide_relay" if kind == CreatorGameplayKind::Declined =>
+                    format!("Decide whether to suggest different terms to {recipient}."),
+                "decide_relay" if work.choice.as_deref() == Some("better_view") =>
+                    format!("{recipient} agreed to another look at the {}. Decide whether to go ahead.", relay.next_task.as_deref()?),
+                "decide_relay" if work.choice.as_deref() == Some("second_opinion") =>
+                    "Decide who else you would like to ask.".to_owned(),
+                "decide_relay" => format!("Decide when to check back with {recipient}."),
+                _ => return None,
+            })
+        });
+        let open = match (work.step.as_str(), work.recipient.as_ref()) {
+            ("accept", _) => Some(format!("{} agreed to “{}”. Your part is “{}”.", work.helper, work.helper_task, work.player_task)),
+            ("counter", _) => Some(format!("{} is waiting to hear whether their terms work for you.", work.helper)),
+            ("carry", Some(recipient)) => Some(format!("{recipient} has heard {}’s question and has yet to answer.", work.helper)),
+            ("choose", Some(recipient)) => Some(format!("{recipient} answered “{}”", work.answer)),
+            ("cover" | "reported", _) => Some(format!("{} took the post to {}.", work.helper, work.helper_task)),
+            _ => None,
+        };
+        let lead_covers_stage = lead.as_ref().is_some_and(|(source, _)| *source == work.source);
+        let open = if let Some(decision) = relay_decision {
+            // The permission or decision still applies when a later conversation
+            // becomes the last change. The words alone never finish a physical job.
+            if lead_covers_stage { lead = None; }
+            Some(decision)
+        } else if matches!(work.step.as_str(), "carry" | "choose" | "cover" | "reported") {
+            // The latest conversation can replace a lead without releasing the
+            // player's part of an earlier agreement. Only reuse terms heard on this fork.
+            let part = part.filter(|_| !matches!(work.step.as_str(), "cover" | "reported") || !lead_covers_stage);
+            match (lead_covers_stage, part, open) {
+                (true, part, _) => part,
+                (false, Some(part), Some(pending)) => Some(format!("{pending} {part}")),
+                (_, _, open) => open,
+            }
+        } else {
+            open.filter(|_| !lead_covers_stage)
+        };
+        if let Some(thread) = open {
+            if goal.is_none_or(|g| g.status == CreatorGoalStatus::Active && g.source <= work.source) && waiting.is_none() {
+                waiting = Some(thread);
+            } else {
+                remaining.push((work.source, thread));
+            }
+        }
+    }
+    // The recipient's reply to a report is newer than the incident being
+    // reported. Keep other outstanding agreements, but show the question
+    // the player actually left with, from their own visible branch.
+    if let Some(receipt) = visible.last() {
+        if let Some((_, speaker, _)) = receipt.request().intent.addressed_dialogue() {
+            let report = receipt.events().iter().find_map(|event| {
+                let Effect::CreatorDialogue(fx) = event.outcome() else { return None };
+                fx.gameplay.iter().find(|g| matches!(g.title.as_str(), "Heard the player's account" |
+                    "Passed on the visitor's account" | "Agreed to wait before sharing" | "Source of the relayed account"))
+            });
+            let answer = receipt.events().last().and_then(|event| match event.outcome() {
+                Effect::Said(claim) if &claim.speaker == speaker && claim.audience.contains(player) => Some(claim),
+                _ => None,
+            });
+            if let (Some(report), Some(answer), Some(person)) = (report, answer, state.actors.get(speaker)) {
+                let attribution = format!("You told me, “{}.”", report.detail);
+                let summary = match report.title.as_str() {
+                    "Heard the player's account" => Some(format!("You told {}: “{}.”", person.name, report.detail)),
+                    "Agreed to wait before sharing" => Some(format!("{} agreed to wait before passing on your report.", person.name)),
+                    "Passed on the visitor's account" => answer.audience.iter().filter(|id| *id != player)
+                        .find_map(|id| state.actors.get(id)).map(|recipient|
+                            format!("{} heard your report from {}.", recipient.name, person.name)),
+                    "Source of the relayed account" => Some(format!("{} explained where the account came from.",person.name)),
+                    _ => None,
+                };
+                if let Some(summary) = summary {
+                    last_change = Some(summary);
+                    let reaction = answer.text.strip_prefix(&attribution).unwrap_or(&answer.text).trim();
+                    lead = Some((report.source, reaction.to_owned()));
+                    lead_speaker = Some(person.name.clone());
+                }
+            }
+        }
+    }
+    remaining.sort_by_key(|(source, _)| std::cmp::Reverse(*source));
+    Ok(Some(EpisodeRecap {
+        scope: engine.scope().clone(),
+        revision: engine.revision(),
+        location: location.clone(),
+        speaker: last_speaker.map(|a| a.name.clone()),
+        goal: player_focus.map(|(_,g)|g.title.clone()).or_else(|| watch.map(|w| w.name.clone())).or_else(|| assignment.map(|j| j.name.clone()))
+            .or_else(|| goal.map(|g| g.title.clone())),
+        completed: closed || player_focus.is_none() && watch.map_or_else(|| assignment.map_or_else(
+            || goal.is_some_and(|g| g.status == CreatorGoalStatus::Completed),
+            |j| j.completed,
+        ), |w| w.outcome.is_some()),
+        waiting,
+        last_change,
+        other_business: remaining.into_iter().map(|(_, text)| text).collect(),
+        lead_speaker,
+        lead_source: lead.as_ref().map(|(source, _)| *source),
+        lead: lead.map(|(_, text)| text),
+    }))
+}

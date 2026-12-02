@@ -76,6 +76,8 @@ pub struct CreatorVoiceContext {
     observation_gap: Option<String>,
     #[serde(skip)]
     scene_answer: bool,
+    #[serde(skip)]
+    visit_invitation: Option<bool>,
     directed_work: bool,
     #[serde(skip)]
     pub spoken_scene: Option<(String,String)>,
@@ -257,6 +259,19 @@ impl CreatorVoiceContext {
 
     pub fn speaker(&self) -> &str {
         &self.character.speaker
+    }
+
+    /// A checked one-visit invitation is distinct from a school/job invitation.
+    /// Its persisted outcome supplies the decision; narration cannot renegotiate it.
+    pub fn checked_visit(&self) -> Option<(bool, serde_json::Value)> {
+        let comes_along = self.visit_invitation?;
+        let terms = self.player_words.strip_prefix("I invite you to help with ")?;
+        let terms = terms.strip_suffix(" [come along]").or_else(|| terms.strip_suffix(" [stay here]")).unwrap_or(terms);
+        Some((comes_along, serde_json::json!({
+            "speaker": self.character.speaker, "persona": self.character.persona,
+            "location": self.character.location_name, "want": self.want, "stakes": self.stakes,
+            "invitation": terms, "voice": self.example_voice_direction("")
+        })))
     }
 
     pub fn reaction_only(&self) -> bool {
@@ -1914,6 +1929,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             },
         _ => None,
     };
+    let mut visit_invitation = None;
     let mut sourced_account = false;
     let mut witnessed_motion = None;
     let mut protected = false;
@@ -1941,6 +1957,15 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             sourced_account |= effects.gameplay.iter().any(|g|g.testimony.is_some() ||
                 matches!(g.title.as_str(),"Work account"|"Firsthand account shared"|"Listener recalls the account"|"Account unheard"|"Limits of the account"));
             scene_answer |= effects.gameplay.iter().any(|g| g.title == "Scene observation");
+            if text.starts_with("I invite you to help with ") {
+                visit_invitation = effects.gameplay.iter()
+                    .find(|effect| effect.title == "Invitation answered" && effect.detail == reply.text)
+                    .and_then(|effect| match effect.kind {
+                        CreatorGameplayKind::Agreed => Some(true),
+                        CreatorGameplayKind::Declined => Some(false),
+                        _ => None,
+                    }).or(visit_invitation);
+            }
             directed_work |= effects.gameplay.iter().any(|g| matches!(g.title.as_str(),
                 "Invitation answered" | "Account heard together" | "Asked for an account" |
                 "Observers agree on positions" | "Observer changes position" | "Player reports their view")
@@ -2100,6 +2125,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         observation_gap,
         scene_answer,
         directed_work,
+        visit_invitation,
         spoken_scene,
         sourced_account,
         witnessed_motion,

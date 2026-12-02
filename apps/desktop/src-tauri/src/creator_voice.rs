@@ -18,6 +18,8 @@ use std::{
 use tauri::{State, WebviewWindow};
 use tokio::sync::Semaphore;
 
+#[path = "creator_visit_voice.rs"]
+mod visit_voice;
 #[path = "creator_task_scope.rs"]
 mod task_scope;
 #[path = "creator_named_parties.rs"]
@@ -184,6 +186,24 @@ pub(crate) async fn creator_turn_voice_for_player(
         if let Some((model_profile, text)) = context.spoken_scene.take() {
             return CreatorVoice::LocalModel { text, model_profile, presentation:None,
                 suggested_lead:None, witnessed_event:context.remembered_event() };
+        }
+        if let Some((comes_along, brief)) = context.checked_visit() {
+            let Some((owner, profile)) = model.creator_voice_runtime() else {
+                return fallback(Fallback::ModelUnavailable, None);
+            };
+            let Ok(_permit) = permits.try_acquire_owned() else {
+                return fallback(Fallback::Busy, None);
+            };
+            let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(&owner);
+            let generated = visit_voice::speak(comes_along, &brief, |req| run_generation(&owner, current, req));
+            if !current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            return match generated {
+                Ok(text) => CreatorVoice::LocalModel {text, model_profile:profile,
+                    presentation:None, suggested_lead:None, witnessed_event:context.remembered_event()},
+                Err(reason) => fallback(reason, None),
+            };
         }
         if let Some((source, evidence)) = &context.witnessed_motion {
             let fallback = |reason| CreatorVoice::AuthoredFallback {

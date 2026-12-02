@@ -764,15 +764,36 @@ impl CreatorRulesV1 {
             if ending.hint.as_ref().is_some_and(|hint| !safe_text(hint, 320, 160, false)) {
                 return Err(reject("InvalidCreatorRules", &format!("endings[{index}].hint allows 1–160 characters and up to 320 bytes.")));
             }
+            if let Some(condition) = &ending.condition {
+                let Some(stat) = self.stats.iter().find(|stat| stat.id == condition.stat) else {
+                    let field = format!("endings[{index}].condition.stat");
+                    let missing = if valid_id(&condition.stat, 32) {
+                        format!(" refers to missing stat '{}'.", condition.stat)
+                    } else {
+                        " must refer to a stat ID defined in this title.".to_owned()
+                    };
+                    let guidance = if self.stats.is_empty() {
+                        "Create a stat in Studio first or remove this condition.".to_owned()
+                    } else {
+                        let choices = self.stats.iter()
+                            .map(|stat| format!("{} ({})", stat.name, stat.id))
+                            .collect::<Vec<_>>().join(", ");
+                        format!("Choose an existing stat: {choices}.")
+                    };
+                    return Err(reject("InvalidCreatorRules", &format!("{field}{missing} {guidance}")));
+                };
+                if !(stat.min..=stat.max).contains(&condition.value) {
+                    return Err(reject("InvalidCreatorRules", &format!(
+                        "endings[{index}].condition.value is {}. Choose a value from {} to {} for {} ({}).",
+                        condition.value, stat.min, stat.max, stat.name, stat.id
+                    )));
+                }
+            }
             if !safe_text(&ending.title, 120, 40, false)
                 || !(1..=100).contains(&ending.min_turns)
                 || !(phrase(&ending.phrase)
                     || ending.phrase.is_empty() && (ending.condition.is_some() || ending.decision.is_some()))
                 || (ending.decision.is_some() && !ending.phrase.is_empty())
-                || ending
-                    .condition
-                    .as_ref()
-                    .is_some_and(|condition| !self.has_stat_threshold(condition))
             {
                 return Err(reject("InvalidCreatorRules", "endings requires a title up to 40 characters, an epilogue up to 400 characters / 512 bytes, a hint up to 160 characters / 320 bytes and a valid trigger."));
             }

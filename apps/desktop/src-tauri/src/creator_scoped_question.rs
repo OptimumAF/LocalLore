@@ -21,6 +21,64 @@ pub(super) fn answer(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let question = draft.trim().strip_suffix('?')?;
+    if let Some(facts) = &scene.situated_account {
+        // The question asks what our position supports, not whether an absent
+        // character has carried out a test. Choose an attributable statement or
+        // acknowledge that these facts cannot settle it.
+        let uncertain = "I can't establish that from here.";
+        let lower = question.to_lowercase();
+        let subject = lower.split_once(" about ").and_then(|(_, s)| s.split_once(" from ")).map(|(s, _)| s)?;
+        let significant = |s: &str| s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 2 && !matches!(*w, "the"|"this"|"that"|"our"|"your"|"some"|"any"))
+            .map(|w| w.to_lowercase().trim_end_matches('s').to_owned()).collect::<Vec<_>>();
+        let terms = significant(subject);
+        let names_subject = |fact: &str| {
+            // A room named for a material is not an observation of that material.
+            let subject_text = fact.to_lowercase().replace(&scene.here.to_lowercase(), "");
+            significant(&subject_text).iter().any(|w| terms.contains(w))
+        };
+        // A directly relevant observation remains useful even if it cannot
+        // settle the visitor's entire question. A shared opening remark can
+        // connect that subject to the speaker without assigning anybody a trial.
+        let own: Vec<_> = scene.own_scene_statements.iter().map(String::as_str)
+            .filter(|s| s.len() < 165 && s.ends_with('.') && names_subject(s)).collect();
+        let limits: Vec<_> = facts.iter().filter(|(_, limit)| *limit).map(|(line, _)| line.as_str()).collect();
+        let direct: Vec<_> = facts.iter().filter(|(line, limit)| !limit && names_subject(line))
+            .map(|(line, _)| line.as_str()).collect();
+        let mut answers: Vec<(String, Option<&str>)> = direct.into_iter()
+            .map(|line| (line.to_owned(), Some(line))).collect();
+        for statement in own {
+            if limits.is_empty() {
+                answers.push((statement.to_owned(), Some(statement)));
+            } else {
+                // Preserve what this person already said and label the actual
+                // observation boundary without inventing a check by the witness.
+                for &limit in &limits {
+                    let line = format!("{statement} {limit}");
+                    if line.len() < 240 { answers.push((line, Some(limit))); }
+                }
+            }
+        }
+        // Narrated biography is not first-person dialogue. The engine rejects a
+        // speaker tag; don't offer that generation and then lose the whole question.
+        if let Some(first) = scene.speaker.split_whitespace().next() {
+            answers.retain(|(line, _)| !(line.starts_with(&format!("{first} ")) || line.starts_with(&format!("{first},"))));
+        }
+        if answers.is_empty() { answers.push((uncertain.to_owned(), None)); }
+        answers.extend(limits.into_iter().map(|line| (line.to_owned(), Some(line))));
+        let wording: Vec<_> = answers.iter().map(|(s, _)| s).collect();
+        let raw = generate(Generation {role:Role::Narrator, max_tokens:100,
+            prompt:format!("Speak as {} at {}. The visitor asks {}. Choose the shared observation that directly answers from this position. Prefer a physical limit over a past remark when the visitor asks what they can know from their current position. If none of these facts supports the subject, say you can't establish it. Don't infer a visit by another person.",scene.speaker,scene.here,json!(draft)),
+            schema:Some(json!({"type":"object","properties":{"reply":{"enum":wording}},"required":["reply"],"additionalProperties":false}))}).ok()?;
+        let parsed:Value=serde_json::from_str(&raw).ok()?;
+        let (line,basis)=answers.into_iter().find(|(s,_)|Some(s.as_str())==parsed["reply"].as_str())?;
+        let mut wire=json!({"act":"respond","original":draft,"line":line});
+        if let Some(basis)=basis { wire["basis"]=json!(basis); }
+        let text=format!("Open scene: {wire}");
+        let label="What this position establishes";
+        return (checked(&text,label).as_deref()==Some("Scene conversation")).then(||
+            CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile.into() });
+    }
     if let Some(fact) = observation_for_question(scene, draft) {
         let label = "Ask what the evidence establishes";
         // The same source and its limitation must survive interpretation and

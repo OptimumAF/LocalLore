@@ -484,7 +484,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 |request| run_generation(&owner, current, request), checked_work) {
                 return if current() { answer } else { fallback(Fallback::Stale) };
             }
-            if scoped_question::observation_for_question(&scene, &draft).is_some() {
+            if scene.situated_account.is_some() || scoped_question::observation_for_question(&scene, &draft).is_some() {
                 // Keep the original source-grounded question when generation fails.
                 return fallback(Fallback::Grounded);
             }

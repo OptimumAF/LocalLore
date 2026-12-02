@@ -60,6 +60,41 @@ pub(super) fn asks_personal_preference(draft: &str) -> bool {
             ["would you", "do you want", "would feel", "would suit you"].iter().any(|s|t.contains(s))
 }
 
+/// A request for the limits of a position differs from asking what to do there.
+/// Keep only shared sentences about the subject or an explicit observation boundary.
+pub(super) fn situated_account(query: &[String], facts: &[&str]) -> Option<Vec<(String, bool)>> {
+    let text = query.join(" ");
+    let (_, tail) = text.split_once(" about ")?;
+    let (subject, position) = tail.split_once(" from ")?;
+    if !["here", "this spot", "this position", "where we stand", "where we re standing",
+        "where we are", "where you stand", "where you re standing"].contains(&position) {
+        return None;
+    }
+    let request = text.split_once(" about ")?.0.rsplit("what ").next()?;
+    let verbs: Vec<_> = request.split_whitespace()
+        .filter(|w| !matches!(*w, "honestly"|"actually"|"really"|"already"|"personally"|"still"|"confidently"))
+        .collect();
+    if !matches!(verbs.as_slice(),
+        ["can"|"could","we"|"you","say"|"tell"|"establish"|"verify"|"know"|"confirm"] |
+        ["do","we"|"you","know"]) {
+        return None;
+    }
+    let topics: Vec<_> = subject.split_whitespace().filter(|w| voice_keyword(w))
+        .map(noun_key).collect();
+    if topics.is_empty() { return None; }
+    let mut choices: Vec<_> = facts.iter().flat_map(|f| f.split_inclusive(['.', '!', '?']))
+        .map(str::trim).filter(|s| s.ends_with('.') && s.chars().count() <= 175)
+        .filter_map(|s| {
+            let lower = s.to_lowercase();
+            let limit = ["cannot see", "can't see", "cannot hear", "can't hear", "out of sight",
+                "out of earshot", "blocks the view", "not visible"].iter().any(|boundary| lower.contains(boundary));
+            (limit || words(s).any(|w| topics.contains(&noun_key(&w)))).then_some((s.to_owned(), limit))
+        }).collect();
+    choices.sort_by_cached_key(|(line, _)| std::cmp::Reverse(voice_relevance(query,line)));
+    choices.dedup();
+    Some(choices.into_iter().take(6).collect())
+}
+
 pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String> {
     let seeing = query.iter().any(|w| matches!(w.as_str(),"see"|"seen"|"visible"|"spot"|"sight"|"view"|"viewpoint")) ||
         query.windows(2).any(|p|p[0]=="make" && p[1]=="out");

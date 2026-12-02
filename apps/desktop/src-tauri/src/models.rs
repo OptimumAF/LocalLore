@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, TryLockError, Weak,
+        Arc, Condvar, Mutex, TryLockError, Weak,
     },
 };
 type SharedRuntime = Arc<Mutex<LocalRuntime>>;
@@ -203,10 +203,22 @@ struct Inner {
     runtime: Option<SharedRuntime>,
     profile: Option<PlayProfile>,
 }
+impl Inner {
+    fn cleanup_complete(&self) -> bool {
+        self.runtime.is_none()
+            && self.runtime_cleanup_witness.is_none()
+            && self.evaluation.is_none()
+            && self.retained_evaluations == 0
+            && self.starting.is_none()
+            && self.closing.is_none()
+            && !self.cleanup_uncertain
+    }
+}
 pub struct ModelManager {
     root: PathBuf,
     resource: PathBuf,
     inner: Mutex<Inner>,
+    startup_finished: Condvar,
     close_worker: Mutex<()>,
 }
 pub struct EvaluationReservation {
@@ -410,16 +422,21 @@ impl ModelManager {
     pub(crate) fn cleanup_complete(&self) -> bool {
         self.inner
             .try_lock()
-            .map(|s| {
-                s.runtime.is_none()
-                    && s.runtime_cleanup_witness.is_none()
-                    && s.evaluation.is_none()
-                    && s.retained_evaluations == 0
-                    && s.starting.is_none()
-                    && s.closing.is_none()
-                    && !s.cleanup_uncertain
-            })
+            .map(|s| s.cleanup_complete())
             .unwrap_or(false)
+    }
+
+    /// Only the retiring startup can acknowledge its own child. Wait off the UI
+    /// thread for its callback. A timeout or a changed job leaves close unconfirmed.
+    pub(crate) fn retired_cleanup_complete(&self, retirement: u64) -> bool {
+        let Ok(state) = self.inner.lock() else {
+            return false;
+        };
+        self.startup_finished
+            .wait_timeout_while(state, std::time::Duration::from_secs(60), |state| {
+                state.job == retirement && state.starting.is_some()
+            })
+            .is_ok_and(|(state, _)| state.job == retirement && state.cleanup_complete())
     }
 
     pub fn new(root: PathBuf, resource: PathBuf) -> Self {
@@ -427,6 +444,7 @@ impl ModelManager {
             root,
             resource,
             close_worker: Mutex::new(()),
+            startup_finished: Condvar::new(),
             inner: Mutex::new(Inner {
                 evaluation: None,
                 evaluation_sequence: 0,
@@ -619,6 +637,7 @@ impl ModelManager {
             let finished_startup = s.starting == Some(job);
             if finished_startup {
                 s.starting = None;
+                self.startup_finished.notify_all();
             }
             if s.closing == Some(job) {
                 s.closing = None;

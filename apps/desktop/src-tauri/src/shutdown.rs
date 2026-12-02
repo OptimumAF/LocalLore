@@ -22,17 +22,19 @@ pub(crate) fn drain_owned_work(
     evaluations.drain(epoch);
     archives.drain(epoch);
     let _ = evaluations.selected_cleanup_retired(epoch);
+    let retirement = retired.as_ref().map(|(job, _)| *job);
     models.close(host, retired);
     if let Some(host) = host {
         host.close_all();
     }
-    if models.cleanup_complete() {
+    let models_closed = retirement.is_some_and(|job| models.retired_cleanup_complete(job));
+    if models_closed {
         // Accepted handoff cleanup may have confirmed its actual witness only
         // during Models.close. Reconcile that same epoch's Job now, without
         // repeating uncertain cleanup or requiring another user close attempt.
         let _ = evaluations.selected_cleanup_retired(epoch);
     }
-    evaluations.cleanup_complete() && models.cleanup_complete()
+    evaluations.cleanup_complete() && models_closed
 }
 
 fn status(app: &tauri::AppHandle, phase: &str) {

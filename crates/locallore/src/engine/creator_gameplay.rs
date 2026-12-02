@@ -2759,6 +2759,14 @@ impl Engine {
         let speaker_facts = self.observed_facts(speaker, &self.scope, self.revision())?;
         let player_facts = self.observed_facts(player, &self.scope, self.revision())?;
         let origin = self.seed.initial_world.as_ref().ok_or(Error::Version)?;
+        if recipe.fixture_answers() {
+            if let Some(mut turn) = located_deed::answer(state, origin, &names, text, source) {
+                if turn.checked_change.is_some() && recipe.portable_handoffs() {
+                    handoff::apply(self, speaker, audience, source, &mut turn);
+                }
+                return Ok(turn);
+            }
+        }
         let prefix = self
             .seed
             .id

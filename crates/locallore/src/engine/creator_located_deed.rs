@@ -246,3 +246,100 @@ pub(super) fn assess(
         ))
     })
 }
+
+/// Only complete the immediately preceding, engine-checked question. The saved
+/// receipt supplies the deed, the two choices and the audience across a restart.
+pub(super) fn answer(
+    state: &mut CreatorState,
+    origin: &crate::story_authoring::InitialWorldOriginV1,
+    names: &Participants<'_>,
+    text: &str,
+    source: u64,
+) -> Option<GameplayTurn> {
+    let short = text
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_lowercase();
+    if short.is_empty()
+        || short.split_whitespace().count() > 5
+        || !short
+            .chars()
+            .all(|c| c.is_alphabetic() || c == ' ' || c == '-')
+    {
+        return None;
+    }
+    let receipt = names.social.engine.records.last()?.receipt()?;
+    let (original, speaker, audience) = receipt.request().intent.addressed_dialogue()?;
+    if speaker != names.listener || audience != names.social.audience {
+        return None;
+    }
+    let prior = receipt
+        .events()
+        .iter()
+        .find_map(|event| match event.outcome() {
+            Effect::CreatorDialogue(effects) => Some(effects),
+            _ => None,
+        })?;
+    let change = prior.checked_action.as_ref()?;
+    let (left, right) = prior.gameplay.iter().find_map(|effect| {
+        (effect.kind == CreatorGameplayKind::Setback)
+            .then_some(&effect.detail)?
+            .strip_prefix("Which do you mean, the ")?
+            .strip_suffix('?')?
+            .split_once(" or the ")
+    })?;
+    let mut turn = GameplayTurn::dialogue(text, &words(text).collect::<Vec<_>>(), names.recipe);
+    if matches!(
+        short.as_str(),
+        "cancel" | "never mind" | "nevermind" | "leave it" | "neither"
+    ) {
+        turn.checked_change = Some(change.clone());
+        turn.setback("All right. We'll leave it where it is.", source);
+        return Some(turn);
+    }
+    let choice = short.strip_prefix("the ").unwrap_or(&short);
+    let mut matches = [left, right].into_iter().filter(|label| {
+        *label == choice
+            || choice.strip_suffix(" one").is_some_and(|adjective| {
+                label
+                    .rsplit_once(' ')
+                    .is_some_and(|(modifiers, _)| modifiers == adjective)
+            })
+    });
+    let selected = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let (prefix, generic_head) = original
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim_end()
+        .rsplit_once(char::is_whitespace)?;
+    if !fixture(&generic_head.to_lowercase())
+        || !selected
+            .split_whitespace()
+            .last()?
+            .eq_ignore_ascii_case(generic_head)
+    {
+        return None;
+    }
+    // Keep the original actor, verb, object and preposition. Recheck current
+    // authority, destination, eligibility, commitments and one-time award.
+    let deed = format!("{prefix} {selected}");
+    let mut next = state.clone();
+    if !resolve_checked_change(
+        origin.creator_rules.as_ref()?,
+        &mut next,
+        origin,
+        names,
+        &deed,
+        source,
+        &mut turn,
+    ) || turn.checked_change.as_ref() != Some(change)
+    {
+        return None;
+    }
+    *state = next;
+    Some(turn)
+}

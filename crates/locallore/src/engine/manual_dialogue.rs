@@ -206,6 +206,9 @@ pub(super) enum CreatorRecipe {
     LocatedTitle,
     LocatedPlain,
     LocatedWatch(u8),
+    ClarifiedTitle,
+    ClarifiedPlain,
+    ClarifiedWatch(u8),
 }
 
 impl CreatorRecipe {
@@ -216,9 +219,9 @@ impl CreatorRecipe {
             .any(|c| c.action.is_some() && creator_gameplay::located_deed::placement(&c.phrase)));
         if placement {
             return match rules.filter(|r| r.follow_on.is_some()) {
-                Some(r) => Self::LocatedWatch(r.later_assignments.len() as u8),
-                None if has_objects => Self::LocatedTitle,
-                None => Self::LocatedPlain,
+                Some(r) => Self::ClarifiedWatch(r.later_assignments.len() as u8),
+                None if has_objects => Self::ClarifiedTitle,
+                None => Self::ClarifiedPlain,
             };
         }
         match rules.filter(|r| r.follow_on.is_some()) {
@@ -272,6 +275,18 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
+            (true, Some(660)) => &[Self::ClarifiedTitle],
+            (true, Some(661)) => &[Self::ClarifiedPlain],
+            (true, Some(version @ 662..=670)) => {
+                const WATCHES: [CreatorRecipe; 9] = {
+                    let mut entries = [CreatorRecipe::ClarifiedWatch(0); 9];
+                    let mut depth = 0;
+                    while depth < entries.len() { entries[depth] = CreatorRecipe::ClarifiedWatch(depth as u8); depth += 1; }
+                    entries
+                };
+                let index = (version-662) as usize;
+                &WATCHES[index..=index]
+            }
             (true, Some(649)) => &[Self::LocatedTitle],
             (true, Some(650)) => &[Self::LocatedPlain],
             (true, Some(version @ 651..=659)) => {
@@ -1178,10 +1193,11 @@ impl CreatorRecipe {
     pub(super) fn early_tool_history(self) -> bool {
         matches!(self, Self::EarlyToolsV29 | Self::EarlyToolsV30)
     }
-    pub(super) fn located_deeds(self) -> bool { matches!(self, Self::LocatedTitle | Self::LocatedPlain | Self::LocatedWatch(_)) }
+    pub(super) fn fixture_answers(self) -> bool { matches!(self, Self::ClarifiedTitle | Self::ClarifiedPlain | Self::ClarifiedWatch(_)) }
+    pub(super) fn located_deeds(self) -> bool { self.fixture_answers() || matches!(self, Self::LocatedTitle | Self::LocatedPlain | Self::LocatedWatch(_)) }
 
     pub(super) fn checked_title_tools(self) -> bool {
-        matches!(self, Self::CheckedToolTitle | Self::LocatedTitle)
+        matches!(self, Self::CheckedToolTitle | Self::LocatedTitle | Self::ClarifiedTitle)
     }
     pub(super) fn practical_methods(self) -> bool {
         matches!(self, Self::GroundedV29 | Self::EarlyToolsV29) || self.job_credit()
@@ -1411,7 +1427,7 @@ impl CreatorRecipe {
     }
     pub(super) fn later_assignment_count(self) -> usize {
         match self {
-            Self::Watch(count) | Self::ContextualWatch(count) | Self::WitnessedWatch(count) | Self::NegotiatedWatch(count) | Self::PracticalWatch(count) | Self::WitnessHandoffWatch(count) | Self::DirectedHandoffWatch(count) | Self::OpenTrialWatch(count) | Self::ComparativeWatch(count) | Self::RoleAssentWatch(count) | Self::SceneInquiryWatch(count) | Self::ControlledTrialWatch(count) | Self::KeeperCueWatch(count) | Self::SceneAccountWatch(count) | Self::AttestedWatch(count) | Self::ReportWatch(count) | Self::InitialSetupWatch(count) | Self::SituatedWatch(count) | Self::DirectedSceneWatch(count) | Self::WitnessDirectionWatch(count) | Self::OpenEpisodeWatch(count) | Self::SceneContinuationWatch(count) | Self::VerifiedVoiceWatch(count) | Self::ObservedActionWatch(count) | Self::WitnessedMotionWatch(count) | Self::PairedMotionWatch(count) | Self::IndependentMotionWatch(count) | Self::PositionedMotionWatch(count) | Self::LocatedMotionWatch(count) | Self::SituatedAdviceWatch(count) | Self::ScopedReturnWatch(count) | Self::WorkDivisionWatch(count) | Self::SeparateWorkWatch(count) | Self::AddressedWorkWatch(count) | Self::SpokenDeliveryWatch(count) | Self::CoveredShiftWatch(count) | Self::ReportRelayWatch(count) | Self::ConfirmedInspectionWatch(count) | Self::DetailedInspectionWatch(count) | Self::SecondLookWatch(count) | Self::OfferedLookWatch(count) | Self::LivedWatch(count) | Self::AddressedPlacesWatch(count) | Self::SpokenTermsWatch(count) | Self::SignalTermsWatch(count) | Self::NamedSignalWatch(count) | Self::StudioPledgeWatch(count) | Self::QualifiedActionWatch(count) | Self::TaskReplyWatch(count) | Self::NamedDeedWatch(count) | Self::ObserverSetupWatch(count) | Self::PositionedTrialWatch(count) | Self::ObserverAccountWatch(count) | Self::ActiveLoanWatch(count) | Self::LocatedWatch(count) => usize::from(count),
+            Self::Watch(count) | Self::ContextualWatch(count) | Self::WitnessedWatch(count) | Self::NegotiatedWatch(count) | Self::PracticalWatch(count) | Self::WitnessHandoffWatch(count) | Self::DirectedHandoffWatch(count) | Self::OpenTrialWatch(count) | Self::ComparativeWatch(count) | Self::RoleAssentWatch(count) | Self::SceneInquiryWatch(count) | Self::ControlledTrialWatch(count) | Self::KeeperCueWatch(count) | Self::SceneAccountWatch(count) | Self::AttestedWatch(count) | Self::ReportWatch(count) | Self::InitialSetupWatch(count) | Self::SituatedWatch(count) | Self::DirectedSceneWatch(count) | Self::WitnessDirectionWatch(count) | Self::OpenEpisodeWatch(count) | Self::SceneContinuationWatch(count) | Self::VerifiedVoiceWatch(count) | Self::ObservedActionWatch(count) | Self::WitnessedMotionWatch(count) | Self::PairedMotionWatch(count) | Self::IndependentMotionWatch(count) | Self::PositionedMotionWatch(count) | Self::LocatedMotionWatch(count) | Self::SituatedAdviceWatch(count) | Self::ScopedReturnWatch(count) | Self::WorkDivisionWatch(count) | Self::SeparateWorkWatch(count) | Self::AddressedWorkWatch(count) | Self::SpokenDeliveryWatch(count) | Self::CoveredShiftWatch(count) | Self::ReportRelayWatch(count) | Self::ConfirmedInspectionWatch(count) | Self::DetailedInspectionWatch(count) | Self::SecondLookWatch(count) | Self::OfferedLookWatch(count) | Self::LivedWatch(count) | Self::AddressedPlacesWatch(count) | Self::SpokenTermsWatch(count) | Self::SignalTermsWatch(count) | Self::NamedSignalWatch(count) | Self::StudioPledgeWatch(count) | Self::QualifiedActionWatch(count) | Self::TaskReplyWatch(count) | Self::NamedDeedWatch(count) | Self::ObserverSetupWatch(count) | Self::PositionedTrialWatch(count) | Self::ObserverAccountWatch(count) | Self::ActiveLoanWatch(count) | Self::LocatedWatch(count) | Self::ClarifiedWatch(count) => usize::from(count),
             _ => 0,
         }
     }
@@ -1592,6 +1608,9 @@ impl CreatorRecipe {
             Self::ActiveLoanTitle => Some(646),
             Self::ActiveLoanPlain => Some(647),
             Self::CheckedToolTitle => Some(648),
+            Self::ClarifiedTitle => Some(660),
+            Self::ClarifiedPlain => Some(661),
+            Self::ClarifiedWatch(n) => Some(662 + u16::from(n)),
             Self::LocatedTitle => Some(649),
             Self::LocatedPlain => Some(650),
             Self::LocatedWatch(n) => Some(651 + u16::from(n)),

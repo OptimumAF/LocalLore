@@ -386,8 +386,8 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
         .title("LocalLore")
         .inner_size(1280.0, 900.0)
         .min_inner_size(360.0, 480.0)
-        // Harness builds never show, activate or capture the user's desktop.
-        .visible(!testing && !secondary)
+        // The native close control must appear only after Tauri has attached its listeners.
+        .visible(false)
         .focused(false)
         .on_navigation(allows_app_navigation)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
@@ -409,6 +409,8 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
             area.height.saturating_sub(110).min(900),
         ))?;
         window.set_position(tauri::PhysicalPosition::new(origin.x + 24, origin.y + 40))?;
+    }
+    if !testing {
         window.show()?;
     }
     #[cfg(feature = "dev-harness")]

@@ -39,7 +39,7 @@ fn status(app: &tauri::AppHandle, phase: &str) {
     // Fixed bounded metadata only. Emission failure cannot certify cleanup.
     let _ = app.emit("locallore-close-status", json!({"version":1,"phase":phase}));
 }
-fn continuation_failed(app: &tauri::AppHandle, ticket: CloseTicket) {
+fn continuation_failed(app: &tauri::AppHandle, ticket: CloseTicket, operation: &str) {
     let restored = app
         .state::<WorkspaceState>()
         .close_gate
@@ -47,6 +47,7 @@ fn continuation_failed(app: &tauri::AppHandle, ticket: CloseTicket) {
         .map(|mut gate| gate.continuation_failed(ticket))
         .unwrap_or(false);
     if restored {
+        eprintln!("LocalLore close: {operation} failed after worker cleanup");
         status(app, "close_failed");
     }
 }
@@ -64,8 +65,12 @@ fn continue_close(app: &tauri::AppHandle, ticket: CloseTicket) {
                 crate::shutdown_harness::phase("destroy_issued", epoch);
                 if let Some(window) = handle.get_webview_window(&format!("main-{epoch}")) {
                     if window.destroy().is_err() {
-                        continuation_failed(&handle, ticket);
+                        continuation_failed(&handle, ticket, "destroy window");
                     }
+                } else {
+                    // A missing lookup is not a native Destroyed event. Restore the
+                    // same confirmed ticket so the reader can retry this close.
+                    continuation_failed(&handle, ticket, "resolve window");
                 }
             }
             Continuation::Exit { code } => {
@@ -75,7 +80,7 @@ fn continue_close(app: &tauri::AppHandle, ticket: CloseTicket) {
             }
         });
         if scheduled.is_err() {
-            continuation_failed(app, ticket);
+            continuation_failed(app, ticket, "schedule close");
         }
     }
 }

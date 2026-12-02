@@ -34,6 +34,8 @@ mod spoken_question;
 mod division;
 #[path = "creator_scoped_question.rs"]
 mod scoped_question;
+#[path = "creator_two_part_question.rs"]
+mod two_part_question;
 #[path = "creator_opening_question.rs"]
 mod opening_question;
 #[path = "creator_personal_voice.rs"]
@@ -450,6 +452,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             if let Some(answer)=choice_question::account(&scene,&draft,&profile, |r|run_generation(&owner,current,r),checked_work) {
                 return if current() {answer} else {fallback(Fallback::Stale)};
+            }
+            if let Some((text,label)) = two_part_question::answer(&scene,&draft,|r| run_generation(&owner,current,r)) {
+                if current() && checked_work(&text,label).as_deref()==Some("Scene conversation") {
+                    return CreatorInterpretation::LocalModel {candidate:CreatorActionCandidate {label:label.into(),text},model_profile:profile};
+                }
             }
             if let Some(answer) = scoped_question::answer(&scene, &draft, &profile,
                 |request| run_generation(&owner, current, request), checked_work) {

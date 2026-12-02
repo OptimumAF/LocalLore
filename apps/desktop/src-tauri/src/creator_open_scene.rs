@@ -209,6 +209,7 @@ fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String
         || !spoken_question::displayable_speech(line, &scene.own_persona)
         || line.chars().any(char::is_control)
         || draft.to_lowercase().contains(content)
+        || spoken_question::echoes_player(draft, line)
         || [
             "the player",
             "the speaker",
@@ -351,7 +352,25 @@ fn personal_purpose(draft: &str) -> Option<&str> {
 }
 
 fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<String> {
-    let mut phrases = detail_phrases(draft);
+    // An article in a condition or a question is not a newly placed prop.
+    // Preserve a performed clause in mixed action-and-speech turns.
+    let mut phrases=vec![String::new()];
+    for sentence in draft.split_inclusive(['.', '!', '?', ';', '\n']) {
+        for clause in sentence.split([',', ':']) {
+            let clause=clause.trim();
+            let lower=clause.to_ascii_lowercase();
+            let aside=["before ", "after ", "while ", "until ", "unless ", "if ", "when "].iter().any(|p|lower.starts_with(p));
+            let question=sentence.trim_end().ends_with('?');
+            let asserted=["i ", "we ", "there is ", "there's ", "there are ", "here is ", "here's "]
+                .iter().any(|p|lower.starts_with(p));
+            if aside || question && !asserted {continue;}
+            let end = [" while ", " before ", " until ", " and what ", " and how ", " and why ", " and which ", " and can "]
+                .iter().filter_map(|delimiter|lower.find(delimiter)).min().unwrap_or(clause.len());
+            for phrase in detail_phrases(&clause[..end]) {
+                if !phrase.is_empty() && !phrases.contains(&phrase) {phrases.push(phrase);}
+            }
+        }
+    }
     let room = scene.evidence.join(" ").to_lowercase();
     let introduced = shared
         .iter()
@@ -386,6 +405,24 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
         }
     }
     phrases
+}
+
+/// Incidental waiting belongs to the surrounding conversation. A temporal
+/// action starts an independent clause and is chosen by the player.
+fn chooses_time_passage(draft:&str)->bool {
+    let text=draft.to_lowercase().replace('’',"'");
+    text.split(['.', '!', '?', ';', '\n']).any(|sentence| {
+        let sentence=sentence.trim();
+        if ["what if ", "if ", "suppose ", "imagine ", "did ", "should ", "could ", "can ", "would ", "do "].iter().any(|p|sentence.starts_with(p)){return false;}
+        sentence.split([',', ':']).flat_map(|c|c.split(" and then ")).flat_map(|c|c.split(" and i ").enumerate().map(|(i,x)|if i>0{format!("i {x}")}else{x.to_owned()}))
+          .any(|clause|{
+            let clause=clause.trim().trim_start_matches("then ").trim_start_matches("now ");
+            ["i wait","we wait","i'll wait","we'll wait","let's wait","i choose to wait","i decide to wait",
+            "i let time pass","we let time pass","let time pass","skip ahead","skip forward","jump ahead",
+            "move ahead in time","fast forward","fast-forward","some time later","after a while"].iter().any(|p|
+               clause==*p || clause.strip_prefix(p).is_some_and(|rest|rest.starts_with(' ')))
+          })
+    })
 }
 
 fn directed_act(act: Act, draft: &str, detail: &str, purpose: Option<&str>) -> Act {
@@ -455,25 +492,7 @@ fn directed_act(act: Act, draft: &str, detail: &str, purpose: Option<&str>) -> A
                     "for me",
                 ]))
         }
-        Act::Wait => !mentions(&[
-            "i wait",
-            "we wait",
-            "i'll wait",
-            "i’ll wait",
-            "we'll wait",
-            "we’ll wait",
-            "let's wait",
-            "let’s wait",
-            "skip",
-            "time pass",
-            "fast forward",
-            "fast-forward",
-            "jump ahead",
-            "some time later",
-            "after a while",
-            "until later",
-            "move ahead",
-        ]),
+        Act::Wait => !chooses_time_passage(draft),
         _ => false,
     };
     if unsupported {

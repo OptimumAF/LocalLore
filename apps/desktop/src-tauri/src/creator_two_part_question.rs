@@ -79,6 +79,26 @@ fn stem(word: &str) -> &str {
         .unwrap_or(word)
 }
 
+// A question can smuggle in an unobserved feature as a definite possession.
+// Keep such a premise only if this speaker's evidence actually contains it.
+fn supported_possessions(question: &str, evidence: &str) -> bool {
+    let normalize = |s: &str| s.to_lowercase().replace('’', "'");
+    let evidence = normalize(evidence);
+    let question = normalize(question);
+    let words = question
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    words.windows(2).all(|pair| {
+        let owner = pair[0];
+        !owner.ends_with("'s")
+            || matches!(
+                owner,
+                "it's" | "what's" | "who's" | "where's" | "that's" | "there's" | "let's"
+            )
+            || evidence.contains(&format!("{owner} {}", pair[1]))
+    })
+}
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -147,7 +167,7 @@ pub(super) fn answer(
     let reply = if wants_question {
         // Generate as though addressing that person directly. Repeating the
         // player's wording here makes a small model ask for instructions.
-        let prompt=format!("You are {} at {}. Here is what you personally have to go on: {}. Speak to the person with firsthand knowledge. Ask them ONE short question about the visible detail. What did THEY see, intend or notice? Say just your own direct question.",scene.speaker,scene.here,json!(fact));
+        let prompt=format!("You are {} at {}. Here is what you personally have to go on: {}. Speak to the person with firsthand knowledge. Ask them ONE short question about the visible detail. What did THEY see, intend or notice? Use “you” for the maker or witness. Ask what they noticed without assuming any other physical detail. Say just your own direct question.",scene.speaker,scene.here,json!(fact));
         let form = r"^(What did you|What was|Where did you|Which part|How did you|Did you|Was the|When did you|Could you show me) [^.!?\n]{5,93}\?$";
         let gen=generate(Generation{role:Role::Narrator,prompt,max_tokens:70,schema:Some(json!({"type":"object","properties":{"ask":{"type":"string","pattern":form}},"required":["ask"],"additionalProperties":false}))}).ok();
         let free = gen
@@ -156,7 +176,8 @@ pub(super) fn answer(
             .filter(|ask| {
                 let words = observation_topic(ask);
                 let low = ask.to_lowercase();
-                !low.contains("the person")
+                supported_possessions(ask, fact)
+                    && !low.contains("the person")
                     && !low.contains("would you like to")
                     && !low.contains("what did you mean")
                     && words.iter().any(|w| known.iter().any(|n| stem(n) == stem(w)))

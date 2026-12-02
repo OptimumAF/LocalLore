@@ -3,6 +3,16 @@
 use super::*;
 use locallore::host::creator_voice::WayfindingScene;
 
+pub(super) fn observation_for_question<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<&'a str> {
+    let question = draft.trim().strip_suffix('?')?;
+    let first = question.split_whitespace().next()?.to_ascii_lowercase();
+    if question.contains(['.', '?', '!', ';'])
+        || !matches!(first.as_str(), "what" | "which" | "how" | "can" | "could" | "do" | "does" | "would") {
+        return None;
+    }
+    scene.observation_under_constraint.as_deref()
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -11,10 +21,7 @@ pub(super) fn answer(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let question = draft.trim().strip_suffix('?')?;
-    if question.contains(['.', '?', '!', ';', '\n']) {
-        return None;
-    }
-    if let Some(fact) = scene.observation_under_constraint.as_deref() {
+    if let Some(fact) = observation_for_question(scene, draft) {
         let label = "Ask what the evidence establishes";
         // The same source and its limitation must survive interpretation and
         // speech. A question about a thing introduces no new physical detail.
@@ -40,6 +47,9 @@ pub(super) fn answer(
                 model_profile: profile.into(),
             }
         });
+    }
+    if question.contains(['.', '?', '!', ';', '\n']) {
+        return None;
     }
     let lower = question.to_lowercase();
     let words: Vec<_> = lower

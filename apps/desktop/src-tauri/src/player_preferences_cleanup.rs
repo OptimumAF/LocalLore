@@ -123,6 +123,77 @@ fn scrub_aggregate(
     }
 }
 
+pub(super) fn preview_resources(
+    path: &Path,
+    story: &str,
+) -> Result<serde_json::Value, &'static str> {
+    #[derive(Default, serde::Serialize)]
+    struct Counts {
+        direct: usize,
+        recent_entries: usize,
+        preview_entries: usize,
+        selected: usize,
+    }
+    let mut count = Counts::default();
+    if path.try_exists().map_err(|_| "Io")? {
+        let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| "Io")?;
+        connection
+            .busy_timeout(crate::selected_story_preference::BUSY_TIMEOUT)
+            .map_err(|_| "Io")?;
+        let tx = connection.transaction().map_err(|_| "Io")?;
+        if table_exists(&tx, "player_preferences")? {
+            let (archived_title, reserved): (bool, bool) = tx
+                .query_row(
+                    "SELECT
+                    EXISTS (SELECT 1 FROM player_preferences WHERE preference_key = ?1),
+                    EXISTS (SELECT 1 FROM player_preferences WHERE preference_key IN (?2, ?3))",
+                    params![
+                        format!("locallore.creator.archived-title.v1:{story}"),
+                        format!("{PENDING_PREFIX}{story}"),
+                        format!("{RECEIPT_PREFIX}{story}"),
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|_| "Io")?;
+            if archived_title {
+                return Err("UnsupportedStoryKind");
+            }
+            if reserved {
+                return Err("StoryCleanupPending");
+            }
+            for (key, value) in read(&tx).map_err(|_| "Io")? {
+                if direct_owner(&key).as_deref() == Some(story) {
+                    count.direct += 1;
+                } else if matches!(key.as_str(), RECENT | PREVIEWS) {
+                    let rows: Vec<Value> =
+                        serde_json::from_str(&value).map_err(|_| "InvalidInput")?;
+                    let owned = rows
+                        .iter()
+                        .filter(|row| aggregate_owner(&key, row).as_deref() == Some(story))
+                        .count();
+                    if key == RECENT {
+                        count.recent_entries = owned;
+                    } else {
+                        count.preview_entries = owned;
+                    }
+                }
+            }
+        }
+        if table_exists(&tx, "selected_story")? {
+            count.selected = tx
+                .query_row(
+                    "SELECT count(*) FROM selected_story WHERE story = ?1",
+                    [story],
+                    |row| row.get(0),
+                )
+                .map_err(|_| "Io")?;
+        }
+        tx.commit().map_err(|_| "Io")?;
+    }
+    serde_json::to_value(count).map_err(|_| "Internal")
+}
+
 fn retired_stories(connection: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     // The next ASCII delimiter closes this exact indexed prefix range.
     let mut query = connection.prepare(

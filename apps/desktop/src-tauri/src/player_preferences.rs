@@ -2,6 +2,9 @@ use crate::{selected_story_preference, WorkspaceState};
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "player_preferences_cleanup.rs"]
+mod cleanup;
+
 const MAX_KEY_BYTES: usize = 512;
 const MAX_STORE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ENTRIES: usize = 32_768;
@@ -66,7 +69,14 @@ fn read(connection: &Connection) -> rusqlite::Result<Snapshot> {
     let mut statement = connection
         .prepare("SELECT preference_key, value FROM player_preferences WHERE value IS NOT NULL")?;
     let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    rows.collect()
+    let mut snapshot = Snapshot::new();
+    for row in rows {
+        let (key, value): (String, String) = row?;
+        if !key.starts_with(cleanup::RECEIPT_PREFIX) {
+            snapshot.insert(key, value);
+        }
+    }
+    Ok(snapshot)
 }
 
 /// The archive subsequently matches each candidate against a verified accepted turn.
@@ -74,7 +84,11 @@ pub(crate) fn archive_snapshot(path: &Path) -> Result<Snapshot, String> {
     exchange(path, Snapshot::new(), Changes::new()).map_err(str::to_owned)
 }
 
-fn exchange(path: &Path, seed: Snapshot, changes: Changes) -> Result<Snapshot, &'static str> {
+fn exchange(
+    path: &Path,
+    mut seed: Snapshot,
+    mut changes: Changes,
+) -> Result<Snapshot, &'static str> {
     validate(
         seed.iter()
             .map(|(key, value)| (key, Some(value)))
@@ -110,6 +124,7 @@ fn exchange(path: &Path, seed: Snapshot, changes: Changes) -> Result<Snapshot, &
         )
         .map_err(|_| "Io")?;
     let seeded = !seed.is_empty();
+    cleanup::protect_exchange(&transaction, &mut seed, &mut changes)?;
     // An existing row, including a deletion, owns the key after migration.
     {
         let mut insert = transaction
@@ -165,12 +180,7 @@ pub(crate) async fn player_preferences(
     changes: Option<Changes>,
     seed: Option<Snapshot>,
 ) -> Result<Snapshot, String> {
-    player_preferences_for_player(
-        window.label(),
-        workspace.inner(),
-        changes,
-        seed,
-    ).await
+    player_preferences_for_player(window.label(), workspace.inner(), changes, seed).await
 }
 
 pub(crate) async fn player_preferences_for_player(
@@ -179,10 +189,7 @@ pub(crate) async fn player_preferences_for_player(
     changes: Option<Changes>,
     seed: Option<Snapshot>,
 ) -> Result<Snapshot, String> {
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let lease = workspace.lease.clone();
     let path = workspace
         .path

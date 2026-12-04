@@ -8,10 +8,12 @@ export function MemoryMaintenancePanel({
     maintenance,
     context,
     receipt,
+    statusOnly = false,
 }: {
     maintenance: MemoryMaintenanceController;
     context: MemoryContext | null;
     receipt?: { turn: string; revision: number };
+    statusOnly?: boolean;
 }) {
     const s = useSyncExternalStore(
         maintenance.subscribe,
@@ -20,17 +22,29 @@ export function MemoryMaintenancePanel({
     );
     if (!context || !maintenance.matchesContext(context)) return null;
     const job = s.reply?.maintenance.job;
+    const title = statusOnly
+        ? "current-memory-job-status-title"
+        : "memory-maintenance-title";
     return (
         <section
             className="memory-maintenance-panel"
-            aria-labelledby="memory-maintenance-title"
+            aria-labelledby={title}
             style={{ minWidth: 0, overflowWrap: "anywhere" }}
         >
-            <h2 id="memory-maintenance-title">Derived memory</h2>
-            <p>
-                Summaries and search data derived from accepted history. These
-                controls do not change events or what characters know.
-            </p>
+            <h2 id={title}>
+                {statusOnly ? "Current derived memory job" : "Derived memory"}
+            </h2>
+            {statusOnly ? (
+                <p>
+                    Read status for the current accepted revision. The selected
+                    turn keeps its recorded stages.
+                </p>
+            ) : (
+                <p>
+                    Summaries and search data derived from accepted history.
+                    These controls do not change events or what characters know.
+                </p>
+            )}
             <dl>
                 <dt>Selected story / timeline</dt>
                 <dd>
@@ -80,7 +94,7 @@ export function MemoryMaintenancePanel({
                             : "Idle"}
                 </dd>
             </dl>
-            {receipt && (
+            {!statusOnly && receipt && (
                 <p className="memory-receipt">
                     Displayed player receipt: <code>{receipt.turn}</code>,
                     accepted revision {receipt.revision}.
@@ -99,60 +113,74 @@ export function MemoryMaintenancePanel({
                     disabled={!maintenance.can("status")}
                     onClick={() => void maintenance.act("status")}
                 >
-                    Read memory status
+                    {statusOnly
+                        ? "Read current memory job status"
+                        : "Read memory status"}
                 </button>
-                <button
-                    disabled={!maintenance.can("admit")}
-                    onClick={() => void maintenance.act("admit")}
-                >
-                    Prepare derived memory
-                </button>
-                <button
-                    disabled={!maintenance.can("step")}
-                    onClick={() => void maintenance.act("step")}
-                >
-                    Process one chunk
-                </button>
-                <button
-                    disabled={!maintenance.can("cancel")}
-                    onClick={() => void maintenance.act("cancel")}
-                >
-                    Cancel memory job
-                </button>
-                <button
-                    disabled={!maintenance.can("prune")}
-                    onClick={() => void maintenance.act("prune")}
-                >
-                    Prune finished job
-                </button>
-                <button
-                    disabled={s.busy || !s.operation?.running}
-                    onClick={() => void maintenance.stop()}
-                >
-                    Stop current operation
-                </button>
+                {!statusOnly && (
+                    <>
+                        <button
+                            disabled={!maintenance.can("admit")}
+                            onClick={() => void maintenance.act("admit")}
+                        >
+                            Prepare derived memory
+                        </button>
+                        <button
+                            disabled={!maintenance.can("step")}
+                            onClick={() => void maintenance.act("step")}
+                        >
+                            Process one chunk
+                        </button>
+                        <button
+                            disabled={!maintenance.can("cancel")}
+                            onClick={() => void maintenance.act("cancel")}
+                        >
+                            Cancel memory job
+                        </button>
+                        <button
+                            disabled={!maintenance.can("prune")}
+                            onClick={() => void maintenance.act("prune")}
+                        >
+                            Prune finished job
+                        </button>
+                        <button
+                            disabled={s.busy || !s.operation?.running}
+                            onClick={() => void maintenance.stop()}
+                        >
+                            Stop current operation
+                        </button>
+                    </>
+                )}
             </div>
-            <label style={{ display: "block", marginBlock: "0.75rem" }}>
-                <input
-                    type="checkbox"
-                    checked={s.consent}
-                    disabled={s.busy || !!s.operation?.running || s.uncertain}
-                    onChange={(e) => maintenance.consent(e.target.checked)}
-                />{" "}
-                I approve preparing derived data or pruning this finished job.
-                Canonical history is preserved.
-            </label>
-            <p>
-                Each step processes one bounded chunk. Cancelled jobs require
-                explicit pruning and a new admission to restart. Model-generated
-                summaries are unavailable.
-            </p>
-            {job?.status === "stale" && (
-                <p>
-                    Cancel this stale job first, then read its saved outcome
-                    before pruning. A stale view alone does not mark a pending
-                    job finished.
-                </p>
+            {!statusOnly && (
+                <>
+                    <label style={{ display: "block", marginBlock: "0.75rem" }}>
+                        <input
+                            type="checkbox"
+                            checked={s.consent}
+                            disabled={
+                                s.busy || !!s.operation?.running || s.uncertain
+                            }
+                            onChange={(e) =>
+                                maintenance.consent(e.target.checked)
+                            }
+                        />{" "}
+                        I approve preparing derived data or pruning this
+                        finished job. Canonical history is preserved.
+                    </label>
+                    <p>
+                        Each step processes one bounded chunk. Cancelled jobs
+                        require explicit pruning and a new admission to restart.
+                        Model-generated summaries are unavailable.
+                    </p>
+                    {job?.status === "stale" && (
+                        <p>
+                            Cancel this stale job first, then read its saved
+                            outcome before pruning. A stale view alone does not
+                            mark a pending job finished.
+                        </p>
+                    )}
+                </>
             )}
             {s.error && <p role="alert">Memory operation: {s.error}</p>}
             {s.notice && <p role="status">{s.notice}</p>}

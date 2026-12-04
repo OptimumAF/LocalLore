@@ -1024,7 +1024,21 @@ export function App({
                         <QueryInspector controller={c} state={s} />
                     ) : (
                         <>
-                            <TurnDebugger controller={c} state={s} />
+                            <TurnDebugger
+                                controller={c}
+                                state={s}
+                                memoryStatus={
+                                    maintenance &&
+                                    maintenanceContext &&
+                                    selected && (
+                                        <MemoryMaintenancePanel
+                                            maintenance={maintenance}
+                                            context={maintenanceContext()}
+                                            statusOnly
+                                        />
+                                    )
+                                }
+                            />
                             {capture && (
                                 <CapturePanel
                                     controller={capture}

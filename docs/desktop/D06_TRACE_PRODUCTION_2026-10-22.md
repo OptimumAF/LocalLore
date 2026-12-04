@@ -80,6 +80,11 @@ authority through other trusted application references.
   No retrieval miss explanation or stale-summary success is fabricated. Those
   injections await the actual #10/#11 capabilities and remain outside this gate.
 
+The desktop Turn Debugger also lets a player explicitly read the derived-memory
+job status for the current saved Domain 1 story revision. This uses the existing
+player-view permissions and status operation. It leaves the recorded stages of
+the selected attempt unchanged and does not prepare or run a maintenance job.
+
 Existing32-attempt/24-stage/64KiB complete-JSON bounds, default disable/clear,
 unknown provenance, private read controls and full-capture Unsupported remain.
 Trace fields never enter the model prompt or canonical Receipt. No raw input,

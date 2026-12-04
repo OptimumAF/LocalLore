@@ -576,6 +576,58 @@ for (const [label, mutate] of [
         "stale panel cannot render old context metadata",
     );
 }
+{
+    const t = transport(),
+        controller = new Controller(t.invoke);
+    controller.contextChanged(c);
+    const renderStatus = (context = c) =>
+        renderToStaticMarkup(
+            createElement(MemoryMaintenancePanel, {
+                maintenance: controller,
+                context,
+                statusOnly: true,
+            }),
+        );
+    check(
+        renderStatus().includes("Not read") && t.calls.length === 0,
+        "trace status is passive until explicitly read",
+    );
+    t.queue.push(done(c, "status", job("complete")));
+    await controller.act("status");
+    const markup = renderStatus();
+    check(
+        markup.includes("Current derived memory job") &&
+            markup.includes("Read current memory job status") &&
+            markup.includes("<dd>complete</dd>") &&
+            markup.includes("4 of 4") &&
+            t.calls.length === 1,
+        "trace status shows the current reply and revision after one read",
+    );
+    check(
+        ![
+            "Prepare derived memory",
+            "Process one chunk",
+            "Cancel memory job",
+            "Prune finished job",
+            "Stop current operation",
+            'type="checkbox"',
+        ].some((control) => markup.includes(control)),
+        "trace status offers no job mutation controls",
+    );
+    const other = context({ expected_head: 5 });
+    check(
+        renderStatus(other) === "",
+        "trace status hides a reply from an earlier revision",
+    );
+    const spectator = context({ observer: "omniscient", epoch: 2 });
+    controller.contextChanged(spectator);
+    check(
+        !controller.can("status") &&
+            renderStatus(spectator).includes("Not read") &&
+            t.calls.length === 1,
+        "trace status does not grant a story-lab spectator maintenance access",
+    );
+}
 await writeFile(
     path.join(directory, "memory-maintenance-mock-summary.json"),
     JSON.stringify(

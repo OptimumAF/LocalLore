@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Controller } from "./controller";
 import type { State } from "./model";
 import { attemptKey, traceStages } from "./trace-model";
@@ -28,9 +29,11 @@ const eligibilityReasons = {
 export function TurnDebugger({
     controller: c,
     state: s,
+    memoryStatus,
 }: {
     controller: Controller;
     state: State;
+    memoryStatus?: ReactNode;
 }) {
     if (!s.trace.shown) return null;
     const currentState = s === c.get();
@@ -468,6 +471,7 @@ export function TurnDebugger({
                     )}
                 </>
             )}
+            {currentState && memoryStatus}
             <details className="trace-limits" open>
                 <summary>Unavailable evidence & retention</summary>
                 <p>
@@ -476,8 +480,7 @@ export function TurnDebugger({
                     {s.playV2
                         ? "Private capture and legacy inspection are unavailable through this metadata surface."
                         : "Story Lab omniscient inspection can explicitly opt into separate future-attempt private capture."}{" "}
-                    Summary maintenance and model hidden reasoning are
-                    unavailable.
+                    Model hidden reasoning is unavailable.
                 </p>
                 <p>
                     Private capture and exact export require separate consent.

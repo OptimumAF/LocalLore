@@ -2,7 +2,8 @@
 //! a reply. The local model selects among speaker-scoped authored lines.
 use super::*;
 
-pub(crate) const PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
+pub(crate) const PROMPT_VERSION: &str = "locallore-scoped-dialogue-v2";
+pub(crate) const LEGACY_PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
 pub(crate) const POLICY: &str = "scoped-authored-dialogue-v1";
 #[cfg(feature = "host")]
 pub(crate) const SCHEMA_ID: &str = "locallore-scoped-reply-choice-v1";
@@ -45,14 +46,18 @@ struct Question<'a> {
     lines: ReplySet,
 }
 
+fn addressed_body<'a>(text: &'a str, speaker: &str) -> Option<&'a str> {
+    text.trim()
+        .trim_start_matches(['"', '“'])
+        .split_once([',', ':', '!', '—'])
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(speaker))
+        .map(|(_, utterance)| utterance.trim_start())
+}
+
 // Read the question after the condition so a verb in the imagined setup
 // does not turn the answer into a response to a borrowing request.
 fn conditional_consequence(text: &str, speaker: &str) -> Option<Vec<String>> {
-    let text = text.trim().trim_start_matches(['"', '“']);
-    let text = text
-        .split_once([',', ':', '!', '—'])
-        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(speaker))
-        .map_or(text, |(_, utterance)| utterance.trim_start());
+    let text = addressed_body(text, speaker).unwrap_or(text);
     let (setup, consequence) = text.split_once(',')?;
     let setup = prose_words(setup);
     setup
@@ -121,7 +126,18 @@ fn lines_for(
     })
 }
 
-fn question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuestionWording {
+    AddressedFollowup,
+    WholeTurn,
+    BeforeConditionalAnswers,
+}
+
+fn question<'a>(
+    engine: &Engine,
+    request: &'a Request,
+    wording: QuestionWording,
+) -> Option<Question<'a>> {
     if engine.seed().id != crate::lantern_adventure::SEED_ID {
         return None;
     }
@@ -140,7 +156,18 @@ fn question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
     {
         return None;
     }
-    let topic = subject(&words).or_else(|| {
+    // A plan can mention a different object or action from the question.
+    // Keep the complete Say while using the addressed follow-up first.
+    let asked = if wording == QuestionWording::AddressedFollowup {
+        text.trim_end()
+            .rsplit_once(['.', '\n'])
+            .and_then(|(_, followup)| addressed_body(followup, speaker))
+            .unwrap_or(text)
+    } else {
+        text
+    };
+    let asked_words = prose_words(asked);
+    let topic = subject(&asked_words).or_else(|| subject(&words)).or_else(|| {
         // A brief follow-up can carry the last question's subject only within
         // this audience. An intervening turn with anyone else breaks the link.
         if !["there", "where", "look", "check"]
@@ -164,6 +191,11 @@ fn question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
                 _ => None,
             })
     })?;
+    let conditional = if wording == QuestionWording::BeforeConditionalAnswers {
+        None
+    } else {
+        conditional_consequence(asked, speaker)
+    };
     Some(Question {
         speaker,
         #[cfg(feature = "host")]
@@ -172,15 +204,15 @@ fn question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
             engine,
             speaker,
             topic,
-            &words,
-            conditional_consequence(text, speaker).as_deref(),
+            &asked_words,
+            conditional.as_deref(),
         )?,
     })
 }
 
 #[cfg(feature = "host")]
 pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
-    question(engine, request).is_some()
+    question(engine, request, QuestionWording::AddressedFollowup).is_some()
 }
 
 #[cfg(feature = "host")]
@@ -204,7 +236,8 @@ pub(crate) fn execute(
     }
     let proposal = Engine::proposal(request)?;
     let approved = engine.preview(request, &proposal)?;
-    let question = question(engine, request).ok_or(Error::Agency)?;
+    let question = question(engine, request, QuestionWording::AddressedFollowup)
+        .ok_or(Error::Agency)?;
     let event_ids = reply_events(engine, &approved, question.speaker)?;
     profile.validate()?;
     let mut trace = Trace {
@@ -293,14 +326,8 @@ fn reply_events(engine: &Engine, approved: &Receipt, speaker: &str) -> Result<Ve
     Ok(vec![event.sequence()])
 }
 
-pub(crate) fn validate(
-    engine: &Engine,
-    approved: &Receipt,
-    record: &PlayRecord,
-) -> Result<(), Error> {
-    let question = question(engine, approved.request()).ok_or(Error::Agency)?;
-    record.profile.validate()?;
-    let valid_reply = match (record.fallback, record.interpretation) {
+fn reply_matches(record: &PlayRecord, question: &Question<'_>) -> bool {
+    match (record.fallback, record.interpretation) {
         (false, Some(PlayInterpretation::ModelSelected)) => {
             question.lines.contains(&record.narration.text.as_str())
         }
@@ -308,17 +335,36 @@ pub(crate) fn validate(
             question.lines[0] == record.narration.text
         }
         _ => false,
+    }
+}
+
+pub(crate) fn validate(
+    engine: &Engine,
+    approved: &Receipt,
+    record: &PlayRecord,
+) -> Result<(), Error> {
+    let wording = match record.prompt_version.as_str() {
+        PROMPT_VERSION => QuestionWording::AddressedFollowup,
+        LEGACY_PROMPT_VERSION => QuestionWording::WholeTurn,
+        _ => return Err(Error::Narration),
     };
+    let current = question(engine, approved.request(), wording).ok_or(Error::Agency)?;
+    record.profile.validate()?;
+    // Existing v1 saves can contain either of the two published answer sets
+    // for a conditional question. Both are tied to the same Say and listener.
+    let valid_reply = reply_matches(record, &current)
+        || (wording == QuestionWording::WholeTurn
+            && question(engine, approved.request(), QuestionWording::BeforeConditionalAnswers)
+                .is_some_and(|previous| reply_matches(record, &previous)));
     if record.version != PLAY_VERSION
         || record.policy != POLICY
-        || record.prompt_version != PROMPT_VERSION
         || record.repairs != 0
         || record.context.is_some()
         || record.context_policy.is_some()
         || record.scene.is_some()
         || record.story_presentation.is_some()
-        || record.narration.speaker != question.speaker
-        || record.narration.event_ids != reply_events(engine, approved, question.speaker)?
+        || record.narration.speaker != current.speaker
+        || record.narration.event_ids != reply_events(engine, approved, current.speaker)?
         || !matches!(record.stages.as_slice(), [stage] if stage.stage == "total" && stage.elapsed_ms <= 120_000)
         || !valid_reply
     {

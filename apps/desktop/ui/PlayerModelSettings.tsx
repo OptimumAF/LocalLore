@@ -22,16 +22,19 @@ function modelIssue(model: ModelState | null, visibleError: string | null) {
     if (!model?.error) return;
     if (model.resident)
         return "Unload the model to finish stopping it before loading it again.";
+    const importIssue = importFailureMessage(
+        model,
+        chooseModelLabel,
+        loadModelLabel,
+    );
+    if (importIssue) return importIssue;
     if (model.error === "WorkerUnavailable")
         return "The dialogue engine could not start. Verify the installed files in Steam or restore the runtime folder from the standalone ZIP, then choose Load model. If it still fails, check that the Microsoft Visual C++ x64 runtime with OpenMP is installed.";
     if (model.bundled && model.error === "ModelInvalid")
         return "The included model failed verification. Verify the installed files in Steam or extract the standalone ZIP again. You can also choose a verified local copy.";
-    return (
-        importFailureMessage(model, chooseModelLabel, loadModelLabel) ??
-        (model.imported
-            ? "The model could not start. Try loading it again. If it keeps failing, check local model management in Story Lab."
-            : "The model is unavailable. Choose the approved model file to try again.")
-    );
+    return model.imported
+        ? "The model could not start. Try loading it again. If it keeps failing, check local model management in Story Lab."
+        : "The model is unavailable. Choose the approved model file to try again.";
 }
 
 export function PlayerModelSettings({

@@ -1698,7 +1698,7 @@ impl Host {
         } else {
             None
         };
-        let mut reply = self.dispatch(state, command);
+        let mut reply = self.dispatch(state, command, withhold_unwitnessed);
         if let Some((session, turn, handle, request, prepared, attempt)) = binding {
             // Saved status refreshes must not lose the original process-local attempt lease.
             if let Some(t) = state
@@ -1720,7 +1720,12 @@ impl Host {
         }
         reply
     }
-    fn dispatch(&self, state: &mut State, command: HostCommand) -> Value {
+    fn dispatch(
+        &self,
+        state: &mut State,
+        command: HostCommand,
+        withhold_unwitnessed: bool,
+    ) -> Value {
         if let Some(reply) = self.dispatch_authoring(state, &command) {
             return reply;
         }
@@ -2151,11 +2156,18 @@ impl Host {
                     .iter()
                     .filter(|(_, item)| &item.owner == player)
                     .collect();
-                // All currently supported receipts resolve the player's explicit typed
-                // requests. This is not an omniscient event feed for future NPC jobs.
+                // The legacy format has no mixed receipt projection. Preserve
+                // the canonical revision and let context retain visible events.
+                let receipts: Vec<_> = s.engine
+                    .receipts()
+                    .iter()
+                    .filter(|receipt| {
+                        !withhold_unwitnessed || s.engine.player_can_read_receipt(receipt)
+                    })
+                    .collect();
                 let mut snapshot = json!({"scope":scope,"revision":expected_revision,
                     "rules":s.engine.seed().profile,"player":context,"inventory":inventory,
-                    "receipts":s.engine.receipts()});
+                    "receipts":receipts});
                 if crate::player_goal::supports(s.engine.seed()) {
                     snapshot["goal"] = json!(s.engine.state().goal);
                     snapshot["goal_evidence"] =

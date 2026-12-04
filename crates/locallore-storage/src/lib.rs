@@ -19,7 +19,7 @@ pub use story_deletion::{
 pub mod playable_archive;
 pub use playable_archive::{
     validate_archive, ArchiveError, ArchivePreview, ImportOutcome, PlayableArchive,
-    ValidatedArchive,
+    ValidatedArchive, NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX,
 };
 mod catalog;
 pub use branches::{ForkOutcome, ForkRequest, MAX_BRANCHES_PER_STORY, MAX_BRANCH_DEPTH};

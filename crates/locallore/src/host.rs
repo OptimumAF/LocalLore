@@ -1336,6 +1336,29 @@ impl Host {
         apply()
     }
 
+    /// Trusted Story Lab admission for read-only review of an inactive saved story.
+    pub fn review_inactive_story<T>(
+        &self,
+        story: &str,
+        review: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !self.story_lab_granted() {
+            return Err("Forbidden".into());
+        }
+        let state = self.state.lock().map_err(|_| "Internal")?;
+        if state.persistence.is_none() {
+            return Err("StorageUnavailable".into());
+        }
+        if state
+            .sessions
+            .values()
+            .any(|session| session.engine.scope().story == story)
+        {
+            return Err("StoryActive".into());
+        }
+        review()
+    }
+
     /// Remove only retired/collected targets. Retained descendant sessions stay live.
     pub fn invalidate_branches(&self, story: &str, branches: &[String]) {
         // Lifecycle cleanup must revoke capabilities even after gameplay poison;

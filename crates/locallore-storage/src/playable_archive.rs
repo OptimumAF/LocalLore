@@ -12,6 +12,7 @@ use locallore::{
     engine::{parse_unique_json, AcceptedHistoryBasis, Engine},
     play::PlayProfile,
 };
+pub use reader_archive::{NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,6 +54,7 @@ pub enum ArchiveError {
     Integrity,
     TooLarge,
     Conflict,
+    NativeTemplateRetirement,
     Cancelled,
     Busy,
     Full,
@@ -60,6 +62,13 @@ pub enum ArchiveError {
     NotFound,
 }
 type Result<T> = std::result::Result<T, ArchiveError>;
+
+#[derive(PartialEq, Eq)]
+enum ReaderProfile {
+    Unattached,
+    CheckAdmission,
+    Restore,
+}
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -1024,14 +1033,14 @@ impl Store {
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
     ) -> Result<ImportOutcome> {
-        self.import_archive_inner(validated, cancel, false)
+        self.import_archive_inner(validated, cancel, ReaderProfile::Unattached)
     }
 
     fn import_archive_inner(
         &mut self,
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
-        restore_wording: bool,
+        reader_profile: ReaderProfile,
     ) -> Result<ImportOutcome> {
         check(cancel)?;
         let tx = self
@@ -1047,6 +1056,10 @@ impl Store {
             .is_some()
         {
             return Err(ArchiveError::Conflict);
+        }
+        if reader_profile != ReaderProfile::Unattached {
+            check(cancel)?;
+            reader_archive::check_admission(&tx, &validated.story.id)?;
         }
         let count: i64 = tx.query_row("SELECT count(*) FROM stories", [], |r| r.get(0))?;
         if count >= 256 {
@@ -1179,7 +1192,7 @@ impl Store {
             }
         }
         check(cancel)?;
-        if restore_wording {
+        if reader_profile == ReaderProfile::Restore {
             reader_archive::restore(&tx, &validated)?;
         }
         check(cancel)?;

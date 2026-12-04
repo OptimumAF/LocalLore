@@ -7,6 +7,8 @@ function playerArchiveError(error: string) {
     switch (error) {
         case "Conflict":
             return "This story is already in your library. Your existing save was kept.";
+        case "NativeTemplateRetirement":
+            return "LocalLore has reserved this adventure for a removal. Your library and archive are unchanged.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";

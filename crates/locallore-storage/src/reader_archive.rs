@@ -6,6 +6,9 @@ use std::path::Path;
 
 const FORMAT: &str = "locallore-reader-adventure";
 const PREFIX: &str = "locallore.reader.response.v1.";
+/// Native-only Desktop cleanup markers shared by their writer and Archive admission.
+pub const NATIVE_TEMPLATE_CLEANUP_PREFIX: &str = "locallore.native-template-cleanup.v1:";
+pub const NATIVE_TEMPLATE_PENDING_PREFIX: &str = "locallore.native-template-pending.v1:";
 type Rows = BTreeMap<String, String>;
 
 #[derive(Serialize, Deserialize)]
@@ -316,28 +319,55 @@ impl PlayableArchive {
 }
 
 impl Store {
-    /// The supplied sibling path belongs to the trusted desktop host. SQLite commits reader wording
-    /// and accepted turns in the same transaction, including its existing-story conflict check.
+    /// The supplied sibling path belongs to the trusted Desktop host. Check native-template
+    /// retirement and restore optional reader wording inside the accepted-history transaction.
     pub fn import_archive_with_reader_preferences(
         &mut self,
         archive: ValidatedArchive,
         preference_path: &Path,
         cancel: &dyn Fn() -> bool,
     ) -> Result<ImportOutcome> {
-        if archive.responses.is_empty() && archive.title_file.is_none() {
-            return self.import_archive(archive, cancel);
-        }
+        check(cancel)?;
+        let reader_profile = if archive.responses.is_empty() && archive.title_file.is_none() {
+            ReaderProfile::CheckAdmission
+        } else {
+            ReaderProfile::Restore
+        };
         // The primary Store deliberately opens without SQLITE_OPEN_CREATE, which also
         // applies to ATTACH. Initialize the trusted sibling before attaching it.
         drop(rusqlite::Connection::open(preference_path)?);
         let path = preference_path.to_str().ok_or(ArchiveError::Malformed)?;
         self.connection
             .execute("ATTACH DATABASE ?1 AS reader_profile", [path])?;
-        let outcome = self.import_archive_inner(archive, cancel, true);
+        let outcome = self.import_archive_inner(archive, cancel, reader_profile);
         self.connection
             .execute_batch("DETACH DATABASE reader_profile")?;
         outcome
     }
+}
+
+pub(super) fn check_admission(tx: &rusqlite::Transaction, story: &str) -> Result<()> {
+    let table: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM reader_profile.sqlite_master
+        WHERE type = 'table' AND name = 'player_preferences')",
+        [],
+        |row| row.get(0),
+    )?;
+    if table {
+        let held: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM reader_profile.player_preferences
+            WHERE preference_key IN (?1, ?2))",
+            params![
+                format!("{NATIVE_TEMPLATE_PENDING_PREFIX}{story}"),
+                format!("{NATIVE_TEMPLATE_CLEANUP_PREFIX}{story}"),
+            ],
+            |row| row.get(0),
+        )?;
+        if held {
+            return Err(ArchiveError::NativeTemplateRetirement);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn restore(tx: &rusqlite::Transaction, archive: &ValidatedArchive) -> Result<()> {

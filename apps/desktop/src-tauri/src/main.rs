@@ -44,6 +44,7 @@ mod memory_maintenance_commands;
 mod model_commands;
 mod models;
 mod player_preferences;
+mod profile_ownership;
 mod player_stdio;
 mod player_transfer;
 mod portable_title;
@@ -92,6 +93,11 @@ struct WorkspaceState {
 }
 impl WorkspaceState {
     fn new(path: std::path::PathBuf) -> Result<Self, String> {
+        if let Err(error) = player_preferences::recover_cold_story_cleanup(&path) {
+            // Leave authoritative preferences and any ambiguous receipt intact.
+            // One profile's cleanup error must not prevent opening Library.
+            eprintln!("Native preference recovery held: {error}");
+        }
         Ok(Self {
             close_gate: std::sync::Mutex::new(close_gate::CloseGate::default()),
             timeline_retirement: Arc::default(),
@@ -744,6 +750,17 @@ fn main() {
             } else {
                 path
             };
+            let profile = path.parent().ok_or_else(|| std::io::Error::other("InvalidInput"))?;
+            let ownership = match profile_ownership::ProfileOwnership::acquire(profile) {
+                Ok(ownership) => ownership,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    eprintln!("This LocalLore profile is already open. Return to its window or open a different profile.");
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            };
+            app.manage(ownership);
             #[cfg(feature = "dev-harness")]
             if harness::active()
                 && std::env::var("LOCALLORE_D08_TIMELINE_HARNESS").as_deref() == Ok("1")
@@ -865,6 +882,10 @@ fn main() {
         .expect("desktop startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                // An already-owned profile exits before setting up a workspace.
+                if app.try_state::<WorkspaceState>().is_none() {
+                    return;
+                }
                 #[cfg(feature = "dev-harness")]
                 if harness::active() && code.is_none() && !shutdown_harness::finishing() {
                     api.prevent_exit();

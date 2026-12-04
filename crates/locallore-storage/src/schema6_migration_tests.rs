@@ -207,7 +207,7 @@ fn real_schema5_backup_and_migration_keep_canon_packet_bytes_and_pruned_high_wat
     let reopened = Store::open_read_only(&live).unwrap();
     assert_eq!(reopened.info().unwrap().schema_version, 6);
     assert_eq!(snapshot_rows(&reopened.connection), before_rows);
-    let old = Store::open_read_only(&backup).unwrap();
+    let mut old = Store::open_read_only(&backup).unwrap();
     assert_eq!(old.info().unwrap().schema_version, 5);
     assert_eq!(schema_rows(&old.connection).unwrap(), before_schema);
     assert_eq!(snapshot_rows(&old.connection), before_rows);
@@ -259,7 +259,7 @@ fn actual_sqlite_full_migration_rolls_back_and_keeps_v5_backup() {
         Err(StorageError::Database)
     ));
     for path in [&live, &failed_backup] {
-        let old = Store::open_read_only(path).unwrap();
+        let mut old = Store::open_read_only(path).unwrap();
         assert_eq!(old.info().unwrap().schema_version, 5);
         assert_eq!(schema_rows(&old.connection).unwrap(), before_schema);
         assert_eq!(snapshot_rows(&old.connection), before_rows);

@@ -832,12 +832,13 @@ pub(super) fn propose(
     };
     let selected = quotes_from(draft, &proposed.detail, 72);
     let explicit = personal_purpose(draft);
+    let performs_display = player_offers_view(scene, draft);
     // In a compound turn the player may retire a method and then state a
     // different objective. Consider the last stated purpose independently.
     let retiring_tactic = scene.retires_tactic(explicit.unwrap_or(draft));
     let mut act = if elapsed_interval {
         Act::Wait
-    } else if player_offers_view(scene, draft) {
+    } else if performs_display {
         Act::Observe
     } else {
         directed_act(proposed.act, draft, selected, explicit)
@@ -847,12 +848,21 @@ pub(super) fn propose(
     {
         act = Act::Respond;
     }
-    let detail = if !scene.agreed_player_attempt && (act == Act::Observe || act == Act::Respond) {
+    // Displaying a definite object already at hand supplies a new view,
+    // not a new prop. An explicitly introduced indefinite object can still
+    // be considered under the usual engine checks.
+    let lower = draft.to_lowercase();
+    let explicit_new_prop = !selected.is_empty() && [" a ", " an "].iter().any(|article| {
+        lower.contains(&format!("{article}{}", selected.to_lowercase()))
+    });
+    let detail = if !scene.agreed_player_attempt && matches!(act, Act::Observe | Act::Respond)
+        && (!performs_display || explicit_new_prop)
+    {
         selected
     } else {
         ""
     };
-    let purpose = if retiring_tactic || elapsed_interval {
+    let purpose = if retiring_tactic || elapsed_interval || performs_display {
         ""
     } else {
         explicit.unwrap_or_else(|| {

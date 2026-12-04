@@ -400,7 +400,12 @@ export function PortableTitleImport({
                         <button type="button" className="shell-secondary" disabled={pending} onClick={(event) => void select(event.currentTarget, { id, editionKey: edition })}>
                             Preview {title}{editionNumber != null ? ` · Edition ${editionNumber}` : ""} · Item {id}
                         </button>
-                        <TitleReport item={id} title={title} edition={edition} />
+                        <TitleReport
+                            item={id}
+                            title={title}
+                            publicEdition={editionNumber}
+                            localReference={edition}
+                        />
                     </> : <>
                         <span>Item {id} · {presentFailure(error, "import")}</span>
                         <TitleReport item={id} problem={presentFailure(error, "import")} />

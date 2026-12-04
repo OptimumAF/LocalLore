@@ -335,14 +335,14 @@
   },
   "mpl_sources": [
     {
-      "bytes": 56860,
+      "bytes": 57272,
       "license": "MPL-2.0",
       "name": "cssparser",
-      "output": "SOURCES/MPL/cssparser-0.37.0.crate",
-      "sha256": "8c9cdaae01d5ed7882b04d795e7f752f46ff52d2fa3b50a20d28c464510bba98",
-      "source_url": "https://static.crates.io/crates/cssparser/cssparser-0.37.0.crate",
+      "output": "SOURCES/MPL/cssparser-0.38.0.crate",
+      "sha256": "11119743ad110e8c1bdccd930d7f5c30c99e5fc76a7b63ec9807e84eef0c5f59",
+      "source_url": "https://static.crates.io/crates/cssparser/cssparser-0.38.0.crate",
       "usage": "conservative selected graph including build/proc-macro dependencies; no claim each links in final executable",
-      "version": "0.37.0"
+      "version": "0.38.0"
     },
     {
       "bytes": 8197,
@@ -375,14 +375,14 @@
       "version": "0.2.0"
     },
     {
-      "bytes": 69601,
+      "bytes": 69626,
       "license": "MPL-2.0",
       "name": "selectors",
-      "output": "SOURCES/MPL/selectors-0.38.0.crate",
-      "sha256": "8adfa1c298912827b8a28b223b3b874357397ae706e6190acd9bf28cee99114d",
-      "source_url": "https://static.crates.io/crates/selectors/selectors-0.38.0.crate",
+      "output": "SOURCES/MPL/selectors-0.41.0.crate",
+      "sha256": "8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6",
+      "source_url": "https://static.crates.io/crates/selectors/selectors-0.41.0.crate",
       "usage": "conservative selected graph including build/proc-macro dependencies; no claim each links in final executable",
-      "version": "0.38.0"
+      "version": "0.41.0"
     }
   ],
   "packages": [
@@ -595,51 +595,21 @@
       "version": "0.23.1"
     },
     {
-      "checksum": "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3",
+      "checksum": "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c",
       "license": "Apache-2.0 OR MIT",
       "name": "bit-set",
       "notices": [
         {
           "bytes": 10850,
           "origin": "crate",
-          "output": "NOTICES/rust/bit-set-0.8.0/LICENSE-APACHE",
+          "output": "NOTICES/rust/bit-set-0.11.1/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
         },
         {
           "bytes": 1071,
           "origin": "crate",
-          "output": "NOTICES/rust/bit-set-0.8.0/LICENSE-MIT",
-          "path": "LICENSE-MIT",
-          "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
-        }
-      ],
-      "repository": "https://github.com/contain-rs/bit-set",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "vcs": {
-        "git": {
-          "sha1": "2b8861d23b53d63d326d2694ddabde6e7b19fbd0"
-        },
-        "path_in_vcs": ""
-      },
-      "version": "0.8.0"
-    },
-    {
-      "checksum": "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7",
-      "license": "Apache-2.0 OR MIT",
-      "name": "bit-vec",
-      "notices": [
-        {
-          "bytes": 10850,
-          "origin": "crate",
-          "output": "NOTICES/rust/bit-vec-0.8.0/LICENSE-APACHE",
-          "path": "LICENSE-APACHE",
-          "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
-        },
-        {
-          "bytes": 1071,
-          "origin": "crate",
-          "output": "NOTICES/rust/bit-vec-0.8.0/LICENSE-MIT",
+          "output": "NOTICES/rust/bit-set-0.11.1/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
         }
@@ -648,11 +618,41 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "16d8d5ed27e9d379ae5d531ffcf7535cd02ef8f3"
+          "sha1": "cd5b4392be151fb507f3bdbf71ce1e73885dbc28"
         },
-        "path_in_vcs": ""
+        "path_in_vcs": "set"
       },
-      "version": "0.8.0"
+      "version": "0.11.1"
+    },
+    {
+      "checksum": "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0",
+      "license": "Apache-2.0 OR MIT",
+      "name": "bit-vec",
+      "notices": [
+        {
+          "bytes": 10850,
+          "origin": "crate",
+          "output": "NOTICES/rust/bit-vec-0.10.2/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+        },
+        {
+          "bytes": 1071,
+          "origin": "crate",
+          "output": "NOTICES/rust/bit-vec-0.10.2/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
+        }
+      ],
+      "repository": "https://github.com/contain-rs/bit-vec",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "3de27646deb47a4bd01a6ebfc29e973f5fa32506"
+        },
+        "path_in_vcs": "vec"
+      },
+      "version": "0.10.2"
     },
     {
       "checksum": "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a",
@@ -742,6 +742,36 @@
         "path_in_vcs": "block-buffer"
       },
       "version": "0.10.4"
+    },
+    {
+      "checksum": "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa",
+      "license": "MIT OR Apache-2.0",
+      "name": "block-buffer",
+      "notices": [
+        {
+          "bytes": 10849,
+          "origin": "crate",
+          "output": "NOTICES/rust/block-buffer-0.12.1/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "bytes": 1082,
+          "origin": "crate",
+          "output": "NOTICES/rust/block-buffer-0.12.1/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01"
+        }
+      ],
+      "repository": "https://github.com/RustCrypto/utils",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "cbd0963c685df025c42bed31f78c50d1bada3805"
+        },
+        "path_in_vcs": "block-buffer"
+      },
+      "version": "0.12.1"
     },
     {
       "checksum": "f8b851b75c23ca7873623d612fe49bd1989aeb03d08fb9432187eb253d3d4c6b",
@@ -916,21 +946,21 @@
       "version": "1.2.6"
     },
     {
-      "checksum": "e35af189006b9c0f00a064685c727031e3ed2d8020f7ba284d78cc2671bd36ea",
+      "checksum": "dd0061da739915fae12ea00e16397555ed4371a6bb285431aab930f61b0aa4ba",
       "license": "MIT OR Apache-2.0",
       "name": "cargo-platform",
       "notices": [
         {
           "bytes": 10860,
           "origin": "crate",
-          "output": "NOTICES/rust/cargo-platform-0.1.9/LICENSE-APACHE",
+          "output": "NOTICES/rust/cargo-platform-0.3.3/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
         },
         {
           "bytes": 1023,
           "origin": "crate",
-          "output": "NOTICES/rust/cargo-platform-0.1.9/LICENSE-MIT",
+          "output": "NOTICES/rust/cargo-platform-0.3.3/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
@@ -939,21 +969,21 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "5ffbef3211a8c378857905775a15c5b32a174d3b"
+          "sha1": "f2d3ce0bd7f24a49f8f72d9000448f8838c4e850"
         },
         "path_in_vcs": "crates/cargo-platform"
       },
-      "version": "0.1.9"
+      "version": "0.3.3"
     },
     {
-      "checksum": "dd5eb614ed4c27c5d706420e4320fbe3216ab31fa1c33cd8246ac36dae4479ba",
+      "checksum": "ef987d17b0a113becdd19d3d0022d04d7ef41f9efe4f3fb63ac44ba61df3ade9",
       "license": "MIT",
       "name": "cargo_metadata",
       "notices": [
         {
           "bytes": 1023,
           "origin": "crate",
-          "output": "NOTICES/rust/cargo_metadata-0.19.2/LICENSE-MIT",
+          "output": "NOTICES/rust/cargo_metadata-0.23.1/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
@@ -962,11 +992,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "0b4be024c57d7855a2dfbdf2ec2a48f3e16e9f78"
+          "sha1": "c08e66cdf534313085ef810ce6f2e0df8a83fc50"
         },
         "path_in_vcs": ""
       },
-      "version": "0.19.2"
+      "version": "0.23.1"
     },
     {
       "checksum": "82f4b26e751e711a5302649417f2da046dce6391b2ea30a4820f37462314f0b9",
@@ -1098,6 +1128,36 @@
       "version": "0.4.45"
     },
     {
+      "checksum": "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a",
+      "license": "Apache-2.0 OR MIT",
+      "name": "const-oid",
+      "notices": [
+        {
+          "bytes": 10849,
+          "origin": "crate",
+          "output": "NOTICES/rust/const-oid-0.10.3/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "bytes": 1082,
+          "origin": "crate",
+          "output": "NOTICES/rust/const-oid-0.10.3/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa"
+        }
+      ],
+      "repository": "https://github.com/RustCrypto/formats",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "3c35e972cd4bbaf72c947364fdb964f8f95c3e9a"
+        },
+        "path_in_vcs": "const-oid"
+      },
+      "version": "0.10.3"
+    },
+    {
       "checksum": "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a",
       "license": "MIT OR Apache-2.0",
       "name": "cookie",
@@ -1156,6 +1216,36 @@
         "path_in_vcs": "cpufeatures"
       },
       "version": "0.2.17"
+    },
+    {
+      "checksum": "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566",
+      "license": "MIT OR Apache-2.0",
+      "name": "cpufeatures",
+      "notices": [
+        {
+          "bytes": 10849,
+          "origin": "crate",
+          "output": "NOTICES/rust/cpufeatures-0.3.1/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "bytes": 1082,
+          "origin": "crate",
+          "output": "NOTICES/rust/cpufeatures-0.3.1/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa"
+        }
+      ],
+      "repository": "https://github.com/RustCrypto/utils",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "e3ac92bfd33051e146025baa2d0ce79891b7fc73"
+        },
+        "path_in_vcs": "cpufeatures"
+      },
+      "version": "0.3.1"
     },
     {
       "checksum": "0ba106e844045ddc02c20768ac4b0b7cb45f2cc2ecbd833ac9f5dacb183c2055",
@@ -1285,14 +1375,44 @@
       "version": "0.1.7"
     },
     {
-      "checksum": "8c9cdaae01d5ed7882b04d795e7f752f46ff52d2fa3b50a20d28c464510bba98",
+      "checksum": "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453",
+      "license": "MIT OR Apache-2.0",
+      "name": "crypto-common",
+      "notices": [
+        {
+          "bytes": 10849,
+          "origin": "crate",
+          "output": "NOTICES/rust/crypto-common-0.2.2/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "bytes": 1070,
+          "origin": "crate",
+          "output": "NOTICES/rust/crypto-common-0.2.2/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963"
+        }
+      ],
+      "repository": "https://github.com/RustCrypto/traits",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "93dee26c6bde3741a197f1c5f6b7baac277705f3"
+        },
+        "path_in_vcs": "crypto-common"
+      },
+      "version": "0.2.2"
+    },
+    {
+      "checksum": "11119743ad110e8c1bdccd930d7f5c30c99e5fc76a7b63ec9807e84eef0c5f59",
       "license": "MPL-2.0",
       "name": "cssparser",
       "notices": [
         {
           "bytes": 16726,
           "origin": "crate",
-          "output": "NOTICES/rust/cssparser-0.37.0/LICENSE",
+          "output": "NOTICES/rust/cssparser-0.38.0/LICENSE",
           "path": "LICENSE",
           "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
         }
@@ -1301,11 +1421,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "4c49486494fb24dc01390e3baca9698ef1744c71"
+          "sha1": "d128a90e1203fc4afb959420d6dc5e24f77a3191"
         },
         "path_in_vcs": ""
       },
-      "version": "0.37.0"
+      "version": "0.38.0"
     },
     {
       "checksum": "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a",
@@ -1626,6 +1746,36 @@
       "version": "0.10.7"
     },
     {
+      "checksum": "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2",
+      "license": "MIT OR Apache-2.0",
+      "name": "digest",
+      "notices": [
+        {
+          "bytes": 10849,
+          "origin": "crate",
+          "output": "NOTICES/rust/digest-0.11.3/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "bytes": 1103,
+          "origin": "crate",
+          "output": "NOTICES/rust/digest-0.11.3/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad"
+        }
+      ],
+      "repository": "https://github.com/RustCrypto/traits",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "2fb9ed8922e244117040bb037a7d141a6a2b8228"
+        },
+        "path_in_vcs": "digest"
+      },
+      "version": "0.11.3"
+    },
+    {
       "checksum": "8d57d423b3c82e89b9a24ca3091fee61f456a26edbd28d26c65906f4bc1dcd8f",
       "license": "MIT OR Apache-2.0",
       "name": "dirs",
@@ -1716,14 +1866,14 @@
       "version": "0.2.7"
     },
     {
-      "checksum": "fac5fca71e65e94cc718a6e2af65d6e0f9c6027751c2aa562fbb5087fda639bc",
+      "checksum": "b35b4f772a1a8b88e5545a67c2d3a62a93d4edccc5a68f2145fe52e39c96d275",
       "license": "MIT",
       "name": "dom_query",
       "notices": [
         {
           "bytes": 1328,
           "origin": "crate",
-          "output": "NOTICES/rust/dom_query-0.28.0/LICENSE",
+          "output": "NOTICES/rust/dom_query-0.30.0/LICENSE",
           "path": "LICENSE",
           "sha256": "7554701d1e74fc434f68c522b1dd743c8c16d816a4b761b5213f367b898884c8"
         }
@@ -1732,11 +1882,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "186c02d9359762404054fbc8af3a5b07cdf795a9"
+          "sha1": "52d4bd310e70f6117850fa6ccc6ee2458615f889"
         },
         "path_in_vcs": ""
       },
-      "version": "0.28.0"
+      "version": "0.30.0"
     },
     {
       "checksum": "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76",
@@ -2454,21 +2604,21 @@
       "version": "0.4.3"
     },
     {
-      "checksum": "46a1761807faccc9a19e86944bbf40610014066306f96edcdedc2fb714bcb7b8",
+      "checksum": "456a1a377e608e555d22ddab27ac0114bc7a7b4199078108e34c2aeae6c9b130",
       "license": "MIT OR Apache-2.0",
       "name": "html5ever",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/html5ever-0.39.0/LICENSE-APACHE",
+          "output": "NOTICES/rust/html5ever-0.40.1/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1076,
           "origin": "crate",
-          "output": "NOTICES/rust/html5ever-0.39.0/LICENSE-MIT",
+          "output": "NOTICES/rust/html5ever-0.40.1/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
         }
@@ -2477,11 +2627,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "ce64836c685025a5fef0860fa2e9c80b2683e8d0"
+          "sha1": "d7232d746d3112f08926d169591576bd12fe2fdf"
         },
         "path_in_vcs": "html5ever"
       },
-      "version": "0.39.0"
+      "version": "0.40.1"
     },
     {
       "checksum": "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0",
@@ -2513,6 +2663,36 @@
         "path_in_vcs": ""
       },
       "version": "1.5.0"
+    },
+    {
+      "checksum": "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17",
+      "license": "MIT OR Apache-2.0",
+      "name": "hybrid-array",
+      "notices": [
+        {
+          "bytes": 10849,
+          "origin": "crate",
+          "output": "NOTICES/rust/hybrid-array-0.4.15/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "bytes": 1082,
+          "origin": "crate",
+          "output": "NOTICES/rust/hybrid-array-0.4.15/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9"
+        }
+      ],
+      "repository": "https://github.com/RustCrypto/hybrid-array",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "09310c55b75e2cd408951c7e2e86dba16c63fc68"
+        },
+        "path_in_vcs": ""
+      },
+      "version": "0.4.15"
     },
     {
       "checksum": "d75e94d66081e4d8dcd098bd8dc5254800fea14a26389b298410158d834de167",
@@ -3015,21 +3195,21 @@
       "version": "0.1.3"
     },
     {
-      "checksum": "7421438de105a0827e44fadd05377727847d717c80ce29a229f85fd04c427b72",
+      "checksum": "aa295c8f71b9bad32d060e0e145f96dcba0cc6c6171e129646140d1c96b05617",
       "license": "MIT/Apache-2.0",
       "name": "json-patch",
       "notices": [
         {
           "bytes": 11357,
           "origin": "crate",
-          "output": "NOTICES/rust/json-patch-4.2.0/LICENSE-APACHE",
+          "output": "NOTICES/rust/json-patch-5.0.0/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
         },
         {
           "bytes": 1068,
           "origin": "crate",
-          "output": "NOTICES/rust/json-patch-4.2.0/LICENSE-MIT",
+          "output": "NOTICES/rust/json-patch-5.0.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "87f7527b1066337751f7f4d717089bf514ff8f7ee7d66c4c5b891b09e744ec11"
         }
@@ -3038,28 +3218,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "1b0f707f9f4aad1009f0364f6ca73c5e88cdd85c"
+          "sha1": "ca51de425bb3cedcc6f56ab06dd14ddd51c00702"
         },
         "path_in_vcs": ""
       },
-      "version": "4.2.0"
+      "version": "5.0.0"
     },
     {
-      "checksum": "a5a3cc660ba5d72bce0b3bb295bf20847ccbb40fd423f3f05b61273672e561fe",
+      "checksum": "72c22d99362c7aac7d77efab6b49c2181674b165d7e6e7c755b3432ded64bf51",
       "license": "MIT OR Apache-2.0",
       "name": "jsonptr",
       "notices": [
         {
           "bytes": 10867,
           "origin": "crate",
-          "output": "NOTICES/rust/jsonptr-0.7.1/LICENSE-APACHE",
+          "output": "NOTICES/rust/jsonptr-0.8.2/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "2cf31f2ae7f3feba667d50fc1d4d21ecf217703c04c3068b83c9a73b6dde723a"
         },
         {
           "bytes": 1071,
           "origin": "crate",
-          "output": "NOTICES/rust/jsonptr-0.7.1/LICENSE-MIT",
+          "output": "NOTICES/rust/jsonptr-0.8.2/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "2bc107bdc18a74263d20bdefdb8073e17bc1a01b6b374dc5835683a33ee5ba7d"
         }
@@ -3068,11 +3248,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "c0201c7c45ab3f9982601cfe6947c64a0106d589"
+          "sha1": "41a813bd4e7e89a0251bf2fc559c7159933a1066"
         },
         "path_in_vcs": ""
       },
-      "version": "0.7.1"
+      "version": "0.8.2"
     },
     {
       "checksum": "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d",
@@ -3349,21 +3529,21 @@
       "version": "0.4.34"
     },
     {
-      "checksum": "7122d987ec5f704ee56f6e5b41a7d93722e9aae27ae07cafa4036c4d3f9757de",
+      "checksum": "0ab3dc68ac4a0f5719e560136778c1ee716e296030d75dbd4484e37e39e3a842",
       "license": "MIT OR Apache-2.0",
       "name": "markup5ever",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/markup5ever-0.39.0/LICENSE-APACHE",
+          "output": "NOTICES/rust/markup5ever-0.40.0/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1076,
           "origin": "crate",
-          "output": "NOTICES/rust/markup5ever-0.39.0/LICENSE-MIT",
+          "output": "NOTICES/rust/markup5ever-0.40.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
         }
@@ -3372,11 +3552,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "ce64836c685025a5fef0860fa2e9c80b2683e8d0"
+          "sha1": "a193ea7f2492d1e51eb32955a09c241345348dba"
         },
         "path_in_vcs": "markup5ever"
       },
-      "version": "0.39.0"
+      "version": "0.40.0"
     },
     {
       "checksum": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
@@ -3550,28 +3730,28 @@
       "version": "1.2.4"
     },
     {
-      "checksum": "cca139e57da4383727f189e43e66e84fa372347027fc996f9f1a007ec0a37996",
+      "checksum": "fe2b1ef95ccb2983c8459d869337c0d5a9e2a2c52b32a994f185111cb59f9b52",
       "license": "Apache-2.0 OR MIT",
       "name": "muda",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/muda-0.20.0/LICENSE-APACHE",
+          "output": "NOTICES/rust/muda-0.22.1/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1108,
           "origin": "crate",
-          "output": "NOTICES/rust/muda-0.20.0/LICENSE-MIT",
+          "output": "NOTICES/rust/muda-0.22.1/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "2ab5537b8c0cb1d475e2145b6a7994b04e7c71e6e5bd836f7f9c47c221a5ad9a"
         },
         {
           "bytes": 809,
           "origin": "crate",
-          "output": "NOTICES/rust/muda-0.20.0/LICENSE.spdx",
+          "output": "NOTICES/rust/muda-0.22.1/LICENSE.spdx",
           "path": "LICENSE.spdx",
           "sha256": "b99f9d43803f2ac979c50949df630bd8eeaf2fcd1b9fdb9093710d70f5dfb63d"
         }
@@ -3580,11 +3760,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "87a3560b386243b50812cf0fa2836f3d07062a57"
+          "sha1": "9c40fe97962ce481080a5b193c721c9879fb84ec"
         },
         "path_in_vcs": ""
       },
-      "version": "0.20.0"
+      "version": "0.22.1"
     },
     {
       "checksum": "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086",
@@ -3814,14 +3994,14 @@
       "version": "2.3.2"
     },
     {
-      "checksum": "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf",
+      "checksum": "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6",
       "license": "MIT",
       "name": "phf",
       "notices": [
         {
           "bytes": 1099,
           "origin": "crate",
-          "output": "NOTICES/rust/phf-0.13.1/LICENSE",
+          "output": "NOTICES/rust/phf-0.14.0/LICENSE",
           "path": "LICENSE",
           "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
         }
@@ -3830,21 +4010,21 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "1e518a6e94a2444b8df7d89078cfc69859537971"
+          "sha1": "1620d169aad09b02ef02a97b272470152e100bd6"
         },
         "path_in_vcs": "phf"
       },
-      "version": "0.13.1"
+      "version": "0.14.0"
     },
     {
-      "checksum": "49aa7f9d80421bca176ca8dbfebe668cc7a2684708594ec9f3c0db0805d5d6e1",
+      "checksum": "41b585a510fb76fdebead6897982ef2a03a21d8e6cbcca904999742a4afc6ffe",
       "license": "MIT",
       "name": "phf_codegen",
       "notices": [
         {
           "bytes": 1099,
           "origin": "crate",
-          "output": "NOTICES/rust/phf_codegen-0.13.1/LICENSE",
+          "output": "NOTICES/rust/phf_codegen-0.14.0/LICENSE",
           "path": "LICENSE",
           "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
         }
@@ -3853,21 +4033,21 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "1e518a6e94a2444b8df7d89078cfc69859537971"
+          "sha1": "1620d169aad09b02ef02a97b272470152e100bd6"
         },
         "path_in_vcs": "phf_codegen"
       },
-      "version": "0.13.1"
+      "version": "0.14.0"
     },
     {
-      "checksum": "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737",
+      "checksum": "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100",
       "license": "MIT",
       "name": "phf_generator",
       "notices": [
         {
           "bytes": 1099,
           "origin": "crate",
-          "output": "NOTICES/rust/phf_generator-0.13.1/LICENSE",
+          "output": "NOTICES/rust/phf_generator-0.14.0/LICENSE",
           "path": "LICENSE",
           "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
         }
@@ -3876,21 +4056,21 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "1e518a6e94a2444b8df7d89078cfc69859537971"
+          "sha1": "1620d169aad09b02ef02a97b272470152e100bd6"
         },
         "path_in_vcs": "phf_generator"
       },
-      "version": "0.13.1"
+      "version": "0.14.0"
     },
     {
-      "checksum": "812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef",
+      "checksum": "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085",
       "license": "MIT",
       "name": "phf_macros",
       "notices": [
         {
           "bytes": 1099,
           "origin": "crate",
-          "output": "NOTICES/rust/phf_macros-0.13.1/LICENSE",
+          "output": "NOTICES/rust/phf_macros-0.14.0/LICENSE",
           "path": "LICENSE",
           "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
         }
@@ -3899,21 +4079,21 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "1e518a6e94a2444b8df7d89078cfc69859537971"
+          "sha1": "1620d169aad09b02ef02a97b272470152e100bd6"
         },
         "path_in_vcs": "phf_macros"
       },
-      "version": "0.13.1"
+      "version": "0.14.0"
     },
     {
-      "checksum": "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266",
+      "checksum": "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89",
       "license": "MIT",
       "name": "phf_shared",
       "notices": [
         {
           "bytes": 1099,
           "origin": "crate",
-          "output": "NOTICES/rust/phf_shared-0.13.1/LICENSE",
+          "output": "NOTICES/rust/phf_shared-0.14.0/LICENSE",
           "path": "LICENSE",
           "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
         }
@@ -3922,11 +4102,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "1e518a6e94a2444b8df7d89078cfc69859537971"
+          "sha1": "1620d169aad09b02ef02a97b272470152e100bd6"
         },
         "path_in_vcs": "phf_shared"
       },
-      "version": "0.13.1"
+      "version": "0.14.0"
     },
     {
       "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
@@ -4640,7 +4820,7 @@
       "version": "1.2.0"
     },
     {
-      "checksum": "8adfa1c298912827b8a28b223b3b874357397ae706e6190acd9bf28cee99114d",
+      "checksum": "8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6",
       "license": "MPL-2.0",
       "name": "selectors",
       "notices": [
@@ -4662,11 +4842,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "572ecba2d1600e7c3d490586692a209faf703baa"
+          "sha1": "34d25f741765a0bdb894f8271852e633299352d8"
         },
         "path_in_vcs": "selectors"
       },
-      "version": "0.38.0"
+      "version": "0.41.0"
     },
     {
       "checksum": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd",
@@ -5089,21 +5269,21 @@
       "version": "0.1.2"
     },
     {
-      "checksum": "170fb83ab34de17dc69aa7c67482b22218ddb85da56546f9bd6b929e32a05930",
+      "checksum": "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198",
       "license": "MIT OR Apache-2.0",
       "name": "servo_arc",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/servo_arc-0.4.3/LICENSE-APACHE",
+          "output": "NOTICES/rust/servo_arc-0.5.0/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1023,
           "origin": "crate",
-          "output": "NOTICES/rust/servo_arc-0.4.3/LICENSE-MIT",
+          "output": "NOTICES/rust/servo_arc-0.5.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
@@ -5112,11 +5292,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "f319793c6989dba83994fbd10d560b21ad4a0c85"
+          "sha1": "34d25f741765a0bdb894f8271852e633299352d8"
         },
         "path_in_vcs": "servo_arc"
       },
-      "version": "0.4.3"
+      "version": "0.5.0"
     },
     {
       "checksum": "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283",
@@ -5147,6 +5327,36 @@
         "path_in_vcs": "sha2"
       },
       "version": "0.10.9"
+    },
+    {
+      "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+      "license": "MIT OR Apache-2.0",
+      "name": "sha2",
+      "notices": [
+        {
+          "bytes": 10849,
+          "origin": "crate",
+          "output": "NOTICES/rust/sha2-0.11.3/LICENSE-APACHE",
+          "path": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
+        },
+        {
+          "bytes": 1196,
+          "origin": "crate",
+          "output": "NOTICES/rust/sha2-0.11.3/LICENSE-MIT",
+          "path": "LICENSE-MIT",
+          "sha256": "831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25"
+        }
+      ],
+      "repository": "https://github.com/RustCrypto/hashes",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "vcs": {
+        "git": {
+          "sha1": "9efc7ca3478f4618751e7ad3391f86e774d753f1"
+        },
+        "path_in_vcs": "sha2"
+      },
+      "version": "0.11.3"
     },
     {
       "checksum": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
@@ -5403,21 +5613,21 @@
       "version": "3.0.0"
     },
     {
-      "checksum": "a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901",
+      "checksum": "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6",
       "license": "MIT OR Apache-2.0",
       "name": "string_cache",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/string_cache-0.9.0/LICENSE-APACHE",
+          "output": "NOTICES/rust/string_cache-0.11.0/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1067,
           "origin": "crate",
-          "output": "NOTICES/rust/string_cache-0.9.0/LICENSE-MIT",
+          "output": "NOTICES/rust/string_cache-0.11.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
         }
@@ -5426,28 +5636,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "eb5ad11b53a8e132fa09781f062c47ce352f80d6"
+          "sha1": "0f6acf1c394f326dbf2adf9dfad2089cbdcf38ad"
         },
         "path_in_vcs": ""
       },
-      "version": "0.9.0"
+      "version": "0.11.0"
     },
     {
-      "checksum": "585635e46db231059f76c5849798146164652513eb9e8ab2685939dd90f29b69",
+      "checksum": "928dcdf75e47626b3617a976ec205d9f057584c371c1f23b782129268d0e6edc",
       "license": "MIT OR Apache-2.0",
       "name": "string_cache_codegen",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/string_cache_codegen-0.6.1/LICENSE-APACHE",
+          "output": "NOTICES/rust/string_cache_codegen-0.11.2/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1067,
           "origin": "crate",
-          "output": "NOTICES/rust/string_cache_codegen-0.6.1/LICENSE-MIT",
+          "output": "NOTICES/rust/string_cache_codegen-0.11.2/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
         }
@@ -5456,11 +5666,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "fd1475d07d5ff30e5d2ca343671577c77ab5679a"
+          "sha1": "5f845e2cdf504e76a53d6827a6f6d4bfcced1c93"
         },
         "path_in_vcs": "string-cache-codegen"
       },
-      "version": "0.6.1"
+      "version": "0.11.2"
     },
     {
       "checksum": "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f",
@@ -5569,21 +5779,21 @@
       "version": "0.14.0"
     },
     {
-      "checksum": "f37f381f4e048e6cdf038b5705f8cf14ad108279d46eb968140a7b291aba9400",
+      "checksum": "018765afffb658648fbdfa825af8f117ceee0499296811802d8359663932e7b7",
       "license": "Apache-2.0",
       "name": "tao",
       "notices": [
         {
           "bytes": 11323,
           "origin": "crate",
-          "output": "NOTICES/rust/tao-0.37.1/LICENSE",
+          "output": "NOTICES/rust/tao-0.38.0/LICENSE",
           "path": "LICENSE",
           "sha256": "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
         },
         {
           "bytes": 793,
           "origin": "crate",
-          "output": "NOTICES/rust/tao-0.37.1/LICENSE.spdx",
+          "output": "NOTICES/rust/tao-0.38.0/LICENSE.spdx",
           "path": "LICENSE.spdx",
           "sha256": "02b6448337b757772d90e5f31caaa0f9e6afaad2221c01771d0a3deaa4d4196c"
         }
@@ -5593,28 +5803,28 @@
       "vcs": {
         "git": {
           "dirty": true,
-          "sha1": "37b7e8bc90a050e93be988df636f322c3ef147b6"
+          "sha1": "1a6ec5fe71df07ecf24603b2de0cb84c5915cb98"
         },
         "path_in_vcs": ""
       },
-      "version": "0.37.1"
+      "version": "0.38.0"
     },
     {
-      "checksum": "5fb0244332cfb9cee7e2a568bf5da29a36ed8fdbd717f6f47a66b6b7b358c072",
+      "checksum": "ad570590a6620bd7a767910958cdc581308bef2ccae4a2b794f0347aa5169b75",
       "license": "Apache-2.0 OR MIT",
       "name": "tauri",
       "notices": [
         {
           "bytes": 10174,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-2.12.5/LICENSE-APACHE-2.0",
+          "output": "NOTICES/rust/tauri-2.13.0/LICENSE-APACHE-2.0",
           "path": "LICENSE-APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
           "bytes": 1090,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-2.12.5/LICENSE-MIT",
+          "output": "NOTICES/rust/tauri-2.13.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
@@ -5623,28 +5833,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "993038c49185307dfc895ab7657d77ca0d5ed7c7"
+          "sha1": "9379ff12ec0d87b969bb3e845acc5e34f19f5b31"
         },
         "path_in_vcs": "crates/tauri"
       },
-      "version": "2.12.5"
+      "version": "2.13.0"
     },
     {
-      "checksum": "adddb0e648752aaac5da9c3c3c6a68e1e87cab55e3b757b18a9441ef8c3ac614",
+      "checksum": "97cc0781e9d66f684d7150507d5423fc05322312ddfd12f24c30e833cf183153",
       "license": "Apache-2.0 OR MIT",
       "name": "tauri-build",
       "notices": [
         {
           "bytes": 10174,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-build-2.7.4/LICENSE-APACHE-2.0",
+          "output": "NOTICES/rust/tauri-build-2.8.0/LICENSE-APACHE-2.0",
           "path": "LICENSE-APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
           "bytes": 1090,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-build-2.7.4/LICENSE-MIT",
+          "output": "NOTICES/rust/tauri-build-2.8.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
@@ -5653,28 +5863,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "993038c49185307dfc895ab7657d77ca0d5ed7c7"
+          "sha1": "9379ff12ec0d87b969bb3e845acc5e34f19f5b31"
         },
         "path_in_vcs": "crates/tauri-build"
       },
-      "version": "2.7.4"
+      "version": "2.8.0"
     },
     {
-      "checksum": "fb37631cf71dab5e8ab55e1bdd701e18a52653d90b78e71d0e5598b1e0a61316",
+      "checksum": "96c0e6d4ad77790f6da7ac445f1a8908211785e5324bb6a9662582f3ac127231",
       "license": "Apache-2.0 OR MIT",
       "name": "tauri-codegen",
       "notices": [
         {
           "bytes": 10174,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-codegen-2.7.4/LICENSE-APACHE-2.0",
+          "output": "NOTICES/rust/tauri-codegen-2.8.0/LICENSE-APACHE-2.0",
           "path": "LICENSE-APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
           "bytes": 1090,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-codegen-2.7.4/LICENSE-MIT",
+          "output": "NOTICES/rust/tauri-codegen-2.8.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
@@ -5683,28 +5893,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "993038c49185307dfc895ab7657d77ca0d5ed7c7"
+          "sha1": "fa3ee9f3994658b4c3553fbae2a992ea2ee8fe30"
         },
         "path_in_vcs": "crates/tauri-codegen"
       },
-      "version": "2.7.4"
+      "version": "2.8.0"
     },
     {
-      "checksum": "0cc38db58854c10fb5f91a887ed8bf82d3239bb92b5d8db86eda09e96d9963d1",
+      "checksum": "564854181dbca954a49e852140be2d810c4fc3e882538e8f530bb197bd69cfec",
       "license": "Apache-2.0 OR MIT",
       "name": "tauri-macros",
       "notices": [
         {
           "bytes": 10174,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-macros-2.7.4/LICENSE-APACHE-2.0",
+          "output": "NOTICES/rust/tauri-macros-2.8.0/LICENSE-APACHE-2.0",
           "path": "LICENSE-APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
           "bytes": 1090,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-macros-2.7.4/LICENSE-MIT",
+          "output": "NOTICES/rust/tauri-macros-2.8.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
@@ -5713,28 +5923,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "993038c49185307dfc895ab7657d77ca0d5ed7c7"
+          "sha1": "fa3ee9f3994658b4c3553fbae2a992ea2ee8fe30"
         },
         "path_in_vcs": "crates/tauri-macros"
       },
-      "version": "2.7.4"
+      "version": "2.8.0"
     },
     {
-      "checksum": "7c55766d99cea69055904d1735b93c2049302b2e09effd462120deb5581d78e9",
+      "checksum": "33ebc9c0fc7a10f26169edd4adcc8798030cd025b2621791fe7f7e0330105c68",
       "license": "Apache-2.0 OR MIT",
       "name": "tauri-runtime",
       "notices": [
         {
           "bytes": 10174,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-runtime-2.12.2/LICENSE-APACHE-2.0",
+          "output": "NOTICES/rust/tauri-runtime-2.13.0/LICENSE-APACHE-2.0",
           "path": "LICENSE-APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
           "bytes": 1090,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-runtime-2.12.2/LICENSE-MIT",
+          "output": "NOTICES/rust/tauri-runtime-2.13.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
@@ -5743,28 +5953,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "59b63ab500da9859f12d8888c3298bc29bba0b92"
+          "sha1": "fa3ee9f3994658b4c3553fbae2a992ea2ee8fe30"
         },
         "path_in_vcs": "crates/tauri-runtime"
       },
-      "version": "2.12.2"
+      "version": "2.13.0"
     },
     {
-      "checksum": "e1aa9d8b7a120f879f44fdc1053f7b7dbf416bf0bbc6a72b714dec46b782b52f",
+      "checksum": "34a8d0c102664aaec2d2bfc4e8c4375e253a4192f574bb4352517c152643c6a8",
       "license": "Apache-2.0 OR MIT",
       "name": "tauri-runtime-wry",
       "notices": [
         {
           "bytes": 10174,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-runtime-wry-2.12.3/LICENSE-APACHE-2.0",
+          "output": "NOTICES/rust/tauri-runtime-wry-2.13.0/LICENSE-APACHE-2.0",
           "path": "LICENSE-APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
           "bytes": 1090,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-runtime-wry-2.12.3/LICENSE-MIT",
+          "output": "NOTICES/rust/tauri-runtime-wry-2.13.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
@@ -5773,28 +5983,28 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "993038c49185307dfc895ab7657d77ca0d5ed7c7"
+          "sha1": "fa3ee9f3994658b4c3553fbae2a992ea2ee8fe30"
         },
         "path_in_vcs": "crates/tauri-runtime-wry"
       },
-      "version": "2.12.3"
+      "version": "2.13.0"
     },
     {
-      "checksum": "362ab21cd4cc713f2a02b1a9b5688198b1541cfb6907c4281e9190e0f0ef4aa3",
+      "checksum": "4b3bb2217a2c5632f25a375c305f5a1f9b3beaa7b0614a21e79f297b6b3cbc92",
       "license": "Apache-2.0 OR MIT",
       "name": "tauri-utils",
       "notices": [
         {
           "bytes": 10174,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-utils-2.10.2/LICENSE-APACHE-2.0",
+          "output": "NOTICES/rust/tauri-utils-2.11.0/LICENSE-APACHE-2.0",
           "path": "LICENSE-APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
           "bytes": 1090,
           "origin": "crate",
-          "output": "NOTICES/rust/tauri-utils-2.10.2/LICENSE-MIT",
+          "output": "NOTICES/rust/tauri-utils-2.11.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
@@ -5803,11 +6013,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "59b63ab500da9859f12d8888c3298bc29bba0b92"
+          "sha1": "fa3ee9f3994658b4c3553fbae2a992ea2ee8fe30"
         },
         "path_in_vcs": "crates/tauri-utils"
       },
-      "version": "2.10.2"
+      "version": "2.11.0"
     },
     {
       "checksum": "c52bb6904475a6ca662f15ef787f18ade61d5740a1ee12c45d3b748efdb6f796",
@@ -6262,28 +6472,28 @@
       "version": "0.1.36"
     },
     {
-      "checksum": "b2b9c52859a94554803ccd4a24b98f74148ebc73b90676d783f3490b1bff9d72",
+      "checksum": "19886363e700addca09f3787a1394eda88a80c89b9305f96effb9ea5ce09146d",
       "license": "MIT OR Apache-2.0",
       "name": "tray-icon",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/tray-icon-0.25.1/LICENSE-APACHE",
+          "output": "NOTICES/rust/tray-icon-0.27.0/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1108,
           "origin": "crate",
-          "output": "NOTICES/rust/tray-icon-0.25.1/LICENSE-MIT",
+          "output": "NOTICES/rust/tray-icon-0.27.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "2ab5537b8c0cb1d475e2145b6a7994b04e7c71e6e5bd836f7f9c47c221a5ad9a"
         },
         {
           "bytes": 832,
           "origin": "crate",
-          "output": "NOTICES/rust/tray-icon-0.25.1/LICENSE.spdx",
+          "output": "NOTICES/rust/tray-icon-0.27.0/LICENSE.spdx",
           "path": "LICENSE.spdx",
           "sha256": "6c1e5d0ccf5e8951401cb964036ae664d52fc8d1148173b53bc54fc534f5d404"
         }
@@ -6292,11 +6502,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "b09ceda9f7357b4a1f6bc361fd912a7dfca077cc"
+          "sha1": "58976883e84e18874fdd1a8de5963eaeb42a7428"
         },
         "path_in_vcs": ""
       },
-      "version": "0.25.1"
+      "version": "0.27.0"
     },
     {
       "checksum": "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c",
@@ -6742,21 +6952,21 @@
       "version": "1.1.0"
     },
     {
-      "checksum": "ba8b815c1b593dc0baf78dd0f4fc8fdb2de53198fb1163738093e9a311c33fb3",
+      "checksum": "7572660c8890448ba236b7376f27e389c6a7e1c70195622faced601f855c0ada",
       "license": "MIT OR Apache-2.0",
       "name": "web_atoms",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/web_atoms-0.2.6/LICENSE-APACHE",
+          "output": "NOTICES/rust/web_atoms-0.3.0/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1076,
           "origin": "crate",
-          "output": "NOTICES/rust/web_atoms-0.2.6/LICENSE-MIT",
+          "output": "NOTICES/rust/web_atoms-0.3.0/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
         }
@@ -6765,11 +6975,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "c1eb09ddba00dd0e7e494c6b7cc068286e658afb"
+          "sha1": "a193ea7f2492d1e51eb32955a09c241345348dba"
         },
         "path_in_vcs": "web_atoms"
       },
-      "version": "0.2.6"
+      "version": "0.3.0"
     },
     {
       "checksum": "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6",
@@ -7385,28 +7595,28 @@
       "version": "0.6.4"
     },
     {
-      "checksum": "a819957a01b3119af85e638a38d242af76dbc87d130dca67bfd0441072e21ff0",
+      "checksum": "a9fadb3ce0a4ec6f7acddf364af8bbf14f5a1e532e5d5eed3b8141cdd3b3a774",
       "license": "Apache-2.0 OR MIT",
       "name": "wry",
       "notices": [
         {
           "bytes": 10847,
           "origin": "crate",
-          "output": "NOTICES/rust/wry-0.57.0/LICENSE-APACHE",
+          "output": "NOTICES/rust/wry-0.58.2/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         },
         {
           "bytes": 1121,
           "origin": "crate",
-          "output": "NOTICES/rust/wry-0.57.0/LICENSE-MIT",
+          "output": "NOTICES/rust/wry-0.58.2/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "ef88893533af22ffbb68ceef0724ba1389518df26165a34f3c99ad30b884df4f"
         },
         {
           "bytes": 833,
           "origin": "crate",
-          "output": "NOTICES/rust/wry-0.57.0/LICENSE.spdx",
+          "output": "NOTICES/rust/wry-0.58.2/LICENSE.spdx",
           "path": "LICENSE.spdx",
           "sha256": "26235c41e314fb0da35b33b2bb5bcbc4dd523839f8eeca52efcd43586f441fb5"
         }
@@ -7416,11 +7626,11 @@
       "vcs": {
         "git": {
           "dirty": true,
-          "sha1": "792d0359ba6501a4fc360ece17de2ae42329a47c"
+          "sha1": "77a538dbd176c31ea3f354ff0c80d1b698862106"
         },
         "path_in_vcs": ""
       },
-      "version": "0.57.0"
+      "version": "0.58.2"
     },
     {
       "checksum": "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3",
@@ -7630,7 +7840,7 @@
       "version": "1.0.23"
     }
   ],
-  "registry_count": 251,
+  "registry_count": 258,
   "remaining_gaps": [
     "Independent review of this exact catalog, texts, source provenance and package rules remains pending.",
     "This is a conservative selected-dependency/component notice inventory, not a complete per-symbol linker attribution or legal/distribution approval.",
@@ -7642,7 +7852,7 @@
   "runtime_profile_sha256": "77ca04648f1d1a232b2f950d71d5e489494145e314a56a0d9a9fdb1cb1eb9d80",
   "schema": "locallore-desktop-license-catalog-v1",
   "scope": "windows-x64-normal-developer-folder-component-notices-v1",
-  "selected_graph_sha256": "ff4636c99b23f030a2fb8f939e6570ffe0a2cc2fd71f630c89510a66f4844671",
+  "selected_graph_sha256": "acd65ffdd66a0a0c88f4b10d3e21b72c73164a5619e3ded304f032fdab7f93d7",
   "source_archives_byte_cap": 262144,
   "source_archives_each_byte_cap": 131072,
   "target": "x86_64-pc-windows-msvc",

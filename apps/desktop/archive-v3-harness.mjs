@@ -274,7 +274,7 @@ async function published() {
             assert(
                 value.version === 3 &&
                     value.payload.domain_version === 2 &&
-                    value.payload.source_database_schema_version === 5,
+                    value.payload.source_database_schema_version === 6,
             );
             return { name, bytes, sha256: hash(bytes) };
         }),

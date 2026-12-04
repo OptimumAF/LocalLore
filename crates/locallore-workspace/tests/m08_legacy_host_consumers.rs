@@ -6,7 +6,7 @@ use locallore::{
     contracts::{Scope, Seed},
     host::Host,
 };
-use locallore_storage::Store;
+use locallore_storage::{Store, SCHEMA_VERSION};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -62,7 +62,7 @@ fn authored_fixture(temp: &Temp) -> Fixture {
     control_seed.scope.story = "unrelated-control".into();
     let control = control_seed.scope.clone();
     let mut store = Store::open_application(&temp.database()).unwrap();
-    assert_eq!(store.info().unwrap().schema_version, 5);
+    assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
     store.create_story("Synthetic author source", seed).unwrap();
     store
         .create_story("Synthetic unrelated Domain1 control", control_seed)
@@ -111,9 +111,9 @@ fn assert_workspace(reply: &Value) {
     assert_eq!(reply["version"], 1, "{reply}");
     assert_eq!(reply["status"], "ok", "{reply}");
     assert_eq!(reply["data"]["persistent"], true, "{reply}");
-    // Host/workspace protocol1 and SQLite schema5 are different version axes.
+    // The workspace protocol and SQLite schema use separate version numbers.
     assert_eq!(reply["data"]["schema_version"], 1, "{reply}");
-    assert_eq!(reply["data"]["database_schema_version"], 5, "{reply}");
+    assert_eq!(reply["data"]["database_schema_version"], SCHEMA_VERSION, "{reply}");
     assert_eq!(reply["data"]["stories"].as_array().unwrap().len(), 2);
 }
 
@@ -217,7 +217,7 @@ fn legacy_consumer_refusal(op: &str) {
 }
 
 #[test]
-fn actual_schema5_workspace_keeps_protocol1_with_store_authored_domain2_present() {
+fn current_workspace_keeps_protocol1_with_store_authored_domain2_present() {
     let temp = Temp::new();
     let fixture = authored_fixture(&temp);
     let before = canonical_contents(&temp, &fixture);

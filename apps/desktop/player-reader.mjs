@@ -118,21 +118,47 @@ function pendingVoiceForDraft(profile, key, nextValue) {
     }
 }
 
-function saved(profile, turn, scope, allowPending = false) {
+function sameScope(a, b) {
+    return a && b && a.story === b.story && a.branch === b.branch;
+}
+
+function saved(profile, presentation, turn, scope, allowPending = false) {
+    const shown = [...presentation.turns, ...(presentation.cited_turns ?? [])]
+        .find((entry) => entry.turn === turn &&
+            (!scope || sameScope(entry.original_scope, scope)));
+    if (!shown) {
+        if (allowPending) return null;
+        throw Error("This turn is outside the open reader’s visible history.");
+    }
+    const origin = shown.original_scope;
     const db = new DatabaseSync(path.join(profile, "stories-v1.sqlite"), {
         readOnly: true,
     });
-    let row, witnesses;
+    let row, receipt, events, witnesses;
     try {
-        const select = "select story_id,branch_id,turn_id,status,response_json,canonical_kind from turns where turn_id=?";
-        row = scope
-            ? db.prepare(select + " and story_id=? and branch_id=?").get(turn, scope.story, scope.branch)
-            : db.prepare(select).get(turn);
+        row = db.prepare(
+            "select story_id,branch_id,turn_id,status,response_json,canonical_kind from turns where turn_id=? and story_id=? and branch_id=?",
+        ).get(turn, origin.story, origin.branch);
         if (row?.status !== "committed") {
             if (allowPending) return null;
             throw Error("Turn has no committed receipt.");
         }
-        const events = JSON.parse(row.response_json).events;
+        receipt = JSON.parse(row.response_json);
+        const visible = new Set(shown.event_ids);
+        events = receipt.events.filter(({ sequence }) => visible.has(sequence));
+        if (!events.length || events.length !== visible.size ||
+            events.some(({ sequence }, index) => sequence !== shown.event_ids[index])) {
+            throw Error("The saved turn differs from the reader’s visible history.");
+        }
+        // Core also removes private checkpoint references inside a later public report.
+        events = events.map((event) => event.outcome?.effect === "creator_dialogue"
+            ? {
+                ...event,
+                outcome: shown.creator?.source === event.sequence
+                    ? { ...shown.creator, effect: "creator_dialogue" }
+                    : { effect: "creator_dialogue" },
+            }
+            : event);
         witnesses = events.map((e) => ({
             sequence: e.sequence,
             observers: db
@@ -145,8 +171,38 @@ function saved(profile, turn, scope, allowPending = false) {
     } finally {
         db.close();
     }
-    const receipt = JSON.parse(row.response_json);
-    const { events, play } = receipt;
+    const end = receipt.events.at(-1)?.sequence;
+    const visibleEnd = events.at(-1).sequence;
+    const canForkAfter = shown.can_fork_after !== false && end === visibleEnd;
+    const voice = canForkAfter
+        ? savedVoice(profile, row, receipt.play, end)
+        : { provenance: "engine_authored", text: shown.narration };
+    return {
+        story: row.story_id,
+        branch: row.branch_id,
+        turnId: row.turn_id,
+        end,
+        visibleEnd,
+        canForkAfter,
+        addressed: events
+            .filter((event) => event.outcome?.effect === "said")
+            .map((event) => ({
+                speaker: event.outcome.speaker,
+                listeners: event.outcome.audience,
+                sequence: event.sequence,
+            })),
+        changes: events.flatMap(({ outcome }) => {
+            if (row.canonical_kind === "legacy_play" && outcome?.effect !== "said")
+                return outcome ? [outcome] : [];
+            return outcome?.gameplay || [];
+        }),
+        voice,
+        witnesses,
+        events,
+    };
+}
+
+function savedVoice(profile, row, play, end) {
     const prefs = new DatabaseSync(
         path.join(profile, "player-preferences-v1.sqlite"),
         { readOnly: true },
@@ -164,7 +220,7 @@ function saved(profile, turn, scope, allowPending = false) {
             if (
                 k[1] === row.story_id &&
                 k[2] === row.branch_id &&
-                k.at(-1) === events.at(-1)?.sequence
+                k.at(-1) === end
             ) {
                 voice = JSON.parse(r.value);
                 break;
@@ -185,27 +241,7 @@ function saved(profile, turn, scope, allowPending = false) {
     } else if (voice === null && row.canonical_kind === "legacy_play") {
         voice = { provenance: "engine_authored" };
     }
-    return {
-        story: row.story_id,
-        branch: row.branch_id,
-        turnId: row.turn_id,
-        end: events.at(-1)?.sequence,
-        addressed: events
-            .filter((event) => event.outcome?.effect === "said")
-            .map((event) => ({
-                speaker: event.outcome.speaker,
-                listeners: event.outcome.audience,
-                sequence: event.sequence,
-            })),
-        changes: events.flatMap(({ outcome }) => {
-            if (row.canonical_kind === "legacy_play" && outcome?.effect !== "said")
-                return outcome ? [outcome] : [];
-            return outcome?.gameplay || [];
-        }),
-        voice,
-        witnesses,
-        events,
-    };
+    return voice;
 }
 
 export async function createPlayer(paths, options) {
@@ -290,6 +326,7 @@ export async function createPlayer(paths, options) {
         let active = 0,
             lastCheckedTurn;
         let recoveringVoice = false, recoveredDraft;
+        let readerBasis, readerPresentation;
         await page.route("**/*", async (route) => {
             const u = new URL(route.request().url());
             const name =
@@ -322,12 +359,14 @@ export async function createPlayer(paths, options) {
                     throw Error("Unexpected caller");
                 active++;
                 try {
+                    let command;
                     if (cmd === "host_call") {
                         const wire =
                             typeof args.input === "string"
                                 ? JSON.parse(args.input)
                                 : args.input;
                         const body = wire?.command;
+                        command = body;
                         if (
                             (body?.op === "submit" || body?.op === "free_text") &&
                             body.request?.turn
@@ -349,6 +388,14 @@ export async function createPlayer(paths, options) {
                         }
                     }
                     const result = await native.call(cmd, args);
+                    if (result?.status === "ok" && (
+                        command?.op === "play_presentation_v2" ||
+                        command?.op === "play_snapshot_v2"
+                    )) {
+                        const { session, scope, expected_revision } = command;
+                        readerBasis = { session, scope, expected_revision };
+                        readerPresentation = command.op === "play_presentation_v2" ? result.data : null;
+                    }
                     if (clearing) recoveredDraft = clearing;
                     return result;
                 } catch (error) {
@@ -382,6 +429,22 @@ export async function createPlayer(paths, options) {
                     if (!active) break;
                 }
             }
+        }
+        async function presentation() {
+            if (!readerBasis || !(await field.isVisible()))
+                throw Error("Open the episode in the reader to inspect a saved turn.");
+            if (!readerPresentation) {
+                const result = await native.call("host_call", {
+                    input: JSON.stringify({
+                        version: 1,
+                        command: { op: "play_presentation_v2", ...readerBasis },
+                    }),
+                });
+                if (result?.status !== "ok")
+                    throw Error("The native player view is unavailable. Reopen the episode.");
+                readerPresentation = result.data;
+            }
+            return readerPresentation;
         }
         async function view() {
             await settled();
@@ -549,15 +612,7 @@ export async function createPlayer(paths, options) {
                     if (!(await field.isVisible()))
                         throw Error("Open a story in the reader before sending.");
                     if (a.after !== undefined) {
-                        const current = await page
-                            .locator('li[id^="reader-turn-"]')
-                            .evaluateAll((rows) =>
-                                Number(
-                                    rows
-                                        .at(-1)
-                                        ?.id.replace("reader-turn-", "") || 0,
-                                ),
-                            );
+                        const current = (await presentation()).revision;
                         if (current !== a.after)
                             throw Error(
                                 "The saved conversation has advanced. Inspect it before sending.",
@@ -645,19 +700,19 @@ export async function createPlayer(paths, options) {
                     if (!id || (id === initial?.turn && !retrying))
                         return { pending: true, ...(await view()) };
                     const scope = recoveredDraft ?? (submission?.turn === id ? submission.scope : undefined);
-                    const rec = saved(paths.profile, id, scope, true);
+                    const rec = saved(paths.profile, await presentation(), id, scope, true);
                     if (!rec) return { ...(await view()), pending: true, committed: false };
                     const visible = await page
                         .locator(
                             "#reader-turn-" +
-                                rec.end +
+                                rec.visibleEnd +
                                 " .reader-turn-response",
                         )
                         .innerText();
                     const reply = await page
                         .locator(
                             "#reader-turn-" +
-                                rec.end +
+                                rec.visibleEnd +
                                 " .reader-turn-response .reader-voice-body",
                         )
                         .evaluateAll((es) =>
@@ -675,7 +730,7 @@ export async function createPlayer(paths, options) {
                     return { ...rec, visible, reply };
                 }
                 case "record":
-                    return saved(paths.profile, a.turn);
+                    return saved(paths.profile, await presentation(), a.turn);
                 case "source":
                     await page
                         .locator("#reader-turn-" + Number(a.end))

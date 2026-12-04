@@ -1,10 +1,10 @@
 //! A closed preference guard for the future native-template cleanup receipt.
 //! Only trusted native retirement can install a receipt. The existing player
 //! exchange cannot write it, and whole-story retirement has no Desktop route.
-use super::{Changes, Snapshot};
-use rusqlite::{params, Connection, OptionalExtension};
+use super::{read, Changes, Snapshot};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 pub(super) use locallore_storage::{
     NATIVE_TEMPLATE_CLEANUP_PREFIX as RECEIPT_PREFIX,
@@ -185,7 +185,7 @@ fn decode_pending(key: &str, value: &str) -> Result<PendingReceipt, &'static str
     Ok(pending)
 }
 
-fn armed_story_scopes(connection: &Connection) -> Result<BTreeSet<String>, &'static str> {
+fn pending_receipts(connection: &Connection) -> Result<Vec<PendingReceipt>, &'static str> {
     let mut query = connection
         .prepare(
             "SELECT preference_key, value FROM player_preferences
@@ -198,15 +198,15 @@ fn armed_story_scopes(connection: &Connection) -> Result<BTreeSet<String>, &'sta
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .map_err(|_| "Io")?;
-    let mut armed = BTreeSet::new();
+    let mut pending = Vec::new();
     for row in rows {
         let (key, value) = row.map_err(|_| "Io")?;
-        let pending = decode_pending(&key, &value)?;
-        if pending.phase == PendingPhase::StoreMayHaveCommitted {
-            armed.insert(pending.story);
+        if pending.len() >= super::MAX_ENTRIES {
+            return Err("TooLarge");
         }
+        pending.push(decode_pending(&key, &value)?);
     }
-    Ok(armed)
+    Ok(pending)
 }
 
 pub(super) fn protect_exchange(
@@ -215,7 +215,11 @@ pub(super) fn protect_exchange(
     changes: &mut Changes,
 ) -> Result<(), &'static str> {
     let retired = retired_stories(connection).map_err(|_| "Io")?;
-    let armed = armed_story_scopes(connection)?;
+    let armed: BTreeSet<_> = pending_receipts(connection)?
+        .into_iter()
+        .filter(|pending| pending.phase == PendingPhase::StoreMayHaveCommitted)
+        .map(|pending| pending.story)
+        .collect();
     if retired.is_empty() && armed.is_empty() {
         return Ok(());
     }
@@ -262,76 +266,203 @@ pub(super) fn protect_exchange(
     Ok(())
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum Disposition {
+    ReviewedIntact,
+    CleanupOwed,
+    Held,
+}
+
+fn catalog_identity(path: &Path) -> Result<[u64; 2], &'static str> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| "CatalogIdentity")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err("CatalogIdentity");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
+        };
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err("CatalogIdentity");
+        }
+        let file = std::fs::File::open(path).map_err(|_| "CatalogIdentity")?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // The readable file handle and result buffer outlive this metadata call.
+        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+            .map_err(|_| "CatalogIdentity")?;
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        if index == 0 || info.dwFileAttributes & 0x400 != 0 {
+            return Err("CatalogIdentity");
+        }
+        return Ok([u64::from(info.dwVolumeSerialNumber), index]);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok([metadata.dev(), metadata.ino()])
+    }
+    #[cfg(not(any(unix, windows)))]
+    Err("CatalogIdentity")
+}
+
+fn lookup_pending(
+    connection: &Connection,
+    story: &str,
+) -> Result<Option<PendingReceipt>, &'static str> {
+    let key = format!("{PENDING_PREFIX}{story}");
+    let value: Option<String> = connection
+        .query_row(
+            "SELECT value FROM player_preferences WHERE preference_key = ?1",
+            [&key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| "Io")?;
+    value.map(|value| decode_pending(&key, &value)).transpose()
+}
+
+fn readback(canon: &Path, pending: &PendingReceipt) -> Result<Disposition, &'static str> {
+    if catalog_identity(canon)? != pending.database {
+        return Ok(Disposition::Held);
+    }
+    let database =
+        Connection::open_with_flags(canon, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| "Io")?;
+    // A missing root-branch row must not look like an absent story.
+    let current: Option<(String, Option<i64>)> = database
+        .query_row(
+            "SELECT stories.root_branch, branches.head_revision
+             FROM stories LEFT JOIN branches ON stories.story_id = branches.story_id
+              AND stories.root_branch = branches.branch_id
+             WHERE stories.story_id = ?1",
+            [&pending.story],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| "Io")?;
+    if catalog_identity(canon)? != pending.database {
+        return Ok(Disposition::Held);
+    }
+    Ok(match (pending.phase, current) {
+        (PendingPhase::Reviewed, Some((root, Some(head))))
+            if root == pending.root && u64::try_from(head).ok() == Some(pending.revision) =>
+        {
+            Disposition::ReviewedIntact
+        }
+        (PendingPhase::StoreMayHaveCommitted, None) => Disposition::CleanupOwed,
+        _ => Disposition::Held,
+    })
+}
+
+fn table_exists(connection: &Connection, table: &str) -> Result<bool, &'static str> {
+    connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [table],
+            |row| row.get(0),
+        )
+        .map_err(|_| "Io")
+}
+
+// This entry is shared by packaged Desktop and owned stdio before their first
+// preference exchange. It can finish an existing receipt but cannot issue one.
+pub(super) fn recover_before_startup(canon: &Path, prefs: &Path) -> Result<(), &'static str> {
+    if !prefs.try_exists().map_err(|_| "Io")? {
+        return Ok(());
+    }
+    let connection =
+        Connection::open_with_flags(prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| "Io")?;
+    connection
+        .busy_timeout(crate::selected_story_preference::BUSY_TIMEOUT)
+        .map_err(|_| "Io")?;
+    if !table_exists(&connection, "player_preferences")? {
+        return Ok(());
+    }
+    let pending = pending_receipts(&connection)?;
+    drop(connection);
+    for receipt in pending {
+        if receipt.phase == PendingPhase::StoreMayHaveCommitted
+            && readback(canon, &receipt) == Ok(Disposition::CleanupOwed)
+        {
+            finalize_cleanup(canon, prefs, &receipt)?;
+        }
+    }
+    Ok(())
+}
+
+// Complete the preference-side change only for the exact armed receipt and
+// after verifying the absence in its original canonical database.
+fn finalize_cleanup(
+    canon: &Path,
+    prefs: &Path,
+    expected: &PendingReceipt,
+) -> Result<(), &'static str> {
+    let mut preferences =
+        Connection::open_with_flags(prefs, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_| "Io")?;
+    preferences
+        .busy_timeout(crate::selected_story_preference::BUSY_TIMEOUT)
+        .map_err(|_| "Io")?;
+    let tx = preferences
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "Io")?;
+    if lookup_pending(&tx, &expected.story)?.as_ref() != Some(expected)
+        || readback(canon, expected)? != Disposition::CleanupOwed
+    {
+        return Err("CleanupHeld");
+    }
+    let target_only = BTreeSet::from([expected.story.clone()]);
+    for (key, value) in read(&tx).map_err(|_| "Io")? {
+        if direct_owner(&key).as_ref() == Some(&expected.story) {
+            tx.execute(
+                "UPDATE player_preferences SET value = NULL WHERE preference_key = ?1",
+                [&key],
+            )
+            .map_err(|_| "Io")?;
+        } else if let Some(filtered) = scrub_aggregate(&key, &value, &target_only)? {
+            tx.execute(
+                "UPDATE player_preferences SET value = ?2 WHERE preference_key = ?1",
+                params![key, filtered],
+            )
+            .map_err(|_| "Io")?;
+        }
+    }
+    if table_exists(&tx, "selected_story")? {
+        tx.execute(
+            "DELETE FROM selected_story WHERE story = ?1",
+            [&expected.story],
+        )
+        .map_err(|_| "Io")?;
+    }
+    tx.execute(
+        "INSERT INTO player_preferences (preference_key, value) VALUES (?1, ?2)
+         ON CONFLICT(preference_key) DO UPDATE SET value = excluded.value",
+        params![
+            format!("{RECEIPT_PREFIX}{}", expected.story),
+            RETIRED_LANTERN
+        ],
+    )
+    .map_err(|_| "Io")?;
+    tx.execute(
+        "DELETE FROM player_preferences WHERE preference_key = ?1",
+        [format!("{PENDING_PREFIX}{}", expected.story)],
+    )
+    .map_err(|_| "Io")?;
+    tx.commit().map_err(|_| "Io")
+}
+
 #[cfg(test)]
 mod native_cleanup_oracle {
     use super::*;
-    use crate::player_preferences::{archive_snapshot, exchange, read};
+    use crate::player_preferences::{archive_snapshot, exchange};
     use locallore::{contracts::Scope, host::HOST_VERSION, lantern_adventure};
     use locallore_storage::Store;
-    use rusqlite::{OpenFlags, TransactionBehavior};
     use serde_json::json;
-    use std::{collections::BTreeMap, path::Path};
+    use std::collections::BTreeMap;
 
-    // Test-only native intent issuer and reconciler. The future product caller
-    // must hold the workspace's mutation admission across these boundaries.
-    #[derive(Debug, Eq, PartialEq)]
-    enum Disposition {
-        ReviewedIntact,
-        CleanupOwed,
-        Held,
-    }
-
-    fn catalog_identity(path: &Path) -> Result<[u64; 2], &'static str> {
-        let metadata = std::fs::symlink_metadata(path).map_err(|_| "CatalogIdentity")?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err("CatalogIdentity");
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
-            use windows::Win32::{
-                Foundation::HANDLE,
-                Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION},
-            };
-            if metadata.file_attributes() & 0x400 != 0 {
-                return Err("CatalogIdentity");
-            }
-            let file = std::fs::File::open(path).map_err(|_| "CatalogIdentity")?;
-            let mut info = BY_HANDLE_FILE_INFORMATION::default();
-            // The readable file handle and result buffer outlive this metadata call.
-            unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
-                .map_err(|_| "CatalogIdentity")?;
-            let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-            if index == 0 || info.dwFileAttributes & 0x400 != 0 {
-                return Err("CatalogIdentity");
-            }
-            return Ok([u64::from(info.dwVolumeSerialNumber), index]);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            Ok([metadata.dev(), metadata.ino()])
-        }
-        #[cfg(not(any(unix, windows)))]
-        Err("CatalogIdentity")
-    }
-
-    fn lookup_pending(
-        connection: &Connection,
-        story: &str,
-    ) -> Result<Option<PendingReceipt>, &'static str> {
-        let key = format!("{PENDING_PREFIX}{story}");
-        let value: Option<String> = connection
-            .query_row(
-                "SELECT value FROM player_preferences WHERE preference_key = ?1",
-                [&key],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|_| "Io")?;
-        value.map(|value| decode_pending(&key, &value)).transpose()
-    }
-
+    // Test-only intent issuer. A future product caller must hold the workspace's
+    // mutation admission across the consent and Store boundaries.
     fn save_pending(connection: &Connection, pending: &PendingReceipt) -> Result<(), &'static str> {
         let key = format!("{PENDING_PREFIX}{}", pending.story);
         let value = serde_json::to_string(pending).map_err(|_| "InvalidCleanupReceipt")?;
@@ -344,38 +475,6 @@ mod native_cleanup_oracle {
             )
             .map_err(|_| "Io")?;
         Ok(())
-    }
-
-    fn readback(canon: &Path, pending: &PendingReceipt) -> Result<Disposition, &'static str> {
-        if catalog_identity(canon)? != pending.database {
-            return Ok(Disposition::Held);
-        }
-        let database = Connection::open_with_flags(canon, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| "Io")?;
-        // A missing root-branch row must not look like an absent story.
-        let current: Option<(String, Option<i64>)> = database
-            .query_row(
-                "SELECT stories.root_branch, branches.head_revision
-                 FROM stories LEFT JOIN branches ON stories.story_id = branches.story_id
-                  AND stories.root_branch = branches.branch_id
-                 WHERE stories.story_id = ?1",
-                [&pending.story],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|_| "Io")?;
-        if catalog_identity(canon)? != pending.database {
-            return Ok(Disposition::Held);
-        }
-        Ok(match (pending.phase, current) {
-            (PendingPhase::Reviewed, Some((root, Some(head))))
-                if root == pending.root && u64::try_from(head).ok() == Some(pending.revision) =>
-            {
-                Disposition::ReviewedIntact
-            }
-            (PendingPhase::StoreMayHaveCommitted, None) => Disposition::CleanupOwed,
-            _ => Disposition::Held,
-        })
     }
 
     fn stage_review(
@@ -450,60 +549,6 @@ mod native_cleanup_oracle {
         };
         tx.commit().map_err(|_| "Io")?;
         Ok(next)
-    }
-
-    // This test-only activation models the final preference transaction after
-    // a known template's canonical removal. No app command installs receipts.
-    fn finalize_fixture(
-        canon: &Path,
-        prefs: &Path,
-        expected: &PendingReceipt,
-    ) -> Result<(), &'static str> {
-        let mut preferences = Connection::open(prefs).map_err(|_| "Io")?;
-        let tx = preferences
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|_| "Io")?;
-        if lookup_pending(&tx, &expected.story)?.as_ref() != Some(expected)
-            || readback(canon, expected)? != Disposition::CleanupOwed
-        {
-            return Err("CleanupHeld");
-        }
-        let target_only = BTreeSet::from([expected.story.clone()]);
-        for (key, value) in read(&tx).map_err(|_| "Io")? {
-            if direct_owner(&key).as_ref() == Some(&expected.story) {
-                tx.execute(
-                    "UPDATE player_preferences SET value = NULL WHERE preference_key = ?1",
-                    [&key],
-                )
-                .map_err(|_| "Io")?;
-            } else if let Some(filtered) = scrub_aggregate(&key, &value, &target_only)? {
-                tx.execute(
-                    "UPDATE player_preferences SET value = ?2 WHERE preference_key = ?1",
-                    params![key, filtered],
-                )
-                .map_err(|_| "Io")?;
-            }
-        }
-        tx.execute(
-            "DELETE FROM selected_story WHERE story = ?1",
-            [&expected.story],
-        )
-        .map_err(|_| "Io")?;
-        tx.execute(
-            "INSERT INTO player_preferences (preference_key, value) VALUES (?1, ?2)
-             ON CONFLICT(preference_key) DO UPDATE SET value = excluded.value",
-            params![
-                format!("{RECEIPT_PREFIX}{}", expected.story),
-                RETIRED_LANTERN
-            ],
-        )
-        .map_err(|_| "Io")?;
-        tx.execute(
-            "DELETE FROM player_preferences WHERE preference_key = ?1",
-            [format!("{PENDING_PREFIX}{}", expected.story)],
-        )
-        .map_err(|_| "Io")?;
-        tx.commit().map_err(|_| "Io")
     }
 
     fn create_adventure(host: &locallore::host::Host) -> Scope {
@@ -612,7 +657,7 @@ mod native_cleanup_oracle {
         let armed = change_review(&canon, &prefs, &reviewed, true)
             .unwrap()
             .unwrap();
-        assert_eq!(finalize_fixture(&canon, &prefs, &armed), Err("CleanupHeld"));
+        assert_eq!(finalize_cleanup(&canon, &prefs, &armed), Err("CleanupHeld"));
         assert_eq!(archive_snapshot(&prefs).unwrap(), stored);
 
         let mut store = Store::open(&canon, None).unwrap();
@@ -621,7 +666,7 @@ mod native_cleanup_oracle {
             store.delete_story(plan, &|| false).unwrap().story_id,
             target.story
         );
-        finalize_fixture(&canon, &prefs, &armed).unwrap();
+        finalize_cleanup(&canon, &prefs, &armed).unwrap();
         let gone: i64 = side
             .query_row("SELECT count(*) FROM selected_story", [], |r| r.get(0))
             .unwrap();
@@ -718,7 +763,7 @@ mod native_cleanup_oracle {
     }
 
     impl RecoveryFixture {
-        fn new() -> Self {
+        fn new(with_selected_pointer: bool) -> Self {
             let directory = std::env::temp_dir().join(format!(
                 "locallore-pending-template-{}",
                 crate::exports::identifier().unwrap()
@@ -742,16 +787,18 @@ mod native_cleanup_oracle {
                 (RECENT.into(), recent.to_string()),
             ]);
             exchange(&prefs, baseline.clone(), Changes::new()).unwrap();
-            let preferences = Connection::open(&prefs).unwrap();
-            preferences.execute_batch(
-                "CREATE TABLE selected_story (singleton INTEGER PRIMARY KEY, story TEXT NOT NULL, branch TEXT NOT NULL)",
-            ).unwrap();
-            preferences
-                .execute(
-                    "INSERT INTO selected_story VALUES (1, ?1, ?2)",
-                    params![target.story, target.branch],
-                )
-                .unwrap();
+            if with_selected_pointer {
+                let preferences = Connection::open(&prefs).unwrap();
+                preferences.execute_batch(
+                    "CREATE TABLE selected_story (singleton INTEGER PRIMARY KEY, story TEXT NOT NULL, branch TEXT NOT NULL)",
+                ).unwrap();
+                preferences
+                    .execute(
+                        "INSERT INTO selected_story VALUES (1, ?1, ?2)",
+                        params![target.story, target.branch],
+                    )
+                    .unwrap();
+            }
             Self {
                 directory,
                 canon,
@@ -773,13 +820,15 @@ mod native_cleanup_oracle {
 
     #[test]
     fn reviewed_cancellation_and_same_id_restore_keep_saved_preferences_intact() {
-        let fixture = RecoveryFixture::new();
+        let fixture = RecoveryFixture::new(true);
         let reviewed = stage_review(&fixture.canon, &fixture.prefs, &fixture.target).unwrap();
         assert_eq!(
             readback(&fixture.canon, &reviewed),
             Ok(Disposition::ReviewedIntact)
         );
+        drop(crate::WorkspaceState::new(fixture.canon.clone()).unwrap());
         assert!(stage_review(&fixture.canon, &fixture.prefs, &fixture.target).is_err());
+        assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
         let wrong = PendingReceipt {
             nonce: "other-test-operation".into(),
             ..reviewed.clone()
@@ -818,9 +867,10 @@ mod native_cleanup_oracle {
             .unwrap();
         assert_eq!(restored.root, fixture.target);
         drop(store);
+        drop(crate::WorkspaceState::new(fixture.canon.clone()).unwrap());
         assert_eq!(readback(&fixture.canon, &armed), Ok(Disposition::Held));
         assert_eq!(
-            finalize_fixture(&fixture.canon, &fixture.prefs, &armed),
+            finalize_cleanup(&fixture.canon, &fixture.prefs, &armed),
             Err("CleanupHeld")
         );
         let protected = Changes::from([(fixture.note.clone(), None)]);
@@ -843,11 +893,36 @@ mod native_cleanup_oracle {
             Err("StoryCleanupPending")
         );
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
+
+        let preferences = Connection::open(&fixture.prefs).unwrap();
+        let key = format!("{PENDING_PREFIX}{}", fixture.target.story);
+        preferences
+            .execute(
+                "UPDATE player_preferences SET value = 'invalid receipt' WHERE preference_key = ?1",
+                [&key],
+            )
+            .unwrap();
+        drop(crate::WorkspaceState::new(fixture.canon.clone()).unwrap());
+        assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
+        assert_eq!(
+            preferences
+                .query_row(
+                    "SELECT value FROM player_preferences WHERE preference_key = ?1",
+                    [&key],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "invalid receipt"
+        );
+        assert!(Store::open_read_only(&fixture.canon)
+            .unwrap()
+            .resume(&fixture.target)
+            .is_ok());
     }
 
     #[test]
     #[ignore = "run only by the owned pending-cleanup crash fixture"]
-    fn owned_child_exits_after_canonical_commit() {
+    fn owned_child_observes_pending_cleanup_lifecycle() {
         let directory =
             std::path::PathBuf::from(std::env::var_os("LOCALLORE_PENDING_ORACLE_ROOT").unwrap());
         let canonical = std::fs::canonicalize(&directory).unwrap();
@@ -870,6 +945,19 @@ mod native_cleanup_oracle {
         assert_eq!(armed.phase, PendingPhase::StoreMayHaveCommitted);
         assert_eq!(catalog_identity(&canon).unwrap(), armed.database);
         drop(connection);
+        if std::env::var("LOCALLORE_PENDING_ORACLE_STARTUP").as_deref() == Ok("1") {
+            let note = format!("locallore.reader-notes.v1.story:{story}");
+            assert!(archive_snapshot(&prefs).unwrap().contains_key(&note));
+            drop(crate::WorkspaceState::new(canon).unwrap());
+            let after_seed = exchange(
+                &prefs,
+                Snapshot::from([(note.clone(), "old WebView note".into())]),
+                Changes::new(),
+            )
+            .unwrap();
+            assert!(!after_seed.contains_key(&note));
+            std::process::exit(0);
+        }
         let scope = Scope {
             story,
             branch: armed.root,
@@ -889,11 +977,11 @@ mod native_cleanup_oracle {
 
     #[test]
     fn committed_cleanup_recovers_after_actual_process_exit_and_refuses_a_replacement_database() {
-        let fixture = RecoveryFixture::new();
+        let fixture = RecoveryFixture::new(false);
         let armed = fixture.arm();
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
-            .args(["--ignored", "--exact", "player_preferences::cleanup::native_cleanup_oracle::owned_child_exits_after_canonical_commit"])
+            .args(["--ignored", "--exact", "player_preferences::cleanup::native_cleanup_oracle::owned_child_observes_pending_cleanup_lifecycle"])
             .env("LOCALLORE_PENDING_ORACLE_ROOT", &fixture.directory)
             .env("LOCALLORE_PENDING_ORACLE_STORY", &fixture.target.story)
             .env("LOCALLORE_PENDING_ORACLE_NONCE", &armed.nonce)
@@ -925,13 +1013,23 @@ mod native_cleanup_oracle {
         let replacement = fixture.directory.join("different-catalog.sqlite");
         drop(Store::open(&replacement, None).unwrap());
         assert_eq!(readback(&replacement, &recovered), Ok(Disposition::Held));
+        drop(crate::WorkspaceState::new(replacement.clone()).unwrap());
         assert_eq!(
-            finalize_fixture(&replacement, &fixture.prefs, &recovered),
+            finalize_cleanup(&replacement, &fixture.prefs, &recovered),
             Err("CleanupHeld")
         );
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
 
-        finalize_fixture(&fixture.canon, &fixture.prefs, &recovered).unwrap();
+        let startup = command
+            .env("LOCALLORE_PENDING_ORACLE_STARTUP", "1")
+            .output()
+            .unwrap();
+        assert!(
+            startup.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&startup.stdout),
+            String::from_utf8_lossy(&startup.stderr)
+        );
         let after = archive_snapshot(&fixture.prefs).unwrap();
         assert!(!after.contains_key(&fixture.note));
         assert_eq!(
@@ -939,9 +1037,10 @@ mod native_cleanup_oracle {
             "other saved note"
         );
         assert_eq!(
-            finalize_fixture(&fixture.canon, &fixture.prefs, &recovered),
+            finalize_cleanup(&fixture.canon, &fixture.prefs, &recovered),
             Err("CleanupHeld")
         );
+        drop(crate::WorkspaceState::new(fixture.canon.clone()).unwrap());
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), after);
         assert!(lookup_pending(
             &Connection::open_with_flags(&fixture.prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap(),

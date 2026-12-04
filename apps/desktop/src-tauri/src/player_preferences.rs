@@ -79,6 +79,13 @@ fn read(connection: &Connection) -> rusqlite::Result<Snapshot> {
     Ok(snapshot)
 }
 
+pub(crate) fn recover_cold_story_cleanup(canon: &Path) -> Result<(), &'static str> {
+    cleanup::recover_before_startup(
+        canon,
+        &canon.with_file_name(selected_story_preference::FILE_NAME),
+    )
+}
+
 /// The archive subsequently matches each candidate against a verified accepted turn.
 pub(crate) fn archive_snapshot(path: &Path) -> Result<Snapshot, String> {
     exchange(path, Snapshot::new(), Changes::new()).map_err(str::to_owned)

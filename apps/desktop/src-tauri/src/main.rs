@@ -92,6 +92,11 @@ struct WorkspaceState {
 }
 impl WorkspaceState {
     fn new(path: std::path::PathBuf) -> Result<Self, String> {
+        if let Err(error) = player_preferences::recover_cold_story_cleanup(&path) {
+            // Leave authoritative preferences and any ambiguous receipt intact.
+            // One profile's cleanup error must not prevent opening Library.
+            eprintln!("Native preference recovery held: {error}");
+        }
         Ok(Self {
             close_gate: std::sync::Mutex::new(close_gate::CloseGate::default()),
             timeline_retirement: Arc::default(),

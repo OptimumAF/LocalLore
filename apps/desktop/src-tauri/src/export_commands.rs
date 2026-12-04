@@ -270,12 +270,11 @@ fn storage_metadata(reply: &Value, cleanup: Value) -> Result<Value, String> {
     }
     // Host workspace schema_version is the compatible protocol contract. This
     // distinct endpoint is displayed as the actual database implementation version.
-    if reply["data"]["schema_version"] != 1
-        || !matches!(
-            reply["data"]["database_schema_version"].as_u64(),
-            Some(1..=5)
-        )
-    {
+    let known_database_schema = reply["data"]["database_schema_version"]
+        .as_u64()
+        .and_then(|version| u32::try_from(version).ok())
+        .is_some_and(locallore_storage::is_known_schema_version);
+    if reply["data"]["schema_version"] != 1 || !known_database_schema {
         return Err("Wire".into());
     }
     Ok(

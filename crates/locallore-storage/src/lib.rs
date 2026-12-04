@@ -68,6 +68,14 @@ const MIGRATIONS: [(u32, &str, &str); 4] = [
     ),
 ];
 
+/// Whether the native Store recognizes an installed physical schema version.
+/// Workspace protocols and portable archive compatibility are checked separately.
+pub fn is_known_schema_version(version: u32) -> bool {
+    version == 1
+        || (version <= SCHEMA_VERSION
+            && MIGRATIONS.iter().any(|(step, _, _)| *step == version))
+}
+
 /// Fixed categories deliberately omit paths, SQL, seed text and native error messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageError {
@@ -247,7 +255,7 @@ fn schema_rows(connection: &Connection) -> Result<Vec<(String, String, String, S
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 fn apply_schema_steps(connection: &Connection, from: u32, through: u32) -> Result<()> {
-    if !(1..=SCHEMA_VERSION).contains(&from) || !(from..=SCHEMA_VERSION).contains(&through) {
+    if !is_known_schema_version(from) || !is_known_schema_version(through) || from > through {
         return Err(StorageError::SchemaMismatch);
     }
     for (version, _, sql) in MIGRATIONS {
@@ -259,9 +267,7 @@ fn apply_schema_steps(connection: &Connection, from: u32, through: u32) -> Resul
 }
 
 fn verify_version(connection: &Connection, version: u32) -> Result<()> {
-    if !(1..=SCHEMA_VERSION).contains(&version)
-        || identity(connection)? != (APPLICATION_ID, version)
-    {
+    if !is_known_schema_version(version) || identity(connection)? != (APPLICATION_ID, version) {
         return Err(StorageError::SchemaMismatch);
     }
     let reference = Connection::open_in_memory()?;

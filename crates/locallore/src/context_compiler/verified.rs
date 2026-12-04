@@ -2,7 +2,7 @@
 //! Verification currently rebuilds packets; no performance improvement is claimed.
 use super::*;
 use crate::memory_coverage::{
-    CoverageError, CoverageRead, CoverageRequest, Entry, FallbackReason, VerifiedCoverage,
+    CoverageError, CoverageRead, CoverageRequest, Entry, FallbackReason, VerifiedActorCoverage, VerifiedCoverage,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -85,6 +85,7 @@ pub fn compile_verified_cancelled(
 pub(super) enum Input<'a> {
     Legacy,
     Verified(Option<&'a VerifiedCoverage>),
+    Actor(&'a VerifiedActorCoverage),
 }
 type EventKey = (Scope, u64);
 struct PacketSource {
@@ -225,6 +226,68 @@ fn append_raw(
     Ok(count)
 }
 
+fn collect_actor(
+    engine: &Engine,
+    request: &CompileRequest,
+    proof: &VerifiedActorCoverage,
+    rows: &mut Vec<(Row, String)>,
+    bytes: &mut usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Option<ObservationInput>, CompileError> {
+    check(cancel)?;
+    let binding = CoverageRequest {
+        scope: engine.scope().clone(),
+        expected_head: engine.revision(),
+        observer: request.observer.clone(),
+    };
+    if !proof.matches(engine, &binding).map_err(|_| CompileError::Source)? {
+        return Ok(None);
+    }
+    let mut state = ObservationInput::raw(MemoryFallbackReason::Missing, 0);
+    state.diagnostics.mode = CoverageMode::Verified;
+    state.diagnostics.set_fallback_reason = None;
+    state.diagnostics.covered_through = proof.through;
+    state.diagnostics.raw_delta_after = proof.through;
+    let mut seen = BTreeSet::new();
+    for packet in &proof.packets {
+        check(cancel)?;
+        let mut sources = BTreeSet::new();
+        for observation in &packet.observations {
+            let event = &observation.event;
+            let key = (event.scope().clone(), event.sequence());
+            if !seen.insert(key.clone()) {
+                return Err(CompileError::Source);
+            }
+            sources.insert(key);
+            if rows.len() >= MAX_CANDIDATES {
+                return Err(CompileError::TooLarge);
+            }
+            push_row(rows, bytes, event_row(event)?, cancel)?;
+        }
+        if !sources.is_empty() {
+            state.diagnostics.packets_used += 1;
+            state.diagnostics.cached_event_candidates += sources.len();
+        }
+        state.packets.push(PacketSource {
+            after: packet.range.0,
+            through: packet.range.1,
+            sources,
+            cached: true,
+        });
+    }
+    state.diagnostics.raw_event_candidates = append_raw(
+        engine,
+        &request.observer,
+        (proof.through, engine.revision()),
+        request.version,
+        rows,
+        bytes,
+        &mut seen,
+        cancel,
+    )?;
+    Ok(Some(state))
+}
+
 pub(super) fn collect(
     engine: &Engine,
     request: &CompileRequest,
@@ -235,8 +298,15 @@ pub(super) fn collect(
     cancel: &dyn Fn() -> bool,
 ) -> Result<ObservationInput, CompileError> {
     if construction.is_current() && (engine.domain_version() != 1 || construction.is_recent()) {
-        // Old event-only packets cannot represent authored observations or player
-        // transcript messages. Refuse before inspecting/rechecking/hashing proof.
+        // Only the relevant-memory Director can reuse the exact player's
+        // Domain2 prefix. The recent policy keeps its original transcript.
+        if let (false, Role::Director, Input::Actor(proof)) =
+            (construction.is_recent(), request.role, &input)
+        {
+            if let Some(state) = collect_actor(engine, request, proof, rows, bytes, cancel)? {
+                return Ok(state);
+            }
+        }
         let mut state = ObservationInput::raw(MemoryFallbackReason::Unsupported, 0);
         let mut seen = BTreeSet::new();
         state.diagnostics.raw_event_candidates = append_raw(
@@ -253,7 +323,7 @@ pub(super) fn collect(
     }
     let mut state = ObservationInput::raw(MemoryFallbackReason::Missing, 0);
     let proof = match input {
-        Input::Legacy | Input::Verified(None) => None,
+        Input::Legacy | Input::Verified(None) | Input::Actor(_) => None,
         Input::Verified(Some(supplied)) => {
             let binding = CoverageRequest {
                 scope: engine.scope().clone(),
@@ -262,6 +332,7 @@ pub(super) fn collect(
             };
             match supplied.recheck(engine, &binding, cancel) {
                 Ok(CoverageRead::Verified(proof)) => Some(proof),
+                Ok(CoverageRead::VerifiedActor(_)) => return Err(CompileError::Source),
                 Ok(CoverageRead::RawFallback(reason)) => {
                     state = ObservationInput::raw(reason.into(), supplied.packets().len());
                     None

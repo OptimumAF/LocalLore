@@ -80,10 +80,13 @@ impl PreparedDirector {
                     &|| cancel.is_cancelled(),
                 )
                 .map_err(compile_error)?;
-                let record = PlayContextRecord::from_policy_compilation(
+                let mut record = PlayContextRecord::from_policy_compilation(
                     &compilation.policy,
                     input.source_fallback_reason,
                 );
+                if engine.domain_version() == 2 && record.coverage.mode == PlayCoverageMode::Verified {
+                    record.version = ACTOR_MEMORY_CONTEXT_RECORD_VERSION;
+                }
                 Ok(Self(Body::Memory(Box::new(MemoryDirector {
                     frame,
                     package: compilation.policy.compilation.package,

@@ -592,6 +592,7 @@ impl Host {
                     &safe_cancel,
                 )
                 .map_err(coverage_error)?,
+            CoverageRead::VerifiedActor(_) => return Err(Error::Unsupported),
             fallback @ CoverageRead::RawFallback(_) => fallback,
         };
         check(&safe_cancel)?;
@@ -606,6 +607,7 @@ impl Host {
                 },
                 proof.packets(),
             ),
+            CoverageRead::VerifiedActor(_) => return Err(Error::Unsupported),
             CoverageRead::RawFallback(reason) => (
                 MemoryCoverageV1 {
                     status: MemoryCoverageStatusV1::RawFallback,

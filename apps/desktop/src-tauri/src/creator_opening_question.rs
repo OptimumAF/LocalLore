@@ -423,6 +423,50 @@ fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
     Some(question)
 }
 
+/// Readability establishes that a check is possible. It supplies no result
+/// to report, even when the speaker is responsible for taking the reading.
+pub(super) fn readable_status<'a>(
+    opening: &'a str,
+    speaker: &str,
+    draft: &str,
+) -> Option<OpeningAnswer<'a>> {
+    let question = question_for_speaker(speaker, draft)?.to_lowercase();
+    let (request, object) = question.rsplit_once(" about ")?;
+    if !["what should ", "what do ", "what does "]
+        .iter()
+        .any(|prefix| request.starts_with(prefix))
+        || ![" know", " understand"].iter().any(|last| request.ends_with(last))
+        || request.contains([',', ':'])
+    {
+        return None;
+    }
+    fn without_article(text: &str) -> &str {
+        ["the ", "this ", "that "]
+            .iter()
+            .find_map(|article| text.strip_prefix(article))
+            .unwrap_or(text)
+    }
+    let object = without_article(object);
+    let mut facts = opening_sentences(opening).filter(|fact| {
+        let lower = fact.to_lowercase();
+        [" is readable.", " is still readable.", " can be read.", " can still be read."]
+            .iter()
+            .find_map(|suffix| lower.strip_suffix(suffix))
+            .is_some_and(|subject| without_article(subject) == object)
+    });
+    let fact = facts.next()?;
+    if facts.next().is_some() {
+        return None;
+    }
+    Some(OpeningAnswer {
+        fact,
+        options: [
+            format!("{fact} That tells us we can read it. It doesn't tell us what it shows."),
+            format!("{fact} I'd get an actual reading before I report a result."),
+        ],
+    })
+}
+
 fn placement_target(question: &str) -> Option<(&str, &str)> {
     let rest = ["what is ", "what’s ", "what's ", "what rests ", "what sits ", "what lies ",
           "what is resting ", "what is sitting ", "what is lying "].iter()

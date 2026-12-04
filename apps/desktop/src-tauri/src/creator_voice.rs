@@ -266,8 +266,10 @@ pub(crate) async fn creator_turn_voice_for_player(
             return CreatorVoice::LocalModel {text:question.into(),model_profile:profile,
                 presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
         }
-        if let Some(opening) = context.first_turn_opening().and_then(|place|
-            opening_question::choices(place, context.speaker(), context.player_words(), true))
+        if let Some(opening) = context.first_turn_opening().and_then(|place| {
+            opening_question::choices(place, context.speaker(), context.player_words(), true)
+                .or_else(|| opening_question::readable_status(place, context.speaker(), context.player_words()))
+        })
         {
             let witnessed_event = context.remembered_event();
             let answer = |reason| CreatorVoice::AuthoredFallback {
@@ -430,7 +432,7 @@ pub(crate) async fn creator_turn_voice_for_player(
             };
             generated.filter(|(text, _)| !context.repeats_witnessed_reply(text) && !context.addresses_self(text)
                 && !spoken_question::echoes_player(context.player_words(),text)
-                && !context.speaker().split_whitespace().next().is_some_and(|name| text.starts_with(&format!("{name} ")) || text.starts_with(&format!("{name},"))))
+                && !starts_with_speaker_name(text, context.speaker()))
                 .ok_or_else(|| "Answer the latest line in new words. Use one concrete detail you know. Avoid inventing an event or promising the player's action.".to_owned())
         };
         let raw = match generate(request.clone()) {
@@ -440,10 +442,22 @@ pub(crate) async fn creator_turn_voice_for_player(
         let generated = match check(&raw) {
             Ok(accepted) => Some(accepted),
             Err(feedback) => {
-                if next_move.is_none() && !context.reaction_only() {
-                    request.prompt = context.retry_voice_prompt(direction.as_deref());
+                let use_dialogue_retry = next_move.is_none() && !context.reaction_only();
+                let opening_narration = use_dialogue_retry
+                    && serde_json::from_str::<ModelReply>(&raw).is_ok_and(|reply| {
+                        starts_with_speaker_name(reply.text.trim(), context.speaker())
+                    });
+                let opening_prompt = opening_narration
+                    .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
+                    .flatten();
+                if let Some(prompt) = opening_prompt {
+                    request.prompt = prompt;
+                } else {
+                    if use_dialogue_retry {
+                        request.prompt = context.retry_voice_prompt(direction.as_deref());
+                    }
+                    request.prompt.push_str(&format!("\nRevision needed: {feedback}"));
                 }
-                request.prompt.push_str(&format!("\nRevision needed: {feedback}"));
                 match generate(request) {
                     Ok(raw) => check(&raw).ok(),
                     Err(reason) => return answer(reason),
@@ -1559,6 +1573,12 @@ fn require_complete_wording(text: &str) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn starts_with_speaker_name(text: &str, speaker: &str) -> bool {
+    speaker.split_whitespace().next().is_some_and(|name| {
+        text.starts_with(&format!("{name} ")) || text.starts_with(&format!("{name},"))
+    })
 }
 
 fn read_reply(raw: &str, context: &CreatorVoiceContext) -> Option<String> {

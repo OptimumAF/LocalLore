@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { Controller } from "./controller";
 import type { ForkController } from "./fork-controller";
 import { frontierBeat, isFrontierBeat } from "./frontier-beats";
+import { scopedReplyKind } from "./goal-conversation";
 import { goalBeats, type GoalBeatId } from "./goal-world-scenes";
 import type { Command } from "./host.generated";
 import { sameScope, type PlayView, type Receipt } from "./model";
@@ -492,8 +493,8 @@ function playerLines(receipt: Receipt, observer: string): PlayerLine[] {
 }
 
 function source(receipt: Receipt): string | undefined {
-    if (receipt.play?.policy === "scoped-authored-dialogue-v1")
-        return receipt.play.fallback
+    if (scopedReplyKind(receipt))
+        return receipt.play?.fallback
             ? "Engine fallback · Authored reply"
             : "Local model selected the reply · Authored dialogue";
     if (receipt.play?.interpretation === "model_selected")
@@ -570,9 +571,11 @@ export function ReaderTranscript({
         <ol className="reader-transcript" aria-label="Accepted turns">
             {receipts.map((receipt, index) => {
                 const provenance = source(receipt);
-                const scopedSpeaker = receipt.play?.policy === "scoped-authored-dialogue-v1"
-                    ? receipt.play.narration?.speaker
+                const replyKind = scopedReplyKind(receipt);
+                const scopedSpeaker = replyKind
+                    ? receipt.play?.narration?.speaker
                     : undefined;
+                const replyAfterAction = replyKind === "after-action";
                 const latest = index === receipts.length - 1;
                 const authored = recordedScenes(
                     play,
@@ -581,7 +584,7 @@ export function ReaderTranscript({
                 );
                 const recoveredScene = authored[0];
                 let scenes = authored;
-                if (latest && currentScene && !scopedSpeaker) {
+                if (latest && currentScene && (!scopedSpeaker || replyAfterAction)) {
                     if (
                         recoveredScene?.speaker &&
                         currentScene.startsWith(recoveredScene.text)
@@ -650,6 +653,14 @@ export function ReaderTranscript({
                               source: provenance,
                           }
                         : undefined;
+                const scopedReply = scopedSpeaker && (
+                    <ReaderVoice
+                        speaker={name(scopedSpeaker)}
+                        text={savedNarration}
+                        speech
+                        onOpenCharacter={onOpenCharacter}
+                    />
+                );
                 return (
                     <li
                         key={turnId}
@@ -686,14 +697,7 @@ export function ReaderTranscript({
                                     onOpenCharacter={onOpenCharacter}
                                 />
                             ))}
-                            {scopedSpeaker && (
-                                <ReaderVoice
-                                    speaker={name(scopedSpeaker)}
-                                    text={savedNarration}
-                                    speech
-                                    onOpenCharacter={onOpenCharacter}
-                                />
-                            )}
+                            {!replyAfterAction && scopedReply}
                             {primaryNarration && (
                                 <ReaderScene
                                     text={primaryNarration}
@@ -708,6 +712,7 @@ export function ReaderTranscript({
                                     onOpenCharacter={onOpenCharacter}
                                 />
                             ))}
+                            {replyAfterAction && scopedReply}
                             {latest && privateReply && !scopedSpeaker && (
                                 <ReaderVoice
                                     {...privateReply}

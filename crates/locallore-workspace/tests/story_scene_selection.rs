@@ -6,7 +6,7 @@ use locallore::{
     author_correction::*,
     contracts::*,
     engine::Engine,
-    host::{Host, HostPlayConstructionV1, ProviderFactory},
+    host::{Host, HostPlayConstructionV1, ProviderFactory, WorkspaceForkRequest},
     inference::*,
     inspection::sha256,
     play::{
@@ -822,6 +822,112 @@ fn foreign_scope_and_late_noncooperative_output_after_close_never_reach_canon_or
     unchanged(&fixture.engine(&fixture.authored), &authored);
     host.close_all();
     assert_eq!(host.live_counts(), (0, 0));
+}
+
+#[test]
+fn cancelled_late_reply_cannot_commit_after_resuming_a_same_story_sibling() {
+    let fixture = Fixture::new();
+    let host = fixture.host();
+    let root = fixture.engine(&fixture.starter);
+    let root_session = resume(&host, &root);
+    let fork = |branch: &str| {
+        assert!(
+            host.fork_branch(
+                &root_session,
+                &WorkspaceForkRequest {
+                    parent: fixture.starter.clone(),
+                    child_branch: branch.into(),
+                    expected_parent_revision: root.revision(),
+                    at_revision: root.revision(),
+                },
+                &|| false,
+            )
+            .unwrap()
+            .created
+        );
+        Scope {
+            story: fixture.starter.story.clone(),
+            branch: branch.into(),
+        }
+    };
+    let origin = fork("origin");
+    let sibling = fork("sibling");
+    let before_origin = fixture.engine(&origin);
+    let before_sibling = fixture.engine(&sibling);
+    let (entered, held) = mpsc::sync_channel(1);
+    let pause = Arc::new(Hold {
+        entered,
+        released: Mutex::new(false),
+        wake: Condvar::new(),
+        used: AtomicBool::new(false),
+    });
+    let seen = Arc::new(Seen {
+        hold: Some(pause.clone()),
+        ..Seen::default()
+    });
+    host.configure_fixture_provider_with_construction(profile(), seen.factory(), selected())
+        .unwrap();
+
+    let origin_session = resume(&host, &before_origin);
+    let old = request(&before_origin, "same-key");
+    assert_eq!(ok(submit(&host, &origin_session, &old))["phase"], "queued");
+    let (current, saved) = std::thread::scope(|threads| {
+        let release = Release(pause.clone());
+        let worker = threads.spawn(|| operation(&host, &origin_session, &old, "prepare"));
+        held.recv_timeout(Duration::from_secs(5))
+            .expect("origin narrator reached the explicit hold");
+        assert_eq!(
+            ok(operation(&host, &origin_session, &old, "cancel"))["phase"],
+            "cancelled"
+        );
+        let sibling_session = resume(&host, &before_sibling);
+        assert_eq!(
+            operation(&host, &sibling_session, &old, "commit")["error"],
+            "Scope"
+        );
+        let (current, receipt) = complete(
+            &fixture,
+            &host,
+            &sibling_session,
+            &sibling,
+            "same-key",
+            &seen,
+            Expected::Starter,
+        );
+        let saved_before_release = fixture.engine(&sibling);
+        drop(release);
+        let late = worker.join().expect("held narrator joined");
+        assert!(
+            late["error"] == "Cancelled" || late["data"]["phase"] == "cancelled",
+            "{late}"
+        );
+        assert!(late["data"]["receipt"].is_null(), "{late}");
+        unchanged(&fixture.engine(&sibling), &saved_before_release);
+        (current, receipt)
+    });
+
+    host.close_all();
+    drop(host);
+    let reopened = fixture.host();
+    let origin_session = resume(&reopened, &before_origin);
+    let cancelled = ok(operation(&reopened, &origin_session, &old, "turn_status"));
+    assert_eq!(cancelled["phase"], "cancelled");
+    assert!(cancelled["receipt"].is_null());
+    unchanged(&fixture.engine(&origin), &before_origin);
+    unchanged(&fixture.engine(&fixture.starter), &root);
+    let sibling_engine = fixture.engine(&sibling);
+    let sibling_session = resume(&reopened, &sibling_engine);
+    let committed = ok(operation(
+        &reopened,
+        &sibling_session,
+        &current,
+        "turn_status",
+    ));
+    assert_eq!(committed["phase"], "committed");
+    assert_eq!(committed["receipt"], json!(saved));
+    assert_eq!(sibling_engine.revision(), before_sibling.revision() + 1);
+    reopened.close_all();
+    assert_eq!(reopened.live_counts(), (0, 0));
 }
 
 #[test]

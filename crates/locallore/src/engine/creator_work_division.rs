@@ -913,6 +913,40 @@ impl Engine {
         })
     }
 
+    // A short object reference may identify an existing duty. The caller
+    // still checks that no other pending witnessed duty matches the same cue.
+    pub fn explicit_referenced_work_cue(draft: &str, task: &str) -> bool {
+        if draft.contains(['?', '"', '“', '”'])
+            || words(draft).any(|term| matches!(term.as_str(),
+                "not" | "never" | "later" | "instead" | "if" | "unless" | "until" | "cancel" | "stop"))
+        {
+            return false;
+        }
+        let task = work_terms(Self::agreed_work_action(task));
+        let Some((_, subject)) = task.split_first() else {
+            return false;
+        };
+        draft.rsplit(['.', '!', ';', '\n'])
+            .find(|clause| !clause.trim().is_empty())
+            .is_some_and(|clause| {
+                let words = words(clause).collect::<Vec<_>>();
+                let parts = words.iter().map(String::as_str).collect::<Vec<_>>();
+                let parts = parts.strip_prefix(&["please"]).unwrap_or(&parts);
+                let parts = parts.strip_suffix(&["now"]).unwrap_or(parts);
+                let ["go", "ahead", "with", "the" | "that" | "this", reference @ ..] = parts else {
+                    return false;
+                };
+                !reference.is_empty()
+                    && reference.len() <= 4
+                    && !reference.iter().any(|term| {
+                        matches!(*term, "not" | "later" | "instead" | "if" | "unless" | "and" | "or")
+                    })
+                    && subject.windows(reference.len()).any(|known| {
+                        known.iter().map(String::as_str).eq(reference.iter().copied())
+                    })
+            })
+    }
+
     fn matches_work_cue(
         &self,
         original: &str,
@@ -932,7 +966,9 @@ impl Engine {
         let cue = |task: &str, shortened| if recipe.explicit_duty_cue() {
             (!recipe.honors_duty_delay() || !Self::asks_to_delay_duty(original, recipe.requires_direct_delay()))
                 && (Self::work_cue(original, task, shortened, true, false)
-                    || (omit_brief && shortened && Self::explicit_brief_work_cue(original, task)))
+                    || (omit_brief && shortened && Self::explicit_brief_work_cue(original, task))
+                    || (!omit_brief && shortened && recipe.referenced_work_cues()
+                        && Self::explicit_referenced_work_cue(original, task)))
         } else if shortened {
             Self::shortened_work_cue(original, task)
         } else {

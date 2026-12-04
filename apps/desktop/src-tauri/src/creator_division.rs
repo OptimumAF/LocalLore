@@ -877,6 +877,7 @@ pub(super) fn interpret(
             && (scene.active_observation_prompt.is_some() || scene.active_helper_observation.is_some()
                 || Engine::explicit_work_cue(draft, task, false)
                 || Engine::explicit_work_cue(draft, task, true)
+                || Engine::explicit_referenced_work_cue(draft, task)
                 || Engine::explicit_brief_work_cue(draft, task))
     });
     if let Some(role) = checked_execution {

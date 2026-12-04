@@ -492,6 +492,10 @@ function playerLines(receipt: Receipt, observer: string): PlayerLine[] {
 }
 
 function source(receipt: Receipt): string | undefined {
+    if (receipt.play?.policy === "scoped-authored-dialogue-v1")
+        return receipt.play.fallback
+            ? "Engine fallback · Authored reply"
+            : "Local model selected the reply · Authored dialogue";
     if (receipt.play?.interpretation === "model_selected")
         return "Local model selected the action · Authored narration";
     if (receipt.play?.interpretation === "grounded_fallback")
@@ -566,6 +570,9 @@ export function ReaderTranscript({
         <ol className="reader-transcript" aria-label="Accepted turns">
             {receipts.map((receipt, index) => {
                 const provenance = source(receipt);
+                const scopedSpeaker = receipt.play?.policy === "scoped-authored-dialogue-v1"
+                    ? receipt.play.narration?.speaker
+                    : undefined;
                 const latest = index === receipts.length - 1;
                 const authored = recordedScenes(
                     play,
@@ -574,7 +581,7 @@ export function ReaderTranscript({
                 );
                 const recoveredScene = authored[0];
                 let scenes = authored;
-                if (latest && currentScene) {
+                if (latest && currentScene && !scopedSpeaker) {
                     if (
                         recoveredScene?.speaker &&
                         currentScene.startsWith(recoveredScene.text)
@@ -626,7 +633,7 @@ export function ReaderTranscript({
                 const hasReply =
                     speech.length > 0 || (latest && privateReply !== null);
                 const primaryNarration =
-                    duplicate || (!isLiveNarration && authored.length > 0)
+                    scopedSpeaker || duplicate || (!isLiveNarration && authored.length > 0)
                         ? ""
                         : hasReply && savedNarration.startsWith(heardWords)
                           ? savedNarration.slice(heardWords.length).trimStart()
@@ -637,7 +644,7 @@ export function ReaderTranscript({
                         ? {
                               text:
                                   savedNarration !== primaryNarration &&
-                                  !duplicate
+                                  !duplicate && !scopedSpeaker
                                       ? savedNarration
                                       : undefined,
                               source: provenance,
@@ -679,6 +686,14 @@ export function ReaderTranscript({
                                     onOpenCharacter={onOpenCharacter}
                                 />
                             ))}
+                            {scopedSpeaker && (
+                                <ReaderVoice
+                                    speaker={name(scopedSpeaker)}
+                                    text={savedNarration}
+                                    speech
+                                    onOpenCharacter={onOpenCharacter}
+                                />
+                            )}
                             {primaryNarration && (
                                 <ReaderScene
                                     text={primaryNarration}
@@ -693,7 +708,7 @@ export function ReaderTranscript({
                                     onOpenCharacter={onOpenCharacter}
                                 />
                             ))}
-                            {latest && privateReply && (
+                            {latest && privateReply && !scopedSpeaker && (
                                 <ReaderVoice
                                     {...privateReply}
                                     speech

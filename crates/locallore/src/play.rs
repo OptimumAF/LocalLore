@@ -22,6 +22,7 @@ mod literal_director;
 mod mechanical_fallback;
 mod quay_narration;
 pub mod scene_narration;
+pub(crate) mod scoped_dialogue;
 mod story_presentation;
 pub use director_budget::{
     director_forwarded_budget_v25, director_repair_matches_v25, DirectorPassV25,
@@ -323,7 +324,7 @@ pub struct PlayRecord {
     pub profile: PlayProfile,
     pub repairs: u8,
     pub fallback: bool,
-    /// Source of the accepted action selection for a lesson turn.
+    /// Source of a bounded lesson action or authored reply selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpretation: Option<PlayInterpretation>,
     pub narration: NarrationDocument,

@@ -2683,6 +2683,24 @@ impl Host {
             Err(value) => return value,
         };
         if let Some(local) = work.local_play.as_ref().filter(|local| local.real_model) {
+            if crate::play::scoped_dialogue::applies(&work.engine, &work.request) {
+                let mut sink = work
+                    .trace
+                    .clone()
+                    .map(|handle| RingSink::new(Arc::clone(&self.trace), handle));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::play::scoped_dialogue::execute(
+                        &work.engine,
+                        &work.request,
+                        &mut *(local.provider)(),
+                        &work.cancel,
+                        &local.profile,
+                        sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
+                    )
+                }))
+                .unwrap_or(Err(Error::Provider));
+                return self.finish_work(work, result);
+            }
             if crate::play::lesson_action::applies(&work.engine, &work.request) {
                 let engine = match self.literal_generation_engine(
                     session,
@@ -3002,6 +3020,7 @@ impl Host {
                             matches!(t.request.intent, Intent::FreeText { .. }),
                             s.engine.seed(),
                             crate::play::lesson_action::applies(&s.engine, &t.request),
+                            crate::play::scoped_dialogue::applies(&s.engine, &t.request),
                         ),
                     )
                     .handle
@@ -3362,10 +3381,16 @@ fn trace_provenance(
     free_text: bool,
     seed: &Seed,
     lesson: bool,
+    scoped_dialogue: bool,
 ) -> Provenance {
-    if free_text {
+    if free_text || scoped_dialogue {
         if let Some(local) = local {
-            let (prompt_label, schema_label) = if lesson && local.real_model {
+            let (prompt_label, schema_label) = if scoped_dialogue && local.real_model {
+                (
+                    crate::play::scoped_dialogue::PROMPT_VERSION,
+                    crate::play::scoped_dialogue::SCHEMA_ID,
+                )
+            } else if lesson && local.real_model {
                 (
                     crate::play::lesson_action::PROMPT_VERSION,
                     crate::play::lesson_action::SCHEMA_ID,

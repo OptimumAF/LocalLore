@@ -229,6 +229,23 @@ pub struct InitialWorldOriginV1 {
 }
 
 impl InitialWorldOriginV1 {
+    pub(crate) fn timed_arrival_route(&self) -> Option<(u16, u16)> {
+        let arrival = self.creator_rules.as_ref()?.timed_arrival_v1.as_ref()?;
+        let origin = self.accepted.characters.get(arrival.actor.index())?.location;
+        let name = arrival.destination.to_lowercase();
+        let destination = self
+            .accepted
+            .locations
+            .iter()
+            .position(|location| location.name.to_lowercase() == name)?;
+        let destination = u16::try_from(destination).ok()?;
+        self.accepted
+            .routes
+            .iter()
+            .any(|route| route.from == origin && route.to == destination)
+            .then_some((origin, destination))
+    }
+
     pub(crate) fn is_manual(&self) -> bool {
         self.generation.provider == InitialProviderKindV1::Manual
     }
@@ -582,6 +599,9 @@ fn validate_record(origin: &InitialWorldOriginV1) -> Result<(), String> {
             return fail("InvalidCreatorRules");
         }
         rules.validate()?;
+        if rules.timed_arrival_v1.is_some() && origin.timed_arrival_route().is_none() {
+            return fail("InvalidTimedArrivalRoute");
+        }
         if let Some(rule) = &rules.follow_on {
             let keeper = &origin.accepted.characters[rule.keeper.index()];
             if !origin.accepted.locations.get(usize::from(keeper.location))

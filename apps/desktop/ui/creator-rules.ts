@@ -164,6 +164,7 @@ export type LaterAssignmentRule = {
 };
 
 export type CreatorRules = {
+    timed_arrival_v1?: { actor: CreatorRole; at: number; destination: string };
     later_assignments?: LaterAssignmentRule[];
     follow_on?: FollowOnRule;
     advancement?: AdvancementRule;
@@ -390,6 +391,11 @@ export function isCreatorRulesShape(value: unknown): value is CreatorRules {
                         ],
                     ),
                 ))) &&
+        (value.timed_arrival_v1 === undefined ||
+            (object(value.timed_arrival_v1) &&
+                validRole(value.timed_arrival_v1.actor) &&
+                integers(value.timed_arrival_v1, ["at"]) &&
+                textFields(value.timed_arrival_v1, ["destination"]))) &&
         (value.keeper_loan === undefined ||
             (object(value.keeper_loan) &&
                 validRole(value.keeper_loan.keeper) &&
@@ -419,6 +425,7 @@ export function requiredCastSize(rules?: CreatorRules) {
     const roles = [
         ...castRoles.filter((role) => rules?.speaker_agendas?.[role]),
         rules?.keeper_loan?.keeper,
+        rules?.timed_arrival_v1?.actor,
         rules?.follow_on?.keeper,
         ...(rules?.later_assignments ?? []).flatMap(job => job.crew),
         rules?.advancement?.instructor,
@@ -518,6 +525,19 @@ export function normalizeCreatorRules(
     const speaker_agendas = active.length
         ? Object.fromEntries(active)
         : undefined;
+    const arrival = rules.timed_arrival_v1;
+    if (arrival && (arrival.at < 1 || arrival.at > 65_535))
+        throw new Error("Choose a story tick from 1 to 65,535 for the arrival.");
+    const timed_arrival_v1 = arrival && {
+        actor: arrival.actor,
+        at: arrival.at,
+        destination: checkText(
+            line(arrival.destination),
+            "the arrival place",
+            64,
+            256,
+        ),
+    };
     const loan = rules.keeper_loan;
     const keeper_loan = loan && {
         keeper: loan.keeper,
@@ -553,6 +573,7 @@ export function normalizeCreatorRules(
         !statScenes.length &&
         !speaker_agendas &&
         !keeper_loan &&
+        !timed_arrival_v1 &&
         !rules.practical_objects?.length &&
         !rules.field_equipment?.length &&
         !rules.advancement &&
@@ -1041,6 +1062,7 @@ export function normalizeCreatorRules(
         ...(scenes.length ? { scenes } : {}),
         ...(speaker_agendas ? { speaker_agendas } : {}),
         ...(keeper_loan ? { keeper_loan } : {}),
+        ...(timed_arrival_v1 ? { timed_arrival_v1 } : {}),
     };
     const extra = roles
         .map(([, role]) => role)

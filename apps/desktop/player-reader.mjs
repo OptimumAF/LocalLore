@@ -124,7 +124,7 @@ function saved(profile, turn, scope, allowPending = false) {
     });
     let row, witnesses;
     try {
-        const select = "select story_id,branch_id,turn_id,status,response_json from turns where turn_id=?";
+        const select = "select story_id,branch_id,turn_id,status,response_json,canonical_kind from turns where turn_id=?";
         row = scope
             ? db.prepare(select + " and story_id=? and branch_id=?").get(turn, scope.story, scope.branch)
             : db.prepare(select).get(turn);
@@ -145,7 +145,8 @@ function saved(profile, turn, scope, allowPending = false) {
     } finally {
         db.close();
     }
-    const events = JSON.parse(row.response_json).events;
+    const receipt = JSON.parse(row.response_json);
+    const { events, play } = receipt;
     const prefs = new DatabaseSync(
         path.join(profile, "player-preferences-v1.sqlite"),
         { readOnly: true },
@@ -172,6 +173,18 @@ function saved(profile, turn, scope, allowPending = false) {
     } finally {
         prefs.close();
     }
+    if (voice === null && play) {
+        voice = {
+            provenance: play.interpretation ?? "native_narration",
+            text: play.narration?.text,
+            model_profile: play.profile?.id,
+            policy: play.policy,
+            fallback: play.fallback,
+            speaker: play.narration?.speaker,
+        };
+    } else if (voice === null && row.canonical_kind === "legacy_play") {
+        voice = { provenance: "engine_authored" };
+    }
     return {
         story: row.story_id,
         branch: row.branch_id,
@@ -184,7 +197,11 @@ function saved(profile, turn, scope, allowPending = false) {
                 listeners: event.outcome.audience,
                 sequence: event.sequence,
             })),
-        changes: events.flatMap((event) => event.outcome?.gameplay || []),
+        changes: events.flatMap(({ outcome }) => {
+            if (row.canonical_kind === "legacy_play" && outcome?.effect !== "said")
+                return outcome ? [outcome] : [];
+            return outcome?.gameplay || [];
+        }),
         voice,
         witnesses,
         events,
@@ -312,7 +329,10 @@ export async function createPlayer(paths, options) {
                                 : args.input;
                         const body = wire?.command;
                         if (body?.op === "submit" && body.request?.turn)
-                            submissions.push(body.request.turn);
+                            submissions.push({
+                                turn: body.request.turn,
+                                scope: body.request.scope,
+                            });
                         if (body?.op === "turn_status" && body.turn)
                             lastCheckedTurn = body.turn;
                         if (submissions.length > 16) submissions.shift();
@@ -523,11 +543,8 @@ export async function createPlayer(paths, options) {
                     await settled();
                     return view();
                 case "send": {
-                    if (!(await page.locator("#creator-message").isVisible())) {
-                        throw Error(
-                            "Receipt-aware send requires a Studio-style reader. In Lantern Quay, use draft and click the Send button.",
-                        );
-                    }
+                    if (!(await field.isVisible()))
+                        throw Error("Open a story in the reader before sending.");
                     if (a.after !== undefined) {
                         const current = await page
                             .locator('li[id^="reader-turn-"]')
@@ -587,7 +604,7 @@ export async function createPlayer(paths, options) {
                                         ".reader-status button",
                                     ),
                                 ].some((e) =>
-                                    /^(Retry local reply|Check last turn|Reload conversation)$/.test(
+                                    /^(Retry local reply|Check last turn|Reload conversation|Retry turn)$/.test(
                                         e.innerText.trim(),
                                     ),
                                 ) ||
@@ -603,14 +620,15 @@ export async function createPlayer(paths, options) {
                     );
                     await settled();
                     recoveringVoice = false;
+                    const submission = submissions.at(-1);
                     const id = retrying
-                        ? recoveredDraft?.turn || lastCheckedTurn || submissions.at(-1)
-                        : submissions.at(-1);
+                        ? recoveredDraft?.turn || lastCheckedTurn || submission?.turn
+                        : submission?.turn;
                     if (await recovery.count()) {
                         const state = await view();
                         if (
                             id &&
-                            (id !== initial || retrying) &&
+                            (id !== initial?.turn || retrying) &&
                             state.controls.includes("Retry local reply")
                         )
                             return {
@@ -621,9 +639,10 @@ export async function createPlayer(paths, options) {
                             };
                         return { pending: true, ...state };
                     }
-                    if (!id || (id === initial && !retrying))
+                    if (!id || (id === initial?.turn && !retrying))
                         return { pending: true, ...(await view()) };
-                    const rec = saved(paths.profile, id, recoveredDraft, true);
+                    const scope = recoveredDraft ?? (submission?.turn === id ? submission.scope : undefined);
+                    const rec = saved(paths.profile, id, scope, true);
                     if (!rec) return { ...(await view()), pending: true, committed: false };
                     const visible = await page
                         .locator(

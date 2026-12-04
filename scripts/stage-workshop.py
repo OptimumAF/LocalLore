@@ -14,8 +14,41 @@ def kv(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def journal_item_id(stream, app_id, digest, previous_item):
+    with stream:
+        data = stream.read(4097)
+    failure = "the previous publisher journal needs a complete verified private submission for this exact stage"
+    if len(data) > 4096 or not data.endswith(b"\n"):
+        raise ValueError(failure)
+    try:
+        entries = [json.loads(line) for line in data.splitlines()]
+    except ValueError as exc:
+        raise ValueError(failure) from exc
+
+    identity = {"phase": "stage_bound", "protocol": 1, "appId": app_id,
+                "sha256": digest, "item": str(previous_item or 0)}
+    last = entries[-1] if entries else None
+    item = last.get("item") if isinstance(last, dict) else None
+    if not isinstance(item, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", item) or int(item) >= 2**64:
+        raise ValueError(failure)
+
+    def record(phase, item_id=item, result=0):
+        return {"phase": phase, "item": item_id, "result": result}
+
+    if previous_item is None:
+        start = [record("create_requested", "0"), record("create_result", result=1)]
+    else:
+        if str(previous_item) != item:
+            raise ValueError(failure)
+        start = [record("verified_update_item")]
+    if entries != [identity, *start, record("submit_requested"),
+                   record("submit_result", result=1), record("verified_private")]:
+        raise ValueError(failure)
+    return int(item)
+
+
 def existing_listing(directory, app_id, revised):
-    """Read the previous private stage and the published ID returned in its VDF."""
+    """Read the previous private stage and its completed publisher record."""
     previous = json.loads((directory / "item-manifest.json").read_text(encoding="utf-8"))
     original = (directory / "content" / "story.locallore-title").read_bytes()
     if hashlib.sha256(original).hexdigest() != previous["source_title_sha256"]:
@@ -27,13 +60,23 @@ def existing_listing(directory, app_id, revised):
         raise ValueError("the revised edition changes the public creator ID; verify ownership before manually targeting an item")
     if revised["edition"] <= pub["edition"]:
         raise ValueError("choose a later numbered edition of the previously staged title")
+    if not app_id or previous["app_id"] != app_id:
+        raise ValueError("the previous stage belongs to another Steam app")
+    try:
+        journal = (directory / "publisher-journal.jsonl").open("rb")
+    except FileNotFoundError:
+        pass
+    else:
+        return journal_item_id(journal, app_id, previous["source_title_sha256"],
+                               previous.get("published_file_id"))
+
     vdf = (directory / "workshop-item.vdf").read_text(encoding="utf-8-sig")
     def number(key):
         matches = re.findall(r'^\s*"' + key + r'"\s+"(\d+)"\s*$', vdf, re.MULTILINE | re.IGNORECASE)
         if len(matches) != 1:
             raise ValueError("the previous Workshop VDF must have exactly one " + key)
         return int(matches[0])
-    if not app_id or previous["app_id"] != app_id or number("appid") != app_id:
+    if number("appid") != app_id:
         raise ValueError("the previous stage belongs to another Steam app")
     item_id = number("publishedfileid")
     if not 0 < item_id < 2**64 or previous.get("published_file_id") not in (None, item_id):
@@ -101,7 +144,7 @@ if __name__ == "__main__":
     parser.add_argument("--app-id", type=int)
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--item-id", type=int, help="existing Workshop published file ID for a manually verified update")
-    target.add_argument("--previous-stage", type=Path, help="checked prior stage containing the item ID saved by SteamCMD; requires a later edition of the same Studio title")
+    target.add_argument("--previous-stage", type=Path, help="verified prior SDK stage or completed SteamCMD VDF; requires a later edition of the same Studio title")
     try:
         stage(parser.parse_args())
     except (KeyError, ValueError, OSError, TypeError) as exc:

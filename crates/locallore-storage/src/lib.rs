@@ -863,6 +863,8 @@ impl Store {
 }
 
 #[cfg(test)]
+mod schema6_migration_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

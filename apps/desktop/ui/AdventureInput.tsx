@@ -6,7 +6,11 @@ import { SceneChoices } from "./GoalPlay";
 import type { GoalWorld } from "./goal-world";
 import type { AdventureChoice, LanternAdventure } from "./lantern-adventure";
 import { sameScope, type Intent, type PlayView } from "./model";
-import { submitReaderTurn, useReaderDrafts } from "./reader-session";
+import {
+    submitReaderTurn,
+    useReaderDrafts,
+    useReaderDraftSelection,
+} from "./reader-session";
 import type { SkillAnswers, SkillQuestion } from "./skill-input";
 import { SkillTurnAnswer } from "./SkillTurnAnswer";
 import { StoryComposer } from "./StoryReader";
@@ -107,6 +111,12 @@ export function AdventureInput({
         setText,
     } = useReaderDrafts(controller, play);
     const draft = drafts[mode] ?? "";
+    const recordDraftSelection = useReaderDraftSelection(
+        controller,
+        play,
+        mode,
+        draftInput,
+    );
     const [feedback, setFeedback] = useState<TurnReview | null>(null);
     const world = activeGoal ?? adventure;
     const [person] = world.people;
@@ -207,6 +217,7 @@ export function AdventureInput({
                       : "What do you do here?"
             }
             onDraftChange={setDraft}
+            onDraftSelection={recordDraftSelection}
             onSend={() => send()}
             disabled={disabled}
             invalid={tooLong}

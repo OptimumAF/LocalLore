@@ -10,6 +10,7 @@ fn workspace() -> WorkspaceState {
     ));
     WorkspaceState {
         close_gate: std::sync::Mutex::new(crate::close_gate::CloseGate::default()),
+        timeline_retirement: Default::default(),
         incarnation: exports::identifier().unwrap(),
         path: root.join("synthetic.sqlite"),
         lease: Arc::new(WindowLease::default()),

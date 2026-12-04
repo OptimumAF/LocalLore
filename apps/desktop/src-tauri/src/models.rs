@@ -44,9 +44,9 @@ const APPROVED_WORKER_SHA256: &str =
 const LEGACY_MODEL: &str = "Qwen3-0.6B-Q8_0.gguf";
 const MANAGED_COPY: &str = ".qwen3-0.6b-q8-v1.gguf";
 const COMMIT_MARKER: &str = ".qwen3-0.6b-q8-v1.ready";
-fn owner_failed<T>(owner: &Mutex<T>, failed: impl FnOnce(&T) -> bool) -> bool {
+fn owner_failed<T>(owner: &Mutex<T>, failed: impl FnOnce(&mut T) -> bool) -> bool {
     match owner.try_lock() {
-        Ok(runtime) => failed(&runtime),
+        Ok(mut runtime) => failed(&mut runtime),
         Err(TryLockError::WouldBlock) => false,
         Err(TryLockError::Poisoned(_)) => true,
     }
@@ -496,7 +496,7 @@ impl ModelManager {
         let mut s = self.inner.lock().map_err(|_| "Internal")?;
         let failed = s.runtime.as_ref().is_some_and(|owner| {
             owner_failed(owner, |runtime| {
-                matches!(runtime.status(), locallore_local_runtime::Status::Failed)
+                matches!(runtime.refresh_status(), locallore_local_runtime::Status::Failed)
             })
         });
         if s.cleanup_uncertain {

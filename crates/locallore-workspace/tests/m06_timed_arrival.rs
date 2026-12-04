@@ -1,5 +1,6 @@
 use locallore::host::{Host, WorkspaceForkRequest};
 use serde_json::{json, Value};
+use std::path::Path;
 
 fn reply(host: &Host, command: Value) -> Value {
     host.call(&serde_json::to_vec(&json!({"version": 1, "command": command})).unwrap())
@@ -47,6 +48,15 @@ fn view(host: &Host, opened: &Value, revision: u64) -> Value {
             "expected_revision": revision
         }),
     )
+}
+
+fn recap(db: &Path, opened: &Value) -> locallore::episode_recap::EpisodeRecap {
+    let mut store = locallore_storage::Store::open_read_only(db).unwrap();
+    let scope = serde_json::from_value(opened["scope"].clone()).unwrap();
+    let episode = store.resume(&scope).unwrap();
+    locallore::episode_recap::project(&episode.engine)
+        .unwrap()
+        .unwrap()
 }
 
 fn fork(host: &Host, opened: &Value, branch: &str, parent_head: u64, at: u64) -> Value {
@@ -215,6 +225,15 @@ fn timed_arrival_follows_the_clock_and_stays_on_its_witnessed_branch() {
         json!({"id":visitor,"place":hall,"source":5})
     );
     assert_eq!(current["player"]["self_state"]["location"], *hall);
+    let arrival_clue = recap(&db, &created);
+    assert_eq!(arrival_clue.last_change.as_deref(), Some("Tess arrived."));
+    assert_eq!(
+        arrival_clue.lead.as_deref(),
+        Some("You can speak with Tess here.")
+    );
+    assert_eq!(arrival_clue.lead_source, Some(5));
+    assert!(arrival_clue.lead_speaker.is_none());
+    assert_eq!(arrival_clue.speaker.as_deref(), Some("Ora"));
     let repeated = call(
         &host,
         json!({
@@ -247,6 +266,10 @@ fn timed_arrival_follows_the_clock_and_stays_on_its_witnessed_branch() {
     );
     assert_eq!(missed["events"].as_array().unwrap().len(), 3);
     assert!(view(&host, &away, 3)["player"]["timed_visitor"].is_null());
+    assert_ne!(
+        recap(&db, &away).last_change.as_deref(),
+        Some("Tess arrived.")
+    );
     let later = commit(
         &host,
         &away,
@@ -260,6 +283,19 @@ fn timed_arrival_follows_the_clock_and_stays_on_its_witnessed_branch() {
     let host = locallore_workspace::open(&db, false).unwrap();
     let reopened = call(&host, json!({"op":"resume","scope":created["scope"]}));
     assert_eq!(view(&host, &reopened, 6), current);
+    assert_eq!(recap(&db, &reopened).lead_source, arrival_clue.lead_source);
+    let elsewhere = fork(&host, &reopened, "leave-after-arrival", 6, 6);
+    commit(
+        &host,
+        &elsewhere,
+        "leave-now",
+        6,
+        actions(json!([{"op":"move","to":home}])),
+    );
+    assert_ne!(
+        recap(&db, &elsewhere).last_change.as_deref(),
+        Some("Tess arrived.")
+    );
     let next = commit(
         &host,
         &reopened,

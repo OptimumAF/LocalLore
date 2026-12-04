@@ -46,7 +46,7 @@ fn legacy_fixture(path: &Path) -> (Engine, MemoryJobRequest, u64, u64) {
         observer: "mira".into(),
         expected_head: engine.revision(),
     };
-    let (id, high_water): (u64, u64) = store
+    let (id, high_water): (i64, i64) = store
         .connection
         .query_row(
             "SELECT job_id,(SELECT seq FROM sqlite_sequence WHERE name='memory_jobs')
@@ -56,7 +56,12 @@ fn legacy_fixture(path: &Path) -> (Engine, MemoryJobRequest, u64, u64) {
         )
         .unwrap();
     assert_eq!((id, high_water, engine.revision()), (1, 2, 1));
-    (engine, job, id, high_water)
+    (
+        engine,
+        job,
+        u64::try_from(id).unwrap(),
+        u64::try_from(high_water).unwrap(),
+    )
 }
 
 fn snapshot_rows(connection: &Connection) -> Vec<(&'static str, Vec<Vec<Value>>)> {

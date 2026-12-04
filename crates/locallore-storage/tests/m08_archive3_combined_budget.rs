@@ -406,7 +406,7 @@ fn actual_records_cross_only_combined_response_and_native_index_archive_budget()
     );
     let raw: Value = serde_json::from_slice(&wire).unwrap();
     assert_eq!(raw["payload"]["domain_version"], 2);
-    assert_eq!(raw["payload"]["source_database_schema_version"], 5);
+    assert_eq!(raw["payload"]["source_database_schema_version"], 6);
     assert_eq!(raw["payload"]["model_references"], json!([]));
     assert_eq!(raw["payload"]["required_policies"], json!([]));
     assert_eq!(raw["payload"]["retired_branch_ids"], json!([]));

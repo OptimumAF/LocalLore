@@ -365,7 +365,7 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
     assert!(preview.get("retired_branch_ids").is_none());
     let raw: Value = serde_json::from_slice(archive.bytes()).unwrap();
     assert_eq!(raw["payload"]["domain_version"], 2);
-    assert_eq!(raw["payload"]["source_database_schema_version"], 5);
+    assert_eq!(raw["payload"]["source_database_schema_version"], 6);
     assert_eq!(
         raw["payload"]["transcript"],
         "accepted_canonical_records_v2"
@@ -1063,11 +1063,11 @@ fn immutable_archive1_assets_and_actual_retirement_keep_domain1_version1_and2_se
             .export_archive(&expected.story_id, &|| false)
             .unwrap();
         assert_eq!(exported.preview().version, version);
-        // Current export reports actual DB5. Do not rewrite the historical asset
+        // Current export reports actual DB6. Do not rewrite the historical asset
         // or falsely require old source-schema metadata from the current Store.
         let raw: Value = serde_json::from_slice(exported.bytes()).unwrap();
         assert_eq!(raw["payload"]["domain_version"], 1);
-        assert_eq!(raw["payload"]["source_database_schema_version"], 5);
+        assert_eq!(raw["payload"]["source_database_schema_version"], 6);
         assert!(raw["payload"]["branches"]
             .as_array()
             .unwrap()
@@ -1166,9 +1166,9 @@ fn archive_envelopes_admit_only_their_qualified_source_database_schemas() {
     for (version, archive, too_old) in [(1, v1, 0), (2, v2, 2), (3, v3, 4)] {
         assert_eq!(archive.preview().version, version);
         let original: Value = serde_json::from_slice(archive.bytes()).unwrap();
-        assert_eq!(original["payload"]["source_database_schema_version"], 5);
+        assert_eq!(original["payload"]["source_database_schema_version"], 6);
         assert!(validate_archive(archive.bytes(), &|| false).is_ok());
-        for unqualified in [too_old, 6] {
+        for unqualified in [too_old, 7] {
             let mut changed = original.clone();
             changed["payload"]["source_database_schema_version"] = json!(unqualified);
             // This tuple must be refused before its dependent checksum is read.
@@ -1223,4 +1223,42 @@ fn maximal_escaped_author_fields_roundtrip_full_wrapper_and_private_reason() {
             .unwrap()
             .created
     );
+}
+
+#[test]
+#[ignore = "requires the independently produced genuine schema-5 archive roster"]
+fn schema6_imports_and_reexports_exact_schema5_archive_roster() {
+    let input = PathBuf::from(std::env::var_os("LOCALLORE_SCHEMA5_ARCHIVE_DIR").unwrap());
+    let temp = Temp::new();
+    for version in [1, 2, 3] {
+        let path = input.join(format!("native-v5-archive{version}.json"));
+        let input_bytes = std::fs::read(&path).unwrap();
+        let historical: Value = serde_json::from_slice(&input_bytes).unwrap();
+        assert_eq!(historical["payload"]["source_database_schema_version"], 5);
+        let old = validate_archive(&input_bytes, &|| false).unwrap();
+        assert_eq!(old.preview().version, version);
+        let story = old.preview().story_id.clone();
+
+        let mut target = temp.open(&format!("v6-from-v5-archive{version}.sqlite"));
+        assert_eq!(target.info().unwrap().schema_version, 6);
+        target.import_archive(old, &|| false).unwrap();
+        let current = target.export_archive(&story, &|| false).unwrap();
+        assert_eq!(current.preview().version, version);
+        let mut comparable: Value = serde_json::from_slice(current.bytes()).unwrap();
+        assert_eq!(comparable["payload"]["source_database_schema_version"], 6);
+        comparable["payload"]["source_database_schema_version"] =
+            historical["payload"]["source_database_schema_version"].clone();
+        comparable["integrity"]["payload_sha256"] = historical["integrity"]["payload_sha256"].clone();
+        assert_eq!(comparable, historical);
+
+        let mut recipient = temp.open(&format!("v6-from-v6-archive{version}.sqlite"));
+        recipient
+            .import_archive(validate_archive(current.bytes(), &|| false).unwrap(), &|| false)
+            .unwrap();
+        assert_eq!(
+            recipient.export_archive(&story, &|| false).unwrap().bytes(),
+            current.bytes()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), input_bytes);
+    }
 }

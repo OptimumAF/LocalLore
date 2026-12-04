@@ -3,7 +3,7 @@
 //! Register as a cfg(test) child of export_commands; do not copy its validator.
 use super::storage_metadata;
 use locallore::host::Host;
-use locallore_storage::Store;
+use locallore_storage::{Store, SCHEMA_VERSION};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -33,7 +33,7 @@ impl Temp {
     fn host(&self) -> Host {
         let store = Store::open_application(&self.database()).unwrap();
         // Observe the physical schema through its actual native Store owner.
-        assert_eq!(store.info().unwrap().schema_version, 5);
+        assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
         drop(store);
         locallore_workspace::open(&self.database(), false).unwrap()
     }
@@ -55,12 +55,12 @@ fn workspace_reply(host: &Host) -> Value {
     assert_eq!(reply["status"], "ok", "{reply}");
     assert_eq!(reply["data"]["persistent"], true, "{reply}");
     assert_eq!(reply["data"]["schema_version"], 1, "{reply}");
-    assert_eq!(reply["data"]["database_schema_version"], 5, "{reply}");
+    assert_eq!(reply["data"]["database_schema_version"], SCHEMA_VERSION, "{reply}");
     reply
 }
 
 #[test]
-fn actual_store_schema5_host_protocol1_passes_same_native_metadata_admission() {
+fn actual_store_schema_host_protocol1_passes_same_native_metadata_admission() {
     let temp = Temp::new();
     let host = temp.host();
     let reply = workspace_reply(&host);
@@ -68,8 +68,8 @@ fn actual_store_schema5_host_protocol1_passes_same_native_metadata_admission() {
     // This is the exact production helper called by inspection_storage after
     // its actual Host workspace reply, not a parallel JSON admission function.
     let metadata = storage_metadata(&reply, cleanup.clone())
-        .expect("actual schema5 workspace must have usable native storage metadata");
-    assert_eq!(metadata["schema_version"], 5);
+        .expect("current schema workspace must have usable native storage metadata");
+    assert_eq!(metadata["schema_version"], SCHEMA_VERSION);
     assert_eq!(metadata["location"], reply["data"]["location"]);
     assert_eq!(metadata["read_only"], true);
     assert_eq!(metadata["private_preview_cleanup"], cleanup);
@@ -83,18 +83,18 @@ fn actual_store_schema5_host_protocol1_passes_same_native_metadata_admission() {
             .info()
             .unwrap()
             .schema_version,
-        5
+        SCHEMA_VERSION
     );
 }
 
 #[test]
-fn known_database1_through4_metadata_remains_compatible_with_protocol1() {
+fn older_supported_database_metadata_remains_compatible_with_protocol1() {
     let temp = Temp::new();
     let host = temp.host();
     let mut reply = workspace_reply(&host);
     // These are explicit synthetic transport variants of an actual reply.
     // They do not claim this Store writer ran historical database versions.
-    for version in 1..=4 {
+    for version in 1..SCHEMA_VERSION {
         reply["data"]["database_schema_version"] = json!(version);
         let metadata = storage_metadata(&reply, Value::Null).unwrap();
         assert_eq!(metadata["schema_version"], version);
@@ -104,12 +104,12 @@ fn known_database1_through4_metadata_remains_compatible_with_protocol1() {
 }
 
 #[test]
-fn future6_and_malformed_database_versions_are_closed_wire_refusals() {
+fn future_and_malformed_database_versions_are_closed_wire_refusals() {
     let temp = Temp::new();
     let host = temp.host();
     let reply = workspace_reply(&host);
     for invalid in [
-        json!(6),
+        json!(SCHEMA_VERSION + 1),
         json!(0),
         json!(u64::MAX),
         json!(-1),

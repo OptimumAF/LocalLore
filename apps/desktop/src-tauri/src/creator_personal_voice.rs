@@ -1,6 +1,7 @@
 //! Invite the person in front of the player to speak for themselves, or
 //! answer something everyone in this conversation actually heard.
 use super::*;
+use super::opening_question::opening_sentences;
 use locallore::host::creator_voice::WayfindingScene;
 #[path = "creator_witness_voice.rs"]
 mod witness_voice;
@@ -12,6 +13,9 @@ pub(super) fn interpret(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
+    if let Some(line) = describe_current_place(scene, draft, &mut generate) {
+        return accepted_words(draft, line, None, profile, &checked);
+    }
     let tokens: Vec<_> = draft.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty()).map(str::to_lowercase).collect();
     let has = |set: &[&str]| tokens.iter().any(|word| set.contains(&word.as_str()));
@@ -55,9 +59,9 @@ pub(super) fn interpret(
         let raw = generate(classify).ok()?;
         serde_json::from_str::<Value>(&raw).ok()?["kind"].as_str()?.to_owned()
     };
-    let (basis, expected) = match kind.as_str() {
-        "own" => (None, "In their own words"),
-        "answer" => (Some(heard?.0), "Answered a witnessed choice"),
+    let basis = match kind.as_str() {
+        "own" => None,
+        "answer" => Some(heard?.0),
         _ => return None,
     };
     let history = heard.filter(|_|basis.is_some()).map(|(_,who,words)| {
@@ -89,7 +93,21 @@ pub(super) fn interpret(
             first
         }
     };
-    let label = if basis.is_some() { "Answer the choice you heard" } else { "Give them the floor" };
+    accepted_words(draft, line, basis, profile, &checked)
+}
+
+fn accepted_words(
+    draft: &str,
+    line: String,
+    basis: Option<u64>,
+    profile: &str,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (label, expected) = if basis.is_some() {
+        ("Answer the choice you heard", "Answered a witnessed choice")
+    } else {
+        ("Give them the floor", "In their own words")
+    };
     let text = format!("Open scene: {}", json!({
         "act":"respond","original":draft,"line":line,"personal_words":{"answering":basis}
     }));
@@ -100,4 +118,123 @@ pub(super) fn interpret(
         candidate: CreatorActionCandidate { text, label: label.into() },
         model_profile: profile.into(),
     })
+}
+
+
+// A rehearsal of an explanation is speech about what this person can see.
+// A selected authored detail cannot establish that a visitor was told or moved.
+fn describe_current_place(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().to_lowercase();
+    let here = scene.here.to_lowercase();
+    let mentions_here = [
+        "this place",
+        "where we are",
+        "this room",
+        "what happens here",
+        "what we do here",
+    ]
+    .iter()
+    .any(|subject| question.contains(subject))
+        || (!here.is_empty() && question.contains(&format!("the {here}")));
+    let asks_for_an_example = [
+        "how would you explain",
+        "how would you describe",
+        "how could you describe",
+        "how might you explain",
+        "would you point out",
+        "would you show",
+    ]
+    .iter()
+    .any(|request| question.contains(request));
+    if !question.ends_with('?') || !mentions_here || !asks_for_an_example {
+        return None;
+    }
+
+    let explaining = question.contains(" explain ") || question.contains(" describe ");
+    let mut facts = Vec::new();
+    // Practical objects are already approved for the speaker's current place.
+    // The listed affordance is possible here. The reply does not perform it.
+    for (name, uses) in scene.props.iter().take(2) {
+        for action in uses
+            .iter()
+            .take(2)
+            .filter(|action| !action.contains(['?', '!', '“', '”', '"']))
+        {
+            facts.push(format!(
+                "The {} can {}.",
+                name.to_lowercase(),
+                action.trim_end_matches('.').to_lowercase()
+            ));
+        }
+    }
+    let useful_affordances = facts.len();
+    for line in scene
+        .current_place
+        .iter()
+        .chain(&scene.opening_evidence)
+        .chain(&scene.evidence)
+        .flat_map(|evidence| opening_sentences(evidence))
+        .filter(|line| {
+            line.starts_with("The ") || line.starts_with("A ") || line.starts_with("An ")
+        })
+    {
+        if !facts.iter().any(|fact| fact == line) {
+            facts.push(line.to_owned());
+        }
+        if facts.len() >= 6 {
+            break;
+        }
+    }
+    // Explain what this place does using something an author said a person can
+    // use here. The opening's passing details can still answer what to point out.
+    if useful_affordances > 1 || (explaining && useful_affordances > 0) {
+        facts.truncate(useful_affordances);
+    }
+    if facts.len() > 1 {
+        if let Some((_, speaker, previous)) = &scene.personal_words {
+            if speaker == &scene.speaker {
+                let alternate: Vec<_> = facts
+                    .iter()
+                    .filter(|fact| !previous.contains(fact.as_str()))
+                    .cloned()
+                    .collect();
+                if !alternate.is_empty() {
+                    facts = alternate;
+                }
+            }
+        }
+    }
+    if facts.is_empty() {
+        return None;
+    }
+    let choices = facts
+        .iter()
+        .enumerate()
+        .map(|(number, fact)| json!({"choice": number, "detail": fact}))
+        .collect::<Vec<_>>();
+    let generated = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!(
+            "You are {} in {}. The visitor asks for your example of how to introduce this place: {}.              Select the most useful thing in the current scene to point out. Choose a detail that helps              explain what the place does. Choose the number from these shared facts: {}.              Return only a choice number in JSON.",
+            scene.speaker, scene.here, json!(draft), json!(choices),
+        ),
+        max_tokens: 24,
+        schema: Some(json!({
+            "type": "object", "additionalProperties": false,
+            "properties": { "choice": { "enum": (0..facts.len()).collect::<Vec<_>>() } },
+            "required": ["choice"],
+        })),
+    }).ok()?;
+    let chosen = serde_json::from_str::<Value>(&generated).ok()?["choice"].as_u64()?;
+    let fact = facts.get(usize::try_from(chosen).ok()?)?;
+    let introduction = if explaining {
+        "I’d show them how we use what’s here."
+    } else {
+        "I’d point this out."
+    };
+    Some(format!("{introduction} {fact}"))
 }

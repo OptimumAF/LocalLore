@@ -404,6 +404,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                     let response: ProposedMove = serde_json::from_str(raw)
                         .map_err(|_| "Return a complete JSON object with lead and question.".to_owned())?;
                     let question = response.question.trim();
+                    require_complete_wording(question)?;
                     if let Some(prop) = context.ungrounded_prop(question) {
                         return Err(format!("There is no source for {prop:?}. Use a detail from the shared evidence."));
                     }
@@ -417,6 +418,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                 None => {
                     let response: ModelReply = serde_json::from_str(raw)
                         .map_err(|_| "Return one complete sentence in the text field.".to_owned())?;
+                    require_complete_wording(&response.text)?;
                     if let Some(prop) = context.ungrounded_prop(&response.text) {
                         return Err(format!("There is no source for {prop:?}. Speak from the evidence available here."));
                     }
@@ -1533,6 +1535,21 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         })),
         max_tokens: 105,
     })
+}
+
+fn require_complete_wording(text: &str) -> Result<(), String> {
+    let tail = text.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '?' | '!' | '…'));
+    let opening_quote = tail.ends_with(['‘', '“'])
+        || tail
+             .strip_suffix(['\'', '"'])
+            .and_then(|prefix| prefix.chars().next_back())
+            .is_some_and(char::is_whitespace);
+    if opening_quote {
+        return Err(
+            "Your sentence stops at an opening quotation mark. Give a short, complete spoken answer in plain words. Leave out quotation marks and finish the thought.".into(),
+        );
+    }
+    Ok(())
 }
 
 fn read_reply(raw: &str, context: &CreatorVoiceContext) -> Option<String> {

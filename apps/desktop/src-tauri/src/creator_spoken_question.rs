@@ -1,4 +1,4 @@
-use super::Fallback;
+use super::{require_complete_wording, Fallback};
 use locallore::host::creator_voice::WayfindingScene;
 use locallore_local_runtime::{Generation, Role};
 use serde::Deserialize;
@@ -1077,6 +1077,7 @@ pub(super) fn spoken_reply(raw: &str, draft: &str, speaker: &str) -> Option<Stri
     // Keep the complete response when present; never manufacture its ending.
     let end = line.rfind(['.', '?', '!'])?;
     let line = line.get(..=end)?.trim();
+    require_complete_wording(line).ok()?;
     let first = speaker.split_whitespace().next()?;
     let names_self = line.starts_with(first)
         && line

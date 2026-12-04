@@ -7,7 +7,8 @@ use locallore::{
     engine::Engine,
 };
 use locallore_storage::{
-    validate_archive, ArchiveError, ForkRequest, StorageError, Store, TurnError,
+    derived_memory::MemoryError, memory_jobs::MemoryJobRequest, validate_archive, ArchiveError,
+    ForkRequest, StorageError, Store, TurnError,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -222,6 +223,66 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         .iter()
         .map(|scope| source.resume(scope).unwrap().engine)
         .collect();
+    let selected = originals.last().unwrap();
+    let request = MemoryJobRequest {
+        scope: a.clone(),
+        observer: "player".into(),
+        expected_head: selected.revision(),
+    };
+    let window = source
+        .rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false)
+        .unwrap();
+    assert_eq!(window.observer(), "player");
+    assert_eq!(window.range(), (1, 6));
+    assert_eq!(window.record_count(), 4);
+    assert_eq!(window.basis(), &selected.accepted_history_basis().unwrap());
+    assert_eq!(
+        window
+            .observations()
+            .iter()
+            .filter_map(|entry| entry.discovery.as_ref())
+            .map(|discovery| discovery.proposition.as_str())
+            .collect::<Vec<_>>(),
+        ["PRIVATE_B", "PRIVATE_B", "OBSERVED_A"]
+    );
+    let author_only = source
+        .rebuild_domain2_memory_source(&request, selected, 1, 2, &|| false)
+        .unwrap();
+    assert_eq!(author_only.range(), (1, 2));
+    assert_eq!(author_only.record_count(), 1);
+    assert_eq!(
+        author_only.basis(),
+        &selected.accepted_history_basis_at(2).unwrap()
+    );
+    assert!(author_only.observations().is_empty());
+    assert_eq!(
+        source.rebuild_domain2_memory_source(&request, selected, 1, 3, &|| false),
+        Err(MemoryError::InvalidInput)
+    );
+    assert_eq!(
+        source.rebuild_domain2_memory_source(&request, selected, 1, 6, &|| true),
+        Err(MemoryError::Cancelled)
+    );
+    let mira_request = MemoryJobRequest {
+        observer: "mira".into(),
+        ..request.clone()
+    };
+    let mira = source
+        .rebuild_domain2_memory_source(&mira_request, selected, 1, 6, &|| false)
+        .unwrap();
+    let mira_text = serde_json::to_string(mira.observations()).unwrap();
+    assert!(!mira_text.contains("PRIVATE_B"));
+    assert!(!mira_text.contains("PRIVATE_AUTHOR_REASON"));
+    assert!(!mira_text.contains("SIBLING_PRIVATE_CANARY"));
+    assert!(matches!(
+        source
+            .context_snapshot(&request, &|| false)
+            .unwrap()
+            .coverage,
+        locallore::memory_coverage::CoverageRead::RawFallback(
+            locallore::memory_coverage::FallbackReason::Unsupported
+        )
+    ));
     let archive = source.export_archive(&root.story, &|| false).unwrap();
     assert_eq!(archive.preview().version, 3);
     assert_eq!(archive.preview().committed_turns, 7);
@@ -336,8 +397,32 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .bytes(),
         bytes
     );
+    assert_eq!(
+        reopened
+            .rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false)
+            .unwrap(),
+        window
+    );
+    let db = rusqlite::Connection::open_with_flags(
+        temp.0.join("target.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let derived: (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM memory_jobs), (SELECT count(*) FROM memory_job_packets)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(derived, (0, 0));
+    drop(db);
     wait(&mut reopened, &a, "continue-once");
     assert_eq!(reopened.resume(&a).unwrap().engine.revision(), 7);
+    assert_eq!(
+        reopened.rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false),
+        Err(MemoryError::Stale)
+    );
     equal_engine(&reopened.resume(&control).unwrap().engine, &kept);
 }
 
@@ -398,6 +483,15 @@ fn equal_projection_and_head_cannot_erase_different_private_author_sources() {
     .unwrap();
     equal_engine(&x.resume(&a).unwrap().engine, &left_engine);
     equal_engine(&y.resume(&b).unwrap().engine, &right_engine);
+    let request = MemoryJobRequest {
+        scope: a,
+        observer: "player".into(),
+        expected_head: left_engine.revision(),
+    };
+    assert_eq!(
+        y.rebuild_domain2_memory_source(&request, &left_engine, 0, 1, &|| false),
+        Err(MemoryError::Stale)
+    );
 }
 
 #[test]

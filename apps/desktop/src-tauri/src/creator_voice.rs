@@ -1054,7 +1054,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     // authored decision; the player sees a confirmation for scope.
                     if let Some(open) = open_candidate {
                         let generic = matches!(&reading, None | Some(CreatorInterpretation::AuthoredFallback {..}));
-                        if (generic || open.changes_course()) && direct.is_none() {
+                        if (generic || open.changes_course() || open_scene::player_offers_view(&scene, &draft))
+                            && direct.is_none()
+                        {
                             return open.accepted(&profile);
                         }
                     }

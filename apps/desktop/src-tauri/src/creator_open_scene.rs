@@ -165,6 +165,7 @@ fn detail_phrases(draft: &str) -> Vec<String> {
                     | "who"
                     | "when"
                     | "what"
+                    | "so"
                     | "i"
                     | "you"
                     | "it"
@@ -186,6 +187,47 @@ fn detail_phrases(draft: &str) -> Vec<String> {
         }
     }
     out
+}
+
+// When a character claims to see a relative position, check the relation,
+// not just whether both objects exist. A known table is not evidence that a
+// swatch was put below it.
+fn supported_visible_position(line: &str, scene: &WayfindingScene, draft: &str) -> bool {
+    fn relations(text: &str) -> Vec<(String, &'static str, String)> {
+        let words = text.split(|ch: char| !ch.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .filter(|word| !matches!(word.as_str(), "the" | "a" | "an" | "its"))
+            .collect::<Vec<_>>();
+        words.windows(3).filter_map(|part| {
+            let relation = match part[1].as_str() {
+                "below" | "beneath" | "under" => "below",
+                "above" | "overhead" => "above",
+                "behind" => "behind",
+                "inside" => "inside",
+                _ => return None,
+            };
+            Some((part[0].clone(), relation, part[2].clone()))
+        }).collect()
+    }
+    let claims = line.split_inclusive(['.', '!', '?']).filter(|sentence| {
+        let lower = sentence.trim().to_lowercase();
+        ["i see ", "i can see ", "i saw ", "i notice ", "i can make out "]
+            .iter().any(|lead| lower.starts_with(lead))
+            && !lower.ends_with('?')
+    }).flat_map(relations).collect::<Vec<_>>();
+    if claims.is_empty() {
+        return true;
+    }
+    let supported = scene.evidence.iter().chain(scene.current_place.iter())
+        .chain(scene.opening_evidence.iter()).flat_map(|fact| {
+            opening_question::opening_sentences(fact).flat_map(relations)
+        }).chain(draft.split_inclusive(['.', '!', '?', '\n']).filter(|sentence| {
+            let lower = sentence.trim().to_lowercase();
+            !lower.ends_with('?') && ["i set ", "i place ", "i put ", "i lay ", "i move "]
+                .iter().any(|lead| lower.starts_with(lead))
+        }).flat_map(relations)).collect::<Vec<_>>();
+    claims.iter().all(|claim| supported.contains(claim))
 }
 
 fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String> {
@@ -365,14 +407,15 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
             let asserted=["i ", "we ", "there is ", "there's ", "there are ", "here is ", "here's "]
                 .iter().any(|p|lower.starts_with(p));
             if aside || question && !asserted {continue;}
-            let end = [" while ", " before ", " until ", " and what ", " and how ", " and why ", " and which ", " and can "]
+            let end = [" so ", " while ", " before ", " until ", " and what ", " and how ", " and why ", " and which ", " and can "]
                 .iter().filter_map(|delimiter|lower.find(delimiter)).min().unwrap_or(clause.len());
             for phrase in detail_phrases(&clause[..end]) {
                 if !phrase.is_empty() && !phrases.contains(&phrase) {phrases.push(phrase);}
             }
         }
     }
-    let room = scene.evidence.join(" ").to_lowercase();
+    let room = scene.evidence.iter().chain(scene.current_place.iter())
+        .chain(scene.opening_evidence.iter()).cloned().collect::<Vec<_>>().join(" ").to_lowercase();
     let introduced = shared
         .iter()
         .filter_map(|s| s.strip_prefix("Introduced in the scene: "))
@@ -470,6 +513,33 @@ fn chooses_time_passage(draft:&str)->bool {
                clause==*p || clause.strip_prefix(p).is_some_and(|rest|rest.starts_with(' ')))
           })
     })
+}
+
+pub(super) fn player_offers_view(scene: &WayfindingScene, draft: &str) -> bool {
+    let text = draft.trim().trim_end_matches(['.', '!']).to_lowercase();
+    if text.contains(['?', '.', '!', ';', '\n', '"', '“', '”']) {
+        return false;
+    }
+    let Some((deed, purpose)) = [" so ", " where "].iter()
+        .find_map(|delimiter| text.split_once(delimiter))
+    else {
+        return false;
+    };
+    let mut words = deed.split_whitespace();
+    if words.next() != Some("i")
+        || !words.next().is_some_and(|word| matches!(word,
+            "raise" | "lift" | "hold" | "turn" | "tilt" | "show" | "bring"))
+    {
+        return false;
+    }
+    let speaker = scene.speaker.to_lowercase();
+    ["you", speaker.as_str(), speaker.split_whitespace().next().unwrap_or("")]
+        .iter().filter(|name| !name.is_empty()).any(|name| {
+            purpose.strip_prefix(name).is_some_and(|rest| {
+                [" can see ", " can inspect ", " can look ", " can make out "]
+                    .iter().any(|clause| rest.starts_with(clause))
+            })
+        })
 }
 
 fn directed_act(act: Act, draft: &str, detail: &str, purpose: Option<&str>) -> Act {
@@ -767,6 +837,8 @@ pub(super) fn propose(
     let retiring_tactic = scene.retires_tactic(explicit.unwrap_or(draft));
     let mut act = if elapsed_interval {
         Act::Wait
+    } else if player_offers_view(scene, draft) {
+        Act::Observe
     } else {
         directed_act(proposed.act, draft, selected, explicit)
     };
@@ -827,6 +899,7 @@ pub(super) fn propose(
         Act::Withdraw | Act::Finish => {
             "Respond to the player's choice to leave the activity or end this episode."
         }
+        Act::Observe => "Respond to what the player presents. If the observation has no established result, say what you could check. Do not infer where an object is or assert a result from the mere attempt.",
         _ => "Answer the particular question or observation from your own perspective.",
     };
     let schema = json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":185}},"required":["reply"]});
@@ -846,7 +919,9 @@ pub(super) fn propose(
         })
         .ok()?;
         if let Some(spoken) = spoken_line(&result, draft, scene) {
-            if act != Act::Delegate || !retained_by_player(draft, &spoken) {
+            if (act != Act::Delegate || !retained_by_player(draft, &spoken))
+                && (!matches!(act, Act::Observe | Act::Respond) || supported_visible_position(&spoken, scene, draft))
+            {
                 line = Some(spoken);
                 break;
             }

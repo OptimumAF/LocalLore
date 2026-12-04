@@ -3,7 +3,8 @@
 use crate::{
     contracts::{Effect, Error, Scope},
     engine::{
-        CreatorAgreementStatus, CreatorGameplayEffect, CreatorGameplayKind, CreatorGoalStatus,
+        creator_timed_arrival::is_witnessed_arrival, CreatorAgreementStatus, CreatorGameplayEffect,
+        CreatorGameplayKind, CreatorGoalStatus,
         Engine,
     },
     player_presentation_v2::player_visible_receipts,
@@ -1353,6 +1354,31 @@ pub fn project_with_suggestion(
             };
             lead = Some((plan_source, next));
             lead_speaker = Some(person.to_owned());
+        }
+    }
+    // The generic reply to a wait can share the receipt with a newer world
+    // change. Only the arrived cast member's witnessed move establishes it.
+    let arrival = visible.last().and_then(|receipt| {
+        receipt.events().windows(2).find_map(|pair| {
+            let event = &pair[1];
+            if !is_witnessed_arrival(&pair[0], event) {
+                return None;
+            }
+            let Effect::Moved { actor, to, .. } = event.outcome() else {
+                return None;
+            };
+            let visitor = state.actors.get(actor)?;
+            (to == location && visitor.alive && visitor.location == *location)
+                .then_some((event.sequence(), &visitor.name))
+        })
+    });
+    if let Some((source, person)) = arrival.filter(|(source, _)| {
+        lead.as_ref().is_none_or(|(prior, _)| prior <= source)
+    }) {
+        last_change = Some(format!("{person} arrived."));
+        if !closed && waiting.is_none() && open.is_none() {
+            lead = Some((source, format!("You can speak with {person} here.")));
+            lead_speaker = None;
         }
     }
     remaining.sort_by_key(|(source, _)| std::cmp::Reverse(*source));

@@ -341,6 +341,18 @@ export function actionRefusal(
             return "You don't have the dry ferry line. Oren can tell you whether any was brought back.";
         }
     }
+    if (/^(?:give|hand|pass|return)\b/.test(phrase)) {
+        if (
+            /\b(?:tideglass|tide glass)\b/.test(phrase) &&
+            !hasItem(play, "tideglass")
+        )
+            return "You aren’t carrying the tideglass, so there’s nothing to hand over.";
+        if (
+            /\b(?:ferry line|dry line)\b/.test(phrase) &&
+            !hasItem(play, "ferry-line")
+        )
+            return "You aren’t carrying the dry ferry line, so there’s nothing to hand over.";
+    }
     if (
         /^(?:find|take|recover|retrieve|lift|search)\b/.test(phrase) &&
         /\b(?:tideglass|tide glass|third stone)\b/.test(phrase)

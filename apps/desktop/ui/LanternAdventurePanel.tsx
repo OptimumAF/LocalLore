@@ -1,4 +1,5 @@
 import {
+    useEffect,
     useLayoutEffect,
     useMemo,
     useRef,
@@ -206,6 +207,20 @@ function ReaderCampaign({
         turn?.expected_revision === play.revision &&
         sameScope(turn.scope, play.scope) &&
         (turn.phase === "failed" || turn.phase === "cancelled");
+    const failedProviderTurn =
+        canRetry && turn.phase === "failed" && turn.error === "Provider"
+            ? turn.turn
+            : null;
+    useEffect(() => {
+        if (failedProviderTurn) void c.refreshModel();
+    }, [c, failedProviderTurn]);
+    const localDialogueStopped =
+        failedProviderTurn !== null &&
+        !state.model?.loaded &&
+        state.model?.resident &&
+        state.model.phase === "failed" &&
+        state.model.error === "Runtime";
+    const restartingDialogue = failedProviderTurn !== null && state.modelBusy;
     const showObjective = Boolean(
         activeGoal || scene === adventure || frontierOpen,
     );
@@ -386,9 +401,12 @@ function ReaderCampaign({
                     <span role="alert">
                         {uncertain
                             ? "The result of your last turn is uncertain."
-                            : Object.hasOwn(turnErrors, state.visibleError)
-                              ? turnErrors[state.visibleError]
-                              : "Your last turn could not be completed."}
+                            : localDialogueStopped &&
+                                state.visibleError === "Provider"
+                              ? "Local dialogue stopped. Your draft is still here."
+                              : Object.hasOwn(turnErrors, state.visibleError)
+                                ? turnErrors[state.visibleError]
+                                : "Your last turn could not be completed."}
                     </span>
                     {uncertain && (
                         <button
@@ -406,8 +424,19 @@ function ReaderCampaign({
                     {turn.phase === "cancelled" && (
                         <span role="status">Turn cancelled. Draft kept.</span>
                     )}
+                    {restartingDialogue ? (
+                        <span role="status">Restarting local dialogue…</span>
+                    ) : localDialogueStopped ? (
+                        <button
+                            type="button"
+                            onClick={() => void c.startReaderModel()}
+                        >
+                            Restart local dialogue
+                        </button>
+                    ) : null}
                     <button
                         type="button"
+                        disabled={localDialogueStopped || restartingDialogue}
                         onClick={() => void retryReaderTurn(c, play)}
                     >
                         Retry turn

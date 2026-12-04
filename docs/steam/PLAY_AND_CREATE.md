@@ -33,22 +33,24 @@ A **played adventure** includes player dialogue, private character knowledge and
 
 ## Build the Windows player
 
-Use a Windows x64 Visual Studio C++/Windows SDK build environment, Git, Python 3.14.9, Rust 1.93.1 and Node 24.22.1 with npm 11.19.1. Check out the exact release-candidate source commit. First-time dependency provisioning uses the internet. The package builder then builds Rust offline from the locks and embeds the frontend. For the release profile use the reviewed worker matching SHA-256 b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434 from the same frozen artifact, or reproduce it using the pinned llama.cpp source and recipe. An arbitrary worker build does not satisfy this package profile. [Pinned Windows inputs and commands](../desktop/D09_BUILD_AND_PACKAGE.md) · [Worker recipe and adoption](../desktop/D09_WORKER_ADOPTION_2026-10-23.md)
+Use a Windows x64 Visual Studio C++/Windows SDK build environment, Git, Python 3.14.9, Rust 1.93.1 and Node 24.22.1 with npm 11.19.1. Check out the exact release-candidate source commit. First-time dependency provisioning uses the internet. The package builder then builds Rust offline from the locks and embeds the frontend. For the release profile use the reviewed worker matching SHA-256 b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434 from the same frozen artifact, or reproduce it using the pinned llama.cpp source and recipe. An arbitrary worker build does not satisfy this package profile. [Pinned Windows inputs and commands](../desktop/D09_BUILD_AND_PACKAGE.md) · [Pinned worker reproduction](../desktop/D09_WORKER_REPRODUCIBILITY_2026-10-23.md) · [Worker adoption](../desktop/D09_WORKER_ADOPTION_2026-10-23.md)
 
 Clone the public repository with `git clone https://github.com/OptimumAF/LocalLore.git`. Public main includes the reviewed native Windows player, renderer and background player. For an exact rebuild, select the public revision named in the candidate's release notes using `git switch --detach <commit>`. A handoff can also name an internal build commit. When the two differ, the handoff identifies the corresponding public tree and any documentation-only difference. Check [Releases](https://github.com/OptimumAF/LocalLore/releases) for downloads and [#551](https://github.com/OptimumAF/LocalLore/issues/551) for private test availability.
 
 For a private review, open the public clone and run `git bundle verify "$bundle"`, where `$bundle` is the absolute path supplied in the handoff. Run `git bundle list-heads "$bundle"` and compare its full hash with the release notes. Fetch the specific review branch using `git fetch "$bundle" refs/heads/<review-branch>`, then `git switch --detach FETCH_HEAD` and `git rev-parse HEAD`. An incremental bundle needs the public base commit named by the verification output. Fetch it from the project remote before retrying. Keeping the checkout detached preserves your development branch.
 
-Use empty build and output directories outside your checkout. Set TEMP, TMP and build caches to a volume with sufficient space. In the commands below set $node, $npmCli and $worker to the installed Node executable, its npm-cli.js and the approved worker executable. Set $gguf to the pinned publisher file, $targetDir to a Cargo build directory, $outputDir to a new base package path and $standaloneZip to the desired final ZIP. The [player guide](QUICK_START.md) is shipped inside the release package.
+Use empty build and output directories outside your checkout. Set TEMP, TMP and build caches to a volume with sufficient space. In the commands below set `$python`, `$node`, `$npmCli` and `$worker` to the absolute paths of Python 3.14.9, Node, its npm-cli.js and the approved worker. The first line restores standard executable discovery in the current PowerShell session. Set $gguf to the pinned publisher file, $targetDir to a Cargo build directory, $outputDir to a new base package path and $standaloneZip to the desired final ZIP. The [player guide](QUICK_START.md) is shipped inside the release package.
 
 ```powershell
+$env:PATHEXT = '.COM;.EXE;.BAT;.CMD;' + $env:PATHEXT
+& $python --version  # Python 3.14.9
 & $node $npmCli --prefix apps/desktop ci --ignore-scripts --no-audit --no-fund
 cargo +1.93.1 fetch --locked
 $env:LOCALLORE_FEATURED_TITLE = (Resolve-Path 'content/stories/the-last-seat-under-saturn.locallore-title').Path
 $river = (Resolve-Path 'content/stories/when-the-river-runs-backwards.locallore-title').Path
 $env:LOCALLORE_SHELF_TITLES = ConvertTo-Json -InputObject @($river) -Compress
-python scripts/desktop-package.py build --play-build --archive-only --node $node --npm-cli $npmCli --worker $worker --target-dir $targetDir --output $outputDir
-python scripts/assemble-free-windows.py --base ([IO.Path]::ChangeExtension($outputDir, '.zip')) --model $gguf --output $standaloneZip
+& $python -X utf8 scripts/desktop-package.py build --play-build --archive-only --node $node --npm-cli $npmCli --worker $worker --target-dir $targetDir --output $outputDir
+& $python -X utf8 scripts/assemble-free-windows.py --base ([IO.Path]::ChangeExtension($outputDir, '.zip')) --model $gguf --output $standaloneZip
 ```
 
 Check the assembled package against its documented hash before transferring it. Contributor builds need neither Steam nor an App ID. The standalone ZIP keeps local inference, private saves, Studio and manual import. The Steam-specific layout is applied only after the same player binary is built. To contribute, read [AGENTS.md](../../AGENTS.md), inspect the active issue and claims, keep changes focused, link the stable task ID and submit reproducible evidence for owner review. Do not commit weights or private titles, sessions or captures.

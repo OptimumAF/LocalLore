@@ -72,7 +72,7 @@ fn read(connection: &Connection) -> rusqlite::Result<Snapshot> {
     let mut snapshot = Snapshot::new();
     for row in rows {
         let (key, value): (String, String) = row?;
-        if !key.starts_with(cleanup::RECEIPT_PREFIX) {
+        if !key.starts_with(cleanup::RECEIPT_PREFIX) && !key.starts_with(cleanup::PENDING_PREFIX) {
             snapshot.insert(key, value);
         }
     }

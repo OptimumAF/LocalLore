@@ -6,13 +6,13 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) use locallore_storage::{
+pub(super) use locallore_storage::playable_archive::{
     NATIVE_TEMPLATE_CLEANUP_PREFIX as RECEIPT_PREFIX,
     NATIVE_TEMPLATE_PENDING_PREFIX as PENDING_PREFIX,
+    NATIVE_TEMPLATE_RESTORED_PREFIX as RESTORED_PREFIX,
+    NATIVE_TEMPLATE_WRITE_GENERATION as WRITE_GENERATION,
 };
 const RETIRED_LANTERN: &str = "retired:lantern-quay-adventure-v1";
-const WRITE_GENERATION: &str = "locallore.native-template-write-generation.v1";
-const RESTORED_PREFIX: &str = "locallore.native-template-restored.v1:";
 const RECENT: &str = "locallore.recent-sessions.v1";
 const PREVIEWS: &str = "locallore.session-previews.v1";
 
@@ -1022,35 +1022,94 @@ mod native_cleanup_oracle {
             .unwrap();
         store.delete_story(plan, &|| false).unwrap();
         finalize_cleanup(&fixture.canon, &fixture.prefs, &armed).unwrap();
-        // Stage the future successful activation only in this fixture. The
-        // real Archive import route still refuses the completed reservation.
-        let restored = store
-            .import_archive(
-                locallore_storage::validate_archive(archive.bytes(), &|| false).unwrap(),
-                &|| false,
+        use locallore_storage::ArchiveError;
+        let identity = catalog_identity(&fixture.canon).unwrap();
+        let prepare = |store: &Store| {
+            store
+                .prepare_native_template_restore(archive.bytes(), identity, &|| false)
+                .unwrap()
+        };
+        let exact_digest = prepare(&store).archive_sha256().to_owned();
+        assert!(matches!(
+            store.prepare_native_template_restore(archive.bytes(), [identity[0], 0], &|| false),
+            Err(ArchiveError::NativeTemplateRetirement)
+        ));
+        let plan = prepare(&store);
+        assert_eq!(
+            store.commit_native_template_restore(plan, "different-archive", identity, &|| false),
+            Err(ArchiveError::NativeTemplateRetirement)
+        );
+        let plan = prepare(&store);
+        assert_eq!(
+            store.commit_native_template_restore(plan, &exact_digest, identity, &|| true),
+            Err(ArchiveError::Cancelled)
+        );
+
+        // A journal change after the preview must also be refused under the
+        // commit locks. Only the fixture changes its own journal mode.
+        let journal_plan = prepare(&store);
+        let sidecar = Connection::open(&fixture.prefs).unwrap();
+        let mode = |sql| {
+            sidecar
+                .query_row(sql, [], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+        assert_eq!(mode("PRAGMA journal_mode=WAL"), "wal");
+        assert_eq!(
+            store.commit_native_template_restore(journal_plan, &exact_digest, identity, &|| false),
+            Err(ArchiveError::NativeTemplateRetirement)
+        );
+        assert_eq!(mode("PRAGMA journal_mode"), "wal");
+        assert_eq!(mode("PRAGMA journal_mode=DELETE"), "delete");
+
+        // The preference failure happens after the ordinary canonical inserts.
+        // Reading the other connection after the rollback must see neither update.
+        let blocked = prepare(&store);
+        sidecar
+            .execute_batch(&format!(
+                "CREATE TRIGGER blocked_generation BEFORE INSERT ON player_preferences
+             WHEN NEW.preference_key = '{WRITE_GENERATION}'
+             BEGIN SELECT RAISE(ABORT,'fixture generation write failed'); END;"
+            ))
+            .unwrap();
+        assert!(store
+            .commit_native_template_restore(blocked, &exact_digest, identity, &|| false)
+            .is_err());
+        assert!(store.resume(&fixture.target).is_err());
+        assert_eq!(write_generation(&sidecar), Ok(0));
+        let reserved: bool = sidecar
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM player_preferences WHERE preference_key = ?1)",
+                [format!("{RECEIPT_PREFIX}{}", fixture.target.story)],
+                |row| row.get(0),
             )
+            .unwrap();
+        assert!(reserved);
+        sidecar
+            .execute_batch("DROP TRIGGER blocked_generation")
+            .unwrap();
+        drop(sidecar);
+
+        let choice = prepare(&store);
+        let restored = store
+            .commit_native_template_restore(choice, &exact_digest, identity, &|| false)
             .unwrap();
         assert_eq!(restored.root, fixture.target);
+        assert!(matches!(
+            store.prepare_native_template_restore(archive.bytes(), identity, &|| false),
+            Err(ArchiveError::Conflict)
+        ));
         drop(store);
-        let mut connection = Connection::open(&fixture.prefs).unwrap();
-        let transaction = connection.transaction().unwrap();
-        transaction
-            .execute(
-                "INSERT INTO player_preferences VALUES (?1, '1'), (?2, '1')",
-                params![
-                    WRITE_GENERATION,
-                    format!("{RESTORED_PREFIX}{}", fixture.target.story)
-                ],
-            )
+        let mut cold = Store::open_read_only(&fixture.canon).unwrap();
+        let exported = cold
+            .export_archive(&fixture.target.story, &|| false)
             .unwrap();
-        transaction
-            .execute(
-                "DELETE FROM player_preferences WHERE preference_key IN (?1, ?2)",
-                params![format!("{RECEIPT_PREFIX}{}", fixture.target.story), RECENT],
-            )
-            .unwrap();
-        transaction.commit().unwrap();
-        drop(connection);
+        assert_eq!(
+            archive.preview().payload_sha256,
+            exported.preview().payload_sha256
+        );
+        assert!(cold.resume(&fixture.other).is_ok());
+        drop(cold);
         for generation in [None, Some(captured)] {
             assert_eq!(
                 exchange_with_generation(

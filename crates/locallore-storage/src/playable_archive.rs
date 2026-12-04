@@ -12,7 +12,10 @@ use locallore::{
     engine::{parse_unique_json, AcceptedHistoryBasis, Engine},
     play::PlayProfile,
 };
-pub use reader_archive::{NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX};
+pub use reader_archive::{
+    NativeTemplateRestorePlan, NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX,
+    NATIVE_TEMPLATE_RESTORED_PREFIX, NATIVE_TEMPLATE_WRITE_GENERATION,
+};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,11 +66,11 @@ pub enum ArchiveError {
 }
 type Result<T> = std::result::Result<T, ArchiveError>;
 
-#[derive(PartialEq, Eq)]
-enum ReaderProfile {
+enum ReaderProfile<'plan> {
     Unattached,
     CheckAdmission,
     Restore,
+    Reactivate(&'plan reader_archive::Reactivation),
 }
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -1040,7 +1043,7 @@ impl Store {
         &mut self,
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
-        reader_profile: ReaderProfile,
+        reader_profile: ReaderProfile<'_>,
     ) -> Result<ImportOutcome> {
         check(cancel)?;
         let tx = self
@@ -1057,9 +1060,16 @@ impl Store {
         {
             return Err(ArchiveError::Conflict);
         }
-        if reader_profile != ReaderProfile::Unattached {
-            check(cancel)?;
-            reader_archive::check_admission(&tx, &validated.story.id)?;
+        match &reader_profile {
+            ReaderProfile::Unattached => {}
+            ReaderProfile::CheckAdmission | ReaderProfile::Restore => {
+                check(cancel)?;
+                reader_archive::check_admission(&tx, &validated.story.id)?;
+            }
+            ReaderProfile::Reactivate(plan) => {
+                check(cancel)?;
+                reader_archive::check_reactivation(&tx, plan)?;
+            }
         }
         let count: i64 = tx.query_row("SELECT count(*) FROM stories", [], |r| r.get(0))?;
         if count >= 256 {
@@ -1192,8 +1202,13 @@ impl Store {
             }
         }
         check(cancel)?;
-        if reader_profile == ReaderProfile::Restore {
-            reader_archive::restore(&tx, &validated)?;
+        match reader_profile {
+            ReaderProfile::Restore => reader_archive::restore(&tx, &validated)?,
+            ReaderProfile::Reactivate(plan) => {
+                reader_archive::finalize_reactivation(&tx, plan)?;
+                reader_archive::restore(&tx, &validated)?;
+            }
+            ReaderProfile::CheckAdmission | ReaderProfile::Unattached => {}
         }
         check(cancel)?;
         tx.commit()?;

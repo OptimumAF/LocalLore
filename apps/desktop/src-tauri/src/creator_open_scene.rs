@@ -802,6 +802,53 @@ pub(super) fn scoped_offer(
     })
 }
 
+/// A reported plan followed by a question about relaying it is still talk.
+/// Keep any actual offer, performance, or public delivery a separate turn.
+pub(super) fn discuss_reported_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let (report, question) = draft.split_once(['.', ';', '\n'])?;
+    if report.contains(['"', '“', '”', ',']) || !super::wayfinding::only_questions(question) {
+        return None;
+    }
+    let report = report.to_lowercase();
+    let words = report.split_whitespace().collect::<Vec<_>>();
+    let reports_commitment = words.windows(2).enumerate().skip(1).take(4).any(|(index, pair)| {
+        let subject = &words[..index];
+        if subject.iter().any(|word| matches!(*word, "i" | "we" | "and" | "then" | "if" | "before" | "after")) {
+            return false;
+        }
+        matches!(pair[0], "agreed" | "offered" | "volunteered" | "promised" | "planned")
+            && pair[1] == "to"
+    });
+    let question = question.trim_start().to_lowercase();
+    let asks_to_relay = ["can we ", "could we ", "should we ", "may we ", "can i ", "could i ", "should i "]
+        .iter().find_map(|prefix| question.strip_prefix(prefix))
+        .is_some_and(|rest| ["tell ", "explain ", "report ", "mention ", "update ", "let "]
+            .iter().any(|verb| rest.starts_with(verb)));
+    if !reports_commitment || !asks_to_relay {
+        return None;
+    }
+    let options = [
+        "We can explain what was agreed to. I’d check the result before saying the work is done.",
+        "I’d tell them why we’re waiting and say what we still have to find out.",
+        "I’d check with the person who offered first. Then we can tell them what we actually know.",
+    ];
+    let raw = generate(Generation {
+        role: Role::Narrator, max_tokens: 85,
+        prompt: format!("You are {} at {}. Your priority: {}. The player reports a plan and asks whether to share it: {}. Pick the advice that fits. A reported plan establishes neither completed work nor a public announcement.",
+            scene.speaker, scene.here, json!(scene.disposition), json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"reply":{"enum":options}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let response: Value = serde_json::from_str(&raw).ok()?;
+    let line = options.into_iter().find(|line| response["reply"].as_str() == Some(*line))?;
+    let wire = json!({"act":"respond","line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), "Discuss what to tell them"))
+}
+
 pub(super) fn propose(
     scene: &WayfindingScene,
     draft: &str,

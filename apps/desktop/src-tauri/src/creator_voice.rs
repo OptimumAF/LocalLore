@@ -740,6 +740,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 Some(spoken.title)
             };
+            if let Some((text, label)) = open_scene::discuss_reported_plan(
+                &scene, &draft, |request| run_generation(&owner, current, request),
+            ) {
+                if !current() { return fallback(Fallback::Stale); }
+                if checked_work(&text, label).as_deref() == Some("Scene conversation") {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() },
+                        model_profile: profile,
+                    };
+                }
+            }
             // Keep a direct cue for an accepted inspection out of personal
             // recollection and speculative scene narration.
             if division::inspection_completion(&scene, &draft).is_some() {

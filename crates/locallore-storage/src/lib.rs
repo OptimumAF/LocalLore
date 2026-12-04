@@ -223,7 +223,10 @@ fn connect_unconfigured(path: &Path, read_only: bool) -> Result<Connection> {
 }
 #[cfg(windows)]
 fn connect_staging(path: &Path) -> Result<Connection> {
-    let connection = connect_unconfigured(path, false)?;
+    // The held staging reservations and ancestor pins protect this lookup.
+    // SQLite needs the extended Windows spelling for paths past MAX_PATH.
+    let extended_path = path.canonicalize().map_err(|_| StorageError::Io)?;
+    let connection = connect_unconfigured(&extended_path, false)?;
     // Preparing journal_mode can load schema/hot-journal state. ALL exact
     // sidecars must already be exclusively created and pinned before this call.
     connection.pragma_update(None, "journal_mode", "MEMORY")?;

@@ -17,6 +17,8 @@ subjective beliefs with confidence, observations, messages and derived compariso
 A claim does not render as established reality. Relationship direction and each
 respect/trust/obligation dimension remain separate. Duplicate display names retain
 their actor IDs. Promise status is labelled as a derivation at the inspected time.
+An overdue promise links to the accepted wait that crossed its deadline when that
+wait is visible in the inspection lens. Later waits do not replace that evidence.
 NPC History contains witnessed events only; player prompt and narrator Message
 rows are rejected by the consumer for character lenses as well as excluded by
 the shared query. Actual speech remains in an observed Said event.

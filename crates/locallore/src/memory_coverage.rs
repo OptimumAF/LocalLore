@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::io::{self, Write};
 
 pub const PACKET_VERSION: u16 = 2;
+pub const ACTOR_OBSERVATION_SUMMARY_VERSION: u16 = 3;
 pub const METHOD: &str = "deterministic-event-extractive-v2";
 pub const MAX_RECEIPTS: usize = 128;
 pub const MAX_EVENTS: usize = 256;

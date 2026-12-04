@@ -10,8 +10,9 @@ use locallore::{
 };
 use serde::Serialize;
 
-const VERSION: u16 = 3;
-const METHOD: &str = "deterministic-actor-observation-extractive-v3";
+pub(super) const VERSION: u16 =
+    locallore::memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION;
+pub(super) const METHOD: &str = "deterministic-actor-observation-extractive-v3";
 
 #[derive(Serialize)]
 struct PacketEnvelope<'a> {

@@ -4,9 +4,18 @@
 use crate::{archive::ArchiveBroker, lease::WindowLease, WorkspaceState};
 use locallore::{
     contracts::Scope,
-    host::{memory_maintenance::MaintenanceAction, memory_maintenance::MaintenanceError, Host},
+    host::{
+        memory_maintenance::{
+            ActorMemoryChoice, ActorMemoryTarget, MaintenanceAction, MaintenanceError,
+            MAX_ACTOR_MEMORY_CHOICES,
+        },
+        Host,
+    },
+    memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION,
 };
+use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 const MAX_INTEGER: u64 = 9_007_199_254_740_991;
@@ -17,7 +26,22 @@ struct StartRequest {
     scope: Scope,
     expected_head: u64,
     action: MaintenanceAction,
+    actor: Option<ActorMemoryTarget>,
+    actor_selection: Option<ActorSelection>,
 }
+
+#[derive(Serialize)]
+struct ActorSelection {
+    binding: String,
+    slot: usize,
+}
+
+#[derive(Serialize)]
+struct ActorMenu {
+    binding: String,
+    choices: Vec<ActorMemoryChoice>,
+}
+
 fn identifier(value: &str, max: usize) -> bool {
     !value.is_empty()
         && value.len() <= max
@@ -28,7 +52,12 @@ fn identifier(value: &str, max: usize) -> bool {
 impl StartRequest {
     fn parse(value: Value) -> Result<Self, String> {
         let object = value.as_object().ok_or("InvalidInput")?;
-        if object.len() != 4
+        let expected_keys = if object.contains_key("actor_selection") {
+            5
+        } else {
+            4
+        };
+        if object.len() != expected_keys
             || !["session", "scope", "expected_head", "action"]
                 .iter()
                 .all(|key| object.contains_key(*key))
@@ -57,6 +86,33 @@ impl StartRequest {
             Some("prune") => MaintenanceAction::Prune,
             _ => return Err("InvalidInput".into()),
         };
+        let actor_selection = object
+            .get("actor_selection")
+            .map(|value| {
+                let selection = value
+                    .as_object()
+                    .filter(|s| s.len() == 2)
+                    .ok_or("InvalidInput")?;
+                let binding = selection
+                    .get("binding")
+                    .and_then(Value::as_str)
+                    .filter(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+                    .ok_or("InvalidInput")?;
+                let slot = selection
+                    .get("slot")
+                    .and_then(Value::as_u64)
+                    .filter(|&slot| slot < MAX_ACTOR_MEMORY_CHOICES as u64)
+                    .ok_or("InvalidInput")? as usize;
+                Ok::<_, &str>(ActorSelection {
+                    binding: binding.into(),
+                    slot,
+                })
+            })
+            .transpose()?;
         Ok(Self {
             session: session.into(),
             scope: Scope {
@@ -65,9 +121,46 @@ impl StartRequest {
             },
             expected_head,
             action,
+            actor: None,
+            actor_selection,
         })
     }
 }
+// This binding identifies a snapshot, not an authorization token. All
+// choices are recomputed behind the current native grant before dispatch.
+fn actor_menu(host: &Host, root: &str, request: &StartRequest) -> Result<ActorMenu, String> {
+    let choices = host
+        .actor_memory_choices(&request.session, &request.scope, request.expected_head)
+        .map_err(category)?;
+    let canonical = serde_json::to_vec(&(
+        root,
+        &request.session,
+        &request.scope,
+        request.expected_head,
+        ACTOR_OBSERVATION_SUMMARY_VERSION,
+        &choices,
+    ))
+    .map_err(|_| "Internal")?;
+    let binding = format!("{:x}", Sha256::digest(canonical));
+    Ok(ActorMenu { binding, choices })
+}
+
+fn resolve_actor(host: &Host, root: &str, request: &mut StartRequest) -> Result<(), String> {
+    let Some(selection) = &request.actor_selection else {
+        return Ok(());
+    };
+    let menu = actor_menu(host, root, request)?;
+    if menu.binding != selection.binding {
+        return Err("Stale".into());
+    }
+    let choice = menu.choices.get(selection.slot).ok_or("Scope")?;
+    request.actor = Some(ActorMemoryTarget {
+        observer: choice.observer.clone(),
+        summary_version: ACTOR_OBSERVATION_SUMMARY_VERSION,
+    });
+    Ok(())
+}
+
 fn category(error: MaintenanceError) -> String {
     match error {
         MaintenanceError::Closed => "Closed",
@@ -95,6 +188,9 @@ fn start_owned(
     epoch: u64,
     request: StartRequest,
 ) -> Result<Value, String> {
+    if request.actor_selection.is_some() && request.actor.is_none() {
+        return Err("Stale".into());
+    }
     broker.start(lease, epoch, move |work| {
         work.phase("memory_maintenance")?;
         #[cfg(feature = "dev-harness")]
@@ -108,23 +204,41 @@ fn start_owned(
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
-        let maintenance = host
-            .memory_maintenance(
+        let maintenance = match &request.actor {
+            Some(actor) => host.actor_memory_maintenance(
+                &request.session,
+                &request.scope,
+                request.expected_head,
+                request.action,
+                actor,
+                &|| work.cancelled(),
+            ),
+            None => host.memory_maintenance(
                 &request.session,
                 &request.scope,
                 request.expected_head,
                 request.action,
                 &|| work.cancelled(),
-            )
-            .map_err(category)?;
+            ),
+        }
+        .map_err(category)?;
         // Host returned a committed mutation or passive snapshot. A late cancel
         // does not relabel that success as rolled back; window retirement still
         // suppresses publication in the existing broker.
-        let result = json!({
+        let mut result = json!({
             "version":1,"kind":"memory_maintenance","session":request.session,
             "scope":request.scope,"expected_head":request.expected_head,
             "action":request.action,"maintenance":maintenance
         });
+        if let Some(actor) = request.actor {
+            // Native resolution is required before using this actor envelope.
+            // The selected-player request and reply retain their own shape.
+            result["kind"] = json!("actor_memory_maintenance");
+            result["actor"] = json!(actor);
+            if let Some(selection) = request.actor_selection {
+                result["actor_selection"] = json!(selection);
+            }
+        }
         if serde_json::to_vec(&result).map_err(|_| "Internal")?.len() > MAX_REPLY {
             return Err("TooLarge".into());
         }
@@ -137,9 +251,16 @@ pub async fn memory_maintenance_start(
     window: tauri::WebviewWindow,
     workspace: tauri::State<'_, WorkspaceState>,
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
-    request: Value,
+    mut request: Value,
 ) -> Result<Value, String> {
-    let request = StartRequest::parse(request)?;
+    let read_actors = request["action"] == "actors";
+    if read_actors {
+        request["action"] = json!("status");
+    }
+    let mut request = StartRequest::parse(request)?;
+    if read_actors && request.actor_selection.is_some() {
+        return Err("InvalidInput".into());
+    }
     let epoch = workspace
         .lease
         .capture(window.label())
@@ -147,7 +268,25 @@ pub async fn memory_maintenance_start(
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     let broker = broker.inner().clone();
+    let root = format!("{}_{epoch}", workspace.incarnation);
     tauri::async_runtime::spawn_blocking(move || {
+        if read_actors {
+            return lease.dispatch(epoch, || {
+                let menu = actor_menu(&host, &root, &request)?;
+                let result = json!({
+                    "version":1,"kind":"memory_actors","root":root,"session":request.session,
+                    "scope":request.scope,"expected_head":request.expected_head,
+                    "summary_version":ACTOR_OBSERVATION_SUMMARY_VERSION,"menu":menu
+                });
+                if serde_json::to_vec(&result).map_err(|_| "Internal")?.len() > MAX_REPLY {
+                    return Err("TooLarge".into());
+                }
+                Ok(result)
+            });
+        }
+        if request.actor_selection.is_some() {
+            lease.dispatch(epoch, || resolve_actor(&host, &root, &mut request))?;
+        }
         #[cfg(feature = "dev-harness")]
         let lose_ack = crate::memory_harness::active()
             && crate::memory_harness::LOSE_ACK.swap(false, std::sync::atomic::Ordering::SeqCst);

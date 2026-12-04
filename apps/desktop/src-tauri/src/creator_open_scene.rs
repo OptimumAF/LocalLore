@@ -407,7 +407,7 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
             let asserted=["i ", "we ", "there is ", "there's ", "there are ", "here is ", "here's "]
                 .iter().any(|p|lower.starts_with(p));
             if aside || question && !asserted {continue;}
-            let end = [" so ", " while ", " before ", " until ", " and what ", " and how ", " and why ", " and which ", " and can "]
+            let end = [" so ", " where ", " while ", " before ", " until ", " and what ", " and how ", " and why ", " and which ", " and can "]
                 .iter().filter_map(|delimiter|lower.find(delimiter)).min().unwrap_or(clause.len());
             for phrase in detail_phrases(&clause[..end]) {
                 if !phrase.is_empty() && !phrases.contains(&phrase) {phrases.push(phrase);}

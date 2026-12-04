@@ -539,18 +539,24 @@ export function Discover({
     onTitle: (title: CreatorTitle) => void;
     opening: boolean;
 }) {
+    const [playStyle, setPlayStyle] = useState("");
+    const activeStyle = filter === "characters" ? "" : playStyle;
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const searching = words.length > 0;
+    const browsingResults = searching || !!activeStyle;
     const matches = (...parts: string[]) => matchesSearch(words, ...parts);
+    const matchesStyle = (title: CreatorTitle | CreatorDraft) =>
+        !activeStyle || storyFocus(title).includes(activeStyle);
     const showFeatured =
         filter !== "characters" &&
+        (!activeStyle || activeStyle === "Narrative") &&
         matches(
             lantern.title,
             lantern.description,
             "interactive story fantasy harbor",
         );
     const members =
-        filter !== "stories"
+        filter !== "stories" && !activeStyle
             ? cast.filter(({ name, role, description }) =>
                   matches(name, role, description, "Lantern Quay cast"),
               )
@@ -561,11 +567,13 @@ export function Discover({
         (filter === "all" ||
             (filter === "stories" && entry.kind !== "character") ||
             (filter === "characters" && entry.kind === "character")) &&
+        matchesStyle(entry) &&
         matchesTitle(words, entry)
     );
     const showStory =
         filter !== "characters" &&
         !titles.some(({ id }) => id === featuredStory.id) &&
+        matchesStyle(featuredStory) &&
         matchesTitle(words, featuredStory);
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
     const feature = installedFeature ?? featuredStory;
@@ -585,6 +593,7 @@ export function Discover({
             (entry) =>
                 (filter === "all" ||
                     (filter === "stories") === (entry.kind === "story")) &&
+                matchesStyle(entry) &&
                 matchesTitle(words, entry),
         )
         .map((entry) => {
@@ -613,7 +622,7 @@ export function Discover({
         authored.length +
         members.length;
     const titleCards = authored
-        .filter((title) => searching || title.id !== featuredStory.id)
+        .filter((title) => browsingResults || title.id !== featuredStory.id)
         .map((title) => (
             <TitleCard
                 key={title.id}
@@ -656,28 +665,44 @@ export function Discover({
                     onSearch={onSearch}
                 />
             </header>
-            <FilterTabs<CatalogFilter>
-                name="Discover categories"
-                choices={[
-                    ["all", "All"],
-                    ["stories", "Stories"],
-                    ["characters", "Characters"],
-                ]}
-                current={filter}
-                onChange={onFilter}
-            />
+            <div className="shell-library-browse">
+                <FilterTabs<CatalogFilter>
+                    name="Discover categories"
+                    choices={[
+                        ["all", "All"],
+                        ["stories", "Stories"],
+                        ["characters", "Characters"],
+                    ]}
+                    current={filter}
+                    onChange={onFilter}
+                />
+                {filter !== "characters" && (
+                    <label>
+                        Play style{" "}
+                        <select
+                            value={playStyle}
+                            onChange={(event) => setPlayStyle(event.target.value)}
+                        >
+                            <option value="">All play styles</option>
+                            <option>Narrative</option>
+                            <option>Progression</option>
+                            <option>Relationships</option>
+                        </select>
+                    </label>
+                )}
+            </div>
             <div className="sr-only" role="status">
-                {searching &&
+                {browsingResults &&
                     `${resultCount} ${resultCount === 1 ? "result" : "results"}`}
             </div>
-            {latest && !searching && filter === "all" && (
+            {latest && !browsingResults && filter === "all" && (
                 <ResumeCard
                     item={latest}
                     onResume={onResume}
                     opening={opening}
                 />
             )}
-            {filter !== "characters" && !searching && (
+            {filter !== "characters" && !browsingResults && (
                 <section
                     className="shell-feature"
                     aria-labelledby="shell-feature-title"
@@ -700,8 +725,8 @@ export function Discover({
                     </div>
                 </section>
             )}
-            {searching && resultCount > 0 && (
-                <Gallery heading="Search results" covers>
+            {browsingResults && resultCount > 0 && (
+                <Gallery heading={searching ? "Search results" : activeStyle} covers>
                     {showFeatured && (
                         <CatalogCard
                             title={lantern.title}
@@ -717,7 +742,7 @@ export function Discover({
                     {castCards}
                 </Gallery>
             )}
-            {!searching && (showFeatured || shelfCards.length > 0) && (
+            {!browsingResults && (showFeatured || shelfCards.length > 0) && (
                 <Gallery
                     covers
                     heading={
@@ -738,20 +763,32 @@ export function Discover({
                     )}
                 </Gallery>
             )}
-            {!searching && titleCards.length > 0 && (
+            {!browsingResults && titleCards.length > 0 && (
                 <Gallery heading="From your library" covers>
                     {titleCards}
                 </Gallery>
             )}
-            {!searching && castCards.length > 0 && (
+            {!browsingResults && castCards.length > 0 && (
                 <Gallery heading="The people of Lantern Quay">
                     {castCards}
                 </Gallery>
             )}
             {resultCount === 0 && (
                 <div className="shell-empty">
-                    <p>No stories or characters match your search.</p>
-                    {filter !== "all" && (
+                    <p>
+                        {activeStyle
+                            ? `No ${activeStyle.toLowerCase()} stories match these filters.`
+                            : "No stories or characters match your search."}
+                    </p>
+                    {activeStyle ? (
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            onClick={() => setPlayStyle("")}
+                        >
+                            Show all play styles
+                        </button>
+                    ) : filter !== "all" && (
                         <button
                             type="button"
                             className="shell-secondary"

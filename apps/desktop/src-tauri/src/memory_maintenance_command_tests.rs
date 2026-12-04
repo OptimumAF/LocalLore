@@ -4,7 +4,7 @@ use super::*;
 use locallore::{
     author_correction::{AuthorCorrectionInputV1, AuthorCorrectionOperationV1},
     contracts::{Command, Intent, Seed},
-    host::memory_maintenance::ACTOR_OBSERVATION_SUMMARY_VERSION,
+    memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION,
     engine::Engine,
 };
 use locallore_storage::Store;

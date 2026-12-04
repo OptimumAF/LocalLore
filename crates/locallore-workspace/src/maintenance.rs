@@ -5,8 +5,9 @@ use locallore::{
     engine::Engine,
     host::memory_maintenance::{
         ActorMemoryTarget, MaintenanceAction, MaintenanceError, MaintenanceFailure,
-        MaintenanceJobView, MaintenanceReply, MaintenanceStatus, ACTOR_OBSERVATION_SUMMARY_VERSION,
+        MaintenanceJobView, MaintenanceReply, MaintenanceStatus,
     },
+    memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION,
 };
 use locallore_storage::{
     derived_memory::MemoryError,

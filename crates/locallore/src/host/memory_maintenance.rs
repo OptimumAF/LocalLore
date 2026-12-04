@@ -1,9 +1,8 @@
 // Copyright 2026 LocalLore contributors. SPDX-License-Identifier: Apache-2.0
 //! Explicit native-only maintenance. No serialized job capability or scheduler.
 use super::{Host, Scope};
+use crate::memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION;
 use serde::Serialize;
-
-pub const ACTOR_OBSERVATION_SUMMARY_VERSION: u16 = 3;
 
 /// Native Story Lab selection. Renderer requests cannot construct this target.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

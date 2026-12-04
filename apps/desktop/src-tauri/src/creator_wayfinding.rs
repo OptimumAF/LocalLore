@@ -183,6 +183,9 @@ pub(super) fn grounded_route(
     if invites_companion(scene, draft) {
         return Intent::Recruit;
     }
+    if super::opening_question::direct_placement_question(&scene.speaker, draft) {
+        return Intent::Talk;
+    }
     let described = meaning.to_lowercase();
     let words = tokens(draft);
     let starts_with_i = words.first().is_some_and(|s| s == "i");

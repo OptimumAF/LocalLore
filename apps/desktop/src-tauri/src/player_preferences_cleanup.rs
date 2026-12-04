@@ -11,6 +11,8 @@ pub(super) use locallore_storage::{
     NATIVE_TEMPLATE_PENDING_PREFIX as PENDING_PREFIX,
 };
 const RETIRED_LANTERN: &str = "retired:lantern-quay-adventure-v1";
+const WRITE_GENERATION: &str = "locallore.native-template-write-generation.v1";
+const RESTORED_PREFIX: &str = "locallore.native-template-restored.v1:";
 const RECENT: &str = "locallore.recent-sessions.v1";
 const PREVIEWS: &str = "locallore.session-previews.v1";
 
@@ -20,6 +22,85 @@ fn id(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+pub(super) fn private_key(key: &str) -> bool {
+    key == WRITE_GENERATION
+        || key.starts_with(RECEIPT_PREFIX)
+        || key.starts_with(PENDING_PREFIX)
+        || key.starts_with(RESTORED_PREFIX)
+}
+
+fn decode_generation(value: &str) -> Result<u32, &'static str> {
+    let generation = value.parse::<u32>().map_err(|_| "InvalidWriteGeneration")?;
+    if generation == 0 || value != generation.to_string() {
+        return Err("InvalidWriteGeneration");
+    }
+    Ok(generation)
+}
+
+pub(super) fn write_generation(connection: &Connection) -> Result<u32, &'static str> {
+    if !table_exists(connection, "player_preferences")? {
+        return Ok(0);
+    }
+    let value = connection
+        .query_row(
+            "SELECT value FROM player_preferences WHERE preference_key = ?1",
+            [WRITE_GENERATION],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map_err(|_| "Io")?;
+    match value {
+        None => Ok(0),
+        Some(Some(value)) => decode_generation(&value),
+        Some(None) => Err("InvalidWriteGeneration"),
+    }
+}
+
+pub(super) fn require_generation(
+    connection: &Connection,
+    expected: Option<u32>,
+) -> Result<u32, &'static str> {
+    let actual = write_generation(connection)?;
+    if expected.unwrap_or(0) != actual {
+        return Err("StaleWriteGeneration");
+    }
+    Ok(actual)
+}
+
+fn restored_stories(
+    connection: &Connection,
+    generation: u32,
+) -> Result<BTreeSet<String>, &'static str> {
+    let mut statement = connection
+        .prepare(
+            "SELECT preference_key, value FROM player_preferences
+             WHERE preference_key >= ?1 AND preference_key < ?2",
+        )
+        .map_err(|_| "Io")?;
+    let rows = statement
+        .query_map(
+            params![RESTORED_PREFIX, "locallore.native-template-restored.v1;"],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .map_err(|_| "Io")?;
+    let mut restored = BTreeSet::new();
+    for row in rows {
+        let (key, value) = row.map_err(|_| "Io")?;
+        let story = key
+            .strip_prefix(RESTORED_PREFIX)
+            .filter(|story| id(story))
+            .ok_or("InvalidWriteGeneration")?;
+        if restored.len() >= super::MAX_ENTRIES {
+            return Err("TooLarge");
+        }
+        if decode_generation(value.as_deref().ok_or("InvalidWriteGeneration")?)? > generation {
+            return Err("InvalidWriteGeneration");
+        }
+        restored.insert(story.to_owned());
+    }
+    Ok(restored)
 }
 
 fn tuple(value: &str) -> Option<Vec<Value>> {
@@ -282,6 +363,7 @@ fn pending_receipts(connection: &Connection) -> Result<Vec<PendingReceipt>, &'st
 
 pub(super) fn protect_exchange(
     connection: &Connection,
+    generation: u32,
     seed: &mut Snapshot,
     changes: &mut Changes,
 ) -> Result<(), &'static str> {
@@ -291,15 +373,20 @@ pub(super) fn protect_exchange(
         .filter(|pending| pending.phase == PendingPhase::StoreMayHaveCommitted)
         .map(|pending| pending.story)
         .collect();
+    if !seed.is_empty() {
+        let mut blocked = restored_stories(connection, generation)?;
+        blocked.extend(retired.iter().chain(&armed).cloned());
+        if !blocked.is_empty() {
+            seed.retain(|key, _| !direct_owner(key).is_some_and(|story| blocked.contains(&story)));
+            for (key, value) in seed {
+                if let Some(filtered) = scrub_aggregate(key, value, &blocked)? {
+                    *value = filtered;
+                }
+            }
+        }
+    }
     if retired.is_empty() && armed.is_empty() {
         return Ok(());
-    }
-    let blocked: BTreeSet<_> = retired.union(&armed).cloned().collect();
-    seed.retain(|key, _| !direct_owner(key).is_some_and(|story| blocked.contains(&story)));
-    for (key, value) in seed {
-        if let Some(filtered) = scrub_aggregate(key, value, &blocked)? {
-            *value = filtered;
-        }
     }
     for (key, value) in changes {
         if let Some(story) = direct_owner(key) {
@@ -526,7 +613,7 @@ fn finalize_cleanup(
 #[cfg(test)]
 mod native_cleanup_oracle {
     use super::*;
-    use crate::player_preferences::{archive_snapshot, exchange};
+    use crate::player_preferences::{archive_snapshot, exchange, exchange_with_generation};
     use locallore::{contracts::Scope, host::HOST_VERSION, lantern_adventure};
     use locallore_storage::Store;
     use serde_json::json;
@@ -887,6 +974,115 @@ mod native_cleanup_oracle {
                 .unwrap()
                 .unwrap()
         }
+    }
+
+    #[test]
+    fn reactivated_scope_refuses_stale_writes_and_new_legacy_seed_values() {
+        let fixture = RecoveryFixture::new(true);
+        let (before, captured) =
+            exchange_with_generation(&fixture.prefs, Snapshot::new(), Changes::new(), None)
+                .unwrap();
+        assert_eq!(captured, 0);
+        assert_eq!(before, fixture.baseline);
+        let old_save = Changes::from([
+            (fixture.note.clone(), Some("queued old note".into())),
+            (RECENT.into(), Some(before[RECENT].clone())),
+        ]);
+        let armed = fixture.arm();
+        let mut store = Store::open(&fixture.canon, None).unwrap();
+        let archive = store
+            .export_archive(&fixture.target.story, &|| false)
+            .unwrap();
+        let plan = store
+            .prepare_story_deletion(&fixture.target, armed.revision, &|| false)
+            .unwrap();
+        store.delete_story(plan, &|| false).unwrap();
+        finalize_cleanup(&fixture.canon, &fixture.prefs, &armed).unwrap();
+        // Stage the future successful activation only in this fixture. The
+        // real Archive import route still refuses the completed reservation.
+        let restored = store
+            .import_archive(
+                locallore_storage::validate_archive(archive.bytes(), &|| false).unwrap(),
+                &|| false,
+            )
+            .unwrap();
+        assert_eq!(restored.root, fixture.target);
+        drop(store);
+        let mut connection = Connection::open(&fixture.prefs).unwrap();
+        let transaction = connection.transaction().unwrap();
+        transaction
+            .execute(
+                "INSERT INTO player_preferences VALUES (?1, '1'), (?2, '1')",
+                params![
+                    WRITE_GENERATION,
+                    format!("{RESTORED_PREFIX}{}", fixture.target.story)
+                ],
+            )
+            .unwrap();
+        transaction
+            .execute(
+                "DELETE FROM player_preferences WHERE preference_key IN (?1, ?2)",
+                params![format!("{RECEIPT_PREFIX}{}", fixture.target.story), RECENT],
+            )
+            .unwrap();
+        transaction.commit().unwrap();
+        drop(connection);
+        for generation in [None, Some(captured)] {
+            assert_eq!(
+                exchange_with_generation(
+                    &fixture.prefs,
+                    Snapshot::new(),
+                    old_save.clone(),
+                    generation
+                ),
+                Err("StaleWriteGeneration")
+            );
+        }
+        let unseen_draft = format!(
+            "locallore.reader.draft.v1:{}",
+            json!([fixture.target.story, fixture.target.branch, "invite"])
+        );
+        let legacy = Snapshot::from([
+            (fixture.note.clone(), "legacy note".into()),
+            (
+                unseen_draft.clone(),
+                "legacy draft with no tombstone".into(),
+            ),
+            (RECENT.into(), before[RECENT].clone()),
+        ]);
+        let (_, current) =
+            exchange_with_generation(&fixture.prefs, Snapshot::new(), Changes::new(), None)
+                .unwrap();
+        assert_eq!(current, 1);
+        let (after, _) =
+            exchange_with_generation(&fixture.prefs, legacy, Changes::new(), Some(current))
+                .unwrap();
+        assert!(!after.contains_key(&fixture.note));
+        assert!(!after.contains_key(&unseen_draft));
+        assert_eq!(
+            after[RECENT],
+            json!([format!(
+                "native:{}",
+                json!([fixture.other.story, fixture.other.branch])
+            )])
+            .to_string()
+        );
+        assert!(after.keys().all(|key| !private_key(key)));
+        let (new, _) = exchange_with_generation(
+            &fixture.prefs,
+            Snapshot::new(),
+            Changes::from([
+                (fixture.note.clone(), Some("fresh explicit note".into())),
+                (unseen_draft.clone(), Some("fresh explicit draft".into())),
+            ]),
+            Some(current),
+        )
+        .unwrap();
+        assert_eq!(new[&fixture.note], "fresh explicit note");
+        assert_eq!(new[&unseen_draft], "fresh explicit draft");
+        let reopened = archive_snapshot(&fixture.prefs).unwrap();
+        assert_eq!(reopened[&fixture.note], new[&fixture.note]);
+        assert_eq!(reopened[&unseen_draft], new[&unseen_draft]);
     }
 
     #[test]

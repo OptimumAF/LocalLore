@@ -72,7 +72,7 @@ fn read(connection: &Connection) -> rusqlite::Result<Snapshot> {
     let mut snapshot = Snapshot::new();
     for row in rows {
         let (key, value): (String, String) = row?;
-        if !key.starts_with(cleanup::RECEIPT_PREFIX) && !key.starts_with(cleanup::PENDING_PREFIX) {
+        if !cleanup::private_key(&key) {
             snapshot.insert(key, value);
         }
     }
@@ -102,11 +102,23 @@ pub(crate) fn archive_snapshot(path: &Path) -> Result<Snapshot, String> {
     exchange(path, Snapshot::new(), Changes::new()).map_err(str::to_owned)
 }
 
-fn exchange(
+pub(crate) fn require_write_generation(
+    connection: &Connection,
+    expected: Option<u32>,
+) -> Result<(), &'static str> {
+    cleanup::require_generation(connection, expected).map(|_| ())
+}
+
+fn exchange(path: &Path, seed: Snapshot, changes: Changes) -> Result<Snapshot, &'static str> {
+    exchange_with_generation(path, seed, changes, None).map(|(values, _)| values)
+}
+
+fn exchange_with_generation(
     path: &Path,
     mut seed: Snapshot,
     mut changes: Changes,
-) -> Result<Snapshot, &'static str> {
+    expected_generation: Option<u32>,
+) -> Result<(Snapshot, u32), &'static str> {
     validate(
         seed.iter()
             .map(|(key, value)| (key, Some(value)))
@@ -114,14 +126,17 @@ fn exchange(
     )?;
     if seed.is_empty() && changes.is_empty() {
         if !path.try_exists().map_err(|_| "Io")? {
-            return Ok(Snapshot::new());
+            return Ok((Snapshot::new(), 0));
         }
-        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|_| "Io")?;
         connection
             .busy_timeout(selected_story_preference::BUSY_TIMEOUT)
             .map_err(|_| "Io")?;
-        return read(&connection).map_err(|_| "Io");
+        let transaction = connection.transaction().map_err(|_| "Io")?;
+        let generation = cleanup::write_generation(&transaction)?;
+        let values = read(&transaction).map_err(|_| "Io")?;
+        return Ok((values, generation));
     }
 
     let parent = path.parent().ok_or("InvalidInput")?;
@@ -133,6 +148,7 @@ fn exchange(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "Io")?;
+    let generation = cleanup::require_generation(&transaction, expected_generation)?;
     transaction
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS player_preferences (
@@ -142,7 +158,7 @@ fn exchange(
         )
         .map_err(|_| "Io")?;
     let seeded = !seed.is_empty();
-    cleanup::protect_exchange(&transaction, &mut seed, &mut changes)?;
+    cleanup::protect_exchange(&transaction, generation, &mut seed, &mut changes)?;
     // An existing row, including a deletion, owns the key after migration.
     {
         let mut insert = transaction
@@ -188,7 +204,14 @@ fn exchange(
             .collect()
     };
     transaction.commit().map_err(|_| "Io")?;
-    Ok(updated)
+    Ok((updated, generation))
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum PreferenceReply {
+    Snapshot(Snapshot),
+    Versioned { values: Snapshot, generation: u32 },
 }
 
 #[tauri::command]
@@ -197,8 +220,18 @@ pub(crate) async fn player_preferences(
     workspace: tauri::State<'_, WorkspaceState>,
     changes: Option<Changes>,
     seed: Option<Snapshot>,
-) -> Result<Snapshot, String> {
-    player_preferences_for_player(window.label(), workspace.inner(), changes, seed).await
+    generation: Option<u32>,
+    versioned: Option<bool>,
+) -> Result<PreferenceReply, String> {
+    player_preferences_for_player(
+        window.label(),
+        workspace.inner(),
+        changes,
+        seed,
+        generation,
+        versioned,
+    )
+    .await
 }
 
 pub(crate) async fn player_preferences_for_player(
@@ -206,7 +239,9 @@ pub(crate) async fn player_preferences_for_player(
     workspace: &WorkspaceState,
     changes: Option<Changes>,
     seed: Option<Snapshot>,
-) -> Result<Snapshot, String> {
+    generation: Option<u32>,
+    versioned: Option<bool>,
+) -> Result<PreferenceReply, String> {
     let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let lease = workspace.lease.clone();
     let path = workspace
@@ -214,8 +249,18 @@ pub(crate) async fn player_preferences_for_player(
         .with_file_name(selected_story_preference::FILE_NAME);
     tauri::async_runtime::spawn_blocking(move || {
         lease.dispatch(epoch, || {
-            exchange(&path, seed.unwrap_or_default(), changes.unwrap_or_default())
-                .map_err(str::to_owned)
+            let (values, generation) = exchange_with_generation(
+                &path,
+                seed.unwrap_or_default(),
+                changes.unwrap_or_default(),
+                generation,
+            )
+            .map_err(str::to_owned)?;
+            if versioned == Some(true) {
+                Ok(PreferenceReply::Versioned { values, generation })
+            } else {
+                Ok(PreferenceReply::Snapshot(values))
+            }
         })
     })
     .await

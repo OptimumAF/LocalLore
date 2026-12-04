@@ -260,6 +260,7 @@ export function scopedReplyKind(
 ): "dialogue" | "after-action" | undefined {
     switch (receipt.play?.policy) {
         case "scoped-authored-dialogue-v1":
+        case "scoped-reported-account-v1":
             return "dialogue";
         case "scoped-authored-action-reply-v1":
             return "after-action";

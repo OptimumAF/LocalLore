@@ -14,9 +14,12 @@ Import and export share a compatibility list for each portable envelope:
 
 | Envelope | Domain | Qualified source database schemas |
 | --- | --- | --- |
-| 1 | 1 | 1 through 5 |
-| 2 | 1 | 3 through 5 |
-| 3 | 2 | 5 |
+| 1 | 1 | 1 through 6 |
+| 2 | 1 | 3 through 6 |
+| 3 | 2 | 5 and 6 |
+
+Schema 6 entries apply only to this isolated candidate. Release qualification
+requires matching Desktop and Android evidence against the actual Store.
 
 Export records the actual SQLite source schema. A future physical migration,
 including one that changes only derived memory, requires an explicit portable
@@ -26,7 +29,7 @@ compatibility update before its source schema can appear in an archive.
 
 The existing API, opaque validation token, JSON canonicalizer and atomic import
 remain the only transfer path. Version3 requires Domain2, source database
-schema 5 and transcript convention `accepted_canonical_records_v2`. Each branch
+schema 5 or 6 and transcript convention `accepted_canonical_records_v2`. Each branch
 contains `local_records` from its actual original canonical history, including
 author corrections. Its record checksum covers those complete records. Required
 `retired_branch_ids` may be empty; this payload field differs from optional

@@ -338,7 +338,7 @@ fn exact_archive3_tuple_and_required_field_sets_are_closed() {
     for (field, value) in [
         ("domain_version", json!(1)),
         ("source_database_schema_version", json!(4)),
-        ("source_database_schema_version", json!(6)),
+        ("source_database_schema_version", json!(7)),
         (
             "transcript",
             json!("accepted_request_intent_and_narration_v1"),

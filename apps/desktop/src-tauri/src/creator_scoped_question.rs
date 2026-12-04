@@ -3,6 +3,113 @@
 use super::*;
 use locallore::host::creator_voice::WayfindingScene;
 
+// A request for a recommendation may name the same prop as a fact lookup.
+// Treat it as advice only when the player asks a single decision question.
+fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
+    let Some(question) = draft.trim().strip_suffix('?') else {
+        return false;
+    };
+    if question.contains(['.', '!', '?', ';', '\n', '"', '“', '”']) {
+        return false;
+    }
+    let question = question.to_lowercase();
+    let speaker = scene.speaker.to_lowercase();
+    let question = question
+        .split_once(',')
+        .filter(|(name, _)| {
+            let name = name.trim();
+            name == speaker || speaker.split_whitespace().next() == Some(name)
+        })
+        .map_or(question.as_str(), |(_, words)| words.trim());
+    let decision = question.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
+        matches!(word, "choose" | "chooses" | "choice" | "decide" | "decision"
+            | "pick" | "guide" | "trust" | "rely" | "recommend")
+    });
+    let indirect_choice = question.contains(" tell ")
+        && [" where to ", " whether to ", " which to "].iter().any(|cue| question.contains(cue));
+    (decision || indirect_choice) && (question.starts_with("should ")
+        || question.starts_with("would you rely ")
+        || question.starts_with("would you trust ")
+        || question.starts_with("would you recommend ")
+        || question.contains(" enough to ")
+        || (["could ", "can ", "does ", "would "].iter().any(|lead| question.starts_with(lead))
+            && !["could you ", "can you ", "would you "].iter().any(|lead| question.starts_with(lead))
+            && [" tell ", " guide ", " help ", " prove "].iter().any(|cue| question.contains(cue))))
+}
+
+pub(super) fn decision_answer(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    if !asks_for_decision(scene, draft) {
+        return None;
+    }
+    let scene_facts = scene.current_place.iter().chain(scene.opening_evidence.iter())
+        .flat_map(|text| opening_question::opening_sentences(text))
+        .take(8)
+        .collect::<Vec<_>>();
+    let evidence = scene.evidence.iter().take(5).collect::<Vec<_>>();
+    let recent = scene.recent.iter().take(3).collect::<Vec<_>>();
+    let question = draft.to_lowercase();
+    let personal_choice = [" for them", " for her", " for him", " for someone", " let them ",
+        " let her ", " let him ", " for themselves"].iter().any(|cue| question.contains(cue))
+        || (question.contains(" tell ") && question.contains(" where to "));
+    let relevant_limit = scene_facts.iter().copied().chain(
+        evidence.iter().flat_map(|text| opening_question::opening_sentences(text)),
+    ).find(|fact| {
+        let fact = fact.to_lowercase();
+        let has_limit = [" cannot ", " can't ", " not ", " only "]
+            .iter().any(|cue| fact.contains(cue));
+        has_limit && fact.split(|ch: char| !ch.is_alphanumeric())
+            .filter(|word| word.len() >= 4 && !matches!(*word, "that" | "this" | "there"
+                | "what" | "which" | "could" | "would" | "should" | "only" | "does"))
+            .any(|word| question.split(|ch: char| !ch.is_alphanumeric()).any(|term| term == word))
+    });
+    // Each line stays advisory. A choice belonging to a person calls for
+    // their input. A factual threshold calls for an observation, not consent.
+    let lines = if personal_choice {
+        [
+            "I wouldn’t decide for them from this alone. I’d let them see it and choose.".into(),
+            "Show them what we know, then let them tell us what works for them.".into(),
+        ]
+    } else if let Some(limit) = relevant_limit {
+        [
+            format!("{limit} I’d check the actual condition before deciding."),
+            format!("{limit} I’d use that to plan a check, not to settle the decision."),
+        ]
+    } else {
+        [
+            "It’s a clue. I’d compare it with what we can actually see before deciding.".into(),
+            "I wouldn’t rely on that alone. Let’s find a separate way to check.".into(),
+        ]
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!(
+            "You are {}. Your outlook: {}. Your current place and visible evidence: {}. Shared facts: {}. Recent exchange: {}. The player asks {}. Choose the line that answers the decision. A mark or account can be a clue without proving the result. If the player is asking whether someone should choose for themselves, address that choice directly. Do not recite the clue, perform an action, decide for a visitor, or claim that any proposed check has happened.",
+            scene.speaker, json!(scene.own_persona), json!(scene_facts), json!(evidence),
+            json!(recent), json!(draft)
+        ),
+        schema: Some(json!({"type":"object","properties":{"reply":{"enum":lines}},
+            "required":["reply"],"additionalProperties":false})),
+        max_tokens: 64,
+    }).ok()?;
+    let result: Value = serde_json::from_str(&raw).ok()?;
+    let line = result["reply"].as_str()?;
+    if !lines.iter().any(|candidate| candidate == line) {
+        return None;
+    }
+    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+    let label = "Ask for a decision";
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() },
+        model_profile: profile.into(),
+    })
+}
+
 pub(super) fn observation_for_question<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<&'a str> {
     let question = draft.trim().strip_suffix('?')?;
     let first = question.split_whitespace().next()?.to_ascii_lowercase();

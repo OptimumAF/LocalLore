@@ -70,7 +70,11 @@ pub(crate) async fn player_transfer(
         }
         "portable_title_select" => {
             let selected = if let Some(id) = args["workshopItemId"].as_str() {
-                portable_title::workshop_item(&exchange.join("workshop-cache"),id)?
+                portable_title::workshop_preview(
+                    &exchange.join("workshop-cache"),
+                    id,
+                    args["workshopEditionKey"].as_str(),
+                )?
             } else {
                 let path = file_in(&exchange, args, "story.locallore-title")?;
                 portable_title::read_file(&path)?

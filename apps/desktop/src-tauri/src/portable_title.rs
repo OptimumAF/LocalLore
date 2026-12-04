@@ -655,7 +655,22 @@ fn steam_workshop_cache() -> Option<PathBuf> {
 pub(crate) fn workshop_item(root: &Path, id: &str) -> Result<TitleImport,String> {
     let number: u64 = id.parse().map_err(|_| "InvalidWorkshopItem")?;
     if number == 0 || number.to_string() != id { return Err("InvalidWorkshopItem".into()); }
-    read_file(&root.join(id).join("story.locallore-title"))
+    read_file(&root.join(id).join("story.locallore-title")).map_err(|error| {
+        if error == "TitleReadFailed" { "WorkshopDownloadUnavailable".into() } else { error }
+    })
+}
+
+pub(crate) fn workshop_preview(
+    root: &Path,
+    id: &str,
+    expected_key: Option<&str>,
+) -> Result<TitleImport, String> {
+    let expected_key = expected_key.ok_or("WorkshopEditionChanged")?;
+    let current = workshop_item(root, id)?;
+    if current.key != expected_key {
+        return Err("WorkshopEditionChanged".into());
+    }
+    Ok(current)
 }
 
 pub(crate) fn cached_workshop_titles(root: Option<&Path>, after: u64) -> Result<serde_json::Value,String> {
@@ -677,7 +692,12 @@ pub(crate) fn cached_workshop_titles(root: Option<&Path>, after: u64) -> Result<
     let items: Vec<_> = ids.into_iter().take(20).map(|id| {
         let id = id.to_string();
         match workshop_item(root, &id) {
-            Ok(item) => json!({"id":id,"title":item.definition.title,"edition":item.key}),
+            Ok(item) => json!({
+                "id": id,
+                "title": item.definition.title,
+                "edition": item.key,
+                "editionNumber": item.definition.publication.as_ref().map(|publication| publication.edition),
+            }),
             Err(error) => json!({"id":id,"error":error})
         }
     }).collect();
@@ -770,6 +790,7 @@ pub(crate) async fn portable_title_select(
     window: WebviewWindow,
     workspace: State<'_, WorkspaceState>,
     workshop_item_id: Option<String>,
+    workshop_edition_key: Option<String>,
 ) -> Result<Option<TitleImport>, String> {
     let epoch = workspace.lease.capture(window.label())?;
     let lease = workspace.lease.clone();
@@ -781,7 +802,7 @@ pub(crate) async fn portable_title_select(
         }
         let title = if let Some(id) = workshop_item_id {
             let root = steam_workshop_cache().ok_or("WorkshopUnavailable")?;
-            Some(workshop_item(&root,&id)?)
+            Some(workshop_preview(&root, &id, workshop_edition_key.as_deref())?)
         } else {
             choose(owner, None)?.as_deref().map(read_file).transpose()?
         };

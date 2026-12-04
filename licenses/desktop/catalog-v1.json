@@ -1098,21 +1098,21 @@
       "version": "0.4.45"
     },
     {
-      "checksum": "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87",
+      "checksum": "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a",
       "license": "MIT OR Apache-2.0",
       "name": "cookie",
       "notices": [
         {
           "bytes": 10863,
           "origin": "crate",
-          "output": "NOTICES/rust/cookie-0.18.2/LICENSE-APACHE",
+          "output": "NOTICES/rust/cookie-0.18.3/LICENSE-APACHE",
           "path": "LICENSE-APACHE",
           "sha256": "2773e20df8f4c52a026b5b578c7f2457341f5aa3fb6612fd87e1d2e1bd8f48ad"
         },
         {
           "bytes": 1091,
           "origin": "crate",
-          "output": "NOTICES/rust/cookie-0.18.2/LICENSE-MIT",
+          "output": "NOTICES/rust/cookie-0.18.3/LICENSE-MIT",
           "path": "LICENSE-MIT",
           "sha256": "f28420c1906af38be726cd7842798f0194b27c41d6051c0d1e9ee348b8a4a0ea"
         }
@@ -1121,11 +1121,11 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "vcs": {
         "git": {
-          "sha1": "1ec8fded5654679482a91c784e7ff2874b0fdeff"
+          "sha1": "1ab14faf1243d853a0294a3d3c11837705fbcd13"
         },
         "path_in_vcs": ""
       },
-      "version": "0.18.2"
+      "version": "0.18.3"
     },
     {
       "checksum": "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280",
@@ -7642,7 +7642,7 @@
   "runtime_profile_sha256": "77ca04648f1d1a232b2f950d71d5e489494145e314a56a0d9a9fdb1cb1eb9d80",
   "schema": "locallore-desktop-license-catalog-v1",
   "scope": "windows-x64-normal-developer-folder-component-notices-v1",
-  "selected_graph_sha256": "62189ae98e88c86849fe1d178f6d3adce602172eb036e562128d5ad7d2772405",
+  "selected_graph_sha256": "ff4636c99b23f030a2fb8f939e6570ffe0a2cc2fd71f630c89510a66f4844671",
   "source_archives_byte_cap": 262144,
   "source_archives_each_byte_cap": 131072,
   "target": "x86_64-pc-windows-msvc",

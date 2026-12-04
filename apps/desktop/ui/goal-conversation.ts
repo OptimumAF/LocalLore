@@ -49,6 +49,17 @@ function words(text: string): string {
     );
 }
 
+// An if-clause can describe a deed without asking the player to do it.
+export function asksConditionalQuestion(text: string): boolean {
+    const utterance = text
+        .trim()
+        .replace(name, "")
+        .replace(/^[\s,:“"]+/, "");
+    return (
+        /^if\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
+    );
+}
+
 function asksQuestion(text: string): boolean {
     return (
         /\?\s*["\u201d]?$/.test(text.trim()) ||
@@ -284,6 +295,8 @@ export function resolveGoalConversation(
     }
 
     const value = { audience: [listener], text };
+    if (asksConditionalQuestion(text))
+        return { intent: { kind: "dialogue", value } };
     const goal = play.goal;
     const topic =
         question || goal?.status === "active"

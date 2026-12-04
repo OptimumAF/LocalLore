@@ -2,7 +2,10 @@ import { matchingAdventureChoices } from "./adventure-input";
 import type { Controller } from "./controller";
 import { mentionsFieldSite, recognizeFieldPlace } from "./field-places";
 import { resolveFrontierTurn } from "./frontier-input";
-import { resolveGoalConversation } from "./goal-conversation";
+import {
+    asksConditionalQuestion,
+    resolveGoalConversation,
+} from "./goal-conversation";
 import {
     isGoalDialogueChoice,
     matchingGoalChoices,
@@ -211,6 +214,10 @@ export function resolveGoalTurn(
     skillAnswers?: SkillAnswers,
 ): TurnResolution {
     const text = original.trim();
+    if (asksConditionalQuestion(text)) {
+        const discussion = resolveGoalConversation(text, play, world.people, "dialogue");
+        if (discussion) return discussion;
+    }
     const mixed =
         resolveMixedLanternTurn(original, play, world.people) ??
         resolveActionAndSpeech(original, world, play);

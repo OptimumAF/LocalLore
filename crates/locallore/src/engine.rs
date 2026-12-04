@@ -779,6 +779,9 @@ impl Engine {
         record: &crate::play::PlayRecord,
         recorded_history: bool,
     ) -> Result<Receipt, Error> {
+        if record.prompt_version == crate::play::scoped_dialogue::PROMPT_VERSION {
+            return self.commit_scoped_dialogue(request, proposal, record);
+        }
         if record.prompt_version == crate::play::lesson_action::PROMPT_VERSION {
             if !recorded_history {
                 return Err(Error::Agency);
@@ -906,6 +909,23 @@ impl Engine {
             return Err(Error::Narration);
         }
         Ok(())
+    }
+
+    fn commit_scoped_dialogue(
+        &mut self,
+        request: &Request,
+        proposal: &Proposal,
+        record: &crate::play::PlayRecord,
+    ) -> Result<Receipt, Error> {
+        if let Some(receipt) = self.recorded(request)? {
+            return Ok(receipt);
+        }
+        let mut approved = self.preview(request, proposal)?;
+        crate::play::scoped_dialogue::validate(self, &approved, record)?;
+        approved.narration = record.narration.text.clone();
+        approved.play = Some(record.clone());
+        self.append_play(approved.clone())?;
+        Ok(approved)
     }
 
     /// Revalidate a prepared engine value; callers cannot supply accepted events as authority.

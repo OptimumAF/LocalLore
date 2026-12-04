@@ -44,6 +44,8 @@ node apps/desktop/player.mjs evening send '{"choice":"Retry local reply"}'
 
 ### Lantern Quay
 
+Some private questions use a scoped authored reply. The accepted turn retains the player’s words and audience while allowing Qwen to select one of the listener’s safe answers. The **Turn options** record distinguishes a local-model selection from an authored fallback. The chosen dialogue stays on that turn after more messages or a cold resume. A clue about where to look is not an inventory change or a discovery of the hidden object.
+
 Use `begin`, `resume`, `draft`, and `view` in Lantern Quay as in Studio stories. To submit a Lantern Quay turn, click its ordinary **Send** button and read the visible transcript. The receipt-aware `send` command and its recovery options apply to the Studio-style reader.
 
 ~~~powershell

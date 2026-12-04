@@ -325,6 +325,7 @@ export function resolveGoalConversation(
 function saidAtHead(play: PlayView): Speech | undefined {
     const latest = play.receipts.at(-1);
     if (latest?.events.at(-1)?.sequence !== play.revision) return;
+    if (latest.play?.policy === "scoped-authored-dialogue-v1") return;
     if (
         latest.request.intent.kind === "free_text" &&
         latest.play &&

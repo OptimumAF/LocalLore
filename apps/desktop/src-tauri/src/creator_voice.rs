@@ -631,10 +631,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // belong to the current work, before conversational interpretations
             // that might use the previous comparison.
             if scene.active_observation_prompt.is_some() || scene.active_helper_observation.is_some()
-                || scene.player_comparison_report.is_some() {
+                || scene.player_comparison_report.is_some() || scene.player_view_check.is_some() {
                 let checked = |text: &str, label: &str| checked_answer(text, label).map(|effect| effect.title);
                 let answer = if scene.active_observation_prompt.is_some() || scene.active_helper_observation.is_some() {
                     division::interpret(&scene, &draft, &profile, None, |request| run_generation(&owner, current, request), checked)
+                } else if scene.player_view_check.is_some() {
+                    division::player_view_check(&scene, &draft, &profile,
+                        |request| run_generation(&owner, current, request), checked)
                 } else {
                     division::player_comparison_report(&scene, &draft, &profile,
                         |request| run_generation(&owner, current, request), checked)

@@ -2205,6 +2205,102 @@ impl Engine {
             .all(|(entry, _)| entry.origin == role.origin)
     }
 
+    fn observation_noun(phrase: &str) -> Option<String> {
+        work_terms(phrase)
+            .into_iter()
+            .take_while(|word| !matches!(word.as_str(),
+                "of" | "at" | "from" | "in" | "near" | "beside" | "on" | "over" | "under" |
+                "above" | "below" | "against" | "relative" | "with" | "to"))
+            .last()
+            .filter(|word| word.len() >= 3 && !matches!(word.as_str(),
+                "you" | "one" | "them" | "him" | "her" | "first" | "last"))
+            .map(|word| word.trim_end_matches('s').into())
+    }
+
+    // The reference is the player's intended comparison, not a measured scene fact.
+    fn view_check_terms(task: &str, draft: &str) -> Option<(String, String)> {
+        let (verb, target) = Self::agreed_work_action(task).split_once(' ')?;
+        if !matches!(verb.to_ascii_lowercase().as_str(), "watch" | "compare" | "observe" | "check") {
+            return None;
+        }
+        let subject = Self::observation_noun(target)?;
+        let input = normalized(draft.trim().trim_end_matches('.'));
+        if input.len() > 220 || input.contains(['.', '?', '!', ';', ':', ',', '\n', '\r', '"', '“', '”'])
+            || words(&input).any(|word| matches!(word.as_str(),
+                "not" | "never" | "suppose" | "pretend" | "if" | "would" | "could" | "might" |
+                "before" | "after" | "then" | "unless" | "instead"))
+        {
+            return None;
+        }
+        let check = if let Some(check) = input.strip_prefix("i compare ") {
+            check
+        } else {
+            let positioned = input.strip_prefix("i stay ").or_else(|| input.strip_prefix("i remain "))?;
+            let (position, check) = positioned.split_once(" and compare ")?;
+            let (at, position) = position.split_once(' ')?;
+            let (_, agreed) = target.split_once(" from ")?;
+            if !matches!(at, "in" | "at" | "by" | "behind" | "beside" | "near" | "on")
+                || work_terms(position) != work_terms(agreed)
+            {
+                return None;
+            }
+            check
+        };
+        let (object, reference) = [" against ", " relative to ", " with ", " to "].into_iter()
+            .find_map(|separator| check.split_once(separator))?;
+        if [object, reference].into_iter().any(|phrase| phrase.len() > 85
+            || words(phrase).any(|word| matches!(word.as_str(),
+                "and" | "or" | "i" | "you" | "he" | "she" | "we" | "they")))
+            || Self::observation_noun(object).as_deref() != Some(subject.as_str())
+        {
+            return None;
+        }
+        let reference = Self::observation_noun(reference)?;
+        (subject != reference).then_some((subject, reference))
+    }
+
+    /// Continue the player's part without changing either person's location or role.
+    pub fn player_view_check(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<u64> {
+        let role = self.division_for(speaker, audience, true, true)?;
+        let actor = self.state.actors.get(speaker)?;
+        let player = self.state.actors.get(&self.seed.player)?;
+        if !CreatorRecipe::for_seed(&self.seed).observed_action()
+            || role.step != "perform" || role.helper != actor.name || role.recipient.is_some()
+            || role.condition.is_some() || !actor.alive || !player.alive || actor.location != player.location
+            || !audience.contains(speaker)
+        {
+            return None;
+        }
+        Self::view_check_terms(&role.player_task, draft)?;
+        let mut events = self.receipts().iter().rev()
+            .flat_map(|receipt| receipt.events().iter().rev());
+        let event = loop {
+            let event = events.next()?;
+            if event.sequence() <= role.source {
+                break event;
+            }
+            match event.outcome() {
+                Effect::Moved { actor, .. } if actor == speaker || actor == &self.seed.player => return None,
+                Effect::CreatorDialogue(effect) if effect.gameplay.iter().any(|entry|
+                    entry.title == "Player checks agreed view" && entry.agreement == Some(role.source)) => return None,
+                _ => {}
+            }
+        };
+        (event.sequence() == role.source && event.witnesses().contains(speaker)
+            && event.witnesses().contains(&self.seed.player) && audience.is_subset(event.witnesses()))
+            .then_some(role.source)
+    }
+
+    pub fn player_view_check_line(choice: &str) -> Option<&'static str> {
+        match choice {
+            "ask" => Some("I can vouch for my part. What did you see when you made the comparison?"),
+            "limit" => Some("Tell me what you could compare from your position. I can’t call a result from mine."),
+            _ => None,
+        }
+    }
+
     fn comparison_report_question(draft: &str) -> bool {
         draft.trim().split_once('.')
             .and_then(|(_, question)| question.trim().strip_suffix('?'))
@@ -2213,30 +2309,49 @@ impl Engine {
 
     pub fn player_comparison_report(
         &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
-    ) -> Option<(u64, String)> {
+    ) -> Option<(u64, String, bool)> {
         self.checked_player_comparison_report(speaker, audience, draft, true)
     }
 
     fn checked_player_comparison_report(
         &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, details: bool,
-    ) -> Option<(u64, String)> {
+    ) -> Option<(u64, String, bool)> {
         let role = self.division_for(speaker, audience, true, true)?;
         if role.step != "perform" || role.helper != self.state.actors.get(speaker)?.name
             || draft.contains(['"', '“', '”'])
         {
             return None;
         }
-        let (target, _, surface) = self.observer_focus(speaker, &role.player_task, details)?;
-        let subject = words(&target).last()?;
-        let event = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
-            .find(|event| event.sequence() == role.source && event.witnesses().contains(speaker)
+        let history = || self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev());
+        let checked = if details {
+            history().take_while(|event| event.sequence() > role.source).find_map(|event| {
+                if !event.witnesses().contains(speaker) || !audience.is_subset(event.witnesses()) {
+                    return None;
+                }
+                let Effect::CreatorDialogue(effect) = event.outcome() else { return None; };
+                let check = effect.gameplay.iter().find(|entry| entry.title == "Player checks agreed view"
+                    && entry.agreement == Some(role.source))?;
+                let (subject, reference) = Self::view_check_terms(&role.player_task, &check.detail)?;
+                Some((event, subject, reference))
+            })
+        } else {
+            None
+        };
+        let from_check = checked.is_some();
+        let (event, subject, surface) = if let Some(check) = checked {
+            check
+        } else {
+            let (target, _, surface) = self.observer_focus(speaker, &role.player_task, details)?;
+            let event = history().find(|event| event.sequence() == role.source && event.witnesses().contains(speaker)
                 && audience.is_subset(event.witnesses())
                 && matches!(event.outcome(), Effect::CreatorDialogue(effect) if effect.gameplay.iter().any(|entry| entry.title == "Comparison awaiting observation")))?;
-        let closed = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
-            .take_while(|new| new.sequence() > role.source)
+            (event, words(&target).last()?, surface)
+        };
+        let closed = history()
+            .take_while(|new| new.sequence() > event.sequence())
             .any(|new| match new.outcome() {
                 Effect::CreatorDialogue(effect) => effect.gameplay.iter().any(|entry|
-                    entry.title == "Player reports comparison" && entry.agreement == Some(role.source)),
+                    entry.title == "Player reports comparison" && entry.agreement == Some(event.sequence())),
                 Effect::Moved { actor, .. } => actor == speaker || actor == &self.seed.player,
                 _ => false,
             });
@@ -2252,19 +2367,28 @@ impl Engine {
             .into_iter().find(|prefix| lower.strip_prefix(prefix).is_some_and(|rest|
                 prefix.ends_with(' ') || details && rest.starts_with([' ', ','])))?;
         let report = first.get(prefix.len()..)?.trim_start_matches(',').trim_start().trim_start_matches("that ");
-        let relevant = |needle| words(report).any(|word| word == needle);
+        let relevant = |needle| words(report).any(|word| word == needle
+            || from_check && word.trim_end_matches('s') == needle);
         if report.len() > 165 || !relevant(subject.as_str()) || !relevant(surface.as_str())
             || words(report).any(|word| matches!(word.as_str(), "if" | "would" | "might" | "pretend" | "suppose"))
             || !words(report).any(|word| matches!(word.as_str(),
                 "move" | "moved" | "shift" | "shifted" | "stay" | "stayed" | "align" | "aligned" |
-                "pass" | "passed" | "drift" | "drifted" | "cross" | "crossed" | "rise" | "rose" | "fall" | "fell"))
+                "pass" | "passed" | "drift" | "drifted" | "cross" | "crossed" | "rise" | "rose" | "fall" | "fell")
+                || from_check && matches!(word.as_str(), "end" | "ended" | "stop" | "stopped"))
         {
             return None;
         }
-        Some((event.sequence(), report.into()))
+        Some((event.sequence(), report.into(), from_check))
     }
 
-    pub fn player_comparison_line(choice: &str, draft: &str) -> Option<String> {
+    pub fn player_comparison_line(choice: &str, draft: &str, from_check: bool) -> Option<String> {
+        if from_check {
+            return match choice {
+                "keep_account" => Some("I’ll keep what you saw as your account. My part doesn’t establish what happened from where you watched.".into()),
+                "check_again" => Some("That’s your view. I’d like another check before we call a result.".into()),
+                _ => None,
+            };
+        }
         let next = match choice {
             "keep_account" => "I’ll keep what you saw against the mark as your account. We still need to check what moved first.",
             "check_again" => "Let’s keep your view and ask for another before we decide what moved first.",
@@ -3579,13 +3703,28 @@ pub(super) fn accept(
         }
         return Ok(read.record(original, line, source, recipe));
     }
+    if r.step == "observer_check" {
+        let trial = engine.player_view_check(speaker, audience, original).ok_or(Error::Rule)?;
+        if r.source != Some(trial) || r.helper_task.is_some() || r.player_task.is_some()
+            || r.recipient.is_some() || r.confirm_mutual_condition || r.honor_visit_terms
+            || r.choice.as_deref().and_then(Engine::player_view_check_line) != Some(line)
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.input_kind = CreatorInputKind::Mixed;
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Performed, "Player checks agreed view", original.trim(), source, Some(trial));
+        turn.reply = Some(line.into());
+        return Ok(turn);
+    }
     if r.step == "observer_report" {
-        let (trial, report) = engine.checked_player_comparison_report(speaker, audience, original, r.comparison_details)
+        let (trial, report, from_check) = engine.checked_player_comparison_report(speaker, audience, original, r.comparison_details)
             .or_else(|| (!r.comparison_details).then(|| engine.checked_player_comparison_report(speaker, audience, original, true)).flatten())
             .ok_or(Error::Rule)?;
         if r.source != Some(trial) || r.helper_task.is_some() || r.player_task.is_some()
             || r.recipient.is_some() || r.confirm_mutual_condition || r.honor_visit_terms
-            || r.choice.as_deref().and_then(|choice| Engine::player_comparison_line(choice, original)).as_deref() != Some(line)
+            || r.choice.as_deref().and_then(|choice| Engine::player_comparison_line(choice, original, from_check)).as_deref() != Some(line)
         {
             return Err(Error::Rule);
         }

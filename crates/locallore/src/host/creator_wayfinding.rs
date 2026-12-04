@@ -49,7 +49,9 @@ pub struct WayfindingScene {
     pub active_observation_prompt: Option<String>,
     pub active_helper_observation: Option<String>,
     #[serde(skip)]
-    pub player_comparison_report: Option<(u64, String)>,
+    pub player_comparison_report: Option<(u64, String, bool)>,
+    #[serde(skip)]
+    pub player_view_check: Option<u64>,
     #[serde(skip)]
     pub trial_sighting: Option<crate::engine::TrialSighting>,
     #[serde(skip)]
@@ -511,6 +513,7 @@ impl Host {
             active_observation_prompt: engine.active_observation_prompt(speaker, &audience, draft),
             active_helper_observation: engine.active_helper_observation(speaker, &audience, draft),
             player_comparison_report: engine.player_comparison_report(speaker, &audience, draft),
+            player_view_check: engine.player_view_check(speaker, &audience, draft),
             trial_sighting: engine.trial_sighting(speaker, &audience, draft),
             observation_comparison: engine.compare_observed_views(speaker, &audience, draft),
             observation_account: engine.observed_views_account(speaker, &audience, draft),

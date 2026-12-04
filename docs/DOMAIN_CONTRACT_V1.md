@@ -121,8 +121,17 @@ The clock event precedes the arrival, both at the advanced story time. The
 player and arriving character witness the movement. The arrival adds no
 listener to the separate conversation that initiated the wait. Library
 resume reads the accepted branch and preserves the visit without advancing
-time. A fork before the tick can take a different course. Titles that omit
-`timed_arrival_v1` use their existing clock behavior.
+time. A fork before the tick can take a different course.
+
+**Also arrive when the player is away from both places** publishes
+`timed_arrival_v2` instead of the original rule. The departure and destination
+must still have a legal route. On a single Wait or a validated Creator wait,
+the traveler and people present at the destination witness an unseen arrival.
+The ordinary reader shows the visible clock and any witnessed speech and keeps
+the canonical continuation point. The scheduled move stays between its
+witnesses until the player finds the traveler in person or learns about it in
+play. At the departure point, the traveler stays put when the clock crosses
+the tick. Titles that omit both rules use their existing clock behavior.
 Vague prose promises remain open; no model can mark them fulfilled generically.
 
 Forks rebuild an eligible completed-turn prefix from the seed and accepted

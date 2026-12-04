@@ -514,6 +514,7 @@ export interface CreatorRulesV1 {
     speaker_agendas?: CreatorSpeakerAgendasV1 | null;
     stats: CreatorStatV1[];
     timed_arrival_v1?: CreatorTimedArrivalV1 | null;
+    timed_arrival_v2?: CreatorTimedArrivalV1 | null;
 }
 export interface CreatorAdvancementRule {
     ability: string;

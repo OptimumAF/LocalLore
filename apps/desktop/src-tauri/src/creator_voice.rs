@@ -532,6 +532,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     }),
                 ).map(|effect| effect.title);
+                if let Some(answer) = personal_voice::scheduled_arrival_answer(
+                    &scene, &draft, &profile, |request| run_generation(&owner, current, request), &checked,
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
                 if let Some(answer) = scoped_question::decision_answer(
                     &scene, &draft, &profile, |request| run_generation(&owner, current, request), checked,
                 ) {

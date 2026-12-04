@@ -34,6 +34,15 @@ export type CreatorActor = {
 };
 
 type TimedVisitor = { id: string; place: string; source: number };
+type ScheduledActorPresence = { id: string; present: boolean };
+
+export function creatorActorHere(
+    actor: CreatorActor,
+    place: string | undefined,
+    preview?: ScheduledActorPresence,
+): boolean {
+    return actor.placeId === place && (actor.id !== preview?.id || preview.present);
+}
 
 export function creatorCast(
     title: CreatorTitle,
@@ -200,6 +209,7 @@ export type CreatorHistory = {
     playerId: string;
     actor: CreatorActor;
     timedVisitor?: TimedVisitor;
+    scheduledActorPresence?: ScheduledActorPresence;
     creator?: CreatorState;
 };
 
@@ -604,6 +614,7 @@ export async function readCreatorHistory(
             observer: string;
             self_state: { name: string; location?: string };
             timed_visitor?: TimedVisitor;
+            scheduled_actor_presence?: ScheduledActorPresence;
             creator?: unknown;
         };
         window: { start: number; end: number; total: number };
@@ -635,13 +646,16 @@ export async function readCreatorHistory(
         homes.some(person => person.id === reportedVisitor.id) &&
         homes.some(person => person.placeId === reportedVisitor.place)
         ? reportedVisitor : undefined;
+    const reportedPresence = raw.player.scheduled_actor_presence;
+    const scheduledActorPresence = reportedPresence &&
+        typeof reportedPresence.present === "boolean" &&
+        homes.some(person => person.id === reportedPresence.id)
+        ? reportedPresence : undefined;
     const cast = creatorCast(title, creator?.direction, timedVisitor);
-    let actor =
-        cast.length === 1
-            ? cast[0]
-            : cast.find(
-                  ({ placeId }) => placeId === raw.player.self_state.location,
-              );
+    const here = (person: CreatorActor) => creatorActorHere(
+        person, raw.player.self_state.location, scheduledActorPresence,
+    );
+    let actor = cast.length === 1 && !scheduledActorPresence ? cast[0] : cast.find(here);
     if (!actor) {
         // A companion may be working away from home. Keep the player's
         // actual location available for navigation and their private draft.
@@ -821,8 +835,9 @@ export async function readCreatorHistory(
         earlier: raw.window.start,
         playerName: raw.player.self_state.name,
         playerId: raw.player.observer,
-        actor: cast.find(p => p.id === latest?.actor.id && p.placeId === actor.placeId) ?? actor,
+        actor: cast.find(p => p.id === latest?.actor.id && here(p)) ?? actor,
         timedVisitor,
+        scheduledActorPresence,
         creator,
     };
 }

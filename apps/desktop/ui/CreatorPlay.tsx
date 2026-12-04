@@ -41,6 +41,7 @@ import {
     acceptCreatorExchange,
     closeCreator,
     creatorCast,
+    creatorActorHere,
     creatorPlayError,
     creatorRequest,
     creatorTravelRequest,
@@ -925,7 +926,9 @@ function CreatorConversation({
     const actor = history?.actor ?? cast[0];
     const character = cast.find(({ id }) => id === characterId) ?? actor;
     const knowledgeActor = sheet === "character" ? character : actor;
-    const present = cast.filter((person) => person.placeId === actor.placeId);
+    const present = cast.filter((person) =>
+        creatorActorHere(person, actor.placeId, history?.scheduledActorPresence),
+    );
     const listeners = present
         .filter(
             (person) => person.id !== actor.id && invited.includes(person.id),
@@ -1184,13 +1187,13 @@ function CreatorConversation({
                 const restoredActor = restoredCast.find(
                     (person) =>
                         person.id === address &&
-                        person.placeId === accepted.actor.placeId,
+                        creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence),
                 );
                 if (restoredActor) accepted.actor = restoredActor;
                 const savedListeners = restoredCast
                     .filter(
                         (person) =>
-                            person.placeId === accepted.actor.placeId &&
+                            creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence) &&
                             person.id !== accepted.actor.id &&
                             invited.includes(person.id),
                     )
@@ -1892,7 +1895,7 @@ function CreatorConversation({
                                 <button
                                     key={candidate.text}
                                     type="button"
-                                    disabled={composerLocked}
+                                    disabled={composerLocked || waitingForModel}
                                     onClick={() =>
                                         void send(undefined, candidate)
                                     }
@@ -1902,7 +1905,7 @@ function CreatorConversation({
                             ))}
                         <button
                             type="button"
-                            disabled={composerLocked}
+                            disabled={composerLocked || waitingForModel}
                             onClick={() =>
                                 void send(undefined, undefined, true)
                             }

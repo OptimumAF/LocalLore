@@ -98,6 +98,47 @@ pub(super) fn interpret(
     accepted_words(draft, line, basis, profile, &checked)
 }
 
+pub(super) fn scheduled_arrival_answer(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (traveler, is_traveler) = scene.witnessed_scheduled_arrival.as_ref()?;
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['.', '!', '?', ';', '\n']) {
+        return None;
+    }
+    let lower = question.to_lowercase();
+    let query = lower.split_once(',').filter(|(prefix, _)| {
+        prefix.eq_ignore_ascii_case(&scene.speaker) || scene.speaker.split_whitespace().next().is_some_and(|name| prefix.eq_ignore_ascii_case(name))
+    }).map_or(lower.as_str(), |(_, tail)| tail.trim());
+    let words: Vec<_> = query.split(|ch: char| !ch.is_alphabetic()).filter(|part| !part.is_empty()).collect();
+    if !matches!(words.first().copied(), Some("who" | "what" | "did" | "can" | "could" | "were"))
+        || !words.iter().any(|word| matches!(*word, "arrive" | "arrived" | "arrival" | "reach" | "reached"))
+    {
+        return None;
+    }
+    let options = if *is_traveler {
+        vec![
+            "I made the trip. Ask me about what I found when I arrived.".into(),
+            "I arrived before we spoke. I can tell you what I saw when I got there.".into(),
+        ]
+    } else {
+        vec![
+            format!("I saw {traveler} arrive. That's all I saw of the trip."),
+            format!("{traveler} arrived while I was there. I can't speak for what happened along the way."),
+        ]
+    };
+    let selected = select_scene_fact(
+        &options,
+        format!("You are {}. Your outlook is {}. The player asks {}. Choose a firsthand answer from the numbered lines:", scene.speaker, scene.own_persona, json!(draft)),
+        &mut generate,
+    )?;
+    accepted_words(draft, selected.clone(), None, profile, checked)
+}
+
 fn accepted_words(
     draft: &str,
     line: String,

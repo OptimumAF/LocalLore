@@ -814,6 +814,16 @@
               "type": "null"
             }
           ]
+        },
+        "timed_arrival_v2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorTimedArrivalV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["keyword_book", "stats", "endings"],

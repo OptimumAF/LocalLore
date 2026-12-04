@@ -57,6 +57,95 @@ fn garden_fixture() -> (Value, Value) {
 }
 
 #[test]
+fn gratitude_does_not_recruit_the_listener() {
+    use locallore::host::creator_voice::WayfindingReading;
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-creator-thanks-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let (input, proposal) = garden_fixture();
+    let review = call(
+        &host,
+        json!({
+            "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden",
+            "creator_kind":"story","creator_rules":{"keyword_book":[],"stats":[],"endings":[]}
+        }),
+    );
+    let opened = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"85710d6481ae451caa4e7772992c3e51"
+        }),
+    );
+    let speaker = review["cast"][0]["id"].as_str().unwrap();
+    let session = opened["session"].as_str().unwrap();
+    let scope = serde_json::from_value(opened["scope"].clone()).unwrap();
+    for draft in [
+        "Thank you for helping with the seedlings, Rhea.",
+        "Rhea, I appreciate your help watering them.",
+        "Thanks. Many thanks for the hand with the tray.",
+    ] {
+        let scene = host
+            .creator_wayfinding_scene(session, &scope, 0, speaker, draft, &[])
+            .ok()
+            .expect("reviewed native scene");
+        let reading: WayfindingReading = serde_json::from_value(json!({
+            "intent":"recruit","decision":"stay_here","terms":draft
+        }))
+        .unwrap();
+        assert!(scene.candidate(draft, &reading).is_none(), "{draft}");
+    }
+    for draft in [
+        "Thanks for the earlier help. Could you cover the seedlings while I fetch water?",
+        "Thank you, Rhea, please hold the tray while I open the door.",
+        "Thanks for keeping watch and could you come with me to speak to the keeper?",
+    ] {
+        let scene = host
+            .creator_wayfinding_scene(session, &scope, 0, speaker, draft, &[])
+            .ok()
+            .expect("reviewed native scene");
+        let reading: WayfindingReading = serde_json::from_value(json!({
+            "intent":"recruit","decision":"stay_here","terms":draft
+        }))
+        .unwrap();
+        let accepted = scene.candidate(draft, &reading).unwrap();
+        assert!(
+            accepted.text.contains(draft.trim_end_matches(['.', '?'])),
+            "{draft}"
+        );
+    }
+    let draft = "Thank you for helping with the seedlings, Rhea.";
+    speak(
+        &host,
+        &opened["session"],
+        &opened["scope"],
+        &review["cast"][0]["id"],
+        0,
+        draft,
+    );
+    let history = call(
+        &host,
+        json!({
+            "op":"play_presentation_v2","scope":opened["scope"],"session":opened["session"],"expected_revision":3
+        }),
+    );
+    assert_eq!(history["turns"][0]["intent"]["value"]["text"], draft);
+    assert!(history["turns"][0]["creator"]["gameplay"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    assert!(history["player"]["creator"]["agreements"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    assert!(history["player"]["creator"]["custody"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+}
+
+#[test]
 fn manual_title_resumes_separate_sessions_and_accepted_exchanges_without_a_model() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

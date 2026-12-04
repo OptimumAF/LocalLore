@@ -680,6 +680,43 @@ pub(super) fn retires_tactic(goal: &str, draft: &str) -> bool {
         .any(|word| subject.iter().any(|term| noun_key(term) == noun_key(&word)))
 }
 
+// Thanking someone for an earlier act cannot authorize a new invitation.
+// A separate request can still carry an invitation in the same turn.
+fn gratitude_only(draft: &str, speaker: &str) -> bool {
+    let name = words(speaker).collect::<Vec<_>>();
+    let mut clauses = draft
+        .split(['.', '!', '?', ';', ',', '\n', '—'])
+        .map(|clause| words(clause).collect::<Vec<_>>())
+        .filter(|clause| {
+            !clause.is_empty()
+                && clause != &name
+                && !name
+                    .first()
+                    .is_some_and(|first| clause.as_slice() == std::slice::from_ref(first))
+        })
+        .peekable();
+    clauses.peek().is_some()
+        && clauses.all(|clause| {
+            let tokens = clause.iter().map(String::as_str).collect::<Vec<_>>();
+            let thanks = matches!(
+                tokens.as_slice(),
+                ["thanks", ..]
+                    | ["thank", "you", ..]
+                    | ["many", "thanks", ..]
+                    | ["i", "appreciate", ..]
+            );
+            let asks_again = tokens.windows(3).any(|words| {
+                matches!(
+                    words,
+                    ["and" | "but", "can" | "could" | "will" | "would", "you"]
+                        | ["and" | "but", "please", _]
+                        | ["and" | "but", "i", "invite"]
+                )
+            });
+            thanks && !asks_again
+        })
+}
+
 impl WayfindingScene {
     pub fn retires_tactic(&self, draft: &str) -> bool {
         let Some(goal) = &self.active_player_goal else {
@@ -706,6 +743,9 @@ impl WayfindingScene {
             Goal => ("Set my goal", format!("My goal is to {}", terms?)),
             Decline => ("Leave this job", format!("I leave this job to {}", terms?)),
             Recruit => {
+                if gratitude_only(draft, &self.speaker) {
+                    return None;
+                }
                 let mode = match read.decision.as_str() {
                     "come_along" => "[come along]",
                     "stay_here" => "[stay here]",

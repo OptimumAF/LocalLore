@@ -1,0 +1,35 @@
+# Private Workshop publisher
+
+This opt-in Windows x64 developer tool uses the official Steamworks SDK 1.65 for LocalLore App 5780070. Build it separately from the game and keep the vendor archive, headers, import library and DLL in private development storage. The release and Studio player do not invoke it. Use it only for an authorized isolated Steam session entitled to this app.
+
+## Build and inspect a reviewed stage
+
+Run from the checkout in the x64 MSVC build environment. Put the build on D: and pass the directory containing the SDK's `public` and `redistributable_bin` directories.
+
+```powershell
+cmake -S native/steam-workshop-publisher -B D:/Dev/WorkshopPublisher/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTEAMWORKS_SDK_DIR=D:/Dev/PrivateSteamSDK/sdk
+cmake --build D:/Dev/WorkshopPublisher/build
+& D:/Dev/WorkshopPublisher/build/locallore-workshop-publisher.exe --probe
+```
+
+Publish a new title locally from Studio and inspect that exact portable title in a fresh profile. Use its reviewed digest with [the normal private staging tool](../../docs/steam/WINDOWS_DEPOT.md). Pass the resulting stage directory and the same digest to the publisher. The probe and stage check do not initialize Steam.
+
+```powershell
+& $publisher --check-stage $stage $reviewedSha256
+```
+
+This check requires one ordinary `content/story.locallore-title` file in the D: stage. The publisher holds the input file open and rechecks that the content directory has only that file before submission. Keep the stage owned by the publishing tool throughout the operation.
+
+## Apply in the isolated entitled client
+
+Use Valve's developer app ID setup for the isolated tool's working directory. Review the Workshop terms and confirm the listing fields match the same exported title. Supply the expected account's Steam ID locally, without credentials in the command or report.
+
+```powershell
+& $publisher --apply-private-isolated $stage $reviewedSha256 $title $description $expectedSteamId
+```
+
+For an update, use a new stage for the next Studio edition and supply the verified existing private Workshop item ID as the final argument. The authenticated client must be its owner. The publisher verifies the item belongs to this app and is private. An actual receipt or Steam item page must establish the original item ID. A local example ID is never a hosted receipt.
+
+The tool creates a one-use `publisher-journal.jsonl` alongside the staged content. Inspect it after interruption. When creation could have happened, check the Workshop account before another create attempt. Once an ID is recorded, retain it and inspect the actual private item before preparing an update. If Steam requests agreement acceptance, handle it explicitly in the isolated session. An accepted update cannot be cancelled through the Workshop API. The tool reports transferred bytes while waiting and records whether Valve verified the private item.
+
+[Valve Workshop implementation guide](https://partner.steamgames.com/doc/features/workshop/implementation)

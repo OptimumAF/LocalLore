@@ -350,6 +350,11 @@ impl Drop for Reserved {
 fn consistent_backup(source: &Connection, path: &Path) -> Result<()> {
     let mut reserved = Reserved::new(path)?;
     {
+        // Windows needs the extended name for both the reserved backup and its journal.
+        #[cfg(windows)]
+        let extended_path = path.canonicalize().map_err(|_| StorageError::Io)?;
+        #[cfg(windows)]
+        let path = extended_path.as_path();
         let mut destination = connect(path, false)?;
         let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
         let deadline = Instant::now() + Duration::from_secs(5);

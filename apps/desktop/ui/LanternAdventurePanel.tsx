@@ -79,6 +79,7 @@ type AdventurePanelProps = {
     play: PlayView;
     fork?: ForkController;
     onOpenTimeline?: () => void;
+    onModelSettings?: () => void;
     onNewStory?: () => void;
 };
 
@@ -123,6 +124,7 @@ function ReaderCampaign({
     play,
     fork,
     onOpenTimeline,
+    onModelSettings,
     onNewStory,
     base,
     authoredNarration,
@@ -157,6 +159,8 @@ function ReaderCampaign({
     const pending = state.pending !== null;
     const uncertain = state.visibleError === "TransportUnknown";
     const disabled = state.starting || pending || uncertain;
+    const incompleteModel = Boolean(state.model?.bundled && !state.model.imported);
+    const waitingForModel = state.modelBusy || incompleteModel;
     const frontier = projectFrontierWorld(play);
     const field = projectFieldPlaces(play);
     const fieldResult = fieldworkResult(play);
@@ -357,6 +361,20 @@ function ReaderCampaign({
     );
     const composerStatus = (
         <>
+            {waitingForModel && !pending && !canRetry && (
+                <div className="reader-model-line">
+                    <span role="status">
+                        {state.modelBusy
+                            ? "Preparing local dialogue. Your draft stays here."
+                            : "The included model is incomplete. Your draft stays here."}
+                    </span>
+                    {incompleteModel && !state.modelBusy && onModelSettings && (
+                        <button type="button" className="shell-text-button" onClick={onModelSettings}>
+                            Recover local dialogue
+                        </button>
+                    )}
+                </div>
+            )}
             {((!nearLatest && play.receipts.length > 0) ||
                 sourceReturn !== null) && (
                 <div className="reader-navigation">
@@ -478,6 +496,7 @@ function ReaderCampaign({
                     controller={c}
                     disabled={disabled}
                     modelLoaded={Boolean(state.model?.loaded)}
+                    waitingForModel={waitingForModel}
                     toolsOpen={toolsOpen}
                     setToolsOpen={setToolsOpen}
                     draftInput={draftInput}

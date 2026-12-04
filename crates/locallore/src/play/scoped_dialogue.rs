@@ -3,7 +3,7 @@
 use super::*;
 
 pub(crate) const PROMPT_VERSION: &str = "locallore-scoped-dialogue-v2";
-const LEGACY_PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
+pub(crate) const LEGACY_PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
 pub(crate) const POLICY: &str = "scoped-authored-dialogue-v1";
 #[cfg(feature = "host")]
 pub(crate) const SCHEMA_ID: &str = "locallore-scoped-reply-choice-v1";

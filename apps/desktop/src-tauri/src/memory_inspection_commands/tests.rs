@@ -45,6 +45,7 @@ fn initialization_failures_are_closed_categories_and_release_the_actual_read_slo
     let epoch = lease.begin().unwrap();
     let workspace = WorkspaceState {
         close_gate: Default::default(),
+        timeline_retirement: Default::default(),
         incarnation: "synthetic-init-review".into(),
         path: parent.join("stories-v1.sqlite"),
         lease: lease.clone(),

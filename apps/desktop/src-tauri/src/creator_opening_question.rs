@@ -400,14 +400,7 @@ pub(super) fn scene_choices<'a>(scene: &'a WayfindingScene, draft: &str) -> Opti
     choices(prose, &scene.speaker, draft, scene.recent.is_empty())
 }
 
-/// Both interpretation and recovery use the same authored words. A late model
-/// can select delivery, but cannot replace the visible opening fact.
-pub(super) fn choices<'a>(
-    opening: &'a str,
-    speaker: &str,
-    draft: &str,
-    at_opening: bool,
-) -> Option<OpeningAnswer<'a>> {
+fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
     let question = draft.trim().strip_suffix('?')?;
     if question.contains(['?', '!', '.', ';', '\n']) {
         return None;
@@ -427,6 +420,95 @@ pub(super) fn choices<'a>(
         let rest = question.get(address.len()..)?;
         (prefix.eq_ignore_ascii_case(address) && rest.starts_with(' ')).then(|| rest.trim_start())
     }).unwrap_or(question);
+    Some(question)
+}
+
+fn placement_target(question: &str) -> Option<(&str, &str)> {
+    let rest = ["what is ", "what’s ", "what's ", "what rests ", "what sits ", "what lies ",
+          "what is resting ", "what is sitting ", "what is lying "].iter()
+        .find_map(|prefix| question.strip_prefix(prefix).filter(|rest| {
+            ["on ", "under ", "in "].iter().any(|relation| rest.starts_with(relation))
+        }))?;
+    let (relation, target) = rest.split_once(' ')?;
+    let target = target.strip_prefix("the ").unwrap_or(target);
+    let parts = tokens(target).collect::<Vec<_>>();
+    if !(1..=7).contains(&parts.len()) || target.contains([',', ':', '"', '“', '”'])
+        || parts.iter().any(|word| matches!(*word, "and" | "or" | "if" | "now" | "not"))
+    {
+        return None;
+    }
+    Some((relation, target))
+}
+
+pub(super) fn direct_placement_question(speaker: &str, draft: &str) -> bool {
+    question_for_speaker(speaker, draft)
+        .is_some_and(|question| placement_target(&question.to_lowercase()).is_some())
+}
+
+/// Attribute the answer to one visible, explicit placement. Never infer it
+/// from an object merely being mentioned near the requested surface.
+fn opening_placement<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    let (relation, target) = placement_target(question)?;
+    let target = tokens(target).collect::<Vec<_>>();
+    let relation = format!(" {relation} ");
+    let mut matches = opening_sentences(opening).filter_map(|fact| {
+        let statement = fact.strip_suffix('.')?;
+        let (subject_and_verb, place) = statement.rsplit_once(&relation)?;
+        let place = place.to_lowercase();
+        let place = place.strip_prefix("the ").unwrap_or(&place);
+        if !tokens(place).eq(target.iter().copied()) || subject_and_verb.contains([',', ':', ';']) {
+            return None;
+        }
+        let words = tokens(subject_and_verb).collect::<Vec<_>>();
+        if words.iter().any(|word| matches!(word.to_ascii_lowercase().as_str(),
+            "and" | "or" | "not" | "never" | "if" | "unless" | "would" | "could"
+            | "might" | "should" | "said" | "appears" | "seems"))
+        {
+            return None;
+        }
+        let verb = words.iter().position(|word| matches!(word.to_ascii_lowercase().as_str(),
+            "puts" | "put" | "set" | "sets" | "places" | "placed" | "lays" | "laid"
+            | "rests" | "rested" | "sits" | "sat" | "lies" | "lay" | "is"))?;
+        if verb == 0 {
+            return None;
+        }
+        let token = words[verb];
+        let offset = token.as_ptr() as usize - subject_and_verb.as_ptr() as usize;
+        let follows = subject_and_verb.get(offset + token.len()..)?.trim();
+        let object = if matches!(token.to_ascii_lowercase().as_str(),
+            "rests" | "rested" | "sits" | "sat" | "lies" | "lay" | "is")
+        {
+            if !follows.is_empty() {
+                return None;
+            }
+            subject_and_verb.get(..offset)?.trim()
+        } else {
+            follows
+        };
+        let first = tokens(object).next()?.to_ascii_lowercase();
+        if object.len() > 80 || tokens(object).count() > 8
+            || matches!(first.as_str(), "it" | "them" | "there" | "someone" | "something")
+        { return None; }
+        let answer = if matches!(first.as_str(), "my" | "your" | "his" | "her" | "their" | "our") {
+            format!("The {}", object.get(first.len()..)?.trim_start())
+        } else {
+            object.to_owned()
+        };
+        Some(OpeningAnswer { fact, options: [format!("{answer}."), format!("{answer} is there.")] })
+    });
+    matches.next().filter(|_| matches.next().is_none())
+}
+
+/// Both interpretation and recovery use the same authored words. A late model
+/// can select delivery, but cannot replace the visible opening fact.
+pub(super) fn choices<'a>(
+    opening: &'a str,
+    speaker: &str,
+    draft: &str,
+    at_opening: bool,
+) -> Option<OpeningAnswer<'a>> {
+    let question = question_for_speaker(speaker, draft)?;
+    let name = speaker.split_whitespace().next().unwrap_or(speaker);
     let normalized = question
         .to_lowercase()
         .replace("who’s", "who is")
@@ -463,6 +545,9 @@ pub(super) fn choices<'a>(
     }
     if let Some((fact, object)) = at_opening.then(|| opening_object(opening, normalized)).flatten() {
         return Some(OpeningAnswer { fact, options: [format!("{object}."), format!("It shows {object}.")] });
+    }
+    if let Some(answer) = at_opening.then(|| opening_placement(opening, normalized)).flatten() {
+        return Some(answer);
     }
     if let Some(answer) = at_opening.then(|| opening_arrival(opening, normalized)).flatten() {
         return Some(answer);

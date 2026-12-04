@@ -1,10 +1,10 @@
 // Copyright 2026 LocalLore contributors. SPDX-License-Identifier: Apache-2.0
 //! A Library card for the accepted head. Only whole player-visible receipts qualify as sources.
 use crate::{
-    contracts::{Effect, Error, Scope},
+    contracts::{AcceptedEvent, Effect, Error, Scope},
     engine::{
         creator_timed_arrival::is_witnessed_arrival, CreatorAgreementStatus, CreatorGameplayEffect,
-        CreatorGameplayKind, CreatorGoalStatus,
+        CreatorGameplayKind, CreatorGoalStatus, CreatorInputKind,
         Engine,
     },
     player_presentation_v2::player_visible_receipts,
@@ -451,6 +451,24 @@ fn witness_progress(
             },
         },
     );
+}
+
+fn is_plain_speech(event: &AcceptedEvent) -> bool {
+    match event.outcome() {
+        Effect::Said(_) => true,
+        Effect::CreatorDialogue(turn) => {
+            matches!(turn.input_kind, None | Some(CreatorInputKind::Dialogue))
+                && !turn.comparison
+                && !turn.practical
+                && turn.checked_action.is_none()
+                && turn.notes.is_empty()
+                && turn.stats.is_empty()
+                && turn.scenes.is_empty()
+                && turn.ending.is_none()
+                && turn.gameplay.is_empty()
+        }
+        _ => false,
+    }
 }
 
 pub fn project(engine: &Engine) -> Result<Option<EpisodeRecap>, Error> {
@@ -1356,27 +1374,36 @@ pub fn project_with_suggestion(
             lead_speaker = Some(person.to_owned());
         }
     }
-    // The generic reply to a wait can share the receipt with a newer world
-    // change. Only the arrived cast member's witnessed move establishes it.
-    let arrival = visible.last().and_then(|receipt| {
-        receipt.events().windows(2).find_map(|pair| {
-            let event = &pair[1];
-            if !is_witnessed_arrival(&pair[0], event) {
-                return None;
-            }
-            let Effect::Moved { actor, to, .. } = event.outcome() else {
-                return None;
-            };
-            let visitor = state.actors.get(actor)?;
-            (to == location && visitor.alive && visitor.location == *location)
-                .then_some((event.sequence(), &visitor.name))
-        })
-    });
-    if let Some((source, person)) = arrival.filter(|(source, _)| {
-        lead.as_ref().is_none_or(|(prior, _)| prior <= source)
-    }) {
+    // A reply can follow the arrival without superseding it. Scan past plain
+    // exchanges, but another material event ends the arrival's priority.
+    let arrival = visible
+        .iter()
+        .rev()
+        .find(|receipt| !receipt.events().iter().all(is_plain_speech))
+        .and_then(|receipt| {
+            let events = receipt.events();
+            events.windows(2).enumerate().find_map(|(index, pair)| {
+                let event = &pair[1];
+                if !is_witnessed_arrival(&pair[0], event)
+                    || !events[index + 2..].iter().all(is_plain_speech)
+                {
+                    return None;
+                }
+                let Effect::Moved { actor, to, .. } = event.outcome() else {
+                    return None;
+                };
+                let visitor = state.actors.get(actor)?;
+                (to == location && visitor.alive && visitor.location == *location)
+                    .then_some((event.sequence(), &visitor.name))
+            })
+        });
+    if let Some((source, person)) = arrival {
         last_change = Some(format!("{person} arrived."));
-        if !closed && waiting.is_none() && open.is_none() {
+        if !closed
+            && waiting.is_none()
+            && open.is_none()
+            && lead.as_ref().is_none_or(|(prior, _)| *prior <= source)
+        {
             lead = Some((source, format!("You can speak with {person} here.")));
             lead_speaker = None;
         }

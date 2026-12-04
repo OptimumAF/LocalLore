@@ -177,7 +177,20 @@ impl Persistence for Repository {
         locallore::host::memory_maintenance::MaintenanceReply,
         locallore::host::memory_maintenance::MaintenanceError,
     > {
-        maintenance::run(self, selected, expected_head, action, cancel)
+        maintenance::run(self, selected, expected_head, action, None, cancel)
+    }
+    fn actor_memory_maintenance(
+        &mut self,
+        selected: &Engine,
+        expected_head: u64,
+        action: locallore::host::memory_maintenance::MaintenanceAction,
+        target: &locallore::host::memory_maintenance::ActorMemoryTarget,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<
+        locallore::host::memory_maintenance::MaintenanceReply,
+        locallore::host::memory_maintenance::MaintenanceError,
+    > {
+        maintenance::run(self, selected, expected_head, action, Some(target), cancel)
     }
     fn validate_scope(&mut self, scope: &Scope) -> Result<(), String> {
         if self.store.is_branch_active(scope).map_err(storage)? {

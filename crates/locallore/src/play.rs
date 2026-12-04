@@ -398,6 +398,8 @@ pub struct PlayCoverageRecord {
     pub cached_event_candidates: usize,
     pub raw_event_candidates: usize,
 }
+const ACTOR_MEMORY_CONTEXT_RECORD_VERSION: u16 = 3;
+
 /// Bounded receipt metadata describing the actual compiler call. Persisted counts
 /// cannot authenticate its source cache or demonstrate saved work/model quality.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -697,20 +699,30 @@ fn validate_memory_context_record(
     approved: &Receipt,
     record: &PlayRecord,
 ) -> Result<(), Error> {
-    if record.context_policy.is_none()
-        || !record
-            .context
-            .as_ref()
-            .is_some_and(|context| context.valid_v2(engine, approved))
-    {
+    let policy = record.context_policy.ok_or(Error::Narration)?;
+    let context = record.context.as_ref().ok_or(Error::Narration)?;
+    let c = &context.coverage;
+    if context.version == ACTOR_MEMORY_CONTEXT_RECORD_VERSION {
+        return (engine.domain_version() == 2
+            && policy == PlayContextPolicy::StateRelevantMemoryV1
+            && context.valid_version(
+                engine,
+                approved,
+                ACTOR_MEMORY_CONTEXT_RECORD_VERSION,
+                crate::context_compiler::POLICY_COMPILER_VERSION,
+            )
+            && c.mode == PlayCoverageMode::Verified
+            && c.covered_through > 0
+            && c.timespan_fallback_packets == 0)
+            .then_some(())
+            .ok_or(Error::Narration);
+    }
+    if !context.valid_v2(engine, approved) {
         return Err(Error::Narration);
     }
-    // These current compiler branches refuse before inspecting any proof. A
-    // finite generic coverage tuple must not claim work they cannot perform.
-    if engine.domain_version() != 1
-        || record.context_policy == Some(PlayContextPolicy::StateRecentTranscriptV1)
-    {
-        let c = &record.context.as_ref().ok_or(Error::Narration)?.coverage;
+    // Version 2 records preserve the existing raw-only Domain2 and recent
+    // policy contract. A newer cached record uses its own explicit version.
+    if engine.domain_version() != 1 || policy == PlayContextPolicy::StateRecentTranscriptV1 {
         if c.mode != PlayCoverageMode::Raw
             || c.set_fallback_reason != Some(PlayMemoryFallback::Unsupported)
             || c.packets_used != 0
@@ -1796,7 +1808,7 @@ pub fn execute_traced_with_memory(
         profile,
         sink,
         DirectorInput::Memory(MemoryInput {
-            proof: coverage,
+            proof: coverage.map(crate::context_compiler::DirectorMemoryProof::Events),
             source_fallback_reason: None,
             policy: PlayContextPolicy::StateRelevantMemoryV1,
         }),
@@ -1844,18 +1856,7 @@ pub fn execute_traced_with_policy(
     sink: Option<&mut dyn TraceSink>,
     input: PlayConstructionInput<'_>,
 ) -> Result<Receipt, Error> {
-    let context = match input.coverage {
-        crate::memory_coverage::CoverageRead::Verified(proof) => MemoryInput {
-            proof: Some(proof),
-            source_fallback_reason: None,
-            policy: input.policy,
-        },
-        crate::memory_coverage::CoverageRead::RawFallback(reason) => MemoryInput {
-            proof: None,
-            source_fallback_reason: Some((*reason).into()),
-            policy: input.policy,
-        },
-    };
+    let context = MemoryInput::for_policy(Some(input.coverage), input.policy);
     execute_with_context_input(
         engine,
         request,
@@ -1914,9 +1915,27 @@ pub fn execute_traced_with_literal_director_presentation_v1(
     )
 }
 struct MemoryInput<'a> {
-    proof: Option<&'a crate::memory_coverage::VerifiedCoverage>,
+    proof: Option<crate::context_compiler::DirectorMemoryProof<'a>>,
     source_fallback_reason: Option<PlayMemoryFallback>,
     policy: PlayContextPolicy,
+}
+
+impl<'a> MemoryInput<'a> {
+    fn for_policy(
+        coverage: Option<&'a crate::memory_coverage::CoverageRead>,
+        policy: PlayContextPolicy,
+    ) -> Self {
+        use crate::context_compiler::DirectorMemoryProof as Proof;
+        use crate::memory_coverage::CoverageRead;
+
+        let (proof, source_fallback_reason) = match coverage {
+            Some(CoverageRead::Verified(events)) => (Some(Proof::Events(events)), None),
+            Some(CoverageRead::VerifiedActor(actor)) => (Some(Proof::Actor(actor)), None),
+            Some(CoverageRead::RawFallback(reason)) => (None, Some((*reason).into())),
+            None => (None, None),
+        };
+        Self { proof, source_fallback_reason, policy }
+    }
 }
 
 /// Explicit trusted-native scene selection. Existing entry points retain their
@@ -1941,18 +1960,7 @@ pub fn execute_traced_with_scene_recipe_v1(
             DirectorInput::LiteralV1
         }
         scene_narration::SceneRecipeV1::Memory(policy) => {
-            let (proof, source_fallback_reason) = match input.coverage {
-                Some(crate::memory_coverage::CoverageRead::Verified(proof)) => (Some(proof), None),
-                Some(crate::memory_coverage::CoverageRead::RawFallback(reason)) => {
-                    (None, Some((*reason).into()))
-                }
-                None => (None, None),
-            };
-            DirectorInput::Memory(MemoryInput {
-                proof,
-                source_fallback_reason,
-                policy,
-            })
+            DirectorInput::Memory(MemoryInput::for_policy(input.coverage, policy))
         }
     };
     execute_with_presentation_input(
@@ -1992,18 +2000,7 @@ pub fn execute_traced_with_authored_scene_recipe_v2(
             DirectorInput::LiteralV1
         }
         authored_scene_narration::AuthoredSceneRecipeV2::Memory(policy) => {
-            let (proof, source_fallback_reason) = match input.coverage {
-                Some(crate::memory_coverage::CoverageRead::Verified(proof)) => (Some(proof), None),
-                Some(crate::memory_coverage::CoverageRead::RawFallback(reason)) => {
-                    (None, Some((*reason).into()))
-                }
-                None => (None, None),
-            };
-            DirectorInput::Memory(MemoryInput {
-                proof,
-                source_fallback_reason,
-                policy,
-            })
+            DirectorInput::Memory(MemoryInput::for_policy(input.coverage, policy))
         }
     };
     execute_with_presentation_input(

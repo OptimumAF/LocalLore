@@ -58,12 +58,35 @@ impl MemoryJobRequest {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JobMethod {
+    Events,
+    ActorObservations,
+}
+
+impl JobMethod {
+    fn identity(self) -> (&'static str, u16) {
+        match self {
+            Self::Events => (coverage::METHOD, coverage::PACKET_VERSION),
+            Self::ActorObservations => (domain2_packet::METHOD, domain2_packet::VERSION),
+        }
+    }
+
+    fn domain(self) -> u16 {
+        match self {
+            Self::Events => 1,
+            Self::ActorObservations => 2,
+        }
+    }
+}
+
 /// Native capability for this partition; no public constructor or Deserialize.
 #[derive(Clone, Debug)]
 pub struct MemoryJobHandle {
     id: u64,
     scope: Scope,
     observer: String,
+    method: JobMethod,
     owner: Arc<()>,
 }
 impl PartialEq for MemoryJobHandle {
@@ -71,6 +94,7 @@ impl PartialEq for MemoryJobHandle {
         self.id == other.id
             && self.scope == other.scope
             && self.observer == other.observer
+            && self.method == other.method
             && Arc::ptr_eq(&self.owner, &other.owner)
     }
 }
@@ -225,9 +249,6 @@ fn digest(value: &impl Serialize) -> Result<String> {
 }
 fn basis(connection: &Connection, engine: &Engine, cancel: &dyn Fn() -> bool) -> Result<Basis> {
     check(cancel)?;
-    if engine.domain_version() != 1 {
-        return Err(MemoryError::Unsupported);
-    }
     let path =
         crate::branches::lineage(connection, engine.scope()).map_err(|_| MemoryError::Integrity)?;
     // Mutable ancestor heads are deliberately excluded; accepted selected history
@@ -239,17 +260,19 @@ fn basis(connection: &Connection, engine: &Engine, cancel: &dyn Fn() -> bool) ->
     let result = Basis {
         seed: digest(engine.seed())?,
         lineage: digest(&lineage)?,
-        source: digest(&(engine.seed(), engine.scope(), &lineage, engine.receipts()))?,
+        source: match engine.domain_version() {
+            1 => digest(&(engine.seed(), engine.scope(), &lineage, engine.receipts()))?,
+            2 => digest(&(
+                engine.seed(),
+                engine.scope(),
+                &lineage,
+                engine.canonical_records(),
+            ))?,
+            _ => return Err(MemoryError::Unsupported),
+        },
     };
     check(cancel)?;
     Ok(result)
-}
-fn validate(engine: &Engine, request: &MemoryJobRequest, cancel: &dyn Fn() -> bool) -> Result<()> {
-    validate_selection(engine, request, cancel)?;
-    if engine.domain_version() != 1 {
-        return Err(MemoryError::Unsupported);
-    }
-    Ok(())
 }
 fn validate_selection(
     engine: &Engine,
@@ -268,27 +291,39 @@ fn validate_selection(
     }
     Ok(())
 }
-// A native selected-player operation cannot turn a cached session into an
-// arbitrary actor grant or accept a replacement history at the same head.
-fn validate_selected(
+// Packet 2 selected lookup is still player-only. Packet 3 admits the exact
+// native actor-scoped source only on the selected Domain2 history.
+fn validate_job(
     engine: &Engine,
     request: &MemoryJobRequest,
-    selected: &Engine,
+    method: JobMethod,
+    selected: Option<&Engine>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<()> {
-    validate(engine, request, cancel)?;
-    if engine.seed().player != request.observer
-        || !engine
-            .extends_accepted_history(selected)
-            .map_err(|_| MemoryError::Stale)?
-    {
-        return Err(MemoryError::Stale);
+    validate_selection(engine, request, cancel)?;
+    if engine.domain_version() != method.domain() {
+        return Err(MemoryError::Unsupported);
+    }
+    if let Some(selected) = selected {
+        let valid_selection = match method {
+            JobMethod::Events => engine.seed().player == request.observer,
+            JobMethod::ActorObservations => selected.revision() == request.expected_head,
+        };
+        if !valid_selection
+            || !engine
+                .extends_accepted_history(selected)
+                .map_err(|_| MemoryError::Stale)?
+        {
+            return Err(MemoryError::Stale);
+        }
     }
     check(cancel)
 }
+
 fn read_job(connection: &Connection, handle: &MemoryJobHandle) -> Result<Job> {
-    let row=connection.query_row("SELECT basis_revision,next_from,generation,CASE WHEN length(CAST(status AS BLOB))<=9 THEN status ELSE '' END,CASE WHEN last_error IS NULL OR length(CAST(last_error AS BLOB))<=12 THEN last_error ELSE '!' END,CASE WHEN length(CAST(seed_sha256 AS BLOB))=64 THEN seed_sha256 ELSE '' END,CASE WHEN length(CAST(lineage_sha256 AS BLOB))=64 THEN lineage_sha256 ELSE '' END,CASE WHEN length(CAST(source_sha256 AS BLOB))=64 THEN source_sha256 ELSE '' END FROM memory_jobs WHERE job_id=?1 AND story_id=?2 AND branch_id=?3 AND observer_id=?4 AND method=?5 AND summary_version=2",
-        params![integer(handle.id)?,handle.scope.story,handle.scope.branch,handle.observer,coverage::METHOD],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?))).optional()?.ok_or(MemoryError::NotFound)?;
+    let (method, version) = handle.method.identity();
+    let row=connection.query_row("SELECT basis_revision,next_from,generation,CASE WHEN length(CAST(status AS BLOB))<=9 THEN status ELSE '' END,CASE WHEN last_error IS NULL OR length(CAST(last_error AS BLOB))<=12 THEN last_error ELSE '!' END,CASE WHEN length(CAST(seed_sha256 AS BLOB))=64 THEN seed_sha256 ELSE '' END,CASE WHEN length(CAST(lineage_sha256 AS BLOB))=64 THEN lineage_sha256 ELSE '' END,CASE WHEN length(CAST(source_sha256 AS BLOB))=64 THEN source_sha256 ELSE '' END FROM memory_jobs WHERE job_id=?1 AND story_id=?2 AND branch_id=?3 AND observer_id=?4 AND method=?5 AND summary_version=?6",
+        params![integer(handle.id)?,handle.scope.story,handle.scope.branch,handle.observer,method,version],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?))).optional()?.ok_or(MemoryError::NotFound)?;
     let info = MemoryJobInfo {
         handle: handle.clone(),
         basis_revision: unsigned(row.0)?,
@@ -321,8 +356,9 @@ fn find_job(
     connection: &Connection,
     request: &MemoryJobRequest,
     owner: &Arc<()>,
+    method: JobMethod,
 ) -> Result<Option<Job>> {
-    let id:Option<i64>=connection.query_row("SELECT job_id FROM memory_jobs WHERE story_id=?1 AND branch_id=?2 AND observer_id=?3 AND method=?4",params![request.scope.story,request.scope.branch,request.observer,coverage::METHOD],|r|r.get(0)).optional()?;
+    let id:Option<i64>=connection.query_row("SELECT job_id FROM memory_jobs WHERE story_id=?1 AND branch_id=?2 AND observer_id=?3 AND method=?4",params![request.scope.story,request.scope.branch,request.observer,method.identity().0],|r|r.get(0)).optional()?;
     id.map(|id| {
         read_job(
             connection,
@@ -330,6 +366,7 @@ fn find_job(
                 id: unsigned(id)?,
                 scope: request.scope.clone(),
                 observer: request.observer.clone(),
+                method,
                 owner: owner.clone(),
             },
         )
@@ -376,6 +413,26 @@ fn prefix(
     if job.info.next_from == 0 && bytes.is_empty() {
         return Ok(());
     }
+    if job.info.handle.method == JobMethod::ActorObservations {
+        if bytes.len() > coverage::MAX_PACKETS {
+            return Err(MemoryError::Integrity);
+        }
+        let mut cursor = 0;
+        for stored in bytes {
+            let planned =
+                domain2_chunk::plan(engine, request, cursor, engine.canonical_records(), cancel)?
+                    .ok_or(MemoryError::Integrity)?;
+            if planned.packet().bytes() != stored.as_slice() {
+                return Err(MemoryError::Integrity);
+            }
+            cursor = planned.packet().source().range().1;
+        }
+        return if cursor == job.info.next_from {
+            Ok(())
+        } else {
+            Err(MemoryError::Integrity)
+        };
+    }
     match verify(engine, request, bytes, cancel)? {
         CoverageRead::Verified(proof) if proof.covered_through() == job.info.next_from => Ok(()),
         _ => Err(MemoryError::Integrity),
@@ -417,7 +474,7 @@ impl Store {
         request: &MemoryJobRequest,
         cancel: &dyn Fn() -> bool,
     ) -> Result<MemoryJobInfo> {
-        self.ensure_memory_job_inner(request, None, cancel)
+        self.ensure_memory_job_inner(request, None, JobMethod::Events, cancel)
     }
     /// Explicit native selected-player admission. Both the initial read and
     /// the publication transaction check the same cached accepted-history basis.
@@ -427,24 +484,37 @@ impl Store {
         selected: &Engine,
         cancel: &dyn Fn() -> bool,
     ) -> Result<MemoryJobInfo> {
-        self.ensure_memory_job_inner(request, Some(selected), cancel)
+        self.ensure_memory_job_inner(request, Some(selected), JobMethod::Events, cancel)
+    }
+    /// Draft-only native admission. No existing Host or Play call selects it.
+    /// The caller's selected Domain2 history binds the actor and exact branch.
+    pub fn ensure_selected_domain2_memory_job(
+        &mut self,
+        request: &MemoryJobRequest,
+        selected: &Engine,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<MemoryJobInfo> {
+        self.ensure_memory_job_inner(
+            request,
+            Some(selected),
+            JobMethod::ActorObservations,
+            cancel,
+        )
     }
     fn ensure_memory_job_inner(
         &mut self,
         request: &MemoryJobRequest,
         selected: Option<&Engine>,
+        method: JobMethod,
         cancel: &dyn Fn() -> bool,
     ) -> Result<MemoryJobInfo> {
         check(cancel)?;
         let (engine, source, old, bytes) = {
             let tx = self.connection.transaction()?;
             let engine = Self::memory_engine(&tx, &request.scope, cancel)?;
-            validate(&engine, request, cancel)?;
-            if let Some(selected) = selected {
-                validate_selected(&engine, request, selected, cancel)?;
-            }
+            validate_job(&engine, request, method, selected, cancel)?;
             let source = basis(&tx, &engine, cancel)?;
-            let old = find_job(&tx, request, &self.memory_job_owner)?;
+            let old = find_job(&tx, request, &self.memory_job_owner, method)?;
             let bytes = old
                 .as_ref()
                 .map(|j| packets(&tx, &j.info.handle))
@@ -468,49 +538,52 @@ impl Store {
                 }
             }
         }
-        // Drop an old OpenTail BEFORE whole-set verification. A head change can
-        // extend that turn window, so its previous closure is no longer proof.
-        let mut sealed = Vec::new();
-        for bytes in bytes {
-            let value: serde_json::Value = match serde_json::from_slice(&bytes) {
-                Ok(v) => v,
-                Err(_) => {
-                    sealed.clear();
+        // Packet 3 chunk closure depends on the exact current Domain2 source.
+        // Conservatively rebuild its derived rows after a head or basis change.
+        let retained = if method == JobMethod::ActorObservations {
+            Vec::new()
+        } else {
+            // Drop an old OpenTail BEFORE whole-set verification. A head change can
+            // extend that turn window, so its previous closure is no longer proof.
+            let mut sealed = Vec::new();
+            for bytes in bytes {
+                let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        sealed.clear();
+                        break;
+                    }
+                };
+                if value["closure"]["kind"] == "open_tail" {
                     break;
                 }
-            };
-            if value["closure"]["kind"] == "open_tail" {
-                break;
+                sealed.push(bytes);
             }
-            sealed.push(bytes);
-        }
-        let retained = match verify(&engine, request, &sealed, cancel)? {
-            CoverageRead::Verified(proof) => proof
-                .packets()
-                .iter()
-                .map(|p| {
-                    Ok((
-                        p.from_exclusive,
-                        p.through_revision,
-                        p.bytes().map_err(core_error)?,
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?,
-            CoverageRead::RawFallback(_) => vec![],
+            match verify(&engine, request, &sealed, cancel)? {
+                CoverageRead::Verified(proof) => proof
+                    .packets()
+                    .iter()
+                    .map(|p| {
+                        Ok((
+                            p.from_exclusive,
+                            p.through_revision,
+                            p.bytes().map_err(core_error)?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                CoverageRead::RawFallback(_) | CoverageRead::VerifiedActor(_) => vec![],
+            }
         };
         let cursor = retained.last().map_or(0, |p| p.1);
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let actual = Self::memory_engine(&tx, &request.scope, cancel)?;
-        validate(&actual, request, cancel)?;
-        if let Some(selected) = selected {
-            validate_selected(&actual, request, selected, cancel)?;
-        }
+        validate_job(&actual, request, method, selected, cancel)?;
         if basis(&tx, &actual, cancel)? != source {
             return Err(MemoryError::Stale);
         }
-        let current = find_job(&tx, request, &self.memory_job_owner)?;
+        let current = find_job(&tx, request, &self.memory_job_owner, method)?;
         if current.as_ref().map(|j| (&j.info, &j.basis))
             != old.as_ref().map(|j| (&j.info, &j.basis))
         {
@@ -534,11 +607,13 @@ impl Store {
             if count >= MAX_STORE_JOBS as i64 {
                 return Err(MemoryError::TooLarge);
             }
-            tx.execute("INSERT INTO memory_jobs(story_id,branch_id,observer_id,method,summary_version,basis_revision,seed_sha256,lineage_sha256,source_sha256,next_from,generation,status) VALUES(?1,?2,?3,?4,2,?5,?6,?7,?8,0,1,?9)",params![request.scope.story,request.scope.branch,request.observer,coverage::METHOD,integer(request.expected_head)?,source.seed,source.lineage,source.source,status.label()])?;
+            let (method_name, version) = method.identity();
+            tx.execute("INSERT INTO memory_jobs(story_id,branch_id,observer_id,method,summary_version,basis_revision,seed_sha256,lineage_sha256,source_sha256,next_from,generation,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0,1,?10)",params![request.scope.story,request.scope.branch,request.observer,method_name,version,integer(request.expected_head)?,source.seed,source.lineage,source.source,status.label()])?;
             MemoryJobHandle {
                 id: unsigned(tx.last_insert_rowid())?,
                 scope: request.scope.clone(),
                 observer: request.observer.clone(),
+                method,
                 owner: self.memory_job_owner.clone(),
             }
         };
@@ -558,11 +633,28 @@ impl Store {
         selected: &Engine,
         cancel: &dyn Fn() -> bool,
     ) -> Result<Option<MemoryJobInfo>> {
+        self.lookup_memory_job_inner(request, selected, JobMethod::Events, cancel)
+    }
+    pub fn lookup_domain2_memory_job(
+        &mut self,
+        request: &MemoryJobRequest,
+        selected: &Engine,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<MemoryJobInfo>> {
+        self.lookup_memory_job_inner(request, selected, JobMethod::ActorObservations, cancel)
+    }
+    fn lookup_memory_job_inner(
+        &mut self,
+        request: &MemoryJobRequest,
+        selected: &Engine,
+        method: JobMethod,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<MemoryJobInfo>> {
         check(cancel)?;
         let tx = self.connection.transaction()?;
         let engine = Self::memory_engine(&tx, &request.scope, cancel)?;
-        validate_selected(&engine, request, selected, cancel)?;
-        let info = match find_job(&tx, request, &self.memory_job_owner)? {
+        validate_job(&engine, request, method, Some(selected), cancel)?;
+        let info = match find_job(&tx, request, &self.memory_job_owner, method)? {
             None => None,
             Some(job) => {
                 let mut info = job.info;
@@ -616,7 +708,7 @@ impl Store {
             ensure_ready(&job)?;
             let engine = Self::memory_engine(&tx, &handle.scope, cancel)?;
             let request = request_for(&job);
-            validate(&engine, &request, cancel)?;
+            validate_job(&engine, &request, handle.method, None, cancel)?;
             if basis(&tx, &engine, cancel)? != job.basis {
                 return Err(MemoryError::Stale);
             }
@@ -645,7 +737,7 @@ impl Store {
         ensure_ready(&current)?;
         let request = request_for(&current);
         let engine = Self::memory_engine(&tx, &request.scope, cancel)?;
-        validate(&engine, &request, cancel)?;
+        validate_job(&engine, &request, current.info.handle.method, None, cancel)?;
         if basis(&tx, &engine, cancel)? != current.basis {
             return Err(MemoryError::Stale);
         }
@@ -749,15 +841,25 @@ impl Store {
         let engine = Self::memory_engine(&tx, &request.scope, cancel)?;
         validate_selection(&engine, request, cancel)?;
         if engine.domain_version() != 1 {
+            // Use only the selected player's completed job. A newer head can
+            // reuse its independently verified prefix with an exact raw tail.
+            let coverage = match find_job(&tx, request, &self.memory_job_owner, JobMethod::ActorObservations) {
+                Ok(Some(job)) if job.info.status == MemoryJobStatus::Complete => {
+                    let encoded = packets(&tx, &job.info.handle)?;
+                    coverage::verify_player_actor_coverage(
+                        &engine, &request.coverage(), job.info.basis_revision, &encoded, cancel,
+                    ).map_err(core_error)?
+                }
+                Ok(_) => CoverageRead::RawFallback(coverage::FallbackReason::Unsupported),
+                Err(MemoryError::Integrity) => CoverageRead::RawFallback(coverage::FallbackReason::Malformed),
+                Err(error) => return Err(error),
+            };
             check(cancel)?;
             tx.commit()?;
-            return Ok(ContextSnapshot {
-                engine,
-                coverage: CoverageRead::RawFallback(coverage::FallbackReason::Unsupported),
-            });
+            return Ok(ContextSnapshot { engine, coverage });
         }
         // No writes, admission, cursor repair, or canonical mutation on a read.
-        let coverage = match find_job(&tx, request, &self.memory_job_owner) {
+        let coverage = match find_job(&tx, request, &self.memory_job_owner, JobMethod::Events) {
             Ok(job) => {
                 let bytes = job
                     .map(|job| packets(&tx, &job.info.handle))
@@ -786,6 +888,23 @@ fn compute_step(
     check(cancel)?;
     if count >= coverage::MAX_PACKETS {
         return Ok(Step::Blocked(MemoryJobFailure::PacketLimit));
+    }
+    if job.info.handle.method == JobMethod::ActorObservations {
+        return match domain2_chunk::plan(
+            engine,
+            &request_for(job),
+            job.info.next_from,
+            engine.canonical_records(),
+            cancel,
+        ) {
+            Ok(Some(chunk)) => Ok(Step::Packet {
+                through: chunk.packet().source().range().1,
+                bytes: chunk.packet().bytes().to_vec(),
+            }),
+            Ok(None) => Err(MemoryError::Integrity),
+            Err(MemoryError::TooLarge) => Ok(Step::Blocked(MemoryJobFailure::Budget)),
+            Err(error) => Err(error),
+        };
     }
     match coverage::build_chunk(engine, &request_for(job).chunk(job.info.next_from), cancel) {
         Ok(Some(packet)) => Ok(Step::Packet {

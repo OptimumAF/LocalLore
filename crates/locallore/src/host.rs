@@ -747,6 +747,18 @@ pub trait Persistence: Send {
     ) -> Result<memory_maintenance::MaintenanceReply, memory_maintenance::MaintenanceError> {
         Err(memory_maintenance::MaintenanceError::Unsupported)
     }
+    /// Native Story Lab only. A persistence implementation must separately
+    /// validate the selected actor and the exact bound history.
+    fn actor_memory_maintenance(
+        &mut self,
+        _selected: &Engine,
+        _expected_head: u64,
+        _action: memory_maintenance::MaintenanceAction,
+        _target: &memory_maintenance::ActorMemoryTarget,
+        _cancel: &dyn Fn() -> bool,
+    ) -> Result<memory_maintenance::MaintenanceReply, memory_maintenance::MaintenanceError> {
+        Err(memory_maintenance::MaintenanceError::Unsupported)
+    }
     /// Recheck public target admission even before returning process-cached work.
     fn validate_scope(&mut self, _scope: &Scope) -> Result<(), String> {
         Ok(())

@@ -1,7 +1,7 @@
 //! Native construction policy. Derived candidate views, never canonical authority.
 use super::*;
 use crate::{
-    author_correction::ActorEventV2, contracts::Intent, memory_coverage::VerifiedCoverage,
+    author_correction::ActorEventV2, contracts::Intent, memory_coverage::{VerifiedActorCoverage, VerifiedCoverage},
 };
 
 pub const POLICY_COMPILER_VERSION: u16 = 2;
@@ -31,18 +31,28 @@ pub(crate) struct DirectorCompilationV25 {
     pub(crate) forwarded: crate::play::ForwardedEstimateV1,
 }
 
+pub(crate) enum DirectorMemoryProof<'a> {
+    Events(&'a VerifiedCoverage),
+    Actor(&'a VerifiedActorCoverage),
+}
+
 pub(crate) fn compile_for_director_cancelled(
     engine: &Engine,
     request: &CompileRequest,
     policy: ContextPolicy,
-    proof: Option<&VerifiedCoverage>,
+    proof: Option<DirectorMemoryProof<'_>>,
     frame: &crate::play::director_budget::DirectorEnvelopeV25,
     cancel: &dyn Fn() -> bool,
 ) -> Result<DirectorCompilationV25, CompileError> {
+    let proof = match proof {
+        Some(DirectorMemoryProof::Events(events)) => verified::Input::Verified(Some(events)),
+        Some(DirectorMemoryProof::Actor(actor)) => verified::Input::Actor(actor),
+        None => verified::Input::Verified(None),
+    };
     let result = compile_inner_with_fit(
         engine,
         request,
-        verified::Input::Verified(proof),
+        proof,
         Construction::Policy(policy),
         FitBasis::Director(frame),
         cancel,

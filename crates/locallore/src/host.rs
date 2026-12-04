@@ -468,6 +468,33 @@ struct Session {
     trace_owner: TraceOwner,
     work_owner: Arc<()>,
 }
+
+fn withhold_unwitnessed_receipt(
+    state: &State,
+    session: &str,
+    scope: &Scope,
+    turn: &str,
+    reply: &mut Value,
+) {
+    let Some(payload) = reply.pointer_mut("/data/receipt").filter(|v| !v.is_null()) else {
+        return;
+    };
+    let visible = state.sessions.get(session).is_some_and(|selected| {
+        selected.engine.scope() == scope
+            && selected
+                .turns
+                .get(turn)
+                .filter(|turn| turn.phase == Phase::Committed)
+                .and_then(|turn| turn.receipt.as_ref())
+                .is_some_and(|receipt| selected.engine.player_can_read_receipt(receipt))
+    });
+    if !visible {
+        // The acknowledgement stays committed. The player resumes at the
+        // canonical head and reads the observer-scoped presentation.
+        *payload = Value::Null;
+    }
+}
+
 #[derive(Default)]
 struct State {
     next: u64,
@@ -1149,6 +1176,16 @@ impl Host {
         }
     }
     pub fn call(&self, input: &[u8]) -> Value {
+        self.call_with_player_visibility(input, false)
+    }
+
+    /// Player transport entry point. Canonical receipts stay available to
+    /// native persistence and explicitly authorized diagnostic consumers.
+    pub fn call_for_player(&self, input: &[u8]) -> Value {
+        self.call_with_player_visibility(input, true)
+    }
+
+    fn call_with_player_visibility(&self, input: &[u8], withhold_unwitnessed: bool) -> Value {
         let mut output_limit = MAX_OUTPUT;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if input.len() > MAX_INPUT {
@@ -1180,7 +1217,14 @@ impl Host {
                 turn,
             } = envelope.command
             {
-                return self.prepare(&session, &scope, &turn);
+                let mut reply = self.prepare(&session, &scope, &turn);
+                if withhold_unwitnessed
+                    && reply.pointer("/data/receipt").is_some_and(|v| !v.is_null())
+                {
+                    let state = self.state.lock().unwrap();
+                    withhold_unwitnessed_receipt(&state, &session, &scope, &turn, &mut reply);
+                }
+                return reply;
             }
             if let HostCommand::InspectionQuery { session, query } = &envelope.command {
                 return match self.inspection_query(session, query) {
@@ -1215,7 +1259,7 @@ impl Host {
                     return reject("Unsupported");
                 }
             }
-            self.dispatch_traced(&mut state, envelope.command)
+            self.dispatch_traced(&mut state, envelope.command, withhold_unwitnessed)
         }))
         .unwrap_or_else(|_| reject("Internal"));
         if serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > output_limit) {
@@ -1604,7 +1648,12 @@ impl Host {
             }
         }
     }
-    fn dispatch_traced(&self, state: &mut State, command: HostCommand) -> Value {
+    fn dispatch_traced(
+        &self,
+        state: &mut State,
+        command: HostCommand,
+        withhold_unwitnessed: bool,
+    ) -> Value {
         if let Some(reply) = self.trace_command(state, &command) {
             return reply;
         }
@@ -1644,7 +1693,12 @@ impl Host {
                 t.trace_attempt,
             ))
         });
-        let reply = self.dispatch(state, command);
+        let player_target = if withhold_unwitnessed {
+            target.map(|(session, scope, turn)| (session.clone(), scope.clone(), turn.clone()))
+        } else {
+            None
+        };
+        let mut reply = self.dispatch(state, command);
         if let Some((session, turn, handle, request, prepared, attempt)) = binding {
             // Saved status refreshes must not lose the original process-local attempt lease.
             if let Some(t) = state
@@ -1660,6 +1714,9 @@ impl Host {
             if let Some(outcome) = trace_reply_outcome(&reply, prepared.as_ref()) {
                 self.trace_finish(Some(&handle), outcome);
             }
+        }
+        if let Some((session, scope, turn)) = player_target {
+            withhold_unwitnessed_receipt(state, &session, &scope, &turn, &mut reply);
         }
         reply
     }

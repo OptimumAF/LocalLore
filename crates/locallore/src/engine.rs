@@ -1148,6 +1148,12 @@ impl Engine {
             && event.witnesses.contains(observer)
     }
 
+    pub(crate) fn player_can_read_receipt(&self, receipt: &Receipt) -> bool {
+        receipt.events().iter().all(|event| {
+            self.actor_event_eligible(&self.seed.player, &self.scope, self.revision(), event)
+        })
+    }
+
     /// Visit borrowed accepted observations after eligibility, without cloning history.
     /// `revision` must be the current head; the range is (after, through]. A false
     /// visitor stops normally. Cancellation is checked at least every 32 scanned

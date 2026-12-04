@@ -1426,7 +1426,12 @@ export function AuthoredDetails({
                         </div>
                     </dl>
                     {transfer}
-                    <TitleReport key={title.id} title={title.title} edition={title.id} />
+                    <TitleReport
+                        key={title.id}
+                        title={title.title}
+                        publicEdition={title.publication?.edition}
+                        localReference={title.id}
+                    />
                 </div>
             </section>
             <OtherSessions

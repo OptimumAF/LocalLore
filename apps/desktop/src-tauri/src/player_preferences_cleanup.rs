@@ -345,7 +345,7 @@ mod native_cleanup_oracle {
             target.story
         );
         finalize_fixture(&canon, &prefs, &target).unwrap();
-        let gone: usize = side
+        let gone: i64 = side
             .query_row("SELECT count(*) FROM selected_story", [], |r| r.get(0))
             .unwrap();
         assert_eq!(gone, 0);

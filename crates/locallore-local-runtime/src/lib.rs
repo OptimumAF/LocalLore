@@ -718,6 +718,14 @@ impl LocalRuntime {
     pub fn status(&self) -> Status {
         self.status
     }
+    /// Detect a confirmed exit without sending a request or changing ownership.
+    /// Failure cleanup remains the responsibility of the caller.
+    pub fn refresh_status(&mut self) -> Status {
+        if !matches!(self.status, Status::Failed) && matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.status = Status::Failed;
+        }
+        self.status()
+    }
     pub fn last_metrics(&self) -> Option<&Metrics> {
         self.last_metrics.as_ref()
     }

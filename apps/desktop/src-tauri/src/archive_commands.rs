@@ -101,11 +101,17 @@ pub async fn archive_import_preview(
     window: tauri::WebviewWindow,
     workspace: tauri::State<'_, WorkspaceState>,
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
+    restore_removed: Option<bool>,
 ) -> Result<Value, String> {
     let e = epoch(&window, &workspace)?;
     let lease = workspace.lease.clone();
     let broker = broker.inner().clone();
     let owner = owner(&window)?;
+    let restore = if restore_removed == Some(true) {
+        Some((workspace.path.clone(), workspace.get(e).await?))
+    } else {
+        None
+    };
     #[cfg(feature = "dev-harness")]
     let test = test_selection(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -119,7 +125,12 @@ pub async fn archive_import_preview(
             };
             #[cfg(not(feature = "dev-harness"))]
             let path = archive::choose_input(owner)?;
-            archive::preview_input(w, path)
+            match restore {
+                Some((destination, host)) => {
+                    archive::preview_restore_input(w, path, &destination, &host)
+                }
+                None => archive::preview_input(w, path),
+            }
         })
     })
     .await
@@ -169,6 +180,7 @@ pub async fn archive_import(
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
     token: String,
     consent: bool,
+    restore_file_sha256: Option<String>,
 ) -> Result<Value, String> {
     if !consent {
         return Err("ArchiveConsentRequired".into());
@@ -180,8 +192,17 @@ pub async fn archive_import(
     let lease = workspace.lease.clone();
     let broker = broker.inner().clone();
     let path = workspace.path.clone();
+    archive::validate_restore_sha256(restore_file_sha256.as_deref())?;
+    let restore = if let Some(hash) = restore_file_sha256 {
+        Some((hash, workspace.get(e).await?))
+    } else {
+        None
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        broker.start(lease, e, move |w| archive::import(w, &token, &path))
+        broker.start(lease, e, move |w| match restore {
+            Some((hash, host)) => archive::restore(w, &token, &hash, &path, &host),
+            None => archive::import(w, &token, &path),
+        })
     })
     .await
     .map_err(|_| "ArchiveInternal".to_owned())?

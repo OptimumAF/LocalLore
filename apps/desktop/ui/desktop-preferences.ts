@@ -65,7 +65,7 @@ const writes = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 const emptySaved: PreferenceEdit = { value: null, status: "saved" };
 const emptyError: PreferenceEdit = { value: null, status: "error" };
-let store: Invoke | undefined;
+let store: { invoke: Invoke; generation: number } | undefined;
 
 function legacyPreferences(): Record<string, string> {
     const entries: [string, string][] = [];
@@ -93,22 +93,48 @@ function snapshot(value: unknown): Record<string, string> {
     return Object.fromEntries(entries);
 }
 
+function versionedSnapshot(value: unknown) {
+    const reply = value as { generation?: unknown; values?: unknown } | null;
+    if (
+        typeof reply?.generation !== "number" ||
+        !Number.isInteger(reply.generation) ||
+        reply.generation < 0 ||
+        reply.generation > 0xffffffff
+    )
+        throw Error("Player preferences could not be read.");
+    return { generation: reply.generation, values: snapshot(reply.values) };
+}
+
 export async function initializePlayerPreferences(invoke: Invoke) {
     const legacy = legacyPreferences();
     const hasLegacy = Object.keys(legacy).length > 0;
-    let values: Record<string, string>;
+    let values = legacy;
     try {
-        values = snapshot(
+        const current = versionedSnapshot(
             await invoke("player_preferences", {
                 changes: null,
-                seed: hasLegacy ? legacy : null,
+                seed: null,
+                versioned: true,
             }),
         );
-        store = invoke;
+        values = current.values;
+        if (hasLegacy) {
+            const seeded = versionedSnapshot(
+                await invoke("player_preferences", {
+                    changes: null,
+                    seed: legacy,
+                    generation: current.generation,
+                    versioned: true,
+                }),
+            );
+            if (seeded.generation !== current.generation)
+                throw Error("Player preferences changed during startup.");
+            values = seeded.values;
+        }
+        store = { invoke, generation: current.generation };
     } catch {
-        // Keep readable legacy data visible after a native failure. Do not write
-        // a catalog assembled from a fallback snapshot over the native catalog.
-        values = legacy;
+        // A failed seed keeps the last native snapshot read-only. A missing
+        // native snapshot keeps the existing read-only legacy fallback.
     }
     for (const [key, value] of Object.entries(values)) {
         saved.set(key, value);
@@ -118,9 +144,15 @@ export async function initializePlayerPreferences(invoke: Invoke) {
 
 export async function refreshImportedResponses(story: string) {
     if (!store) return;
-    const values = snapshot(
-        await store("player_preferences", { changes: null, seed: null }),
+    const { generation, values } = versionedSnapshot(
+        await store.invoke("player_preferences", {
+            changes: null,
+            seed: null,
+            versioned: true,
+        }),
     );
+    if (generation !== store.generation)
+        throw Error("Reopen LocalLore to refresh the restored profile.");
     const prefixes = ["authored", "authored-model-v2"].map(
         (kind) =>
             responsePrefix + JSON.stringify([kind, story]).slice(0, -1) + ",",
@@ -141,8 +173,41 @@ export async function refreshImportedResponses(story: string) {
     for (const listener of listeners) listener();
 }
 
+export async function refreshRestoredReaderPreferences() {
+    const previous = store;
+    if (!previous) throw Error("Reopen LocalLore to load the restored story.");
+    await Promise.allSettled([...writes.values()]);
+    const current = versionedSnapshot(
+        await previous.invoke("player_preferences", {
+            changes: null,
+            seed: null,
+            versioned: true,
+        }),
+    );
+    if (
+        store !== previous ||
+        writes.size ||
+        current.generation !== previous.generation + 1
+    )
+        throw Error("Reopen LocalLore to load the restored story.");
+    store = { invoke: previous.invoke, generation: current.generation };
+    saved.clear();
+    for (const [key, edit] of edits) {
+        if (edit.status !== "error") edits.delete(key);
+    }
+    for (const [key, value] of Object.entries(current.values)) {
+        saved.set(key, value);
+        if (!edits.has(key)) edits.set(key, { value, status: "saved" });
+    }
+    for (const listener of listeners) listener();
+}
+
 export function getPlayerPreference(key: string) {
     return saved.get(key);
+}
+
+export function getPlayerPreferenceGeneration() {
+    return store?.generation ?? null;
 }
 
 export function playerPreferenceEntries() {
@@ -167,12 +232,15 @@ function showEdit(key: string, edit: PreferenceEdit) {
 
 export function writePlayerPreference(key: string, value: string | null) {
     const edit: PreferenceEdit = { value, status: "saving" };
+    // A delayed save retains the generation in which its edit was made.
+    const owner = store;
     const update = async () => {
-        if (!store) throw Error("Player preferences could not be saved.");
+        if (!owner) throw Error("Player preferences could not be saved.");
         const reply = snapshot(
-            await store("player_preferences", {
+            await owner.invoke("player_preferences", {
                 changes: { [key]: value },
                 seed: null,
+                generation: owner.generation,
             }),
         );
         if (value === null ? Object.hasOwn(reply, key) : reply[key] !== value)

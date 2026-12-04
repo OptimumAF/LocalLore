@@ -8,7 +8,9 @@ function playerArchiveError(error: string) {
         case "Conflict":
             return "This story is already in your library. Your existing save was kept.";
         case "NativeTemplateRetirement":
-            return "LocalLore has reserved this adventure for a removal. Your library and archive are unchanged.";
+            return "This backup cannot restore the original adventure here. Choose the matching backup from this library or import a copy into another profile.";
+        case "StoryActive":
+            return "This adventure is still open. Close it before trying to restore it.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";
@@ -188,6 +190,18 @@ export function ArchivePanel({
                             : "Choose playable archive to review"}
                     </button>
                 )}
+                {onOpenImportedStory && !exportStory && (
+                    <button
+                        type="button"
+                        className="shell-secondary"
+                        disabled={s.busy}
+                        onClick={() => {
+                            if (currentPanel()) void a.previewImport(true);
+                        }}
+                    >
+                        Restore a removed adventure…
+                    </button>
+                )}
                 {(!player || s.busy) && (
                     <button
                         type="button"
@@ -339,9 +353,11 @@ export function ArchivePanel({
                         />{" "}
                         {exportStory
                             ? "I reviewed this private save and want to export all timelines."
-                            : player
-                              ? "I reviewed this archive and want to import the full private story."
-                              : "I reviewed this full-private snapshot and understand its identity and exclusions."}
+                            : s.preview!.restore_file_sha256
+                              ? "I want to restore this exact private adventure to its original saved identity in this library."
+                              : player
+                                ? "I reviewed this archive and want to import the full private story."
+                                : "I reviewed this full-private snapshot and understand its identity and exclusions."}
                     </label>
                     <button
                         type="button"
@@ -353,11 +369,13 @@ export function ArchivePanel({
                     >
                         {exportStory
                             ? "Choose folder and save adventure"
-                            : player
-                              ? "Import story"
-                              : s.preview!.kind === "export"
-                                ? "Choose folder and export exact snapshot"
-                                : "Confirm staged import"}
+                            : s.preview!.restore_file_sha256
+                              ? "Restore original adventure"
+                              : player
+                                ? "Import story"
+                                : s.preview!.kind === "export"
+                                  ? "Choose folder and export exact snapshot"
+                                  : "Confirm staged import"}
                     </button>
                 </div>
             )}
@@ -379,6 +397,9 @@ export function ArchivePanel({
             {player && !s.error && s.result?.status === "cancelled" && (
                 <p role="status">File selection cancelled.</p>
             )}
+            {player && !s.error && s.result?.status === "restored" && (
+                <p role="status">{s.notice}</p>
+            )}
             {player && !s.error && s.result?.status === "imported" && (
                 <p role="status">Story added to your library.</p>
             )}
@@ -399,26 +420,29 @@ export function ArchivePanel({
                     Partial export cleanup incomplete in the selected folder.
                 </p>
             )}
-            {s.result?.status === "imported" && s.result.root && (
-                <button
-                    type="button"
-                    className={player ? "shell-primary" : undefined}
-                    disabled={player && s.busy}
-                    onClick={() => {
-                        const root = s.result?.root;
-                        if (
-                            !root ||
-                            !currentPanel() ||
-                            a.get().result !== s.result
-                        )
-                            return;
-                        if (onOpenImportedStory) onOpenImportedStory(root);
-                        else void c.resume(root);
-                    }}
-                >
-                    Open imported story
-                </button>
-            )}
+            {(s.result?.status === "imported" ||
+                s.result?.status === "restored") &&
+                !s.restoreNeedsReopen &&
+                s.result.root && (
+                    <button
+                        type="button"
+                        className={player ? "shell-primary" : undefined}
+                        disabled={player && s.busy}
+                        onClick={() => {
+                            const root = s.result?.root;
+                            if (
+                                !root ||
+                                !currentPanel() ||
+                                a.get().result !== s.result
+                            )
+                                return;
+                            if (onOpenImportedStory) onOpenImportedStory(root);
+                            else void c.resume(root);
+                        }}
+                    >
+                        Open imported story
+                    </button>
+                )}
             {!player && (
                 <p>
                     Private export files remain where you save them. A process

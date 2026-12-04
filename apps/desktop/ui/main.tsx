@@ -36,6 +36,7 @@ import { loadOnLaunch } from "./player-model-status";
 import { initializeCreatorLibrary } from "./creator-library";
 import {
     getPlayerPreference,
+    getPlayerPreferenceGeneration,
     initializePlayerPreferences,
     modelOnLaunchKey,
     readingSizeKey,
@@ -437,7 +438,11 @@ const selectedStoryPreference = {
     },
     async write({ id, scope }: Session) {
         await invoke("selected_story_preference", {
-            selection: { session: id, scope },
+            selection: {
+                session: id,
+                scope,
+                generation: getPlayerPreferenceGeneration(),
+            },
         });
     },
 };

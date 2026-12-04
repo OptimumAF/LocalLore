@@ -1,14 +1,23 @@
 // Copyright 2026 LocalLore contributors. SPDX-License-Identifier: Apache-2.0
 //! Optional reader wording for a playable archive. The accepted archive remains independently verifiable.
 use super::*;
+use locallore::lantern_adventure;
+use rusqlite::{Connection, OpenFlags, Transaction, MAIN_DB};
 use serde_json::json;
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const FORMAT: &str = "locallore-reader-adventure";
 const PREFIX: &str = "locallore.reader.response.v1.";
 /// Native-only Desktop cleanup markers shared by their writer and Archive admission.
 pub const NATIVE_TEMPLATE_CLEANUP_PREFIX: &str = "locallore.native-template-cleanup.v1:";
 pub const NATIVE_TEMPLATE_PENDING_PREFIX: &str = "locallore.native-template-pending.v1:";
+pub const NATIVE_TEMPLATE_WRITE_GENERATION: &str = "locallore.native-template-write-generation.v1";
+pub const NATIVE_TEMPLATE_RESTORED_PREFIX: &str = "locallore.native-template-restored.v1:";
+const LANTERN_RESERVATION: &str = "retired:lantern-quay-adventure-v1";
+const READER_PROFILE_FILE: &str = "player-preferences-v1.sqlite";
 type Rows = BTreeMap<String, String>;
 
 #[derive(Serialize, Deserialize)]
@@ -39,16 +48,30 @@ fn fields(value: &Value, allowed: &[&str]) -> bool {
 }
 
 fn valid_witnessed_event(value: &Value) -> bool {
-    value.get("witnessed_event").is_none_or(|event|event.as_u64().is_some_and(|n| n > 0 && n <= (1u64<<53)-1))
+    value.get("witnessed_event").is_none_or(|event| {
+        event
+            .as_u64()
+            .is_some_and(|n| n > 0 && n <= (1u64 << 53) - 1)
+    })
 }
 
 fn generated(value: &Value) -> bool {
     fields(
         value,
-        &["provenance", "text", "model_profile", "presentation", "suggested_lead", "witnessed_event"],
-    ) && valid_witnessed_event(value) && value["provenance"] == "local_model"
+        &[
+            "provenance",
+            "text",
+            "model_profile",
+            "presentation",
+            "suggested_lead",
+            "witnessed_event",
+        ],
+    ) && valid_witnessed_event(value)
+        && value["provenance"] == "local_model"
         && value["text"].as_str().is_some_and(valid_text)
-        && value.get("suggested_lead").is_none_or(|v| v.as_str().is_some_and(valid_text))
+        && value
+            .get("suggested_lead")
+            .is_none_or(|v| v.as_str().is_some_and(valid_text))
         && value["model_profile"].as_str().is_some_and(|id| {
             !id.is_empty()
                 && id.len() <= 64
@@ -67,7 +90,8 @@ fn valid_response(raw: &str, variant: bool) -> bool {
     };
     if !variant {
         return generated(&value)
-            || (fields(&value, &["provenance", "text", "reason", "witnessed_event"]) && valid_witnessed_event(&value)
+            || (fields(&value, &["provenance", "text", "reason", "witnessed_event"])
+                && valid_witnessed_event(&value)
                 && value["provenance"] == "authored_fallback"
                 && matches!(
                     value["reason"].as_str(),
@@ -318,7 +342,275 @@ impl PlayableArchive {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovalProvenance {
+    version: u16,
+    template: String,
+    nonce: String,
+    story: String,
+    root: String,
+    removed_revision: u64,
+    database: [u64; 2],
+}
+
+pub(super) struct Reactivation {
+    story: String,
+    provenance: String,
+    generation: u32,
+}
+
+/// A one-use, native-only proof bound to the exact selected archive and Store.
+pub struct NativeTemplateRestorePlan {
+    owner: Arc<()>,
+    archive: ValidatedArchive,
+    source_sha256: String,
+    catalog_identity: [u64; 2],
+    reactivation: Reactivation,
+}
+
+impl NativeTemplateRestorePlan {
+    pub fn archive_sha256(&self) -> &str {
+        &self.source_sha256
+    }
+}
+
+fn same_profile_sidecar(connection: &Connection) -> Result<PathBuf> {
+    let main = Path::new(
+        connection
+            .path()
+            .ok_or(ArchiveError::NativeTemplateRetirement)?,
+    );
+    if !main.is_absolute()
+        || main.file_name().and_then(|name| name.to_str()) != Some("stories-v1.sqlite")
+    {
+        return Err(ArchiveError::NativeTemplateRetirement);
+    }
+    let sidecar = main.with_file_name(READER_PROFILE_FILE);
+    for file in [main, sidecar.as_path()] {
+        let meta =
+            std::fs::symlink_metadata(file).map_err(|_| ArchiveError::NativeTemplateRetirement)?;
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(ArchiveError::NativeTemplateRetirement);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(ArchiveError::NativeTemplateRetirement);
+            }
+        }
+    }
+    let resolved_main = main
+        .canonicalize()
+        .map_err(|_| ArchiveError::NativeTemplateRetirement)?;
+    let resolved_sidecar = sidecar
+        .canonicalize()
+        .map_err(|_| ArchiveError::NativeTemplateRetirement)?;
+    if resolved_main.parent() != resolved_sidecar.parent() || resolved_main == resolved_sidecar {
+        return Err(ArchiveError::NativeTemplateRetirement);
+    }
+    Ok(sidecar)
+}
+
+fn preference_state(connection: &Connection, schema: &str, story: &str) -> Result<(String, u32)> {
+    let tables: i64 = connection.query_row(
+        &format!(
+            "SELECT count(*) FROM {schema}.sqlite_master WHERE type = 'table' AND
+          name IN ('player_preferences','native_template_removal_provenance')"
+        ),
+        [],
+        |row| row.get(0),
+    )?;
+    if tables != 2 {
+        return Err(ArchiveError::NativeTemplateRetirement);
+    }
+    let (retired, pending): (Option<String>, bool) = connection.query_row(
+        &format!(
+            "SELECT (SELECT value FROM {schema}.player_preferences WHERE preference_key = ?1),
+          EXISTS (SELECT 1 FROM {schema}.player_preferences WHERE preference_key = ?2)"
+        ),
+        params![
+            format!("{NATIVE_TEMPLATE_CLEANUP_PREFIX}{story}"),
+            format!("{NATIVE_TEMPLATE_PENDING_PREFIX}{story}")
+        ],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if retired.as_deref() != Some(LANTERN_RESERVATION) || pending {
+        return Err(ArchiveError::NativeTemplateRetirement);
+    }
+    let provenance: String = connection
+        .query_row(
+            &format!(
+                "SELECT receipt FROM {schema}.native_template_removal_provenance WHERE story = ?1"
+            ),
+            [story],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(ArchiveError::NativeTemplateRetirement)?;
+    let generation: Option<Option<String>> = connection
+        .query_row(
+            &format!("SELECT value FROM {schema}.player_preferences WHERE preference_key = ?1"),
+            [NATIVE_TEMPLATE_WRITE_GENERATION],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let generation = match generation {
+        None => 0,
+        Some(Some(text)) => text
+            .parse::<u32>()
+            .ok()
+            .filter(|value| *value > 0 && *value < u32::MAX && value.to_string() == text)
+            .ok_or(ArchiveError::NativeTemplateRetirement)?,
+        Some(None) => return Err(ArchiveError::NativeTemplateRetirement),
+    };
+    Ok((provenance, generation))
+}
+
+fn require_rollback_journal(connection: &Connection, schema: &str) -> Result<()> {
+    let mode: String =
+        connection.query_row(&format!("PRAGMA {schema}.journal_mode"), [], |r| r.get(0))?;
+    if mode != "delete" {
+        return Err(ArchiveError::NativeTemplateRetirement);
+    }
+    Ok(())
+}
+
+pub(super) fn check_reactivation(tx: &Transaction<'_>, plan: &Reactivation) -> Result<()> {
+    for schema in ["main", "reader_profile"] {
+        require_rollback_journal(tx, schema)?;
+        let synchronous: i64 =
+            tx.query_row(&format!("PRAGMA {schema}.synchronous"), [], |r| r.get(0))?;
+        if !matches!(synchronous, 2 | 3) {
+            return Err(ArchiveError::NativeTemplateRetirement);
+        }
+    }
+    let current = preference_state(tx, "reader_profile", &plan.story)?;
+    if current.0 != plan.provenance || current.1 != plan.generation {
+        return Err(ArchiveError::NativeTemplateRetirement);
+    }
+    Ok(())
+}
+
+pub(super) fn finalize_reactivation(tx: &Transaction<'_>, plan: &Reactivation) -> Result<()> {
+    let restored = format!("{NATIVE_TEMPLATE_RESTORED_PREFIX}{}", plan.story);
+    tx.execute(
+        "INSERT INTO reader_profile.player_preferences(preference_key, value)
+         VALUES (?1, ?3), (?2, ?3) ON CONFLICT(preference_key) DO UPDATE SET value = excluded.value",
+        params![NATIVE_TEMPLATE_WRITE_GENERATION, restored, (plan.generation + 1).to_string()],
+    )?;
+    let cleared = tx.execute(
+        "DELETE FROM reader_profile.player_preferences WHERE preference_key = ?1 AND value = ?2",
+        params![
+            format!("{NATIVE_TEMPLATE_CLEANUP_PREFIX}{}", plan.story),
+            LANTERN_RESERVATION
+        ],
+    )?;
+    if cleared != 1 {
+        return Err(ArchiveError::NativeTemplateRetirement);
+    }
+    Ok(())
+}
+
 impl Store {
+    /// Preview only an exact retired native template in the same owned catalog.
+    /// A native caller supplies the file identity measured under its profile ownership.
+    pub fn prepare_native_template_restore(
+        &self,
+        selected_archive: &[u8],
+        catalog_identity: [u64; 2],
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<NativeTemplateRestorePlan> {
+        let archive = validate_archive(selected_archive, cancel)?;
+        let story = &archive.story.id;
+        let mut seed = lantern_adventure::seed();
+        seed.scope.story = story.clone();
+        let prefix = format!("{}-", lantern_adventure::STORY_ID_PREFIX);
+        if archive.story.seed != seed
+            || catalog_identity[1] == 0
+            || !story.strip_prefix(&prefix).is_some_and(|suffix| {
+                suffix.len() == 32
+                    && suffix
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+            })
+        {
+            return Err(ArchiveError::NativeTemplateRetirement);
+        }
+        if self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM stories WHERE story_id = ?1)",
+            [story],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(ArchiveError::Conflict);
+        }
+        let sidecar = same_profile_sidecar(&self.connection)?;
+        require_rollback_journal(&self.connection, "main")?;
+        let connection = Connection::open_with_flags(sidecar, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        require_rollback_journal(&connection, "main")?;
+        let (provenance, generation) = preference_state(&connection, "main", story)?;
+        let value = parse_unique_json(provenance.as_bytes(), 1024)
+            .map_err(|_| ArchiveError::NativeTemplateRetirement)?;
+        let receipt: RemovalProvenance =
+            serde_json::from_value(value).map_err(|_| ArchiveError::NativeTemplateRetirement)?;
+        if receipt.version != 1
+            || receipt.template != lantern_adventure::SEED_ID
+            || !valid_id(&receipt.nonce)
+            || receipt.story != *story
+            || receipt.root != archive.preview.root_branch
+            || archive.preview.branch_heads.get(&receipt.root) != Some(&receipt.removed_revision)
+            || receipt.database != catalog_identity
+        {
+            return Err(ArchiveError::NativeTemplateRetirement);
+        }
+        let reactivation = Reactivation {
+            story: story.clone(),
+            provenance,
+            generation,
+        };
+        Ok(NativeTemplateRestorePlan {
+            owner: self.memory_job_owner.clone(),
+            source_sha256: sha256(selected_archive),
+            catalog_identity,
+            archive,
+            reactivation,
+        })
+    }
+
+    /// Explicit native confirmation consumes the prepared choice.
+    /// The caller rechecks the same owned catalog and holds the profile until completion.
+    pub fn commit_native_template_restore(
+        &mut self,
+        prepared: NativeTemplateRestorePlan,
+        confirmed_archive_sha256: &str,
+        catalog_identity: [u64; 2],
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<ImportOutcome> {
+        check(cancel)?;
+        if !Arc::ptr_eq(&prepared.owner, &self.memory_job_owner)
+            || prepared.source_sha256 != confirmed_archive_sha256
+            || prepared.catalog_identity != catalog_identity
+            || self.connection.is_readonly(MAIN_DB)?
+        {
+            return Err(ArchiveError::NativeTemplateRetirement);
+        }
+        let sidecar = same_profile_sidecar(&self.connection)?;
+        self.with_reader_profile(&sidecar, |store| {
+            if store.connection.is_readonly(c"reader_profile")? {
+                return Err(ArchiveError::NativeTemplateRetirement);
+            }
+            store
+                .connection
+                .pragma_update(Some("reader_profile"), "synchronous", "FULL")?;
+            store.import_archive_inner(
+                prepared.archive,
+                cancel,
+                ReaderProfile::Reactivate(&prepared.reactivation),
+            )
+        })
+    }
+
     /// The supplied sibling path belongs to the trusted Desktop host. Check native-template
     /// retirement and restore optional reader wording inside the accepted-history transaction.
     pub fn import_archive_with_reader_preferences(
@@ -335,11 +627,21 @@ impl Store {
         };
         // The primary Store deliberately opens without SQLITE_OPEN_CREATE, which also
         // applies to ATTACH. Initialize the trusted sibling before attaching it.
-        drop(rusqlite::Connection::open(preference_path)?);
+        drop(Connection::open(preference_path)?);
+        self.with_reader_profile(preference_path, |store| {
+            store.import_archive_inner(archive, cancel, reader_profile)
+        })
+    }
+
+    fn with_reader_profile<T>(
+        &mut self,
+        preference_path: &Path,
+        run: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         let path = preference_path.to_str().ok_or(ArchiveError::Malformed)?;
         self.connection
             .execute("ATTACH DATABASE ?1 AS reader_profile", [path])?;
-        let outcome = self.import_archive_inner(archive, cancel, reader_profile);
+        let outcome = run(self);
         self.connection
             .execute_batch("DETACH DATABASE reader_profile")?;
         outcome

@@ -61,6 +61,25 @@ fn label<'a>(person: &'a Person, roster: &[Person]) -> &'a str {
         &person.name
     }
 }
+// An unpunctuated name only changes the speaker when it introduces a
+// direct question, plea, or imperative. A sentence about that person does not.
+fn direct_without_comma(words: &[String], person: &Person, roster: &[Person]) -> bool {
+    let full = tokens(&person.name);
+    let unique_label = tokens(label(person, roster));
+    let Some(request) = words.strip_prefix(full.as_slice())
+        .or_else(|| words.strip_prefix(unique_label.as_slice())) else {
+        return false;
+    };
+    match request {
+        [lead, ..] if matches!(lead.as_str(), "please" | "what" | "who" | "when"
+            | "where" | "why" | "how" | "which" | "tell" | "explain" | "show"
+            | "describe" | "ask" | "look" | "listen" | "come" | "go" | "try") => true,
+        [modal, target, ..] => matches!(modal.as_str(), "can" | "could" | "would"
+            | "will" | "do" | "did") && target == "you",
+        _ => false,
+    }
+}
+
 fn generation(draft: &str, roster: &[Person]) -> Generation {
     let names = roster
         .iter()
@@ -235,8 +254,10 @@ pub(crate) async fn creator_named_parties_for_player(
         let named_work = Engine::named_work_actor(&draft, people.iter().map(|person| person.name.as_str()))
             .and_then(|(name, _)| people.iter().find(|person| person.name == name));
         let leading = vocative
-            .or_else(|| mentions.iter().find(|(i, _)| *i == 0).map(|(_, p)| *p))
             .or(trailing)
+            .or_else(|| mentions.iter().find(|(i, person)| {
+                *i == 0 && direct_without_comma(&words, person, &people)
+            }).map(|(_, p)| *p))
             .or(named_work);
         let handing = [
             "tell", "explain", "show", "describe", "share", "give", "walk", "talk", "relay",
@@ -303,17 +324,9 @@ pub(crate) async fn creator_named_parties_for_player(
                 .ok()
                 .map(|r| (r, profile.clone()))
         });
-        let model_read = reading.as_ref().map(|(r, _)| r);
-        let resolved = leading
-            .or_else(|| {
-                model_read.and_then(|r| {
-                    mentions
-                        .iter()
-                        .find(|(_, p)| label(p, &people) == r.speaker)
-                        .map(|(_, p)| *p)
-                })
-            })
-            .unwrap_or(selected);
+        // A model reading can support the explicit address. It cannot add
+        // a speaker to a private turn merely because the person was named.
+        let resolved = leading.unwrap_or(selected);
         // Arranging a later delivery is private to the selected audience.
         // Naming its future recipient does not let them hear the offer.
         let later_delivery = tell.is_some_and(|i| words[i + 1..].iter().take(6)

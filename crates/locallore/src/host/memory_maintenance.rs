@@ -3,6 +3,15 @@
 use super::{Host, Scope};
 use serde::Serialize;
 
+pub const ACTOR_OBSERVATION_SUMMARY_VERSION: u16 = 3;
+
+/// Native Story Lab selection. Renderer requests cannot construct this target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ActorMemoryTarget {
+    pub observer: String,
+    pub summary_version: u16,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaintenanceAction {
@@ -126,6 +135,35 @@ impl Host {
         action: MaintenanceAction,
         cancel: &dyn Fn() -> bool,
     ) -> Result<MaintenanceReply, MaintenanceError> {
+        self.dispatch_memory_maintenance(session, scope, expected_head, action, None, cancel)
+    }
+
+    /// For a trusted local Story Lab owner only. Play keeps its selected-player
+    /// maintenance contract and cannot supply an actor or packet version.
+    pub fn actor_memory_maintenance(
+        &self,
+        session: &str,
+        scope: &Scope,
+        expected_head: u64,
+        action: MaintenanceAction,
+        target: &ActorMemoryTarget,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<MaintenanceReply, MaintenanceError> {
+        if !self.story_lab_granted() || target.summary_version != ACTOR_OBSERVATION_SUMMARY_VERSION {
+            return Err(MaintenanceError::Unsupported);
+        }
+        self.dispatch_memory_maintenance(session, scope, expected_head, action, Some(target), cancel)
+    }
+
+    fn dispatch_memory_maintenance(
+        &self,
+        session: &str,
+        scope: &Scope,
+        expected_head: u64,
+        action: MaintenanceAction,
+        target: Option<&ActorMemoryTarget>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<MaintenanceReply, MaintenanceError> {
         let observed = std::cell::Cell::new(false);
         let safe_cancel = || {
             if !observed.get() {
@@ -160,7 +198,12 @@ impl Host {
             port.validate_scope(scope)
                 .map_err(|error| MaintenanceError::from_port(&error))?;
             check_cancel(&safe_cancel)?;
-            port.memory_maintenance(&selected, expected_head, action, &safe_cancel)
+            match target {
+                Some(target) => port.actor_memory_maintenance(
+                    &selected, expected_head, action, target, &safe_cancel,
+                ),
+                None => port.memory_maintenance(&selected, expected_head, action, &safe_cancel),
+            }
         }))
         .map_err(|_| MaintenanceError::Internal)??;
         if observed.get() {

@@ -1,11 +1,11 @@
 // Copyright 2026 LocalLore contributors. SPDX-License-Identifier: Apache-2.0
-//! One selected-player operation on the existing Store. Never an automatic loop.
+//! One explicitly selected job operation on the existing Store.
 use super::Repository;
 use locallore::{
     engine::Engine,
     host::memory_maintenance::{
-        MaintenanceAction, MaintenanceError, MaintenanceFailure, MaintenanceJobView,
-        MaintenanceReply, MaintenanceStatus,
+        ActorMemoryTarget, MaintenanceAction, MaintenanceError, MaintenanceFailure,
+        MaintenanceJobView, MaintenanceReply, MaintenanceStatus, ACTOR_OBSERVATION_SUMMARY_VERSION,
     },
 };
 use locallore_storage::{
@@ -52,24 +52,33 @@ pub(super) fn run(
     selected: &Engine,
     expected_head: u64,
     action: MaintenanceAction,
+    target: Option<&ActorMemoryTarget>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<MaintenanceReply, MaintenanceError> {
+    let observer = match target {
+        Some(target) if target.summary_version == ACTOR_OBSERVATION_SUMMARY_VERSION => &target.observer,
+        Some(_) => return Err(MaintenanceError::Unsupported),
+        None => &selected.seed().player,
+    };
     let request = MemoryJobRequest {
         scope: selected.scope().clone(),
-        observer: selected.seed().player.clone(),
+        observer: observer.clone(),
         expected_head,
     };
     let store = &mut repository.store;
     let info = if action == MaintenanceAction::Admit {
-        Some(
-            store
-                .ensure_selected_memory_job(&request, selected, cancel)
-                .map_err(error)?,
-        )
+        let admitted = if target.is_some() {
+            store.ensure_selected_domain2_memory_job(&request, selected, cancel)
+        } else {
+            store.ensure_selected_memory_job(&request, selected, cancel)
+        };
+        Some(admitted.map_err(error)?)
     } else {
-        let info = store
-            .lookup_memory_job(&request, selected, cancel)
-            .map_err(error)?;
+        let info = if target.is_some() {
+            store.lookup_domain2_memory_job(&request, selected, cancel)
+        } else {
+            store.lookup_memory_job(&request, selected, cancel)
+        }.map_err(error)?;
         match (action, info) {
             (MaintenanceAction::Status, info) => info,
             (MaintenanceAction::Prune, None) => None,

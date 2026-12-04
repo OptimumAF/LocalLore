@@ -10,7 +10,8 @@ use locallore::{
 };
 use serde::Serialize;
 
-pub(super) const VERSION: u16 = 3;
+pub(super) const VERSION: u16 =
+    locallore::host::memory_maintenance::ACTOR_OBSERVATION_SUMMARY_VERSION;
 pub(super) const METHOD: &str = "deterministic-actor-observation-extractive-v3";
 
 #[derive(Serialize)]

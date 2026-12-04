@@ -4,7 +4,7 @@
 use crate::{archive::ArchiveBroker, lease::WindowLease, WorkspaceState};
 use locallore::{
     contracts::Scope,
-    host::{memory_maintenance::MaintenanceAction, memory_maintenance::MaintenanceError, Host},
+    host::{memory_maintenance::{ActorMemoryTarget, MaintenanceAction, MaintenanceError}, Host},
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -17,6 +17,7 @@ struct StartRequest {
     scope: Scope,
     expected_head: u64,
     action: MaintenanceAction,
+    actor: Option<ActorMemoryTarget>,
 }
 fn identifier(value: &str, max: usize) -> bool {
     !value.is_empty()
@@ -65,6 +66,7 @@ impl StartRequest {
             },
             expected_head,
             action,
+            actor: None,
         })
     }
 }
@@ -108,23 +110,30 @@ fn start_owned(
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
-        let maintenance = host
-            .memory_maintenance(
-                &request.session,
-                &request.scope,
-                request.expected_head,
-                request.action,
+        let maintenance = match &request.actor {
+            Some(actor) => host.actor_memory_maintenance(
+                &request.session, &request.scope, request.expected_head, request.action,
+                actor, &|| work.cancelled(),
+            ),
+            None => host.memory_maintenance(
+                &request.session, &request.scope, request.expected_head, request.action,
                 &|| work.cancelled(),
-            )
-            .map_err(category)?;
+            ),
+        }.map_err(category)?;
         // Host returned a committed mutation or passive snapshot. A late cancel
         // does not relabel that success as rolled back; window retirement still
         // suppresses publication in the existing broker.
-        let result = json!({
+        let mut result = json!({
             "version":1,"kind":"memory_maintenance","session":request.session,
             "scope":request.scope,"expected_head":request.expected_head,
             "action":request.action,"maintenance":maintenance
         });
+        if let Some(actor) = request.actor {
+            // Only trusted Rust requests can reach this envelope. Keep the
+            // existing renderer's selected-player metadata byte-for-byte.
+            result["kind"] = json!("actor_memory_maintenance");
+            result["actor"] = json!(actor);
+        }
         if serde_json::to_vec(&result).map_err(|_| "Internal")?.len() > MAX_REPLY {
             return Err("TooLarge".into());
         }

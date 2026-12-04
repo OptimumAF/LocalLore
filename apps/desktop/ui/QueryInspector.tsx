@@ -422,7 +422,21 @@ export function QueryInspector({
                                             <span className="origin">
                                                 {words(row.origin)}
                                             </span>
-                                            <Sources row={row} c={c} />
+                                            {row.kind === "change" ? (
+                                                <button
+                                                    aria-label={`Inspect evidence for ${rowLabel(row)}`}
+                                                    disabled={q.busy}
+                                                    onClick={() =>
+                                                        void c.whyInspection(
+                                                            row,
+                                                        )
+                                                    }
+                                                >
+                                                    Inspect change evidence
+                                                </button>
+                                            ) : (
+                                                <Sources row={row} c={c} />
+                                            )}
                                         </td>
                                     </tr>
                                 ))}

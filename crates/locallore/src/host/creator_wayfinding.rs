@@ -682,7 +682,7 @@ pub(super) fn retires_tactic(goal: &str, draft: &str) -> bool {
 
 // Thanking someone for an earlier act cannot authorize a new invitation.
 // A separate request can still carry an invitation in the same turn.
-fn gratitude_only(draft: &str, speaker: &str) -> bool {
+pub(super) fn gratitude_only(draft: &str, speaker: &str) -> bool {
     let name = words(speaker).collect::<Vec<_>>();
     let mut clauses = draft
         .split(['.', '!', '?', ';', ',', '\n', '—'])

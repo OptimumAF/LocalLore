@@ -1376,6 +1376,17 @@ impl Host {
             })
         });
         let authored = reads_note || direct.as_ref().is_some_and(has_authored_outcome);
+        // Plain thanks can acknowledge an exchange without accepting an open
+        // offer or asking the player to clarify an action. Authored and physical
+        // outcomes still take the usual preview route.
+        if !attempt && !authored && wayfinding::gratitude_only(draft, &character.speaker) {
+            return Ok(CreatorInterpretContext {
+                situation: Vec::new(),
+                character,
+                draft: draft.into(),
+                route: CreatorInterpretRoute::Original,
+            });
+        }
         let already_checked = direct.as_ref().is_some_and(|receipt| {
             creator_effects(receipt).any(|effects| effects.checked_action.is_some())
         });

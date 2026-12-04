@@ -1,9 +1,10 @@
 //! An apology or a playful comparison needs a social response, not an agenda
 //! summary. Neither kind of line grants permission or establishes a new event.
-use super::{words, CreatorVoiceContext};
+use super::{wayfinding::gratitude_only, words, CreatorVoiceContext};
 use serde_json::{json, Value};
 
 enum Aside {
+    Gratitude,
     Apology,
     Playful(Option<String>),
 }
@@ -17,6 +18,9 @@ impl CreatorVoiceContext {
             || self.player_self_description.is_some()
         {
             return None;
+        }
+        if gratitude_only(&self.player_words, self.speaker()) {
+            return Some(Aside::Gratitude);
         }
         let line = self.player_words.trim().to_lowercase().replace('’', "'");
         if [
@@ -113,6 +117,7 @@ impl CreatorVoiceContext {
 
     pub fn aside_brief(&self) -> Option<Value> {
         let tone = match self.aside()? {
+            Aside::Gratitude => "They thanked you. Acknowledge it briefly in your own voice. Give them room to choose what to do next. Do not propose new work, ask a follow-up question, or make promises.",
             Aside::Apology => "Acknowledge the apology in your own voice. Acknowledging it need not pardon conduct or change an agreement.",
             Aside::Playful(_) => "The speaker is teasing. Give a short wry or amused reply to their image. Keep it clearly a joke. Do not explain what actually happened or recite an agenda.",
         };
@@ -125,6 +130,8 @@ impl CreatorVoiceContext {
             .as_ref()
             .is_some_and(|s| s.contains("clipped"));
         Some(match self.aside()? {
+            Aside::Gratitude if short => "You're welcome.".into(),
+            Aside::Gratitude => "I'm glad that helped.".into(),
             Aside::Apology if short => "Heard. What would you do differently?".into(),
             Aside::Apology => {
                 "Thank you for telling me. What would you like us to do differently?".into()
@@ -148,6 +155,31 @@ impl CreatorVoiceContext {
         // A generated aside can speak to the feeling or the imaginary image.
         // A new asserted action, recalled history or permission is ineligible.
         Some(match kind {
+            Aside::Gratitude => {
+                [
+                    "you're welcome",
+                    "glad",
+                    "kind of you",
+                    "i appreciate",
+                    "my pleasure",
+                    "of course",
+                    "no trouble",
+                    "thank you",
+                ]
+                .iter()
+                .any(|marker| line.contains(marker))
+                    && !line.contains('?')
+                    && ![
+                        "let's ",
+                        "we could ",
+                        "we should ",
+                        "i promise",
+                        "i saw ",
+                        "we did ",
+                    ]
+                    .iter()
+                    .any(|marker| line.contains(marker))
+            }
             Aside::Apology => {
                 [
                     "thank you",

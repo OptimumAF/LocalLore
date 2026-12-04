@@ -43,21 +43,15 @@ impl Domain2MemoryPacket {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
-}
 
-impl Store {
-    /// Build one exact range. A range carries no claim of gap-free coverage
-    /// across multiple packets or whether the next record also fits.
-    pub fn rebuild_domain2_memory_packet(
-        &mut self,
+    pub(super) fn from_engine(
+        engine: &Engine,
         request: &MemoryJobRequest,
-        selected: &Engine,
         after: u64,
         through: u64,
         cancel: &dyn Fn() -> bool,
-    ) -> Result<Domain2MemoryPacket> {
-        let source =
-            self.rebuild_domain2_memory_source(request, selected, after, through, cancel)?;
+    ) -> Result<Self> {
+        let source = Domain2MemorySource::from_engine(engine, request, after, through, cancel)?;
         let bytes = encode_memory_packet(&PacketEnvelope {
             version: VERSION,
             method: METHOD,
@@ -74,7 +68,23 @@ impl Store {
             _ => MemoryError::Integrity,
         })?;
         check(cancel)?;
-        Ok(Domain2MemoryPacket { source, bytes })
+        Ok(Self { source, bytes })
+    }
+}
+
+impl Store {
+    /// Build one exact range. A range carries no claim of gap-free coverage
+    /// across multiple packets or whether the next record also fits.
+    pub fn rebuild_domain2_memory_packet(
+        &mut self,
+        request: &MemoryJobRequest,
+        selected: &Engine,
+        after: u64,
+        through: u64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Domain2MemoryPacket> {
+        let engine = self.selected_domain2_memory_engine(request, selected, cancel)?;
+        Domain2MemoryPacket::from_engine(&engine, request, after, through, cancel)
     }
 
     /// Rebuild with selectors from the caller's native scope, then compare the

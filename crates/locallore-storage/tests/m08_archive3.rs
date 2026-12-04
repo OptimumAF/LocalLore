@@ -5,11 +5,12 @@ use locallore::{
     author_correction::{AuthorCorrectionInputV1, AuthorCorrectionOperationV1, CanonicalRecord},
     contracts::*,
     engine::Engine,
-    memory_coverage::MAX_PACKET_BYTES,
+    memory_coverage::{MAX_PACKET_BYTES, MAX_RECEIPTS},
 };
 use locallore_storage::{
-    derived_memory::MemoryError, memory_jobs::MemoryJobRequest, validate_archive, ArchiveError,
-    ForkRequest, StorageError, Store, TurnError,
+    derived_memory::MemoryError,
+    memory_jobs::{Domain2MemoryChunkClaim, Domain2MemoryClosure, MemoryJobRequest},
+    validate_archive, ArchiveError, ForkRequest, StorageError, Store, TurnError,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -250,6 +251,20 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         .rebuild_domain2_memory_packet(&request, selected, 1, 6, &|| false)
         .unwrap();
     assert_eq!(packet.source(), &window);
+    let planned = source
+        .plan_next_domain2_memory_packet(&request, selected, 1, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(planned.packet(), &packet);
+    assert_eq!(planned.claim().closure, Domain2MemoryClosure::Head);
+    assert_eq!(
+        source.plan_next_domain2_memory_packet(&request, selected, 6, &|| false),
+        Ok(None)
+    );
+    assert_eq!(
+        source.plan_next_domain2_memory_packet(&request, selected, 3, &|| false),
+        Err(MemoryError::InvalidInput)
+    );
     let envelope: Value = serde_json::from_slice(packet.bytes()).unwrap();
     assert_eq!(envelope["version"], 3);
     assert_eq!(
@@ -462,6 +477,12 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .unwrap(),
         packet
     );
+    assert_eq!(
+        reopened
+            .verify_next_domain2_memory_packet(&request, selected, 1, planned.claim(), &|| false)
+            .unwrap(),
+        planned
+    );
     let db = rusqlite::Connection::open_with_flags(
         temp.0.join("target.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -492,6 +513,16 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .verify_domain2_memory_packet(&current, &appended, 1, 6, packet.bytes(), &|| false)
             .unwrap(),
         packet
+    );
+    assert_eq!(
+        reopened.verify_next_domain2_memory_packet(
+            &current,
+            &appended,
+            1,
+            planned.claim(),
+            &|| false
+        ),
+        Err(MemoryError::Integrity)
     );
     assert_eq!(
         reopened.rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false),
@@ -626,6 +657,45 @@ fn exact_actor_packet_refuses_a_larger_real_window_without_writing_rows() {
         store.rebuild_domain2_memory_packet(&request, &engine, 1, request.expected_head, &|| false),
         Err(MemoryError::TooLarge)
     );
+    let chunk = store
+        .plan_next_domain2_memory_packet(&request, &engine, 1, &|| false)
+        .unwrap()
+        .unwrap();
+    let (_, through) = chunk.packet().source().range();
+    assert_eq!((through - 1) % 4, 0);
+    assert_eq!(
+        chunk.claim().closure,
+        Domain2MemoryClosure::Budget {
+            next_through: through + 4
+        }
+    );
+    assert_eq!(
+        store.rebuild_domain2_memory_packet(&request, &engine, 1, through + 4, &|| false),
+        Err(MemoryError::TooLarge)
+    );
+    assert_eq!(
+        store
+            .verify_next_domain2_memory_packet(&request, &engine, 1, chunk.claim(), &|| false)
+            .unwrap(),
+        chunk
+    );
+    let shortened = Domain2MemoryChunkClaim {
+        bytes: first.bytes(),
+        closure: Domain2MemoryClosure::Budget { next_through: 9 },
+    };
+    assert_eq!(
+        store.verify_next_domain2_memory_packet(&request, &engine, 1, shortened, &|| false),
+        Err(MemoryError::Integrity)
+    );
+    let remainder = store
+        .plan_next_domain2_memory_packet(&request, &engine, through, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(remainder.claim().closure, Domain2MemoryClosure::Head);
+    assert_eq!(
+        remainder.packet().source().range(),
+        (through, request.expected_head)
+    );
     let oversized = vec![0; MAX_PACKET_BYTES + 1];
     assert_eq!(
         store.verify_domain2_memory_packet(&request, &engine, 1, 5, &oversized, &|| false),
@@ -642,6 +712,44 @@ fn exact_actor_packet_refuses_a_larger_real_window_without_writing_rows() {
         })
         .unwrap();
     assert_eq!(stored, 0);
+}
+
+#[test]
+fn next_actor_packet_counts_hidden_canonical_records_at_the_contract_limit() {
+    let temp = Temp::new();
+    let mut store = temp.open("packet-count.sqlite");
+    let root = create(&mut store, "quay");
+    for turn in 0..MAX_RECEIPTS {
+        wait(&mut store, &root, &format!("wait-{turn}"));
+    }
+    let (scope, _) = author(&mut store, &root, "review", "OBSERVED_A", "PRIVATE_B");
+    let engine = store.resume(&scope).unwrap().engine;
+    let request = MemoryJobRequest {
+        scope,
+        observer: "player".into(),
+        expected_head: engine.revision(),
+    };
+    let first = store
+        .plan_next_domain2_memory_packet(&request, &engine, 0, &|| false)
+        .unwrap()
+        .unwrap();
+    let end = MAX_RECEIPTS as u64;
+    assert_eq!(first.packet().source().range(), (0, end));
+    assert_eq!(first.packet().source().record_count(), MAX_RECEIPTS);
+    assert_eq!(
+        first.claim().closure,
+        Domain2MemoryClosure::RecordLimit {
+            next_through: end + 1
+        }
+    );
+    let tail = store
+        .plan_next_domain2_memory_packet(&request, &engine, end, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(tail.packet().source().record_count(), 1);
+    assert!(tail.packet().source().observations().is_empty());
+    assert_eq!(tail.packet().source().range(), (end, end + 1));
+    assert_eq!(tail.claim().closure, Domain2MemoryClosure::Head);
 }
 
 #[test]

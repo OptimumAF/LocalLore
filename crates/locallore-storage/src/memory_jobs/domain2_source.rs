@@ -43,7 +43,7 @@ impl Domain2MemorySource {
     }
 }
 
-fn boundary(records: &[CanonicalRecord], revision: u64) -> Result<usize> {
+pub(super) fn boundary(records: &[CanonicalRecord], revision: u64) -> Result<usize> {
     if revision == 0 {
         return Ok(0);
     }
@@ -64,6 +64,16 @@ impl Store {
         through: u64,
         cancel: &dyn Fn() -> bool,
     ) -> Result<Domain2MemorySource> {
+        let engine = self.selected_domain2_memory_engine(request, selected, cancel)?;
+        Domain2MemorySource::from_engine(&engine, request, after, through, cancel)
+    }
+
+    pub(super) fn selected_domain2_memory_engine(
+        &mut self,
+        request: &MemoryJobRequest,
+        selected: &Engine,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Engine> {
         check(cancel)?;
         let tx = self.connection.transaction()?;
         let engine = Self::memory_engine(&tx, &request.scope, cancel)?;
@@ -78,7 +88,18 @@ impl Store {
         }
         check(cancel)?;
         tx.commit()?;
+        Ok(engine)
+    }
+}
 
+impl Domain2MemorySource {
+    pub(super) fn from_engine(
+        engine: &Engine,
+        request: &MemoryJobRequest,
+        after: u64,
+        through: u64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         if after >= through || through > request.expected_head {
             return Err(MemoryError::InvalidInput);
         }
@@ -120,7 +141,7 @@ impl Store {
         check(cancel)?;
         let basis = engine.accepted_history_basis_at(through)?;
         check(cancel)?;
-        Ok(Domain2MemorySource {
+        Ok(Self {
             observer: request.observer.clone(),
             after,
             through,

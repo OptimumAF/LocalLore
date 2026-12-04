@@ -51,6 +51,24 @@ supplies no proof of a contiguous packet set, closure, or later raw delta.
 Packet 2 bytes, stored jobs, archive envelopes and Domain2 Play fallback keep
 their existing contracts.
 
+### Planning the next complete range
+
+Native `Store::plan_next_domain2_memory_packet` chooses the largest range
+allowed after a complete-record cursor under the fixed source and encoding
+limits. It captures the selected history once. At most 128 complete records
+can enter one packet. The next record is either outside that record limit,
+would exceed a source/encoded budget, or does not exist at the selected head.
+The typed closure records which case occurred and, when there is another
+record, its exact ending revision. A single oversized record yields no packet
+and the cursor remains where it was. An author-only range can advance it.
+
+`Store::verify_next_domain2_memory_packet` independently re-plans at the
+current selected head and compares the entire packet and closure. If a later
+append invalidates a `Head` closure, the original bytes may still be verified
+as an exact range with the existing range verifier. The typed closure is
+native-only, outside Packet 3 encoding, and grants no multi-packet coverage
+or consumption authority.
+
 ## Authority and API
 
 `locallore::memory_coverage` reads an already validated immutable Engine. The

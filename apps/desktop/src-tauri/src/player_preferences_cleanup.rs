@@ -1399,7 +1399,7 @@ mod native_cleanup_oracle {
                 .query_row(
                     "SELECT COUNT(*) FROM native_template_removal_provenance",
                     [],
-                    |row| { row.get::<_, u64>(0) }
+                    |row| { row.get::<_, i64>(0) }
                 )
                 .unwrap(),
             1

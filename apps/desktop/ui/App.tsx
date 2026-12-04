@@ -1158,205 +1158,224 @@ export function App({
                                         : "")
                                 )}
                             </div>
-                            <form
-                                id="composer"
-                                className="compose"
-                                onSubmit={(e) => {
-                                    e.preventDefault();
-                                    void c.send();
-                                }}
-                            >
-                                <label>
-                                    Inference profile{" "}
-                                    <select
-                                        value={s.playMode}
-                                        disabled={!!s.pending}
-                                        onChange={(e) =>
-                                            c.setPlayMode(
-                                                e.target.value as
-                                                    "fixture" | "local",
-                                            )
-                                        }
-                                    >
-                                        <option value="fixture">
-                                            Deterministic fake fixture
-                                        </option>
-                                        <option
-                                            value="local"
-                                            disabled={
-                                                !s.model?.loaded &&
-                                                !syntheticFreeText
-                                            }
-                                        >
-                                            {syntheticFreeText
-                                                ? "Synthetic scene fixture (free text)"
-                                                : "Experimental local Qwen CPU"}
-                                        </option>
-                                    </select>
-                                </label>
-                                {s.playMode === "local" ? (
+                            {s.play?.player.seed_source ===
+                            LANTERN_ADVENTURE_SEED ? (
+                                <p
+                                    id="composer"
+                                    className="message"
+                                    tabIndex={-1}
+                                >
+                                    Continue this campaign from Library to send
+                                    a turn in Play.
+                                </p>
+                            ) : (
+                                <form
+                                    id="composer"
+                                    className="compose"
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        void c.send();
+                                    }}
+                                >
                                     <label>
-                                        Player input{" "}
+                                        Inference profile{" "}
                                         <select
-                                            value={s.inputKind}
+                                            value={s.playMode}
                                             disabled={!!s.pending}
                                             onChange={(e) =>
-                                                c.setInputKind(
+                                                c.setPlayMode(
                                                     e.target.value as
-                                                        "action" | "dialogue",
+                                                        "fixture" | "local",
                                                 )
                                             }
                                         >
-                                            <option value="action">
-                                                Attempt an action
+                                            <option value="fixture">
+                                                Deterministic fake fixture
                                             </option>
-                                            <option value="dialogue">
-                                                Speak dialogue
+                                            <option
+                                                value="local"
+                                                disabled={
+                                                    !s.model?.loaded &&
+                                                    !syntheticFreeText
+                                                }
+                                            >
+                                                {syntheticFreeText
+                                                    ? "Synthetic scene fixture (free text)"
+                                                    : "Experimental local Qwen CPU"}
                                             </option>
                                         </select>
                                     </label>
-                                ) : (
-                                    <div className="compose-row">
+                                    {s.playMode === "local" ? (
                                         <label>
-                                            Explicit fixture action
+                                            Player input{" "}
                                             <select
-                                                value={s.action}
+                                                value={s.inputKind}
                                                 disabled={!!s.pending}
                                                 onChange={(e) =>
-                                                    c.setAction(
-                                                        e.target
-                                                            .value as Action,
+                                                    c.setInputKind(
+                                                        e.target.value as
+                                                            | "action"
+                                                            | "dialogue",
                                                     )
                                                 }
                                             >
-                                                {Object.entries(actions).map(
-                                                    ([key, label]) => (
+                                                <option value="action">
+                                                    Attempt an action
+                                                </option>
+                                                <option value="dialogue">
+                                                    Speak dialogue
+                                                </option>
+                                            </select>
+                                        </label>
+                                    ) : (
+                                        <div className="compose-row">
+                                            <label>
+                                                Explicit fixture action
+                                                <select
+                                                    value={s.action}
+                                                    disabled={!!s.pending}
+                                                    onChange={(e) =>
+                                                        c.setAction(
+                                                            e.target
+                                                                .value as Action,
+                                                        )
+                                                    }
+                                                >
+                                                    {Object.entries(
+                                                        actions,
+                                                    ).map(([key, label]) => (
                                                         <option
                                                             key={key}
                                                             value={key}
                                                         >
                                                             {label}
                                                         </option>
-                                                    ),
-                                                )}
-                                            </select>
-                                        </label>
-                                        <label>
-                                            Fake provider behavior
-                                            <select
-                                                value={s.fakeMode}
-                                                disabled={!!s.pending}
-                                                onChange={(e) =>
-                                                    c.setFakeMode(
-                                                        e.target
-                                                            .value as FakeMode,
-                                                    )
-                                                }
-                                            >
-                                                <option value="accepted">
-                                                    Accepted plumbing
-                                                </option>
-                                                <option value="delayed">
-                                                    Delayed plumbing
-                                                </option>
-                                                <option value="malformed">
-                                                    Malformed output
-                                                </option>
-                                                <option value="rejected">
-                                                    Invalid proposal
-                                                </option>
-                                                <option value="failed">
-                                                    Provider failure
-                                                </option>
-                                                <option value="cancelled">
-                                                    Provider cancellation
-                                                </option>
-                                            </select>
-                                        </label>
-                                    </div>
-                                )}
-                                {s.playMode === "local" && (
+                                                    ))}
+                                                </select>
+                                            </label>
+                                            <label>
+                                                Fake provider behavior
+                                                <select
+                                                    value={s.fakeMode}
+                                                    disabled={!!s.pending}
+                                                    onChange={(e) =>
+                                                        c.setFakeMode(
+                                                            e.target
+                                                                .value as FakeMode,
+                                                        )
+                                                    }
+                                                >
+                                                    <option value="accepted">
+                                                        Accepted plumbing
+                                                    </option>
+                                                    <option value="delayed">
+                                                        Delayed plumbing
+                                                    </option>
+                                                    <option value="malformed">
+                                                        Malformed output
+                                                    </option>
+                                                    <option value="rejected">
+                                                        Invalid proposal
+                                                    </option>
+                                                    <option value="failed">
+                                                        Provider failure
+                                                    </option>
+                                                    <option value="cancelled">
+                                                        Provider cancellation
+                                                    </option>
+                                                </select>
+                                            </label>
+                                        </div>
+                                    )}
+                                    {s.playMode === "local" && (
+                                        <p className="hint">
+                                            Experimental English single-action
+                                            support: try "I give my last potion
+                                            to Mira." Use Dialogue for exact
+                                            spoken words. Unknown, ambiguous,
+                                            negated or compound actions require
+                                            clarification.
+                                        </p>
+                                    )}
+                                    <label className="sr-only" htmlFor="draft">
+                                        Dialogue draft
+                                    </label>
+                                    <textarea
+                                        id="draft"
+                                        value={s.draft}
+                                        maxLength={2048}
+                                        placeholder={
+                                            s.playMode === "local"
+                                                ? "Describe an attempted action, or choose Dialogue to speak. Your text cannot grant author powers."
+                                                : "Draft dialogue for Mira. Select Say draft aloud to submit it."
+                                        }
+                                        onChange={(e) =>
+                                            c.setDraft(e.target.value)
+                                        }
+                                        onKeyDown={(e) => {
+                                            if (
+                                                composerShortcut({
+                                                    key: e.key,
+                                                    shiftKey: e.shiftKey,
+                                                    isComposing:
+                                                        e.nativeEvent
+                                                            .isComposing,
+                                                }) === "submit"
+                                            ) {
+                                                e.preventDefault();
+                                                if (!s.pending) void c.send();
+                                            }
+                                        }}
+                                    />
                                     <p className="hint">
-                                        Experimental English single-action
-                                        support: try "I give my last potion to
-                                        Mira." Use Dialogue for exact spoken
-                                        words. Unknown, ambiguous, negated or
-                                        compound actions require clarification.
+                                        Enter submits the selected action ·
+                                        Shift+Enter adds a newline. Pending
+                                        generation is not canonical; only
+                                        finalized approved receipts change the
+                                        story. Dialogue never grants author
+                                        powers.
                                     </p>
-                                )}
-                                <label className="sr-only" htmlFor="draft">
-                                    Dialogue draft
-                                </label>
-                                <textarea
-                                    id="draft"
-                                    value={s.draft}
-                                    maxLength={2048}
-                                    placeholder={
-                                        s.playMode === "local"
-                                            ? "Describe an attempted action, or choose Dialogue to speak. Your text cannot grant author powers."
-                                            : "Draft dialogue for Mira. Select Say draft aloud to submit it."
-                                    }
-                                    onChange={(e) => c.setDraft(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (
-                                            composerShortcut({
-                                                key: e.key,
-                                                shiftKey: e.shiftKey,
-                                                isComposing:
-                                                    e.nativeEvent.isComposing,
-                                            }) === "submit"
-                                        ) {
-                                            e.preventDefault();
-                                            if (!s.pending) void c.send();
-                                        }
-                                    }}
-                                />
-                                <p className="hint">
-                                    Enter submits the selected action ·
-                                    Shift+Enter adds a newline. Pending
-                                    generation is not canonical; only finalized
-                                    approved receipts change the story. Dialogue
-                                    never grants author powers.
-                                </p>
-                                <div className="send-row">
-                                    <button
-                                        className="primary"
-                                        disabled={!selected || !!s.pending}
-                                    >
-                                        Submit action
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={
-                                            !s.pending ||
-                                            s.pending.stage === "cancelling"
-                                        }
-                                        onClick={() => void c.cancel()}
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={
-                                            !!s.pending ||
-                                            !s.turnStatus ||
-                                            s.turnStatus.phase === "committed"
-                                        }
-                                        onClick={() => void c.retry()}
-                                    >
-                                        Retry
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={!selected}
-                                        onClick={() => void c.reset()}
-                                    >
-                                        {s.ephemeral
-                                            ? "Reset fixture"
-                                            : "Reset as new story"}
-                                    </button>
-                                </div>
-                            </form>
+                                    <div className="send-row">
+                                        <button
+                                            className="primary"
+                                            disabled={!selected || !!s.pending}
+                                        >
+                                            Submit action
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={
+                                                !s.pending ||
+                                                s.pending.stage === "cancelling"
+                                            }
+                                            onClick={() => void c.cancel()}
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={
+                                                !!s.pending ||
+                                                !s.turnStatus ||
+                                                s.turnStatus.phase ===
+                                                    "committed"
+                                            }
+                                            onClick={() => void c.retry()}
+                                        >
+                                            Retry
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={!selected}
+                                            onClick={() => void c.reset()}
+                                        >
+                                            {s.ephemeral
+                                                ? "Reset fixture"
+                                                : "Reset as new story"}
+                                        </button>
+                                    </div>
+                                </form>
+                            )}
                         </>
                     )}
                 </main>

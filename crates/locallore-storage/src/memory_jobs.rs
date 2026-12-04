@@ -22,11 +22,13 @@ use std::{
 pub(crate) const SCHEMA_SQL: &str = include_str!("../migrations/004_memory_jobs.sql");
 mod domain2_chunk;
 mod domain2_packet;
+mod domain2_prefix;
 mod domain2_source;
 #[cfg(test)]
 mod pressure_tests;
 pub use domain2_chunk::{Domain2MemoryChunk, Domain2MemoryChunkClaim, Domain2MemoryClosure};
 pub use domain2_packet::Domain2MemoryPacket;
+pub use domain2_prefix::{Domain2MemoryPrefixClaim, VerifiedDomain2MemoryPrefix};
 pub use domain2_source::Domain2MemorySource;
 pub const MAX_STORE_JOBS: usize = 256;
 pub const MAX_PARTITION_JOBS: usize = 8;

@@ -48,11 +48,12 @@ fn intent_wire(intent: &Intent) -> Result<Value, Error> {
 struct DisplayReceipt<'a> {
     receipt: &'a Receipt,
     events: &'a [AcceptedEvent],
+    partial_narration: Option<&'a str>,
 }
 
 impl DisplayReceipt<'_> {
     fn complete(&self) -> bool {
-        self.events.len() == self.receipt.events().len()
+        self.partial_narration.is_none()
     }
 }
 
@@ -73,16 +74,23 @@ fn display_receipts(engine: &Engine) -> Result<Vec<DisplayReceipt<'_>>, Error> {
         .filter_map(|receipt| {
             let events = receipt.events();
             if whole_visible(events.iter().map(|e| (e.scope(), e.sequence())), &eligible) {
-                return Some(DisplayReceipt { receipt, events });
+                return Some(DisplayReceipt { receipt, events, partial_narration: None });
+            }
+            let public_count = events.iter().take_while(|e| eligible.contains(&(e.scope().clone(), e.sequence()))).count();
+            let (public, private) = events.split_at(public_count);
+            if let [arrival] = private {
+                if engine.is_unseen_timed_arrival(public, arrival) {
+                    let narration = match public.last().map(AcceptedEvent::outcome) {
+                        Some(Effect::Said(claim)) => claim.text.as_str(),
+                        _ => "Time passes.",
+                    };
+                    return Some(DisplayReceipt { receipt, events: public, partial_narration: Some(narration) });
+                }
             }
             // Show the traveler their own arrival if a keeper worked privately
             // after they left. Never project the mixed receipt or its narration.
             let Intent::Actions(actions) = &receipt.request().intent else { return None };
             let [Command::Move { to } | Command::MoveAlone { to }] = actions.as_slice() else { return None };
-            let public_count = events.iter().take_while(|e| {
-                eligible.contains(&(e.scope().clone(), e.sequence()))
-            }).count();
-            let (public, private) = events.split_at(public_count);
             if !public.iter().any(|e| matches!(e.outcome(), Effect::Moved { actor, to: dest, .. }
                 if actor == player && dest == to)) || private.is_empty() {
                 return None;
@@ -93,7 +101,7 @@ fn display_receipts(engine: &Engine) -> Result<Vec<DisplayReceipt<'_>>, Error> {
             {
                 return None;
             }
-            Some(DisplayReceipt { receipt, events: public })
+            Some(DisplayReceipt { receipt, events: public, partial_narration: Some("You arrive.") })
         })
         .collect())
 }
@@ -145,7 +153,7 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
     let mut turn = json!({
         "original_scope":receipt.request().scope,"turn":receipt.request().turn,
         "event_ids":event_ids,"intent":intent,
-        "narration":if shown.complete() { receipt.narration() } else { "You arrive." }
+        "narration":shown.partial_narration.unwrap_or_else(|| receipt.narration())
     });
     if let Intent::Actions(actions) = &receipt.request().intent {
         if matches!(actions.as_slice(), [Command::Move { .. } | Command::MoveAlone { .. }]) {
@@ -171,13 +179,11 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
     if !shown.complete() {
         // The last public event is not a legal whole-turn fork boundary.
         turn["can_fork_after"] = json!(false);
-        return Ok(turn);
-    }
-    if let Some(answer) = engine.witnessed_answer(receipt.request()) {
+    } else if let Some(answer) = engine.witnessed_answer(receipt.request()) {
         turn["witnessed_answer"] = json!(answer);
     }
-    if let Some(effects) = receipt
-        .events()
+    if let Some(effects) = shown
+        .events
         .iter()
         .find_map(|event| match event.outcome() {
             Effect::CreatorDialogue(effects) => Some(effects),
@@ -197,7 +203,7 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
                 }
             }
         }
-        if effects.ending.is_some()
+        if shown.complete() && effects.ending.is_some()
             && effects.notes.is_empty()
             && engine.terminal_continuation_prompt(receipt)
         {
@@ -237,7 +243,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         .initial_world
         .as_ref()
         .and_then(|origin| origin.creator_rules.as_ref())
-        .and_then(|rules| rules.timed_arrival_v1.as_ref());
+        .and_then(|rules| rules.timed_arrival());
     if let Some((id, _, _)) = arrival_rule.and_then(|_| {
         visible.iter().rev().find_map(|turn| timed_arrival(turn.events))
     }) {
@@ -253,6 +259,24 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
             })
         {
             view["player"]["timed_visitor"] = json!({"id": id, "place": place, "source": source});
+        }
+    }
+    if let Some((actor, _)) = engine.unseen_arrival_actor() {
+        let present = state.actors.get(&actor).is_some_and(|visitor|
+            visitor.alive && visitor.location == self_state.location);
+        view["player"]["scheduled_actor_presence"] = json!({"id": actor, "present": present});
+        if present {
+            // Co-location can establish where the visitor is now. Use the
+            // player's own visible arrival as its source, never the hidden move.
+            if let Some(source) = visible.iter().rev().flat_map(|turn| turn.events.iter().rev())
+                .find_map(|event| match event.outcome() {
+                    Effect::Moved { actor: visitor, to, .. }
+                        if visitor == player && to == &self_state.location => Some(event.sequence()),
+                    _ => None,
+                })
+            {
+                view["player"]["timed_visitor"] = json!({"id": actor, "place": self_state.location, "source": source});
+            }
         }
     }
     if let Some(creator) = &state.creator {

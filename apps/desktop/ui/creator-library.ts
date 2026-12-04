@@ -796,7 +796,7 @@ export async function previewCreatorDraft(
         possessions: [],
         beliefs: [],
     };
-    const timedArrival = checked.creator_rules?.timed_arrival_v1;
+    const timedArrival = checked.creator_rules?.timed_arrival_v2 ?? checked.creator_rules?.timed_arrival_v1;
     if (timedArrival) {
         const from = proposal.characters[castRoles.indexOf(timedArrival.actor)]?.location;
         const to = proposal.locations.findIndex(({ name }) =>

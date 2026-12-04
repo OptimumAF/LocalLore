@@ -564,8 +564,11 @@ impl Engine {
             return Err(Error::TooLarge);
         }
         let (_, events) = self.resolve_turn(request, proposal, creator_recipe)?;
-        let narration = manual_dialogue::narration(&self.seed, request, &events)
-            .unwrap_or_else(|| render(&events));
+        let narration_events = events.split_last()
+            .filter(|(arrival, public)| self.is_unseen_timed_arrival(public, arrival))
+            .map_or(events.as_slice(), |(_, public)| public);
+        let narration = manual_dialogue::narration(&self.seed, request, narration_events)
+            .unwrap_or_else(|| render(narration_events));
         Ok(Receipt {
             request: request.clone(),
             proposal: proposal.clone(),
@@ -627,7 +630,13 @@ impl Engine {
                 outcome,
             });
             sequence = sequence.checked_add(1).ok_or(Error::Rule)?;
-            self.append_timed_arrival(&mut staged, request, &mut sequence, &mut events)?;
+            self.append_timed_arrival(
+                &mut staged,
+                request,
+                &mut sequence,
+                &mut events,
+                creator_timed_arrival::ArrivalPhase::Command { single: proposal.commands.len() == 1 },
+            )?;
         }
         let mut departure = None;
         // A resident's invitation is part of the arrival receipt. The pending

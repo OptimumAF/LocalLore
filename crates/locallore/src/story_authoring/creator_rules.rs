@@ -134,6 +134,8 @@ pub struct CreatorRulesV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timed_arrival_v1: Option<CreatorTimedArrivalV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_arrival_v2: Option<CreatorTimedArrivalV1>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_on: Option<CreatorFollowOnRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub later_assignments: Vec<CreatorLaterAssignmentRule>,
@@ -450,6 +452,10 @@ fn unique_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> bool {
 }
 
 impl CreatorRulesV1 {
+    pub(crate) fn timed_arrival(&self) -> Option<&CreatorTimedArrivalV1> {
+        self.timed_arrival_v2.as_ref().or(self.timed_arrival_v1.as_ref())
+    }
+
     pub fn required_cast(&self) -> usize {
         self.stats
             .iter()
@@ -465,7 +471,7 @@ impl CreatorRulesV1 {
             .chain(self.advancement.iter().map(|a| a.instructor))
             .chain(self.advancement.iter().filter_map(|a| a.beneficiary))
             .chain(self.keeper_loan.iter().map(|loan| loan.keeper))
-            .chain(self.timed_arrival_v1.iter().map(|arrival| arrival.actor))
+            .chain(self.timed_arrival().into_iter().map(|arrival| arrival.actor))
             .chain(self.practical_objects.iter().filter_map(|tool| tool.keeper))
             .chain(CreatorKeeperRoleV1::ALL.into_iter().filter(|role| {
                 self.speaker_agendas
@@ -507,12 +513,15 @@ impl CreatorRulesV1 {
         let reject = |code: &str, issue: &str| {
             if explain { issue.to_owned() } else { code.to_owned() }
         };
-        if self.timed_arrival_v1.as_ref().is_some_and(|arrival| {
+        if self.timed_arrival_v1.is_some() && self.timed_arrival_v2.is_some() {
+            return Err(reject("InvalidTimedArrival", "Choose one timed cast arrival rule."));
+        }
+        if self.timed_arrival().is_some_and(|arrival| {
             arrival.at == 0 || !name(&arrival.destination)
         }) {
             return Err(reject(
                 "InvalidTimedArrival",
-                "timed_arrival_v1 requires a positive story tick and a destination name.",
+                "A timed cast arrival requires a positive story tick and a destination name.",
             ));
         }
         if let Some(rule) = &self.follow_on {

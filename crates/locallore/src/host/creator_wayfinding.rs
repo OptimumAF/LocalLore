@@ -103,6 +103,8 @@ pub struct WayfindingScene {
     /// An earlier acknowledgment by this speaker, shared with this audience.
     #[serde(skip)]
     pub own_detail_acknowledgment: Option<(u64, String, String)>,
+    #[serde(skip)]
+    pub witnessed_scheduled_arrival: Option<(String, bool)>,
     /// Only actions the player names or the present audience has heard about.
     #[serde(skip)]
     pub mentioned_tasks: Vec<String>,
@@ -172,6 +174,18 @@ fn quote<'a>(draft: &'a str, phrase: &str) -> Option<&'a str> {
         .to_ascii_lowercase()
         .find(&phrase.to_ascii_lowercase())?;
     draft.get(start..start + phrase.len())
+}
+
+fn witnessed_scheduled_arrival(engine: &Engine, speaker: &str) -> Option<(String, bool)> {
+    engine.receipts().iter().rev().find_map(|receipt| {
+        let (arrival, public) = receipt.events().split_last()?;
+        if !arrival.witnesses().contains(speaker) || !engine.is_unseen_timed_arrival(public, arrival) {
+            return None;
+        }
+        let crate::contracts::Effect::Moved { actor, .. } = arrival.outcome() else { return None };
+        let traveler = engine.state().actors.get(actor)?;
+        Some((bounded(&traveler.name, 64), actor == speaker))
+    })
 }
 
 fn own_detail_acknowledgment(
@@ -471,6 +485,7 @@ impl Host {
                 .map(|s| s.open_threads_for(speaker, &audience))
                 .unwrap_or_default(),
             own_detail_acknowledgment: own_detail_acknowledgment(engine, speaker, here, &audience, draft),
+            witnessed_scheduled_arrival: witnessed_scheduled_arrival(engine, speaker),
             active_player_goal: engine
                 .state()
                 .creator

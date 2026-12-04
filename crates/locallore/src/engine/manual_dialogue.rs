@@ -2550,7 +2550,7 @@ impl Engine {
             let reply = turn.reply.clone().ok_or(Error::Rule)?;
             let wait = turn.effects.iter().any(|g|g.title=="Time passed");
             if wait
-                && rules.is_some_and(|rules| rules.timed_arrival_v1.is_some())
+                && rules.is_some_and(|rules| rules.timed_arrival().is_some())
                 && !crate::intent_guard::ends_with_elapsed_interval(original)
                 && !crate::intent_guard::chooses_time_passage(original)
             {
@@ -2575,7 +2575,7 @@ impl Engine {
                 elapsed.story_time=to;
                 events.push(elapsed);
                 sequence=sequence.checked_add(1).ok_or(Error::TooLarge)?;
-                self.append_timed_arrival(staged, request, &mut sequence, &mut events)?;
+                self.append_timed_arrival(staged, request, &mut sequence, &mut events, super::creator_timed_arrival::ArrivalPhase::BeforeReply)?;
             }
             let mut listeners=participants.clone();
             if let Some(id)=&turn.delivered_to {listeners.insert(id.clone());}
@@ -2586,6 +2586,10 @@ impl Engine {
             if let Some(id)=&turn.delivered_to { said.participants.insert(id.clone());said.witnesses.insert(id.clone()); }
             said.story_time=staged.story_time;
             events.push(said);
+            if wait {
+                let mut sequence = sequence.checked_add(1).ok_or(Error::TooLarge)?;
+                self.append_timed_arrival(staged, request, &mut sequence, &mut events, super::creator_timed_arrival::ArrivalPhase::AfterReply)?;
+            }
             return Ok(events);
         }
         let work_account = self.literal_trial_report(speaker, text, sequence, recipe)

@@ -895,9 +895,16 @@ export function CreatorRulesEditor({
         speaker_agendas,
         keeper_loan,
     } = value;
-    const arrival = value.timed_arrival_v1;
+    const whileAway = value.timed_arrival_v2 !== undefined;
+    const arrival = value.timed_arrival_v2 ?? value.timed_arrival_v1;
     function change(fields: Partial<CreatorRules>) {
         onChange({ ...value, ...fields });
+    }
+    function changeArrival(next: typeof arrival, whileUnseen = whileAway) {
+        change({
+            timed_arrival_v1: whileUnseen ? undefined : next,
+            timed_arrival_v2: whileUnseen ? next : undefined,
+        });
     }
     return (
         <section
@@ -917,14 +924,14 @@ export function CreatorRulesEditor({
                     <summary>Timed cast arrival</summary>
                     <div className="creator-rule-section">
                         <p>
-                            The character arrives when the player advances story
-                            time at the destination.
+                            Choose who arrives when the player advances story
+                            time across the selected tick.
                         </p>
                         {arrival ? (
                             <RuleCard
                                 heading="Cast arrival"
                                 onRemove={() =>
-                                    change({ timed_arrival_v1: undefined })
+                                    changeArrival(undefined)
                                 }
                             >
                                 <label>
@@ -937,12 +944,7 @@ export function CreatorRulesEditor({
                                                     role === event.target.value,
                                             );
                                             if (actor)
-                                                change({
-                                                    timed_arrival_v1: {
-                                                        ...arrival,
-                                                        actor,
-                                                    },
-                                                });
+                                                changeArrival({ ...arrival, actor });
                                         }}
                                     >
                                         {[
@@ -966,9 +968,7 @@ export function CreatorRulesEditor({
                                     label="Story tick"
                                     value={arrival.at}
                                     onChange={(at) =>
-                                        change({
-                                            timed_arrival_v1: { ...arrival, at },
-                                        })
+                                        changeArrival({ ...arrival, at })
                                     }
                                 />
                                 <TextField
@@ -976,26 +976,27 @@ export function CreatorRulesEditor({
                                     value={arrival.destination}
                                     limit={64}
                                     onChange={(destination) =>
-                                        change({
-                                            timed_arrival_v1: {
-                                                ...arrival,
-                                                destination,
-                                            },
-                                        })
+                                        changeArrival({ ...arrival, destination })
                                     }
                                 />
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={whileAway}
+                                        onChange={(event) => changeArrival(arrival, event.target.checked)}
+                                    />
+                                    Also arrive when the player is away from both places
+                                </label>
                             </RuleCard>
                         ) : (
                             <button
                                 type="button"
                                 className="creator-button"
                                 onClick={() =>
-                                    change({
-                                        timed_arrival_v1: {
-                                            actor: supportingName ? "supporting" : "lead",
-                                            at: 1,
-                                            destination: "",
-                                        },
+                                    changeArrival({
+                                        actor: supportingName ? "supporting" : "lead",
+                                        at: 1,
+                                        destination: "",
                                     })
                                 }
                             >

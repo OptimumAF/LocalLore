@@ -50,7 +50,7 @@ function words(text: string): string {
 }
 
 // An if-clause can describe a deed without asking the player to do it.
-export function asksConditionalQuestion(text: string): boolean {
+function asksConditionalQuestion(text: string): boolean {
     const utterance = text
         .trim()
         .replace(name, "")
@@ -58,6 +58,36 @@ export function asksConditionalQuestion(text: string): boolean {
     return (
         /^if\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
     );
+}
+
+function addressedQuestionAfterPlan(text: string): string | undefined {
+    const parts =
+        /^(?:i(?:['’]ll| will| intend to| plan to))\s+([^,.;!?\r\n]+)(?:\.\s+|\r?\n\s*)([^.!?;\r\n]+\?["\u201d]?)$/i.exec(
+            text.trim(),
+        );
+    if (!parts) return undefined;
+    const [, plan, question] = parts;
+    // Leave present-time cues, explicit promises and additional action clauses
+    // to the usual resolvers. Keep the whole utterance when this is a plan.
+    if (
+        !name.test(question) ||
+        /\b(?:now|immediately|right away|promise|pledge|swear)\b|\b(?:and|but|as|while|then)\s+i\b/i.test(plan)
+    )
+        return undefined;
+    return question;
+}
+
+export function resolveDiscussionQuestion(
+    text: string,
+    play: PlayView,
+    people: readonly string[],
+): ConversationTurn | null {
+    const question =
+        addressedQuestionAfterPlan(text) ??
+        (asksConditionalQuestion(text) ? text : undefined);
+    return question
+        ? resolveGoalConversation(text, play, people, "dialogue", question)
+        : null;
 }
 
 function asksQuestion(text: string): boolean {
@@ -255,12 +285,14 @@ export function resolveGoalConversation(
     play: PlayView,
     people: readonly string[],
     kind: "action" | "dialogue",
+    discussionQuestion?: string,
 ): ConversationTurn | null {
-    const addressed = name.exec(text.trim());
+    const utterance = discussionQuestion ?? text;
+    const addressed = name.exec(utterance.trim());
     const named = (addressed?.[1] ?? addressed?.[2])?.toLowerCase() as
         QuayPerson | undefined;
-    const direct = words(text);
-    const question = asksQuestion(text);
+    const direct = words(utterance);
+    const question = asksQuestion(utterance);
     const saysSomething = addressed && direct && !/^about\b/.test(direct);
     if (addressed && !direct) return null;
     if (kind === "action" && !question && !saysSomething) return null;
@@ -295,8 +327,7 @@ export function resolveGoalConversation(
     }
 
     const value = { audience: [listener], text };
-    if (asksConditionalQuestion(text))
-        return { intent: { kind: "dialogue", value } };
+    if (discussionQuestion) return { intent: { kind: "dialogue", value } };
     const goal = play.goal;
     const topic =
         question || goal?.status === "active"

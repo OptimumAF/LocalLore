@@ -3,7 +3,7 @@ import type { Controller } from "./controller";
 import { mentionsFieldSite, recognizeFieldPlace } from "./field-places";
 import { resolveFrontierTurn } from "./frontier-input";
 import {
-    asksConditionalQuestion,
+    resolveDiscussionQuestion,
     resolveGoalConversation,
 } from "./goal-conversation";
 import {
@@ -214,10 +214,8 @@ export function resolveGoalTurn(
     skillAnswers?: SkillAnswers,
 ): TurnResolution {
     const text = original.trim();
-    if (asksConditionalQuestion(text)) {
-        const discussion = resolveGoalConversation(text, play, world.people, "dialogue");
-        if (discussion) return discussion;
-    }
+    const discussion = resolveDiscussionQuestion(text, play, world.people);
+    if (discussion) return discussion;
     const mixed =
         resolveMixedLanternTurn(original, play, world.people) ??
         resolveActionAndSpeech(original, world, play);

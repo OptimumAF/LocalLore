@@ -45,14 +45,18 @@ struct Question<'a> {
     lines: ReplySet,
 }
 
+fn addressed_body<'a>(text: &'a str, speaker: &str) -> Option<&'a str> {
+    text.trim()
+        .trim_start_matches(['"', '“'])
+        .split_once([',', ':', '!', '—'])
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(speaker))
+        .map(|(_, utterance)| utterance.trim_start())
+}
+
 // Read the question after the condition so a verb in the imagined setup
 // does not turn the answer into a response to a borrowing request.
 fn conditional_consequence(text: &str, speaker: &str) -> Option<Vec<String>> {
-    let text = text.trim().trim_start_matches(['"', '“']);
-    let text = text
-        .split_once([',', ':', '!', '—'])
-        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(speaker))
-        .map_or(text, |(_, utterance)| utterance.trim_start());
+    let text = addressed_body(text, speaker).unwrap_or(text);
     let (setup, consequence) = text.split_once(',')?;
     let setup = prose_words(setup);
     setup
@@ -140,7 +144,15 @@ fn question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
     {
         return None;
     }
-    let topic = subject(&words).or_else(|| {
+    // A plan can mention a different object or action from the question.
+    // Keep the complete Say while using the addressed follow-up first.
+    let asked = text
+        .trim_end()
+        .rsplit_once(['.', '\n'])
+        .and_then(|(_, followup)| addressed_body(followup, speaker))
+        .unwrap_or(text);
+    let asked_words = prose_words(asked);
+    let topic = subject(&asked_words).or_else(|| subject(&words)).or_else(|| {
         // A brief follow-up can carry the last question's subject only within
         // this audience. An intervening turn with anyone else breaks the link.
         if !["there", "where", "look", "check"]
@@ -172,8 +184,8 @@ fn question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
             engine,
             speaker,
             topic,
-            &words,
-            conditional_consequence(text, speaker).as_deref(),
+            &asked_words,
+            conditional_consequence(asked, speaker).as_deref(),
         )?,
     })
 }

@@ -849,6 +849,36 @@ pub(super) fn discuss_reported_plan(
     Some((format!("Open scene: {wire}"), "Discuss what to tell them"))
 }
 
+// Asking to talk, even with a following preference, does not perform an
+// observation. Leave actions and less explicit wording to ordinary planning.
+fn asks_to_talk(draft: &str) -> bool {
+    let lower = draft.to_lowercase();
+    let mut speech_question = false;
+    for clause in lower.split_inclusive(['.', '!', '?', ';', '\n']).map(str::trim) {
+        if clause.is_empty() { continue; }
+        if clause.ends_with('?') {
+            let words = clause.split_whitespace().take(3).collect::<Vec<_>>();
+            if matches!(words.as_slice(), [modal, actor, verb] if
+                matches!(*modal, "can" | "could" | "would" | "should" | "may" | "shall")
+                    && matches!(*actor, "i" | "we" | "you")
+                    && matches!(*verb, "ask" | "tell" | "say" | "explain" | "discuss" | "talk"))
+            {
+                speech_question = true;
+                continue;
+            }
+            return false;
+        }
+        let preference = ["i want them to ", "i want you to ", "i want her to ", "i want him to "]
+            .iter().any(|lead| clause.starts_with(lead));
+        if !preference || [" and ", " then ", ",", ":", "\"", "“", "”"]
+            .iter().any(|part| clause.contains(part))
+        {
+            return false;
+        }
+    }
+    speech_question
+}
+
 pub(super) fn propose(
     scene: &WayfindingScene,
     draft: &str,
@@ -858,7 +888,10 @@ pub(super) fn propose(
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
-    let proposed: Proposal = if elapsed_interval {
+    let speech = asks_to_talk(draft);
+    let proposed: Proposal = if speech {
+        Proposal { act: Act::Respond, detail: String::new(), purpose: String::new() }
+    } else if elapsed_interval {
         Proposal { act: Act::Wait, detail: String::new(), purpose: String::new() }
     } else {
         let phrases = detail_slate(scene, draft, &shared);
@@ -883,7 +916,9 @@ pub(super) fn propose(
     // In a compound turn the player may retire a method and then state a
     // different objective. Consider the last stated purpose independently.
     let retiring_tactic = scene.retires_tactic(explicit.unwrap_or(draft));
-    let mut act = if elapsed_interval {
+    let mut act = if speech {
+        Act::Respond
+    } else if elapsed_interval {
         Act::Wait
     } else if performs_display {
         Act::Observe
@@ -909,7 +944,7 @@ pub(super) fn propose(
     } else {
         ""
     };
-    let purpose = if retiring_tactic || elapsed_interval || performs_display {
+    let purpose = if retiring_tactic || elapsed_interval || performs_display || speech {
         ""
     } else {
         explicit.unwrap_or_else(|| {
@@ -1004,7 +1039,7 @@ pub(super) fn propose(
             candidate: None,
         });
     };
-    if !elapsed_interval && explicit.is_none() && !retiring_tactic {
+    if !speech && !elapsed_interval && explicit.is_none() && !retiring_tactic {
         if let Some(division) = super::division::spoken_work_counteroffer(draft, &line) {
             let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft,"division":division}));
             let label = "Record the conditional work offer";

@@ -97,6 +97,16 @@ function asksQuestion(text: string): boolean {
     );
 }
 
+function asksForOwnAccount(text: string, question: string): boolean {
+    const utterance = text.trim().replace(name, "").trim();
+    return (
+        /^[^.!?;\r\n"“”]+\?$/.test(utterance) &&
+        /^(?:(?:what|where|when|how|which)\b.*? )?(?:did i (?:tell you|say)|have i told you)\b.*\b(?:about|saw|found|counted|noticed|heard|read|felt|checked)\b/.test(
+            question,
+        )
+    );
+}
+
 function spokenTopic(text: string): Topic | undefined {
     const phrase = words(text);
     if (
@@ -339,7 +349,8 @@ export function resolveGoalConversation(
     }
 
     const value = { audience: [listener], text };
-    if (discussionQuestion) return { intent: { kind: "dialogue", value } };
+    if (discussionQuestion || (question && asksForOwnAccount(utterance, direct)))
+        return { intent: { kind: "dialogue", value } };
     const goal = play.goal;
     const topic =
         question || goal?.status === "active"

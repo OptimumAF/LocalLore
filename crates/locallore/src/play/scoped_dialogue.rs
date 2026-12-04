@@ -4,7 +4,8 @@ use super::*;
 
 pub(crate) const PROMPT_VERSION: &str = "locallore-scoped-dialogue-v2";
 pub(crate) const LEGACY_PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
-pub(crate) const REPORTED_PROMPT_VERSION: &str = "locallore-scoped-reported-account-v1";
+pub(crate) const REPORTED_PROMPT_VERSION_V1: &str = "locallore-scoped-reported-account-v1";
+pub(crate) const REPORTED_PROMPT_VERSION: &str = "locallore-scoped-reported-account-v2";
 pub(crate) const POLICY: &str = "scoped-authored-dialogue-v1";
 const GIFT_REPLY_POLICY: &str = "scoped-authored-action-reply-v1";
 const REPORTED_ACCOUNT_POLICY: &str = "scoped-reported-account-v1";
@@ -157,6 +158,7 @@ enum QuestionWording {
     AddressedFollowup,
     WholeTurn,
     BeforeConditionalAnswers,
+    ReportedAccountV1,
     ReportedAccount,
 }
 
@@ -219,7 +221,11 @@ fn account_topic(question: &str, speaker: &str) -> Option<Vec<String>> {
 
 /// Report the player's own stated observation to a listener who heard it.
 /// It is a quotation, leaving facts and witness observations untouched.
-fn reported_account<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
+fn reported_account<'a>(
+    engine: &Engine,
+    request: &'a Request,
+    wording: QuestionWording,
+) -> Option<Question<'a>> {
     let (text, speaker, kind) = addressed_speech(&request.intent)?;
     if kind != ReplyKind::Dialogue {
         return None;
@@ -244,6 +250,9 @@ fn reported_account<'a>(engine: &Engine, request: &'a Request) -> Option<Questio
                 && words.get(1).is_some_and(|word| observation_word(word))
                 && topic.iter().all(|term| words.iter().any(|word| {
                     word.trim_end_matches('s') == term.trim_end_matches('s')
+                        || (wording == QuestionWording::ReportedAccount
+                            && term == "inside"
+                            && matches!(word.as_str(), "in" | "within"))
                 }))).then_some(quote)
         });
     let lines = match prior {
@@ -267,7 +276,8 @@ fn reported_account<'a>(engine: &Engine, request: &'a Request) -> Option<Questio
 
 #[cfg(feature = "host")]
 fn current_question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
-    reported_account(engine, request).or_else(|| question(engine, request, QuestionWording::AddressedFollowup))
+    reported_account(engine, request, QuestionWording::ReportedAccount)
+        .or_else(|| question(engine, request, QuestionWording::AddressedFollowup))
 }
 
 fn question<'a>(
@@ -275,8 +285,8 @@ fn question<'a>(
     request: &'a Request,
     wording: QuestionWording,
 ) -> Option<Question<'a>> {
-    if wording == QuestionWording::ReportedAccount {
-        return reported_account(engine, request);
+    if matches!(wording, QuestionWording::ReportedAccountV1 | QuestionWording::ReportedAccount) {
+        return reported_account(engine, request, wording);
     }
     if engine.seed().id != crate::lantern_adventure::SEED_ID {
         return None;
@@ -521,6 +531,7 @@ pub(crate) fn validate(
     let wording = match record.prompt_version.as_str() {
         PROMPT_VERSION => QuestionWording::AddressedFollowup,
         LEGACY_PROMPT_VERSION => QuestionWording::WholeTurn,
+        REPORTED_PROMPT_VERSION_V1 => QuestionWording::ReportedAccountV1,
         REPORTED_PROMPT_VERSION => QuestionWording::ReportedAccount,
         _ => return Err(Error::Narration),
     };

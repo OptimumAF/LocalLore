@@ -632,7 +632,37 @@ export class AuthorController {
             this.fail(Error("Unavailable"));
             return;
         }
-        const input = this.state.input;
+        await this.lookupInput(this.state.input);
+    }
+    async lookupDraft(originalParentRevision: number) {
+        const context = this.context;
+        if (
+            !context ||
+            !authorAvailable(context) ||
+            this.state.busy ||
+            this.state.uncertain
+        ) {
+            this.fail(Error("Unavailable"));
+            return;
+        }
+        if (!this.state.authorConsent) {
+            this.fail(Error("AuthorConsentRequired"));
+            return;
+        }
+        try {
+            if (originalParentRevision > context.head) throw Error("Stale");
+            await this.lookupInput(
+                authorRequest(
+                    context,
+                    this.state.draft,
+                    originalParentRevision,
+                ),
+            );
+        } catch (error) {
+            this.fail(error);
+        }
+    }
+    private async lookupInput(input: AuthorInput) {
         try {
             const selectedKey = this.key,
                 generation = this.serial;

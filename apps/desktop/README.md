@@ -240,6 +240,11 @@ automatically. Corrected timelines use scoped native Play and inspection views.
 Legacy debugging, readable inspection exports and derived
 memory maintenance remain unavailable for that domain version. See the
 [author/scoped-Play verification](../../docs/desktop/M08_AUTHOR_NATIVE_UI_QUALIFICATION_2026-10-23.md).
+If a correction’s outcome is unclear after restart, open its original parent in
+Story Lab’s omniscient view. Re-enter the exact correction details, acknowledge
+private author access, then open **Check a previously submitted correction**.
+Enter the parent revision from the original impact preview and choose **Check
+saved correction**. This reads the matching saved outcome.
 
 In **Settings → Save archives**, choose a local archive file, review the story and
 confirm import to add it to the library. To export a full private snapshot, open

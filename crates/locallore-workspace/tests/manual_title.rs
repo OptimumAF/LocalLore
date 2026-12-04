@@ -57,6 +57,59 @@ fn garden_fixture() -> (Value, Value) {
 }
 
 #[test]
+fn detail_candidates_match_words_from_one_shared_evidence_row() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-detail-names-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let (input, mut proposal) = garden_fixture();
+    proposal["locations"][0]["description"] = json!("The old trail curves toward the glass.");
+    proposal["facts"] = json!([
+        {"text":"A painted sign reads brass","known_by":[0,1],"discoverable_at":null},
+        {"text":"hinge requests go to Rhea","known_by":[0,1],"discoverable_at":null},
+        {"text":"The opal catch opens at dawn.","known_by":[1],"discoverable_at":null}
+    ]);
+    let review = call(
+        &host,
+        json!({
+            "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden"
+        }),
+    );
+    let opened = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"ca2c4496c3254ad197ce2b2ecbeebea9"
+        }),
+    );
+    let mut scene = host
+        .creator_wayfinding_scene(
+            opened["session"].as_str().unwrap(),
+            &serde_json::from_value(opened["scope"].clone()).unwrap(),
+            0,
+            review["cast"][0]["id"].as_str().unwrap(),
+            "I lay a rail across the path.",
+            &[],
+        )
+        .ok()
+        .expect("reviewed native scene");
+    assert!(scene.has_established_detail("OLD TRAIL"));
+    assert!(!scene.has_established_detail("rail"));
+    assert!(!scene.has_established_detail("opal catch"));
+    assert!(!scene.has_established_detail(""));
+
+    scene.evidence = vec![
+        "A painted sign reads brass".into(),
+        "hinge requests go to Rhea".into(),
+    ];
+    assert!(scene.has_established_detail("brass"));
+    assert!(scene.has_established_detail("hinge"));
+    assert!(!scene.has_established_detail("brass hinge"));
+}
+
+#[test]
 fn gratitude_does_not_recruit_the_listener() {
     use locallore::host::creator_voice::WayfindingReading;
 

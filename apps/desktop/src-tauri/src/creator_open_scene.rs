@@ -416,8 +416,6 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
             }
         }
     }
-    let room = scene.evidence.iter().chain(scene.current_place.iter())
-        .chain(scene.opening_evidence.iter()).cloned().collect::<Vec<_>>().join(" ").to_lowercase();
     let introduced = shared
         .iter()
         .filter_map(|s| s.strip_prefix("Introduced in the scene: "))
@@ -434,7 +432,7 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
         phrases = direct;
         phrases.push(String::new());
     } else {
-        phrases.retain(|p| p.is_empty() || !room.contains(&p.to_lowercase()));
+        phrases.retain(|p| p.is_empty() || !scene.has_established_detail(p));
         let input = draft.to_lowercase();
         let introduced_with_article = |term: &String| {
             let phrase = term.to_lowercase();
@@ -846,7 +844,11 @@ pub(super) fn propose(
             max_tokens: 85,
         })
         .ok()?;
-        serde_json::from_str(&raw).ok()?
+        let proposed: Proposal = serde_json::from_str(&raw).ok()?;
+        if !phrases.contains(&proposed.detail) {
+            return None;
+        }
+        proposed
     };
     let selected = quotes_from(draft, &proposed.detail, 72);
     let explicit = personal_purpose(draft);

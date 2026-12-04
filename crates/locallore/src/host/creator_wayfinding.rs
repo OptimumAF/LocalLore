@@ -718,6 +718,21 @@ fn gratitude_only(draft: &str, speaker: &str) -> bool {
 }
 
 impl WayfindingScene {
+    /// Check a whole phrase within one source the current audience can use.
+    pub fn has_established_detail(&self, detail: &str) -> bool {
+        let detail = words(detail).collect::<Vec<_>>();
+        !detail.is_empty()
+            && self
+                .evidence
+                .iter()
+                .chain(self.current_place.iter())
+                .chain(self.opening_evidence.iter())
+                .any(|source| {
+                    let words = words(source).collect::<Vec<_>>();
+                    words.windows(detail.len()).any(|known| known == detail)
+                })
+    }
+
     pub fn retires_tactic(&self, draft: &str) -> bool {
         let Some(goal) = &self.active_player_goal else {
             return false;

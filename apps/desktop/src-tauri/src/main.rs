@@ -751,13 +751,15 @@ fn main() {
                 path
             };
             let profile = path.parent().ok_or_else(|| std::io::Error::other("InvalidInput"))?;
-            let ownership = profile_ownership::ProfileOwnership::acquire(profile).map_err(|error| {
-                if error.kind() == std::io::ErrorKind::WouldBlock {
-                    std::io::Error::new(error.kind(), "This LocalLore profile is already open. Return to its window or open a different profile.")
-                } else {
-                    error
+            let ownership = match profile_ownership::ProfileOwnership::acquire(profile) {
+                Ok(ownership) => ownership,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    eprintln!("This LocalLore profile is already open. Return to its window or open a different profile.");
+                    app.handle().exit(0);
+                    return Ok(());
                 }
-            })?;
+                Err(error) => return Err(error.into()),
+            };
             app.manage(ownership);
             #[cfg(feature = "dev-harness")]
             if harness::active()
@@ -880,6 +882,10 @@ fn main() {
         .expect("desktop startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                // An already-owned profile exits before setting up a workspace.
+                if app.try_state::<WorkspaceState>().is_none() {
+                    return;
+                }
                 #[cfg(feature = "dev-harness")]
                 if harness::active() && code.is_none() && !shutdown_harness::finishing() {
                     api.prevent_exit();

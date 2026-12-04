@@ -44,6 +44,7 @@ mod memory_maintenance_commands;
 mod model_commands;
 mod models;
 mod player_preferences;
+mod profile_ownership;
 mod player_stdio;
 mod player_transfer;
 mod portable_title;
@@ -749,6 +750,15 @@ fn main() {
             } else {
                 path
             };
+            let profile = path.parent().ok_or_else(|| std::io::Error::other("InvalidInput"))?;
+            let ownership = profile_ownership::ProfileOwnership::acquire(profile).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    std::io::Error::new(error.kind(), "This LocalLore profile is already open. Return to its window or open a different profile.")
+                } else {
+                    error
+                }
+            })?;
+            app.manage(ownership);
             #[cfg(feature = "dev-harness")]
             if harness::active()
                 && std::env::var("LOCALLORE_D08_TIMELINE_HARNESS").as_deref() == Ok("1")

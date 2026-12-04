@@ -2,7 +2,7 @@
 //! Full-private, accepted-history-only portable JSON. No file/model/network API.
 #[path = "reader_archive.rs"]
 mod reader_archive;
-use crate::{turns, StorageError, Store, TurnError, SCHEMA_VERSION};
+use crate::{turns, StorageError, Store, TurnError};
 use locallore::{
     author_correction::CanonicalRecord,
     contracts::{
@@ -25,6 +25,7 @@ pub const SUPPORTED_ARCHIVE_VERSIONS: [u16; 3] = [1, 2, 3];
 const ARCHIVE_VERSION_V1: u16 = 1;
 const ARCHIVE_VERSION_V2: u16 = 2;
 const ARCHIVE_VERSION_V3: u16 = 3;
+
 pub const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_ARCHIVE_BRANCHES: usize = 32;
 pub const MAX_MODEL_REFERENCES: usize = 64;
@@ -36,6 +37,14 @@ const TRANSCRIPT: &str = "accepted_request_intent_and_narration_v1";
 const TRANSCRIPT_V3: &str = "accepted_canonical_records_v2";
 const WARNING: &str = "Full private story: all timelines, hidden seed facts, accepted input/narration and model/timing/provenance metadata. No weights, separate traces/raw prompt logs, caches or noncommitted workflow keys/status. Imported sessions must not resume old pending operations.";
 const WARNING_V3: &str = "Full private story: all timelines, hidden seed facts, author corrections/reasons/prior truth, private discovery source bindings, accepted input/narration and model/timing/provenance metadata. Accepted records include play and author corrections. No weights, separate traces/raw prompts, caches or noncommitted workflow keys/status. Imported sessions must not resume old pending operations.";
+
+// Portable compatibility is qualified separately from physical Store migrations.
+fn supports_source_database_schema(version: u16, schema: u32) -> bool {
+    matches!(
+        (version, schema),
+        (ARCHIVE_VERSION_V1, 1..=5) | (ARCHIVE_VERSION_V2, 3..=5) | (ARCHIVE_VERSION_V3, 5)
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchiveError {
@@ -604,33 +613,33 @@ fn validate_canonical(
     bytes: usize,
     cancel: &dyn Fn() -> bool,
 ) -> Result<ValidatedArchive> {
-    let version = raw["version"].as_u64().ok_or(ArchiveError::Unsupported)?;
-    if raw["format"] != FORMAT
-        || !matches!(version, 1..=3)
-        || raw["canonicalization"] != CANONICALIZATION
-    {
+    let version = raw["version"]
+        .as_u64()
+        .and_then(|version| u16::try_from(version).ok())
+        .filter(|version| SUPPORTED_ARCHIVE_VERSIONS.contains(version))
+        .ok_or(ArchiveError::Unsupported)?;
+    if raw["format"] != FORMAT || raw["canonicalization"] != CANONICALIZATION {
         return Err(ArchiveError::Unsupported);
     }
-    if version == u64::from(ARCHIVE_VERSION_V3)
-        && (raw["payload"]["domain_version"] != 2
-            || raw["payload"]["source_database_schema_version"] != 5
-            || raw["payload"]["transcript"] != TRANSCRIPT_V3)
-    {
-        return Err(ArchiveError::Unsupported);
+    let mixed = version == ARCHIVE_VERSION_V3;
+    if mixed {
+        let payload = &raw["payload"];
+        let source_schema = payload["source_database_schema_version"]
+            .as_u64()
+            .and_then(|schema| u32::try_from(schema).ok());
+        if payload["domain_version"] != 2
+            || !source_schema.is_some_and(|schema| supports_source_database_schema(version, schema))
+            || payload["transcript"] != TRANSCRIPT_V3
+        {
+            return Err(ArchiveError::Unsupported);
+        }
     }
-    validate_version_fields(&raw, version as u16)?;
+    validate_version_fields(&raw, version)?;
     let envelope: Envelope = serde_json::from_value(raw).map_err(|_| ArchiveError::Malformed)?;
     let payload = &envelope.payload;
-    let mixed = envelope.version == ARCHIVE_VERSION_V3;
     if envelope.privacy != "full_private"
-        || if mixed {
-            payload.domain_version != 2 || payload.source_database_schema_version != 5
-        } else {
-            payload.domain_version != VERSION
-                || !(1..=SCHEMA_VERSION).contains(&payload.source_database_schema_version)
-                || envelope.version == ARCHIVE_VERSION_V2
-                    && !(3..=5).contains(&payload.source_database_schema_version)
-        }
+        || payload.domain_version != if mixed { 2 } else { VERSION }
+        || !supports_source_database_schema(version, payload.source_database_schema_version)
         || payload.story.seed.version != VERSION
         || payload.transcript != if mixed { TRANSCRIPT_V3 } else { TRANSCRIPT }
     {
@@ -944,14 +953,6 @@ impl Store {
                 });
             }
         }
-        if mixed && source_database_schema_version != 5 {
-            return Err(ArchiveError::Unsupported);
-        }
-        if mixed && persisted_bytes > MAX_HISTORY_BYTES {
-            return Err(ArchiveError::TooLarge);
-        }
-        let (policies, models) = references(records.iter().filter_map(CanonicalRecord::receipt))?;
-        check(cancel)?;
         let version = if mixed {
             ARCHIVE_VERSION_V3
         } else if retired_branch_ids.is_empty() {
@@ -959,6 +960,14 @@ impl Store {
         } else {
             ARCHIVE_VERSION_V2
         };
+        if !supports_source_database_schema(version, source_database_schema_version) {
+            return Err(ArchiveError::Unsupported);
+        }
+        if mixed && persisted_bytes > MAX_HISTORY_BYTES {
+            return Err(ArchiveError::TooLarge);
+        }
+        let (policies, models) = references(records.iter().filter_map(CanonicalRecord::receipt))?;
+        check(cancel)?;
         if !mixed {
             for branch in &mut branches {
                 branch.local_receipts = branch.local_records.take();

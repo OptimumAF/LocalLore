@@ -9,6 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from runpy import run_path
+
+gui_executable_header = run_path(str(Path(__file__).with_name("desktop_package_fixture.py")))["gui_executable_header"]
+
 spec = importlib.util.spec_from_file_location('desktop_license_package', Path(__file__).with_name('desktop-package.py'))
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
@@ -98,7 +102,7 @@ class LicenseTests(unittest.TestCase):
 
     def packet(self):
         notices, _, report = self.collected()
-        files = {'LocalLore Desktop.exe': b'MZ synthetic application, never executed',
+        files = {'LocalLore Desktop.exe': gui_executable_header(),
                  'runtime/locallore-llama-worker.exe': self.worker,
                  'runtime/profile-v1.json': package.encode({'runtime_commit': package.RUNTIME_COMMIT, 'downloads': False}),
                  'README.txt': b'synthetic readme', **notices}
@@ -250,10 +254,10 @@ class LicenseTests(unittest.TestCase):
     def test_actual_public_catalog_is_exact_and_all_resource_hashes_match(self):
         with patch.object(package, 'ROOT', REAL_ROOT), patch.object(package, 'WORKER_SHA', REAL_WORKER):
             c, _ = package.license_catalog()
-            self.assertEqual(len(c['packages']), 257)
-            self.assertEqual((c['registry_count'], c['local_count']), (251, 6))
+            self.assertEqual(len(c['packages']), 264)
+            self.assertEqual((c['registry_count'], c['local_count']), (258, 6))
             self.assertEqual(len(c['mpl_sources']), 5)
-            self.assertEqual(sum(p['bytes'] for p in c['mpl_sources']), 150290)
+            self.assertEqual(sum(p['bytes'] for p in c['mpl_sources']), 150727)
             self.assertIn('licenses/desktop', package.SOURCE_PATHS)
             for item in [n for p in c['packages'] for n in p['notices']] + c['additional_notices']:
                 if item['origin'] == 'resource':

@@ -398,6 +398,8 @@ pub struct PlayCoverageRecord {
     pub cached_event_candidates: usize,
     pub raw_event_candidates: usize,
 }
+const ACTOR_MEMORY_CONTEXT_RECORD_VERSION: u16 = 3;
+
 /// Bounded receipt metadata describing the actual compiler call. Persisted counts
 /// cannot authenticate its source cache or demonstrate saved work/model quality.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -697,20 +699,30 @@ fn validate_memory_context_record(
     approved: &Receipt,
     record: &PlayRecord,
 ) -> Result<(), Error> {
-    if record.context_policy.is_none()
-        || !record
-            .context
-            .as_ref()
-            .is_some_and(|context| context.valid_v2(engine, approved))
-    {
+    let policy = record.context_policy.ok_or(Error::Narration)?;
+    let context = record.context.as_ref().ok_or(Error::Narration)?;
+    let c = &context.coverage;
+    if context.version == ACTOR_MEMORY_CONTEXT_RECORD_VERSION {
+        return (engine.domain_version() == 2
+            && policy == PlayContextPolicy::StateRelevantMemoryV1
+            && context.valid_version(
+                engine,
+                approved,
+                ACTOR_MEMORY_CONTEXT_RECORD_VERSION,
+                crate::context_compiler::POLICY_COMPILER_VERSION,
+            )
+            && c.mode == PlayCoverageMode::Verified
+            && c.covered_through > 0
+            && c.timespan_fallback_packets == 0)
+            .then_some(())
+            .ok_or(Error::Narration);
+    }
+    if !context.valid_v2(engine, approved) {
         return Err(Error::Narration);
     }
-    // These current compiler branches refuse before inspecting any proof. A
-    // finite generic coverage tuple must not claim work they cannot perform.
-    if engine.domain_version() != 1
-        || record.context_policy == Some(PlayContextPolicy::StateRecentTranscriptV1)
-    {
-        let c = &record.context.as_ref().ok_or(Error::Narration)?.coverage;
+    // Version 2 records preserve the existing raw-only Domain2 and recent
+    // policy contract. A newer cached record uses its own explicit version.
+    if engine.domain_version() != 1 || policy == PlayContextPolicy::StateRecentTranscriptV1 {
         if c.mode != PlayCoverageMode::Raw
             || c.set_fallback_reason != Some(PlayMemoryFallback::Unsupported)
             || c.packets_used != 0

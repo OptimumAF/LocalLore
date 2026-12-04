@@ -300,16 +300,14 @@ pub(super) fn collect(
     if construction.is_current() && (engine.domain_version() != 1 || construction.is_recent()) {
         // Only the relevant-memory Director can reuse the exact player's
         // Domain2 prefix. The recent policy keeps its original transcript.
-        let mut reason = MemoryFallbackReason::Unsupported;
         if let (false, Role::Director, Input::Actor(proof)) =
             (construction.is_recent(), request.role, &input)
         {
-            match collect_actor(engine, request, proof, rows, bytes, cancel)? {
-                Some(state) => return Ok(state),
-                None => reason = MemoryFallbackReason::Binding,
+            if let Some(state) = collect_actor(engine, request, proof, rows, bytes, cancel)? {
+                return Ok(state);
             }
         }
-        let mut state = ObservationInput::raw(reason, 0);
+        let mut state = ObservationInput::raw(MemoryFallbackReason::Unsupported, 0);
         let mut seen = BTreeSet::new();
         state.diagnostics.raw_event_candidates = append_raw(
             engine,

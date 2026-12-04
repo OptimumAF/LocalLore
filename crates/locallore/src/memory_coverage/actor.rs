@@ -63,11 +63,7 @@ pub struct VerifiedActorCoverage {
 }
 
 impl VerifiedActorCoverage {
-    pub(crate) fn matches(
-        &self,
-        engine: &Engine,
-        request: &CoverageRequest,
-    ) -> Result<bool> {
+    pub(crate) fn matches(&self, engine: &Engine, request: &CoverageRequest) -> Result<bool> {
         if engine.scope() != &request.scope
             || engine.revision() != request.expected_head
             || request.observer != engine.seed().player
@@ -75,7 +71,10 @@ impl VerifiedActorCoverage {
         {
             return Ok(false);
         }
-        Ok(engine.accepted_history_basis().map_err(|_| CoverageError::Source)? == self.basis)
+        Ok(engine
+            .accepted_history_basis()
+            .map_err(|_| CoverageError::Source)?
+            == self.basis)
     }
 }
 
@@ -175,8 +174,12 @@ pub fn verify_player_actor_coverage(
             .accepted_history_basis_at(end)
             .map_err(|_| CoverageError::Source)?;
         let candidate = encode_actor_observation_packet(
-            &request.scope, &request.observer, (cursor, end), count,
-            &prefix.domain2_memory_packet_binding(), &observations,
+            &request.scope,
+            &request.observer,
+            (cursor, end),
+            count,
+            &prefix.domain2_memory_packet_binding(),
+            &observations,
         );
         if !candidate.is_ok_and(|rebuilt| rebuilt == *encoded) {
             return Ok(CoverageRead::RawFallback(F::SourceMismatch));
@@ -191,7 +194,9 @@ pub fn verify_player_actor_coverage(
     if cursor != through {
         return Ok(CoverageRead::RawFallback(F::Gap));
     }
-    let basis = engine.accepted_history_basis().map_err(|_| CoverageError::Source)?;
+    let basis = engine
+        .accepted_history_basis()
+        .map_err(|_| CoverageError::Source)?;
     check(cancel)?;
     Ok(CoverageRead::VerifiedActor(VerifiedActorCoverage {
         observer: request.observer.clone(),

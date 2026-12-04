@@ -27,6 +27,8 @@ A **played adventure** includes player dialogue, private character knowledge and
 
 **Read a record outside the game.** For a compatible story session, Story Lab’s **Inspection snapshots → Privacy scope** offers counts-only diagnostics or a private player-visible record. Preview the snapshot, check the scope, and save the folder to inspect its manifest and JSON files. Use the title or adventure transfer above when someone wants to play. [Snapshot contents and supported views](../desktop/D03_NATIVE_EXPORT.md)
 
+**Continue a campaign in Play.** Use Story Lab to inspect Lantern Quay campaigns started in Play. Choose **Library → Continue** to write the next turn in Play.
+
 **Get help.** Report the Windows edition, source/ZIP hash, title version and smallest steps someone can repeat, using invented text. Do not post Player Data, adventure archives, credentials or complete transcripts publicly. Use [issues for product bugs](https://github.com/OptimumAF/LocalLore/issues) and [private vulnerability reporting](https://github.com/OptimumAF/LocalLore/security).
 
 ## Build the Windows player

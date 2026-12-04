@@ -5,6 +5,7 @@ use locallore::{
     author_correction::{AuthorCorrectionInputV1, AuthorCorrectionOperationV1, CanonicalRecord},
     contracts::*,
     engine::Engine,
+    memory_coverage::MAX_PACKET_BYTES,
 };
 use locallore_storage::{
     derived_memory::MemoryError, memory_jobs::MemoryJobRequest, validate_archive, ArchiveError,
@@ -245,6 +246,45 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .collect::<Vec<_>>(),
         ["PRIVATE_B", "PRIVATE_B", "OBSERVED_A"]
     );
+    let packet = source
+        .rebuild_domain2_memory_packet(&request, selected, 1, 6, &|| false)
+        .unwrap();
+    assert_eq!(packet.source(), &window);
+    let envelope: Value = serde_json::from_slice(packet.bytes()).unwrap();
+    assert_eq!(envelope["version"], 3);
+    assert_eq!(
+        envelope["method"],
+        "deterministic-actor-observation-extractive-v3"
+    );
+    assert_eq!(envelope["scope"], serde_json::to_value(&a).unwrap());
+    assert_eq!(envelope["observer"], "player");
+    assert_eq!(envelope["from_exclusive"], 1);
+    assert_eq!(envelope["through_revision"], 6);
+    assert_eq!(envelope["record_count"], 4);
+    assert_eq!(
+        envelope["observations"],
+        serde_json::to_value(window.observations()).unwrap()
+    );
+    assert!(envelope["prefix_sha256"].as_str().is_some_and(|value| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    }));
+    let packet_text = std::str::from_utf8(packet.bytes()).unwrap();
+    assert!(!packet_text.contains("PRIVATE_AUTHOR_REASON"));
+    assert!(!packet_text.contains("SIBLING_PRIVATE_CANARY"));
+    let tampered = packet_text.replacen("PRIVATE_B", "FABRICATED_WITNESS", 1);
+    assert_eq!(
+        source
+            .verify_domain2_memory_packet(&request, selected, 1, 6, tampered.as_bytes(), &|| false),
+        Err(MemoryError::Integrity)
+    );
+    let old = packet_text.replacen("\"version\":3", "\"version\":2", 1);
+    assert_eq!(
+        source.verify_domain2_memory_packet(&request, selected, 1, 6, old.as_bytes(), &|| false),
+        Err(MemoryError::Integrity)
+    );
     let author_only = source
         .rebuild_domain2_memory_source(&request, selected, 1, 2, &|| false)
         .unwrap();
@@ -270,6 +310,19 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
     let mira = source
         .rebuild_domain2_memory_source(&mira_request, selected, 1, 6, &|| false)
         .unwrap();
+    assert_eq!(
+        source
+            .verify_domain2_memory_packet(&mira_request, selected, 1, 6, packet.bytes(), &|| false),
+        Err(MemoryError::Integrity)
+    );
+    assert_eq!(
+        source.verify_domain2_memory_packet(&request, selected, 1, 5, packet.bytes(), &|| false),
+        Err(MemoryError::Integrity)
+    );
+    assert_eq!(
+        source.verify_domain2_memory_packet(&request, selected, 1, 6, packet.bytes(), &|| true),
+        Err(MemoryError::Cancelled)
+    );
     let mira_text = serde_json::to_string(mira.observations()).unwrap();
     assert!(!mira_text.contains("PRIVATE_B"));
     assert!(!mira_text.contains("PRIVATE_AUTHOR_REASON"));
@@ -403,6 +456,12 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .unwrap(),
         window
     );
+    assert_eq!(
+        reopened
+            .verify_domain2_memory_packet(&request, selected, 1, 6, packet.bytes(), &|| false)
+            .unwrap(),
+        packet
+    );
     let db = rusqlite::Connection::open_with_flags(
         temp.0.join("target.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -418,7 +477,22 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
     assert_eq!(derived, (0, 0));
     drop(db);
     wait(&mut reopened, &a, "continue-once");
-    assert_eq!(reopened.resume(&a).unwrap().engine.revision(), 7);
+    let appended = reopened.resume(&a).unwrap().engine;
+    assert_eq!(appended.revision(), 7);
+    assert_eq!(
+        reopened.verify_domain2_memory_packet(&request, selected, 1, 6, packet.bytes(), &|| false),
+        Err(MemoryError::Stale)
+    );
+    let current = MemoryJobRequest {
+        expected_head: appended.revision(),
+        ..request.clone()
+    };
+    assert_eq!(
+        reopened
+            .verify_domain2_memory_packet(&current, &appended, 1, 6, packet.bytes(), &|| false)
+            .unwrap(),
+        packet
+    );
     assert_eq!(
         reopened.rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false),
         Err(MemoryError::Stale)
@@ -492,6 +566,82 @@ fn equal_projection_and_head_cannot_erase_different_private_author_sources() {
         y.rebuild_domain2_memory_source(&request, &left_engine, 0, 1, &|| false),
         Err(MemoryError::Stale)
     );
+    let left_packet = x
+        .rebuild_domain2_memory_packet(&request, &left_engine, 0, 1, &|| false)
+        .unwrap();
+    let right_packet = y
+        .rebuild_domain2_memory_packet(&request, &right_engine, 0, 1, &|| false)
+        .unwrap();
+    let mut l: Value = serde_json::from_slice(left_packet.bytes()).unwrap();
+    let mut r: Value = serde_json::from_slice(right_packet.bytes()).unwrap();
+    assert_eq!(l["observations"], json!([]));
+    assert_ne!(
+        l.as_object_mut().unwrap().remove("prefix_sha256"),
+        r.as_object_mut().unwrap().remove("prefix_sha256")
+    );
+    assert_eq!(l, r);
+    assert_eq!(
+        y.verify_domain2_memory_packet(&request, &right_engine, 0, 1, left_packet.bytes(), &|| {
+            false
+        }),
+        Err(MemoryError::Integrity)
+    );
+}
+
+#[test]
+fn exact_actor_packet_refuses_a_larger_real_window_without_writing_rows() {
+    let temp = Temp::new();
+    let mut store = temp.open("packet-size.sqlite");
+    let root = create(&mut store, "quay");
+    let (scope, _) = author(&mut store, &root, "review", "OBSERVED_A", "PRIVATE_B");
+    for turn in 0..8 {
+        apply(
+            &mut store,
+            &scope,
+            &format!("speech-{turn}"),
+            vec![
+                Command::Say {
+                    text: "q".repeat(MAX_TEXT_BYTES),
+                    audience: ["mira".into()].into(),
+                };
+                4
+            ],
+        );
+    }
+    let engine = store.resume(&scope).unwrap().engine;
+    let request = MemoryJobRequest {
+        scope,
+        observer: "mira".into(),
+        expected_head: engine.revision(),
+    };
+    let source = store
+        .rebuild_domain2_memory_source(&request, &engine, 1, request.expected_head, &|| false)
+        .unwrap();
+    assert_eq!(source.observations().len(), 32);
+    let first = store
+        .rebuild_domain2_memory_packet(&request, &engine, 1, 5, &|| false)
+        .unwrap();
+    assert!(first.bytes().len() < MAX_PACKET_BYTES);
+    assert_eq!(
+        store.rebuild_domain2_memory_packet(&request, &engine, 1, request.expected_head, &|| false),
+        Err(MemoryError::TooLarge)
+    );
+    let oversized = vec![0; MAX_PACKET_BYTES + 1];
+    assert_eq!(
+        store.verify_domain2_memory_packet(&request, &engine, 1, 5, &oversized, &|| false),
+        Err(MemoryError::TooLarge)
+    );
+    let db = rusqlite::Connection::open_with_flags(
+        temp.0.join("packet-size.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let stored: i64 = db
+        .query_row("SELECT count(*) FROM memory_job_packets", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, 0);
 }
 
 #[test]

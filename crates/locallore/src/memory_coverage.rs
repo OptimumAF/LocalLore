@@ -139,7 +139,7 @@ impl TypedPacket {
         {
             return Err(CoverageError::Budget);
         }
-        encode_limited(self, MAX_PACKET_BYTES)
+        encode_memory_packet(self)
     }
 }
 /// These bytes have been rebuilt from one Engine. Before a compiler uses a retained value,
@@ -218,6 +218,11 @@ impl Write for LimitedWriter {
         Ok(())
     }
 }
+/// Canonical compact JSON within the shared native memory packet size limit.
+pub fn encode_memory_packet(value: &impl Serialize) -> Result<Vec<u8>> {
+    encode_limited(value, MAX_PACKET_BYTES)
+}
+
 fn encode_limited(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
     let mut writer = LimitedWriter {
         bytes: vec![],

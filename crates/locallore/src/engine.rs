@@ -64,6 +64,15 @@ pub struct AcceptedHistoryBasis {
     digest: [u8; 32],
 }
 impl AcceptedHistoryBasis {
+    /// Domain-separated native binding for actor memory packet verification.
+    /// The binding itself is never an actor observation or model input.
+    pub fn domain2_memory_packet_binding(&self) -> String {
+        use sha2::Digest;
+        let mut hash = sha2::Sha256::new();
+        hash.update(b"locallore-domain2-memory-packet-prefix-v1\0");
+        hash.update(self.digest);
+        format!("{:x}", hash.finalize())
+    }
     /// The fingerprint protects precisely this request's source boundary.
     pub fn matches_request(&self, request: &Request) -> bool {
         self.scope == request.scope && self.revision == request.expected_revision

@@ -1,4 +1,4 @@
-use super::{safe_text, sized, valid_id};
+use super::{name, safe_text, sized, valid_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -116,11 +116,23 @@ pub struct CreatorLaterAssignmentRule {
     pub xp: u16,
 }
 
+/// A cast member arrives from their authored starting place at a story tick.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "host", derive(schemars::JsonSchema))]
+pub struct CreatorTimedArrivalV1 {
+    pub actor: CreatorKeeperRoleV1,
+    pub at: u16,
+    pub destination: String,
+}
+
 /// Local dialogue rules reviewed with an immutable manually authored origin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "host", derive(schemars::JsonSchema))]
 pub struct CreatorRulesV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_arrival_v1: Option<CreatorTimedArrivalV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_on: Option<CreatorFollowOnRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -453,6 +465,7 @@ impl CreatorRulesV1 {
             .chain(self.advancement.iter().map(|a| a.instructor))
             .chain(self.advancement.iter().filter_map(|a| a.beneficiary))
             .chain(self.keeper_loan.iter().map(|loan| loan.keeper))
+            .chain(self.timed_arrival_v1.iter().map(|arrival| arrival.actor))
             .chain(self.practical_objects.iter().filter_map(|tool| tool.keeper))
             .chain(CreatorKeeperRoleV1::ALL.into_iter().filter(|role| {
                 self.speaker_agendas
@@ -494,6 +507,14 @@ impl CreatorRulesV1 {
         let reject = |code: &str, issue: &str| {
             if explain { issue.to_owned() } else { code.to_owned() }
         };
+        if self.timed_arrival_v1.as_ref().is_some_and(|arrival| {
+            arrival.at == 0 || !name(&arrival.destination)
+        }) {
+            return Err(reject(
+                "InvalidTimedArrival",
+                "timed_arrival_v1 requires a positive story tick and a destination name.",
+            ));
+        }
         if let Some(rule) = &self.follow_on {
             let short = [&rule.name, &rule.place, &rule.object];
             let long = [&rule.problem, &rule.evidence, &rule.limit,

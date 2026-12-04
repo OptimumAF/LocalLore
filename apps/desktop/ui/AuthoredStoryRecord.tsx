@@ -280,6 +280,12 @@ export function AuthoredTurnReceipt({
                     {voiceFallback[voice.reason]}
                 </p>
             )}
+            {exchange.timedArrival && (
+                <p className="authored-turn-source">
+                    {exchange.timedArrival.actor.name} arrives · Event{" "}
+                    {exchange.timedArrival.source}
+                </p>
+            )}
             <GameplayRows exchange={exchange} />
             {effects &&
                 (effects.notes.length > 0 ||

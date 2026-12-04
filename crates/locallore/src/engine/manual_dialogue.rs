@@ -2545,6 +2545,13 @@ impl Engine {
             let turn = creator_gameplay::open_episode::accept(self,&mut state,speaker,audience,text,sequence,recipe)?;
             let reply = turn.reply.clone().ok_or(Error::Rule)?;
             let wait = turn.effects.iter().any(|g|g.title=="Time passed");
+            if wait
+                && rules.is_some_and(|rules| rules.timed_arrival_v1.is_some())
+                && !crate::intent_guard::ends_with_elapsed_interval(original)
+                && !crate::intent_guard::chooses_time_passage(original)
+            {
+                return Err(Error::Rule);
+            }
             let (effects, _) = state.apply(rules,original,sequence,Some(&turn),recipe,"")?;
             staged.creator = Some(state);
             // A background visitor can speak without acquiring a cast member's
@@ -2564,6 +2571,7 @@ impl Engine {
                 elapsed.story_time=to;
                 events.push(elapsed);
                 sequence=sequence.checked_add(1).ok_or(Error::TooLarge)?;
+                self.append_timed_arrival(staged, request, &mut sequence, &mut events)?;
             }
             let mut listeners=participants.clone();
             if let Some(id)=&turn.delivered_to {listeners.insert(id.clone());}

@@ -109,6 +109,20 @@ commands. A promise remains recorded when overdue. Return-item commitments cite
 actual transfer identity, sequence and fictional time, and require return to the
 creditor. Return at the deadline counts as on time. Recognition can occur later:
 the return event's time decides fulfillment, not the time the ledger is updated.
+
+Studio's optional **Play rules → Timed cast arrival** gives one named
+character a story tick to arrive from their starting place over an authored
+route. An accepted wait that crosses the tick can record the arrival when the
+character remains at the start and the player is at the destination. The
+opportunity expires if either condition fails. Questions about waiting leave
+the clock and the cast unchanged.
+
+The clock event precedes the arrival, both at the advanced story time. The
+player and arriving character witness the movement. The arrival adds no
+listener to the separate conversation that initiated the wait. Library
+resume reads the accepted branch and preserves the visit without advancing
+time. A fork before the tick can take a different course. Titles that omit
+`timed_arrival_v1` use their existing clock behavior.
 Vague prose promises remain open; no model can mark them fulfilled generically.
 
 Forks rebuild an eligible completed-turn prefix from the seed and accepted

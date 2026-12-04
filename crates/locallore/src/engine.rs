@@ -22,6 +22,7 @@ mod creator_scene_status;
 mod creator_report_reply;
 mod creator_personal_choice;
 mod creator_scene_position;
+pub(crate) mod creator_timed_arrival;
 pub use creator_scene_position::ScenePosition;
 pub use creator_report_reply::ReportReply;
 pub use creator_gameplay::{
@@ -617,6 +618,7 @@ impl Engine {
                 outcome,
             });
             sequence = sequence.checked_add(1).ok_or(Error::Rule)?;
+            self.append_timed_arrival(&mut staged, request, &mut sequence, &mut events)?;
         }
         let mut departure = None;
         // A resident's invitation is part of the arrival receipt. The pending
@@ -1817,7 +1819,8 @@ pub(crate) fn check_json_budget(value: &impl Serialize, cap: usize) -> Result<()
 pub fn render(events: &[AcceptedEvent]) -> String {
     events
         .iter()
-        .map(|e| match &e.outcome {
+        .enumerate()
+        .map(|(index, e)| match &e.outcome {
             Effect::Given {
                 item, to, quantity, ..
             } => format!("You give {quantity} {item} to {to}."),
@@ -1826,6 +1829,11 @@ pub fn render(events: &[AcceptedEvent]) -> String {
                 format!("You use {ability}, spending {cost} energy.")
             }
             Effect::Learned { ability, rank, .. } => format!("You learn {ability} at rank {rank}."),
+            Effect::Moved { .. }
+                if index > 0 && creator_timed_arrival::is_witnessed_arrival(&events[index - 1], e) =>
+            {
+                "Someone arrives.".into()
+            }
             Effect::Moved { to, .. } => format!("You move to {to}."),
             Effect::Said(_) => "Your words are heard by the chosen listeners.".into(),
             Effect::CreatorDialogue(_) => "The conversation advances.".into(),

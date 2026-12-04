@@ -804,6 +804,16 @@
             "$ref": "#/$defs/CreatorStatV1"
           },
           "type": "array"
+        },
+        "timed_arrival_v1": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreatorTimedArrivalV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["keyword_book", "stats", "endings"],
@@ -979,6 +989,26 @@
         }
       },
       "required": ["id", "name", "min", "max", "initial", "unit", "changes"],
+      "type": "object"
+    },
+    "CreatorTimedArrivalV1": {
+      "additionalProperties": false,
+      "description": "A cast member arrives from their authored starting place at a story tick.",
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/CreatorKeeperRoleV1"
+        },
+        "at": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "destination": {
+          "type": "string"
+        }
+      },
+      "required": ["actor", "at", "destination"],
       "type": "object"
     },
     "DialogueInterpretation": {

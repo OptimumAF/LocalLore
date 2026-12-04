@@ -542,14 +542,20 @@ export function Discover({
 }) {
     const [playStyle, setPlayStyle] = useState("");
     const [source, setSource] = useState<CatalogSource>("all");
+    const [alphabetical, setAlphabetical] = useState(false);
     const includeBundled = source !== "local";
     const includeLocal = source !== "included";
     const activeStyle = filter === "characters" ? "" : playStyle;
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const searching = words.length > 0;
-    const browsingResults = searching || !!activeStyle || source !== "all";
+    const browsingResults =
+        searching || !!activeStyle || source !== "all" || alphabetical;
     const sourceLabel =
-        source === "included" ? "Included with LocalLore" : "Added to My Titles";
+        source === "included"
+            ? "Included with LocalLore"
+            : source === "local"
+              ? "Added to My Titles"
+              : "Titles A–Z";
     const matches = (...parts: string[]) => matchesSearch(words, ...parts);
     const matchesStyle = (title: CreatorTitle | CreatorDraft) =>
         !activeStyle || storyFocus(title).includes(activeStyle);
@@ -589,8 +595,19 @@ export function Discover({
         !shelfTitles.some(({ id }) => id === feature.id) &&
         matchesStyle(feature) &&
         matchesTitle(words, feature);
-    const sampleCard = showStory && (
+    const lanternCard = (
         <CatalogCard
+            key="lantern-quay"
+            title={lantern.title}
+            category="Interactive story"
+            description={lantern.description}
+            image={lantern.image}
+            onClick={onLantern}
+        />
+    );
+    const sampleCard = (
+        <CatalogCard
+            key={feature.id}
             title={feature.title}
             category="Featured in this edition"
             description={feature.description}
@@ -609,55 +626,71 @@ export function Discover({
         )
         .map((entry) => {
             const installed = titles.find((title) => title.id === entry.id);
-            return (
-                <CatalogCard
-                    key={entry.id}
-                    title={entry.title}
-                    description={entry.description}
-                    image={titleCover(entry)}
-                    category={
-                        entry.kind === "character"
-                            ? "Included character chat"
-                            : "Included story"
-                    }
-                    onClick={() =>
-                        installed ? onTitle(installed) : onFeaturedStory(entry)
-                    }
-                />
-            );
+            return {
+                name: entry.title,
+                card: (
+                    <CatalogCard
+                        key={entry.id}
+                        title={entry.title}
+                        description={entry.description}
+                        image={titleCover(entry)}
+                        category={
+                            entry.kind === "character"
+                                ? "Included character chat"
+                                : "Included story"
+                        }
+                        onClick={() =>
+                            installed
+                                ? onTitle(installed)
+                                : onFeaturedStory(entry)
+                        }
+                    />
+                ),
+            };
         });
-    const resultCount =
-        Number(showFeatured) +
-        Number(showStory) +
-        shelfCards.length +
-        authored.length +
-        members.length;
-    const titleCards = authored.map((title) => (
-        <TitleCard
-            key={title.id}
-            title={title}
-            distinguishEdition={hasOtherEdition(title, titles)}
-            savedEdition={[featuredStory, ...shelfTitles].some(
-                (bundled) =>
-                    bundled.id !== title.id && bundled.title === title.title,
-            )}
-            onClick={() => onTitle(title)}
-        />
-    ));
-    const castCards = members.map((member) => (
-        <CatalogCard
-            key={member.id}
-            title={member.name}
-            category={
-                castConversation(member, titles)
-                    ? `${member.role} · Conversation saved`
-                    : member.role
-            }
-            image={member.portrait}
-            description={member.description}
-            onClick={() => onCast(member)}
-        />
-    ));
+    const titleCards = authored.map((title) => ({
+        name: title.title,
+        card: (
+            <TitleCard
+                key={title.id}
+                title={title}
+                distinguishEdition={hasOtherEdition(title, titles)}
+                savedEdition={[featuredStory, ...shelfTitles].some(
+                    (bundled) =>
+                        bundled.id !== title.id &&
+                        bundled.title === title.title,
+                )}
+                onClick={() => onTitle(title)}
+            />
+        ),
+    }));
+    const castCards = members.map((member) => ({
+        name: member.name,
+        card: (
+            <CatalogCard
+                key={member.id}
+                title={member.name}
+                category={
+                    castConversation(member, titles)
+                        ? `${member.role} · Conversation saved`
+                        : member.role
+                }
+                image={member.portrait}
+                description={member.description}
+                onClick={() => onCast(member)}
+            />
+        ),
+    }));
+    const results = [
+        ...(showFeatured ? [{ name: lantern.title, card: lanternCard }] : []),
+        ...(showStory ? [{ name: feature.title, card: sampleCard }] : []),
+        ...shelfCards,
+        ...titleCards,
+        ...castCards,
+    ];
+    if (alphabetical)
+        results.sort((left, right) => left.name.localeCompare(right.name));
+    const resultCount = results.length;
     return (
         <div className="shell-page shell-discover">
             <header className="shell-page-header">
@@ -711,6 +744,20 @@ export function Discover({
                         <option value="local">Added to My Titles</option>
                     </select>
                 </label>
+                <label>
+                    Title order{" "}
+                    <select
+                        value={alphabetical ? "alphabetical" : "default"}
+                        onChange={(event) =>
+                            setAlphabetical(
+                                event.target.value === "alphabetical",
+                            )
+                        }
+                    >
+                        <option value="default">Default order</option>
+                        <option value="alphabetical">Title A–Z</option>
+                    </select>
+                </label>
             </div>
             <div className="sr-only" role="status">
                 {browsingResults &&
@@ -753,19 +800,7 @@ export function Discover({
                     }
                     covers
                 >
-                    {showFeatured && (
-                        <CatalogCard
-                            title={lantern.title}
-                            category="Interactive story"
-                            description={lantern.description}
-                            image={lantern.image}
-                            onClick={onLantern}
-                        />
-                    )}
-                    {sampleCard}
-                    {shelfCards}
-                    {titleCards}
-                    {castCards}
+                    {results.map(({ card }) => card)}
                 </Gallery>
             )}
             {!browsingResults && (showFeatured || shelfCards.length > 0) && (
@@ -777,26 +812,18 @@ export function Discover({
                             : "Explore more"
                     }
                 >
-                    {shelfCards}
-                    {showFeatured && (
-                        <CatalogCard
-                            title={lantern.title}
-                            category="Interactive story"
-                            description={lantern.description}
-                            image={lantern.image}
-                            onClick={onLantern}
-                        />
-                    )}
+                    {shelfCards.map(({ card }) => card)}
+                    {showFeatured && lanternCard}
                 </Gallery>
             )}
             {!browsingResults && titleCards.length > 0 && (
                 <Gallery heading="From your library" covers>
-                    {titleCards}
+                    {titleCards.map(({ card }) => card)}
                 </Gallery>
             )}
             {!browsingResults && castCards.length > 0 && (
                 <Gallery heading="The people of Lantern Quay">
-                    {castCards}
+                    {castCards.map(({ card }) => card)}
                 </Gallery>
             )}
             {resultCount === 0 && (

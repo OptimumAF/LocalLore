@@ -1,6 +1,40 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { EvaluationController } from "./evaluation-controller";
+import type { EvaluationTurn } from "./evaluation-model";
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+const refusalReasons = new Map([
+    ["Inventory", "The required item was unavailable."],
+    ["Location", "The action was not possible from this location."],
+    ["Resource", "The player did not have enough of the required resource."],
+    ["Ability", "The player did not have the required ability."],
+    ["Knowledge", "The player did not know what the action required."],
+    ["Rule", "The current rules or conditions did not allow the action."],
+    ["UnknownReference", "The action referred to something unavailable."],
+    ["ClarificationRequired", "The action needed clarification."],
+    ["ModelUnavailable", "The local model was unavailable."],
+]);
+
+function turnOutcome(turn: EvaluationTurn, native: boolean): string {
+    if (turn.phase === "failed") {
+        const reason =
+            typeof turn.error === "string" && refusalReasons.get(turn.error);
+        return reason
+            ? `Turn failed. ${reason}`
+            : "Turn failed. No recognized cause was recorded.";
+    }
+    if (turn.phase === "cancelled") return "Turn cancelled.";
+    if (turn.phase !== "committed") return "No accepted turn was recorded.";
+
+    if (turn.fallback === true)
+        return "Turn accepted. Mechanical fallback supplied the narration.";
+    if (turn.fallback === false && turn.narration)
+        return native
+            ? "Turn accepted. The local model supplied the narration."
+            : "Turn accepted. The scripted scenario supplied the narration.";
+    return "Turn accepted. Narration source was not recorded.";
+}
+
 export function EvaluationEvidencePanel({
     controller: c,
     context,
@@ -12,7 +46,8 @@ export function EvaluationEvidencePanel({
         status = s.curatedStatus,
         snapshot = status?.snapshot,
         report = snapshot?.report,
-        selected = c.curatedSelected();
+        selected = c.curatedSelected(),
+        turn = selected?.turns.find((entry) => entry.id === s.curatedTurn);
     const [lane, setLane] = useState<"scripted" | "native">("scripted"),
         [consent, setConsent] = useState(false);
     useEffect(() => setConsent(false), [context, lane, status?.run_id]);
@@ -301,6 +336,14 @@ export function EvaluationEvidencePanel({
                                     ))}
                                 </select>
                             </label>
+                            {turn && (
+                                <p role="status">
+                                    {turnOutcome(
+                                        turn,
+                                        status?.lane === "native",
+                                    )}
+                                </p>
+                            )}
                             <div className="evaluation-actions">
                                 <button
                                     disabled={busy || !s.curatedTurn}

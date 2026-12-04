@@ -554,6 +554,11 @@ function AuthoredTurn({
                     </div>
                 )}
             </AuthoredResponse>
+            {exchange.timedArrival && (
+                <p className="reader-scene">
+                    {exchange.timedArrival.actor.name} arrives.
+                </p>
+            )}
             {exchange.creator?.gameplay?.flatMap(effect => {
                 const report = effect.testimony;
                 if (!report) return [];
@@ -916,7 +921,7 @@ function CreatorConversation({
         : "Local dialogue unavailable · Your draft stays here";
     const direct = title.kind === "character";
     const [invited, setInvited] = useState<string[]>([]);
-    const cast = creatorCast(title, history?.creator?.direction);
+    const cast = creatorCast(title, history?.creator?.direction, history?.timedVisitor);
     const actor = history?.actor ?? cast[0];
     const character = cast.find(({ id }) => id === characterId) ?? actor;
     const knowledgeActor = sheet === "character" ? character : actor;
@@ -1175,7 +1180,7 @@ function CreatorConversation({
                 const edited = incomingDraft.current && !restored.text["dialogue:address"] ? editAudience : undefined;
                 const address = edited?.speaker ?? restored.text["dialogue:address"];
                 const invited = edited?.listeners ?? restored.text["dialogue:listeners"]?.split(",") ?? [];
-                const restoredCast = creatorCast(title, accepted.creator?.direction);
+                const restoredCast = creatorCast(title, accepted.creator?.direction, accepted.timedVisitor);
                 const restoredActor = restoredCast.find(
                     (person) =>
                         person.id === address &&

@@ -513,6 +513,7 @@ export interface CreatorRulesV1 {
     scenes?: CreatorSceneV1[];
     speaker_agendas?: CreatorSpeakerAgendasV1 | null;
     stats: CreatorStatV1[];
+    timed_arrival_v1?: CreatorTimedArrivalV1 | null;
 }
 export interface CreatorAdvancementRule {
     ability: string;
@@ -671,6 +672,14 @@ export interface CreatorFieldStudyV1 {
      * Available medium for a voluntary response test, independent of the player's method.
      */
     response_channel?: string | null;
+}
+/**
+ * A cast member arrives from their authored starting place at a story tick.
+ */
+export interface CreatorTimedArrivalV1 {
+    actor: CreatorKeeperRoleV1;
+    at: number;
+    destination: string;
 }
 export interface Scope {
     branch: string;

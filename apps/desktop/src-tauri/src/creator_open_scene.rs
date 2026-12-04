@@ -3,6 +3,8 @@
 //! actor, audience and player wording can turn it into a candidate.
 use super::*;
 use locallore::host::creator_voice::WayfindingScene;
+use locallore::intent_guard::chooses_time_passage;
+pub(super) use locallore::intent_guard::ends_with_elapsed_interval;
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -449,70 +451,6 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
         }
     }
     phrases
-}
-
-fn time_unit(word: &str) -> bool {
-    matches!(word.trim_end_matches('s'),
-        "time" | "moment" | "second" | "minute" | "hour" | "day" | "night" | "beat")
-}
-
-fn interval_duration(phrase: &str) -> bool {
-    let mut words = phrase.split_whitespace().rev();
-    words.next().is_some_and(time_unit) && words.all(|word| {
-        word.parse::<u32>().is_ok() || matches!(word,
-            "a" | "an" | "the" | "next" | "another" | "few" | "some" | "more"
-            | "little" | "one" | "two" | "three" | "four" | "five" | "ten" | "couple" | "of")
-    })
-}
-
-/// An elapsed interval is a player's action, separate from a declaration
-/// that another person will wait or an incidental question about timing.
-pub(super) fn ends_with_elapsed_interval(draft: &str) -> bool {
-    let text = draft.trim_end().to_lowercase().replace('’', "'");
-    if text.ends_with('?') { return false; }
-    let Some(last) = text.split(['.', '!', '?', ';', '\n']).map(str::trim).rfind(|s| !s.is_empty()) else {
-        return false;
-    };
-    let last = last.strip_prefix("then ").unwrap_or(last);
-    if last.contains(['"', '“', '”']) { return false; }
-    let clean_context = |context: &str| {
-        matches!(context, "" | "here" | "quietly" | "in silence")
-            || ["in ", "at ", "near ", "beside ", "so ", "to see ", "to hear "]
-                .iter().any(|prefix| context.starts_with(prefix))
-    };
-    if let Some(rest) = ["i wait ", "we wait ", "i pause ", "we pause ", "let's wait "]
-        .iter().find_map(|prefix| last.strip_prefix(prefix))
-    {
-        let parts: Vec<_> = rest.split_whitespace().skip_while(|word|
-            matches!(*word, "for" | "quietly" | "here" | "just")).collect();
-        let Some(end) = parts.iter().position(|word| time_unit(word)) else { return false };
-        return interval_duration(&parts[..=end].join(" "))
-            && clean_context(&parts[end + 1..].join(" "));
-    }
-    let Some(rest) = ["let ", "i let ", "we let ", "let's let "].iter()
-        .find_map(|prefix| last.strip_prefix(prefix)) else { return false };
-    let Some((duration, context)) = rest.split_once(" pass")
-        .or_else(|| rest.split_once(" go by")).or_else(|| rest.split_once(" elapse"))
-    else { return false; };
-    interval_duration(duration) && clean_context(context.trim())
-}
-
-fn chooses_time_passage(draft:&str)->bool {
-    let text=draft.to_lowercase().replace('’',"'");
-    text.split_inclusive(['.', '!', '?', ';', '\n']).any(|sentence| {
-        let sentence=sentence.trim();
-        if sentence.ends_with('?') || sentence.contains(['"', '“', '”']) { return false; }
-        let sentence=sentence.trim_end_matches(['.', '!', ';']);
-        if ["what if ", "if ", "suppose ", "imagine ", "did ", "should ", "could ", "can ", "would ", "do "].iter().any(|p|sentence.starts_with(p)){return false;}
-        sentence.split([',', ':']).flat_map(|c|c.split(" and then ")).flat_map(|c|c.split(" and i ").enumerate().map(|(i,x)|if i>0{format!("i {x}")}else{x.to_owned()}))
-          .any(|clause|{
-            let clause=clause.trim().trim_start_matches("then ").trim_start_matches("now ");
-            ["i wait","we wait","i'll wait","we'll wait","let's wait","i choose to wait","i decide to wait",
-            "i let time pass","we let time pass","let time pass","skip ahead","skip forward","jump ahead",
-            "move ahead in time","fast forward","fast-forward","some time later","after a while"].iter().any(|p|
-               clause==*p || clause.strip_prefix(p).is_some_and(|rest|rest.starts_with(' ')))
-          })
-    })
 }
 
 pub(super) fn player_offers_view(scene: &WayfindingScene, draft: &str) -> bool {

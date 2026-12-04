@@ -895,6 +895,7 @@ export function CreatorRulesEditor({
         speaker_agendas,
         keeper_loan,
     } = value;
+    const arrival = value.timed_arrival_v1;
     function change(fields: Partial<CreatorRules>) {
         onChange({ ...value, ...fields });
     }
@@ -911,6 +912,99 @@ export function CreatorRulesEditor({
                 supportingName={supportingName}
                 onChange={(speaker_agendas) => change({ speaker_agendas })}
             />
+            {(supportingName || arrival) && (
+                <details>
+                    <summary>Timed cast arrival</summary>
+                    <div className="creator-rule-section">
+                        <p>
+                            The character arrives when the player advances story
+                            time at the destination.
+                        </p>
+                        {arrival ? (
+                            <RuleCard
+                                heading="Cast arrival"
+                                onRemove={() =>
+                                    change({ timed_arrival_v1: undefined })
+                                }
+                            >
+                                <label>
+                                    Who arrives?
+                                    <select
+                                        value={arrival.actor}
+                                        onChange={(event) => {
+                                            const actor = castRoles.find(
+                                                (role) =>
+                                                    role === event.target.value,
+                                            );
+                                            if (actor)
+                                                change({
+                                                    timed_arrival_v1: {
+                                                        ...arrival,
+                                                        actor,
+                                                    },
+                                                });
+                                        }}
+                                    >
+                                        {[
+                                            leadName,
+                                            supportingName,
+                                            ...(ensembleNames ?? []),
+                                        ].map(
+                                            (name, index) =>
+                                                name && (
+                                                    <option
+                                                        key={castRoles[index]}
+                                                        value={castRoles[index]}
+                                                    >
+                                                        {name}
+                                                    </option>
+                                                ),
+                                        )}
+                                    </select>
+                                </label>
+                                <NumberField
+                                    label="Story tick"
+                                    value={arrival.at}
+                                    onChange={(at) =>
+                                        change({
+                                            timed_arrival_v1: { ...arrival, at },
+                                        })
+                                    }
+                                />
+                                <TextField
+                                    label="Destination with a route from this character's starting place"
+                                    value={arrival.destination}
+                                    limit={64}
+                                    onChange={(destination) =>
+                                        change({
+                                            timed_arrival_v1: {
+                                                ...arrival,
+                                                destination,
+                                            },
+                                        })
+                                    }
+                                />
+                            </RuleCard>
+                        ) : (
+                            <button
+                                type="button"
+                                className="creator-button"
+                                onClick={() =>
+                                    change({
+                                        timed_arrival_v1: {
+                                            actor: supportingName ? "supporting" : "lead",
+                                            at: 1,
+                                            destination: "",
+                                        },
+                                    })
+                                }
+                            >
+                                Add timed arrival
+                            </button>
+                        )}
+                    </div>
+                </details>
+            )}
             <details>
                 <summary>
                     Practical objects{" "}

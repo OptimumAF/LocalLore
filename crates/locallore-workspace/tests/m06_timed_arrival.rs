@@ -1,0 +1,276 @@
+use locallore::host::{Host, WorkspaceForkRequest};
+use serde_json::{json, Value};
+
+fn reply(host: &Host, command: Value) -> Value {
+    host.call(&serde_json::to_vec(&json!({"version": 1, "command": command})).unwrap())
+}
+
+fn call(host: &Host, command: Value) -> Value {
+    let reply = reply(host, command);
+    assert_eq!(reply["status"], "ok", "{reply}");
+    reply["data"].clone()
+}
+
+fn commit(host: &Host, opened: &Value, turn: &str, revision: u64, intent: Value) -> Value {
+    let session = &opened["session"];
+    let scope = &opened["scope"];
+    call(
+        host,
+        json!({
+            "op": "submit", "mode": "accepted", "session": session, "request": {
+                "version": 1, "scope": scope, "turn": turn, "expected_revision": revision, "intent": intent
+            }
+        }),
+    );
+    let prepared = call(
+        host,
+        json!({"op":"prepare","session":session,"scope":scope,"turn":turn}),
+    );
+    assert_eq!(prepared["phase"], "ready", "{prepared}");
+    let result = call(
+        host,
+        json!({"op":"commit","session":session,"scope":scope,"turn":turn}),
+    );
+    assert_eq!(result["phase"], "committed", "{result}");
+    result["receipt"].clone()
+}
+
+fn actions(steps: Value) -> Value {
+    json!({"kind": "actions", "value": steps})
+}
+
+fn view(host: &Host, opened: &Value, revision: u64) -> Value {
+    call(
+        host,
+        json!({
+            "op": "play_presentation_v2", "session": opened["session"], "scope": opened["scope"],
+            "expected_revision": revision
+        }),
+    )
+}
+
+fn fork(host: &Host, opened: &Value, branch: &str, parent_head: u64, at: u64) -> Value {
+    let child = host
+        .fork_branch(
+            opened["session"].as_str().unwrap(),
+            &WorkspaceForkRequest {
+                parent: serde_json::from_value(opened["scope"].clone()).unwrap(),
+                child_branch: branch.into(),
+                expected_parent_revision: parent_head,
+                at_revision: at,
+            },
+            &|| false,
+        )
+        .unwrap();
+    call(host, json!({"op":"resume","scope":child.scope}))
+}
+
+#[test]
+fn timed_arrival_follows_the_clock_and_stays_on_its_witnessed_branch() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-m06-arrival-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let mut author = json!({
+        "op": "authoring_manual_review",
+        "title": "The Last Pickup",
+        "creator_kind": "story",
+        "input": {
+            "version": 1, "profile": "narrative_v1",
+            "premise": "Two neighbors open a hall while the courier finishes a route.",
+            "player_name": "Bo", "player_description": "",
+            "presentation": {"version":1,"tone":"plain","excluded_phrases":[]},
+            "cast": [
+                {"name":"Ora","description":"A patient volunteer."},
+                {"name":"Tess","description":"A courier making her last round."},
+                {"name":"Vern","description":"A mechanic working in the shed."}
+            ]
+        },
+        "proposal": {
+            "version":1, "player_location":0, "beliefs":[], "possessions":[], "facts":[],
+            "locations": [
+                {"name":"Hall","description":"A long room with a noticeboard."},
+                {"name":"Hut","description":"The route starts here."},
+                {"name":"Shed","description":"The repair bench is occupied."}
+            ],
+            "characters": [
+                {"name":"Ora","description":"A patient volunteer.","location":0,"known_by":[0,1]},
+                {"name":"Tess","description":"A courier making her last round.","location":1,"known_by":[0,2]},
+                {"name":"Vern","description":"A mechanic working in the shed.","location":2,"known_by":[0,3]}
+            ],
+            "routes":[{"from":0,"to":1},{"from":1,"to":0},{"from":0,"to":2}]
+        },
+        "creator_rules": {
+            "keyword_book":[], "stats":[], "endings":[],
+            "timed_arrival_v1":{"actor":"supporting","at":3,"destination":"Hall"}
+        }
+    });
+    let valid_rules = author["creator_rules"].clone();
+    author["creator_rules"]["timed_arrival_v1"]["destination"] = json!("Shed");
+    assert_eq!(
+        reply(&host, author.clone())["error"],
+        "InvalidTimedArrivalRoute"
+    );
+    author["creator_rules"]["timed_arrival_v1"]["destination"] = json!("Hall");
+    author["creator_rules"]["timed_arrival_v1"]["at"] = json!(0);
+    assert_eq!(reply(&host, author.clone())["error"], "InvalidTimedArrival");
+    author["creator_rules"]["timed_arrival_v1"]["at"] = json!(3);
+    author["creator_rules"]["timed_arrival_v1"]["actor"] = json!("fourth");
+    assert_eq!(reply(&host, author.clone())["error"], "InvalidCreatorRules");
+    author["creator_rules"] = valid_rules;
+    let reviewed = call(&host, author);
+    let created = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":reviewed["job"],"review_sha256":reviewed["review_sha256"],
+            "creation_id":"519a5689b4694071aee5e2544368a200"
+        }),
+    );
+    let player = view(&host, &created, 0)["player"]["observer"].clone();
+    let volunteer = &reviewed["cast"][0]["id"];
+    let visitor = &reviewed["cast"][1]["id"];
+    let home = &reviewed["cast"][1]["location"];
+    let hall = &reviewed["cast"][0]["location"];
+    assert!(
+        home.is_string() && hall.is_string() && home != hall,
+        "{reviewed}"
+    );
+
+    let before = commit(
+        &host,
+        &created,
+        "before-due",
+        0,
+        actions(json!([{"op":"wait","ticks":2}])),
+    );
+    assert_eq!(
+        before["events"][0]["outcome"],
+        json!({"effect":"time_advanced","from":0,"to":2})
+    );
+    assert_eq!(before["events"].as_array().unwrap().len(), 1);
+    assert!(view(&host, &created, 1)["player"]["timed_visitor"].is_null());
+
+    let hypothetical = "What if I wait here?";
+    let invalid_wire = format!(
+        "Open scene: {}",
+        json!({"act":"wait","original":hypothetical,"line":"I can hold the door a moment."})
+    );
+    let rejected = reply(
+        &host,
+        json!({
+            "op": "submit", "mode": "accepted", "session": created["session"], "request": {
+                "version": 1, "scope": created["scope"], "turn": "hypothetical", "expected_revision": 1,
+                "intent": {"kind":"dialogue","value":{
+                    "text":invalid_wire,"audience":[volunteer],
+                    "interpretation":{"original":hypothetical,"label":"Wait in the hall","model_profile":"fixture-model"}
+                }}
+            }
+        }),
+    );
+    assert_eq!(rejected["error"], "Rule", "{rejected}");
+    assert_eq!(view(&host, &created, 1)["window"]["total"], 1);
+
+    let words = "I let another moment pass.";
+    let wire = format!(
+        "Open scene: {}",
+        json!({"act":"wait","original":words,"line":"I can hold the door a moment."})
+    );
+    let receipt = commit(
+        &host,
+        &created,
+        "arrive-at-three",
+        1,
+        json!({
+            "kind":"dialogue","value":{
+                "text":wire,"audience":[volunteer],
+                "interpretation":{"original":words,"label":"Wait in the hall","model_profile":"fixture-model"}
+            }
+        }),
+    );
+    let events = receipt["events"].as_array().unwrap();
+    assert_eq!(events.len(), 5, "{receipt}");
+    assert_eq!(
+        events[2]["outcome"],
+        json!({"effect":"time_advanced","from":2,"to":3})
+    );
+    let arrives = &events[3];
+    assert_eq!(arrives["story_time"], 3);
+    assert_eq!(
+        arrives["outcome"],
+        json!({"effect":"moved","actor":visitor,"from":home,"to":hall})
+    );
+    assert_eq!(arrives["witnesses"], json!([player, visitor]));
+    assert_eq!(arrives["participants"], arrives["witnesses"]);
+    assert_eq!(events[4]["outcome"]["speaker"], *volunteer);
+    assert_eq!(events[4]["outcome"]["audience"], json!([player]));
+    let current = view(&host, &created, 6);
+    assert_eq!(
+        current["turns"][1]["timed_arrival"],
+        json!({"id":visitor,"source":5})
+    );
+    assert_eq!(
+        current["player"]["timed_visitor"],
+        json!({"id":visitor,"place":hall,"source":5})
+    );
+    assert_eq!(current["player"]["self_state"]["location"], *hall);
+    let repeated = call(
+        &host,
+        json!({
+            "op":"commit","session":created["session"],"scope":created["scope"],"turn":"arrive-at-three"
+        }),
+    );
+    assert_eq!(repeated["receipt"], receipt);
+
+    let on_time = fork(&host, &created, "cross-in-one", 6, 0);
+    let crossed = commit(
+        &host,
+        &on_time,
+        "cross",
+        0,
+        actions(json!([{"op":"wait","ticks":4}])),
+    );
+    assert_eq!(crossed["events"].as_array().unwrap().len(), 2);
+    assert_eq!(crossed["events"][1]["outcome"], arrives["outcome"]);
+    assert_eq!(crossed["events"][1]["story_time"], 4);
+
+    let away = fork(&host, &created, "outside", 6, 0);
+    let missed = commit(
+        &host,
+        &away,
+        "miss",
+        0,
+        actions(json!([
+            {"op":"move","to":home},{"op":"wait","ticks":3},{"op":"move","to":hall}
+        ])),
+    );
+    assert_eq!(missed["events"].as_array().unwrap().len(), 3);
+    assert!(view(&host, &away, 3)["player"]["timed_visitor"].is_null());
+    let later = commit(
+        &host,
+        &away,
+        "later",
+        3,
+        actions(json!([{"op":"wait","ticks":1}])),
+    );
+    assert_eq!(later["events"].as_array().unwrap().len(), 1);
+    drop(host);
+
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let reopened = call(&host, json!({"op":"resume","scope":created["scope"]}));
+    assert_eq!(view(&host, &reopened, 6), current);
+    let next = commit(
+        &host,
+        &reopened,
+        "ask-tess",
+        6,
+        json!({
+            "kind":"dialogue","value":{"text":"Tess, have you finished the round?","audience":[visitor]}
+        }),
+    );
+    assert_eq!(
+        next["events"].as_array().unwrap().last().unwrap()["outcome"]["speaker"],
+        *visitor
+    );
+}

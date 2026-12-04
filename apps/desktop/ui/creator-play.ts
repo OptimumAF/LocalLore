@@ -33,7 +33,13 @@ export type CreatorActor = {
     confidence?: string;
 };
 
-export function creatorCast(title: CreatorTitle, direction?: CreatorState["direction"]): CreatorActor[] {
+type TimedVisitor = { id: string; place: string; source: number };
+
+export function creatorCast(
+    title: CreatorTitle,
+    direction?: CreatorState["direction"],
+    timedVisitor?: TimedVisitor,
+): CreatorActor[] {
     const {
         placeId,
         supportingCharacter,
@@ -71,9 +77,11 @@ export function creatorCast(title: CreatorTitle, direction?: CreatorState["direc
         const binding = title.ensembleCast?.[i];
         if (binding) cast.push({ ...member, ...binding });
     });
-    if (!direction) return cast;
+    if (!direction && !timedVisitor) return cast;
     return cast.map(actor => {
-        const location = direction.partners[actor.id]?.location;
+        const location = timedVisitor?.id === actor.id
+            ? timedVisitor.place
+            : direction?.partners[actor.id]?.location;
         const place = location && cast.find(p => p.placeId === location);
         return place ? { ...actor, place: place.place, placeId: place.placeId } : actor;
     });
@@ -157,6 +165,7 @@ export type CreatorExchange = {
     actor: CreatorActor;
     witnesses?: string[];
     witnessedAnswer?: string;
+    timedArrival?: { actor: CreatorActor; source: number };
     arrival?: true;
     canForkAfter?: false;
     arrivalVoice?: { actor: CreatorActor; text: string };
@@ -190,6 +199,7 @@ export type CreatorHistory = {
     playerName: string;
     playerId: string;
     actor: CreatorActor;
+    timedVisitor?: TimedVisitor;
     creator?: CreatorState;
 };
 
@@ -571,6 +581,7 @@ type PresentationTurn = {
     intent: Request["intent"];
     narration: string;
     witnessed_answer?: string;
+    timed_arrival?: { id: string; source: number };
     arrival_voice?: { id: string; text: string };
     earlier_arrival_voices?: { id: string; text: string }[];
     creator?: unknown;
@@ -592,6 +603,7 @@ export async function readCreatorHistory(
         player: {
             observer: string;
             self_state: { name: string; location?: string };
+            timed_visitor?: TimedVisitor;
             creator?: unknown;
         };
         window: { start: number; end: number; total: number };
@@ -616,7 +628,14 @@ export async function readCreatorHistory(
         throw new Error("The accepted conversation could not be read.");
     const creator = parseCreatorState(raw.player.creator);
     const homes = creatorCast(title);
-    const cast = creatorCast(title, creator?.direction);
+    const reportedVisitor = raw.player.timed_visitor;
+    const timedVisitor = reportedVisitor &&
+        Number.isSafeInteger(reportedVisitor.source) &&
+        reportedVisitor.source > 0 && reportedVisitor.source <= session.revision &&
+        homes.some(person => person.id === reportedVisitor.id) &&
+        homes.some(person => person.placeId === reportedVisitor.place)
+        ? reportedVisitor : undefined;
+    const cast = creatorCast(title, creator?.direction, timedVisitor);
     let actor =
         cast.length === 1
             ? cast[0]
@@ -709,6 +728,8 @@ export async function readCreatorHistory(
         const arrivalSpeaker = arrival && cast.find(
             (person) => person.id === turn.arrival_voice?.id,
         );
+        const timed = turn.timed_arrival;
+        const visitor = cast.find(person => person.id === timed?.id);
         const effects = parseCreatorEffects(turn.creator);
         if (
             effects &&
@@ -738,6 +759,9 @@ export async function readCreatorHistory(
                 after: turn.event_ids[turn.event_ids.length - 1],
                 eventIds: turn.event_ids,
                 actor: participant,
+                timedArrival: timed && visitor && turn.event_ids.includes(timed.source)
+                    ? { actor: visitor, source: timed.source }
+                    : undefined,
                 witnessedAnswer:
                     typeof turn.witnessed_answer === "string"
                         ? turn.witnessed_answer
@@ -798,6 +822,7 @@ export async function readCreatorHistory(
         playerName: raw.player.self_state.name,
         playerId: raw.player.observer,
         actor: cast.find(p => p.id === latest?.actor.id && p.placeId === actor.placeId) ?? actor,
+        timedVisitor,
         creator,
     };
 }

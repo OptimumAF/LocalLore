@@ -106,6 +106,18 @@ pub(crate) fn player_visible_receipts(engine: &Engine) -> Result<Vec<&Receipt>, 
         .collect())
 }
 
+fn timed_arrival(events: &[AcceptedEvent]) -> Option<(&str, &str, u64)> {
+    events.windows(2).find_map(|pair| {
+        if !crate::engine::creator_timed_arrival::is_witnessed_arrival(&pair[0], &pair[1]) {
+            return None;
+        }
+        let Effect::Moved { actor, to, .. } = pair[1].outcome() else {
+            return None;
+        };
+        Some((actor.as_str(), to.as_str(), pair[1].sequence()))
+    })
+}
+
 fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Error> {
     let player = &engine.seed().player;
     let receipt = shown.receipt;
@@ -152,6 +164,9 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
                 turn["earlier_arrival_voices"] = json!(arrivals);
             }
         }
+    }
+    if let Some((id, _, source)) = timed_arrival(shown.events) {
+        turn["timed_arrival"] = json!({"id": id, "source": source});
     }
     if !shown.complete() {
         // The last public event is not a legal whole-turn fork boundary.
@@ -217,6 +232,29 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         "revision":engine.revision(),"rules":engine.seed().profile,
         "player":{"observer":player,"self_state":self_state},"inventory":inventory,
         "turns":turns,"window":{"total":total,"start":start,"end":total}});
+    let arrival_rule = engine
+        .seed()
+        .initial_world
+        .as_ref()
+        .and_then(|origin| origin.creator_rules.as_ref())
+        .and_then(|rules| rules.timed_arrival_v1.as_ref());
+    if let Some((id, _, _)) = arrival_rule.and_then(|_| {
+        visible.iter().rev().find_map(|turn| timed_arrival(turn.events))
+    }) {
+        // Use the latest location witnessed on this branch, including
+        // subsequent moves with the player.
+        if let Some((place, source)) = visible
+            .iter()
+            .rev()
+            .flat_map(|turn| turn.events.iter().rev())
+            .find_map(|event| match event.outcome() {
+                Effect::Moved { actor, to, .. } if actor == id => Some((to, event.sequence())),
+                _ => None,
+            })
+        {
+            view["player"]["timed_visitor"] = json!({"id": id, "place": place, "source": source});
+        }
+    }
     if let Some(creator) = &state.creator {
         view["player"]["creator"] = json!(creator);
         // Intersect every citation with whole player-visible turns on this lineage.

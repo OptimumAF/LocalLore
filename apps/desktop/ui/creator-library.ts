@@ -13,6 +13,7 @@ import {
 } from "./desktop-preferences";
 
 import {
+    castRoles,
     creatorRuleImageIds,
     isCreatorRulesShape,
     normalizeCreatorRules,
@@ -795,6 +796,16 @@ export async function previewCreatorDraft(
         possessions: [],
         beliefs: [],
     };
+    const timedArrival = checked.creator_rules?.timed_arrival_v1;
+    if (timedArrival) {
+        const from = proposal.characters[castRoles.indexOf(timedArrival.actor)]?.location;
+        const to = proposal.locations.findIndex(({ name }) =>
+            name.toLowerCase() === timedArrival.destination.toLowerCase(),
+        );
+        if (!proposal.routes.some(route => route.from === from && route.to === to)) {
+            throw new Error("Choose an arrival destination with a route from the selected character's starting place.");
+        }
+    }
     const review = (await creatorHost.call({
         op: "authoring_manual_review",
         input,

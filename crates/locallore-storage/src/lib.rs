@@ -45,7 +45,28 @@ pub const SCHEMA_VERSION: u32 = 5;
 pub const MAX_INSPECTION_DATABASE_BYTES: u64 = 64 * 1024 * 1024;
 const APPLICATION_ID: u32 = 0x4c4c4f52;
 const SCHEMA: &str = include_str!("../migrations/001_initial.sql");
-const MIXED_SCHEMA: &str = include_str!("../migrations/005_mixed_history.sql");
+const MIGRATIONS: [(u32, &str, &str); 4] = [
+    (
+        2,
+        "locallore-storage-v2-derived-memory",
+        derived_memory::DERIVED_SCHEMA_SQL,
+    ),
+    (
+        3,
+        "locallore-storage-v3-branch-retention",
+        retention_state::SCHEMA_SQL,
+    ),
+    (
+        4,
+        "locallore-storage-v4-memory-jobs",
+        memory_jobs::SCHEMA_SQL,
+    ),
+    (
+        5,
+        "locallore-storage-v5-mixed-history",
+        include_str!("../migrations/005_mixed_history.sql"),
+    ),
+];
 
 /// Fixed categories deliberately omit paths, SQL, seed text and native error messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +246,18 @@ fn schema_rows(connection: &Connection) -> Result<Vec<(String, String, String, S
     let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
+fn apply_schema_steps(connection: &Connection, from: u32, through: u32) -> Result<()> {
+    if !(1..=SCHEMA_VERSION).contains(&from) || !(from..=SCHEMA_VERSION).contains(&through) {
+        return Err(StorageError::SchemaMismatch);
+    }
+    for (version, _, sql) in MIGRATIONS {
+        if from < version && version <= through {
+            connection.execute_batch(sql)?;
+        }
+    }
+    Ok(())
+}
+
 fn verify_version(connection: &Connection, version: u32) -> Result<()> {
     if !(1..=SCHEMA_VERSION).contains(&version)
         || identity(connection)? != (APPLICATION_ID, version)
@@ -234,18 +267,7 @@ fn verify_version(connection: &Connection, version: u32) -> Result<()> {
     let reference = Connection::open_in_memory()?;
     configure(&reference)?;
     reference.execute_batch(SCHEMA)?;
-    if version >= 2 {
-        reference.execute_batch(derived_memory::DERIVED_SCHEMA_SQL)?;
-    }
-    if version >= 3 {
-        reference.execute_batch(retention_state::SCHEMA_SQL)?;
-    }
-    if version >= 4 {
-        reference.execute_batch(memory_jobs::SCHEMA_SQL)?;
-    }
-    if version >= 5 {
-        reference.execute_batch(MIXED_SCHEMA)?;
-    }
+    apply_schema_steps(&reference, 1, version)?;
     if schema_rows(connection)? != schema_rows(&reference)? {
         return Err(StorageError::SchemaMismatch);
     }
@@ -256,19 +278,14 @@ fn verify_version(connection: &Connection, version: u32) -> Result<()> {
             Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut expected = vec![(1, "locallore-storage-v1".to_owned())];
-    if version >= 2 {
-        expected.push((2, "locallore-storage-v2-derived-memory".to_owned()));
-    }
-    if version >= 3 {
-        expected.push((3, "locallore-storage-v3-branch-retention".to_owned()));
-    }
-    if version >= 4 {
-        expected.push((4, "locallore-storage-v4-memory-jobs".to_owned()));
-    }
-    if version >= 5 {
-        expected.push((5, "locallore-storage-v5-mixed-history".to_owned()));
-    }
+    let expected = std::iter::once((1, "locallore-storage-v1"))
+        .chain(
+            MIGRATIONS
+                .into_iter()
+                .filter_map(|(step, contract, _)| (step <= version).then_some((step, contract))),
+        )
+        .map(|(step, contract)| (step, contract.to_owned()))
+        .collect::<Vec<_>>();
     if contracts != expected {
         return Err(StorageError::SchemaMismatch);
     }
@@ -352,25 +369,13 @@ fn consistent_backup(source: &Connection, path: &Path) -> Result<()> {
 
 fn initialize(connection: &Connection, sql: &str) -> Result<()> {
     connection.execute_batch(sql)?;
-    connection.execute_batch(derived_memory::DERIVED_SCHEMA_SQL)?;
-    connection.execute_batch(retention_state::SCHEMA_SQL)?;
-    connection.execute_batch(memory_jobs::SCHEMA_SQL)?;
-    connection.execute_batch(MIXED_SCHEMA)?;
+    apply_schema_steps(connection, 1, SCHEMA_VERSION)?;
     connection.pragma_update(None, "application_id", APPLICATION_ID)?;
     connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     verify(connection)
 }
 fn migrate_known(connection: &Connection, version: u32) -> Result<()> {
-    if version == 1 {
-        connection.execute_batch(derived_memory::DERIVED_SCHEMA_SQL)?;
-    }
-    if version < 3 {
-        connection.execute_batch(retention_state::SCHEMA_SQL)?;
-    }
-    if version < 4 {
-        connection.execute_batch(memory_jobs::SCHEMA_SQL)?;
-    }
-    connection.execute_batch(MIXED_SCHEMA)?;
+    apply_schema_steps(connection, version, SCHEMA_VERSION)?;
     connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     verify(connection)
 }
@@ -1129,6 +1134,21 @@ mod tests {
             .unwrap();
         migrate_known(&tx, 1).unwrap();
         tx.commit().unwrap();
+        verify(&connection).unwrap();
+
+        // A future migration starting from the current version must never replay
+        // today's derived or mixed-history DDL.
+        let current_schema = schema_rows(&connection).unwrap();
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        apply_schema_steps(&tx, SCHEMA_VERSION, SCHEMA_VERSION).unwrap();
+        assert_eq!(
+            apply_schema_steps(&tx, SCHEMA_VERSION, SCHEMA_VERSION + 1),
+            Err(StorageError::SchemaMismatch)
+        );
+        tx.commit().unwrap();
+        assert_eq!(schema_rows(&connection).unwrap(), current_schema);
         verify(&connection).unwrap();
     }
 

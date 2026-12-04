@@ -117,12 +117,15 @@ std::string digest_title(HANDLE file) {
     return result;
 }
 
-void note(const Handle& journal, const char* phase, PublishedFileId_t item, int result = 0) {
-    const auto line = std::string("{\"phase\":\"") + phase + "\",\"item\":\"" + std::to_string(item)
-        + "\",\"result\":" + std::to_string(result) + "}\r\n";
+void write_journal(const Handle& journal, const std::string& line) {
     DWORD written = 0;
     require(WriteFile(journal.get(), line.data(), static_cast<DWORD>(line.size()), &written, nullptr) &&
         written == line.size() && FlushFileBuffers(journal.get()), "JournalWriteFailed");
+}
+
+void note(const Handle& journal, const char* phase, PublishedFileId_t item, int result = 0) {
+    write_journal(journal, std::string("{\"phase\":\"") + phase + "\",\"item\":\"" + std::to_string(item)
+        + "\",\"result\":" + std::to_string(result) + "}\r\n");
 }
 
 class SteamSession {
@@ -179,7 +182,7 @@ void confirm_private_owner(PublishedFileId_t item, uint64_t expected_user) {
 }
 
 void execute(const fs::path& content, const std::string& title, const std::string& description,
-             uint64_t expected_user, PublishedFileId_t existing) {
+             uint64_t expected_user, PublishedFileId_t existing, const std::string& digest) {
     require(title.size() < k_cchPublishedDocumentTitleMax &&
         description.size() < k_cchPublishedDocumentDescriptionMax, "InvalidListingText");
     const SteamSession session;
@@ -192,6 +195,9 @@ void execute(const fs::path& content, const std::string& title, const std::strin
     const Handle journal(CreateFileW(journal_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
         nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     require(journal.valid(), "FreshOperationJournalRequired");
+    write_journal(journal, "{\"phase\":\"stage_bound\",\"protocol\":1,\"appId\":"
+        + std::to_string(app_id) + ",\"sha256\":\"" + digest + "\",\"item\":\""
+        + std::to_string(existing) + "\"}\r\n");
     auto item = existing;
     if (!item) {
         note(journal, "create_requested", 0);
@@ -259,7 +265,7 @@ int wmain(int argc, wchar_t* argv[]) {
             std::cout << "{\"protocol\":1,\"appId\":5780070,\"status\":\"private_stage_ready\",\"sha256\":\"" << digest << "\"}\n";
         } else {
             const auto item = argc == 8 ? positive_id(argv[7]) : 0;
-            execute(content, utf8(argv[4]), utf8(argv[5]), positive_id(argv[6]), item);
+            execute(content, utf8(argv[4]), utf8(argv[5]), positive_id(argv[6]), item, digest);
         }
         return 0;
     } catch (const std::filesystem::filesystem_error&) {

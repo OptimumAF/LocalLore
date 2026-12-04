@@ -4,7 +4,7 @@ use super::*;
 mod inspection_voice;
 #[path = "return_place_voice.rs"]
 mod return_place_voice;
-use locallore::host::creator_voice::WayfindingScene;
+use locallore::{engine::Engine, host::creator_voice::WayfindingScene};
 
 fn spoken(raw: &str) -> Option<String> {
     let parsed: Value = serde_json::from_str(raw).ok()?;
@@ -55,6 +55,25 @@ fn utter(
     )
 }
 
+
+fn confirm_own_task(
+    speaker: &str,
+    motive: &str,
+    task: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let [line, short] = Engine::work_acceptance_lines(task, speaker);
+    let choice = ask_model(
+        format!("{speaker}, your motive is {motive}. You agreed to {}. Choose the acceptance that sounds more like you: first {} or second {}. The role stays exactly as offered.", json!(task), json!(line), json!(short)),
+        "answer", &["first", "second"], 22, generate,
+    )?;
+    match choice.as_str() {
+        "first" => Some(line),
+        "second" => Some(short),
+        _ => None,
+    }
+}
+
 fn exact<'a>(draft: &'a str, span: &str) -> Option<&'a str> {
     let span = span.trim().trim_matches(['.', '?', '!', ',', ';', ' ']);
     if span.split_whitespace().count() < 2 {
@@ -66,15 +85,41 @@ fn exact<'a>(draft: &'a str, span: &str) -> Option<&'a str> {
     draft.get(at..at + span.len())
 }
 
+fn concurrent_roles(draft: &str) -> Option<(&str, &str)> {
+    let lower = draft.to_ascii_lowercase();
+    let separator = " while you ";
+    let split = lower.find(separator)?;
+    if lower[split + separator.len()..].contains(separator) { return None; }
+    let clause_at = draft[..split].rfind(['.', '!', '?', ';', '\n']).map_or(0, |at| at + 1);
+    let player = draft[clause_at..split].trim();
+    let prefix = ["i can ", "i will ", "i'll "].into_iter()
+        .find(|prefix| player.to_ascii_lowercase().starts_with(prefix))?;
+    let helper = draft[split + separator.len()..].split(['.', '!', '?', ';', '\n']).next()?.trim();
+    Some((exact(draft, helper)?, exact(draft, player.get(prefix.len()..)?)?))
+}
+
+/// Preserve a clear condition spoken by the character when open-scene
+/// interpretation supplied the first usable reply to a two-role proposal.
+pub(super) fn spoken_work_counteroffer(draft: &str, line: &str) -> Option<Value> {
+    if !Engine::mutual_work_condition(line) { return None; }
+    let (helper, player) = concurrent_roles(draft)?;
+    shares_subject(line, helper).then(|| json!({"step":"counter","helper_task":helper,"player_task":player}))
+}
+
 fn terms(
     draft: &str,
+    speaker: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, String, Option<String>)> {
+    if Engine::asks_about_past_work(draft, speaker) || super::spoken_question::asks_player_step(draft, speaker) {
+        return None;
+    }
     let low = draft.to_ascii_lowercase();
     let boundaries = [
         " while i",
         " and i'll ",
         " and i’ll ",
+        " and i ",
         " and i can ",
         " meanwhile i",
         "; i'll ",
@@ -89,8 +134,16 @@ fn terms(
     let split = boundaries.iter().find_map(|b| low.find(b).map(|i| (i, *b)));
     // “What did you do while I was away?” describes two people in the
     // past. Their names and two clauses cannot establish a new agreement.
-    if let Some((boundary, _)) = split {
-        let main_clause = low[..boundary].rsplit(['.', '!', '?']).next().unwrap_or("");
+    if let Some((boundary, marker)) = split {
+        let main_clause = low[..boundary].rsplit(['.', '!', '?', '\n']).next().unwrap_or("");
+        // A condition on the helper belongs to that same instruction. A later
+        // first-person sentence cannot make the earlier imperative the player’s part.
+        let player_before_condition = main_clause
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| word == "i");
+        if matches!(marker, " while you " | " if you ") && !player_before_condition {
+            return None;
+        }
         if ["did you ", "were you ", "had you ", "have you "]
             .iter()
             .any(|auxiliary| main_clause.contains(auxiliary))
@@ -120,7 +173,7 @@ fn terms(
         return None;
     }
     let schema = json!({"type":"object","properties":{"kind":{"enum":["divide","other"]},"helper":{"type":"string"},"player":{"type":"string"},"recipient":{"type":"string"}},"required":["kind","helper","player","recipient"],"additionalProperties":false});
-    let prompt=format!("Read the player's words: {}. Are they offering a division of work? In divide, copy the OTHER person's specific task and the PLAYER'S task exactly from the message (short verb phrases). If the other person is to ask or speak to a third person, copy that person's name alone as recipient. Otherwise recipient is empty. A discussion of an earlier event is other.",json!(draft));
+    let prompt=format!("Read the player's words: {}. Are they offering a division of work? In divide, copy only {}'s specific task and the PLAYER'S task exactly from the message (short verb phrases). A different named person's task remains separately open. If your helper must speak to someone else, copy the listener's name as recipient. The helper is never the recipient. Otherwise recipient is empty. A discussion of an earlier event is other.",json!(draft),speaker);
     let raw = generate(Generation {
         role: Role::Director,
         prompt,
@@ -129,7 +182,7 @@ fn terms(
     })
     .ok()?;
     let v: Value = serde_json::from_str(&raw).ok()?;
-    let roles = split.and_then(|(i, b)| {
+    let roles = concurrent_roles(draft).or_else(|| split.and_then(|(i, b)| {
         let left = draft[..i].trim().trim_end_matches([',', '?', '.', ';']);
         let boundary = i;
         let right = draft[boundary..]
@@ -165,7 +218,7 @@ fn terms(
             .find_map(|p| pl.find(p).map(|i| &player[i + p.len()..]))
             .unwrap_or(player);
         Some((exact(draft, helper)?, exact(draft, player)?))
-    });
+    }));
     if v["kind"] != "divide"
         && (roles.is_none()
             || [
@@ -181,12 +234,18 @@ fn terms(
     {
         return None;
     }
-    let (helper, player) = roles.or_else(|| {
-        Some((
-            exact(draft, v["helper"].as_str()?)?,
-            exact(draft, v["player"].as_str()?)?,
-        ))
-    })?;
+    let model_roles = || Some((
+        exact(draft, v["helper"].as_str()?)?,
+        exact(draft, v["player"].as_str()?)?,
+    ));
+    let named = Engine::named_work_actor(draft, std::iter::once(speaker)).is_some();
+    let (helper, player) = if named {
+        model_roles().filter(|(h, p)| h != p).or(roles)
+    } else {
+        roles.or_else(model_roles)
+    }?;
+    let helper = Engine::named_work_actor(helper, std::iter::once(speaker))
+        .map_or(helper, |(_, task)| task);
     let name = v["recipient"].as_str().unwrap_or("").trim();
     let recipient = helper
         .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '\'')
@@ -205,6 +264,11 @@ fn terms(
                 .then(|| n.to_owned())
             })
         });
+    let recipient = recipient.filter(|name| {
+        !name.eq_ignore_ascii_case(speaker)
+            && !speaker.split_whitespace().next().is_some_and(|first| name.eq_ignore_ascii_case(first))
+            && (!named || Engine::named_work_recipient(helper, name))
+    });
     Some((helper.into(), player.into(), recipient))
 }
 
@@ -532,6 +596,231 @@ fn relay_turn(
     Some(CreatorInterpretation::AuthoredFallback { reason: Fallback::Grounded })
 }
 
+pub(super) fn recall_observation_comparison(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    mut preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, before, after) = scene.observation_account.as_ref()?;
+    let prompt = format!(
+        "You are {}. You witnessed these positions: {} then {}. The visitor asks: {}. Would you start by offering the firsthand account, or emphasizing the limit? Both options only describe what was observed. You have not told anyone else.",
+        scene.speaker, json!(before), json!(after), json!(draft),
+    );
+    let next = ask_model(prompt, "report", &["report", "limit"], 22, &mut generate)?;
+    let line = Engine::observation_account_reply(before, after, &next)?;
+    let wire = json!({"act":"respond","original":draft,"line":line,
+        "observation_account":{"source":source,"next":next}});
+    let text = format!("Open scene: {wire}");
+    let label = "Recall both observed views";
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES
+        && preview(&text, label).as_deref() == Some("Comparison recalled"))
+        .then(|| CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate { label: label.into(), text },
+            model_profile: profile.into(),
+        })
+}
+
+pub(super) fn report_observation_comparison(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    mut preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, before, after) = scene.observation_comparison.as_ref()?;
+    let prompt = format!(
+        "You are {}. You witnessed both poses. First: {}. Now: {}. The visitor asks: {}. You can compare their positions. There is no measurement of the effect beyond them. Choose what you would say next: give the comparison limit (compare), get a reference from the person who needs to see it (reference), or ask for another viewpoint (second_view).",
+        scene.speaker, json!(before), json!(after), json!(draft),
+    );
+    let next = ask_model(prompt, "report", &["compare", "reference", "second_view"], 22, &mut generate)?;
+    let line = Engine::observation_comparison_reply(after, &next)?;
+    let wire = json!({"act":"respond","original":draft,"line":line,
+        "observation_comparison":{"source":source,"next":next}});
+    let text = format!("Open scene: {wire}");
+    let label = "Compare the two observed views";
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES
+        && preview(&text, label).as_deref() == Some("Views compared"))
+        .then(|| CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate { label: label.into(), text },
+            model_profile: profile.into(),
+        })
+}
+
+pub(super) fn trial_sighting(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let sighting = scene.trial_sighting.as_ref()?;
+    let prompt = format!(
+        "You are {}. The visitor says {}. Choose the answer that sounds like you. First: {} Second: {}. The visitor’s account remains theirs. Do not claim an independent observation you didn't make.",
+        scene.speaker, json!(draft), json!(sighting.answers[0]), json!(sighting.answers[1]),
+    );
+    let choice = ask_model(prompt, "answer", &["first", "second"], 24, &mut generate)?;
+    let line = match choice.as_str() {
+        "first" => &sighting.answers[0],
+        "second" => &sighting.answers[1],
+        _ => return None,
+    };
+    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,
+        "division":{"step":"trial_sighting_current","source":sighting.source,"choice":choice}}));
+    let label = "Discuss the player’s observation";
+    (checked(&text, label).as_deref() == Some(sighting.title)).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    })
+}
+
+pub(super) fn player_comparison_report(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, report) = scene.player_comparison_report.as_ref()?;
+    let prompt = format!("You are {}. The traveler was the observer in the completed comparison. They report {}. Choose keep_account to use their viewpoint or check_again if you would want a second view. Let the report remain theirs.", scene.speaker,json!(report));
+    let choice = ask_model(prompt, "report", &["keep_account", "check_again"], 24, &mut generate)?;
+    let line = Engine::player_comparison_line(&choice, draft)?;
+    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,
+        "division":{"step":"observer_report","source":source,"choice":choice,"comparison_details":true}}));
+    let label = "Record your comparison";
+    (checked(&text, label).as_deref() == Some("Player reports comparison")).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    })
+}
+
+pub(super) fn comparison_reference(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    if scene.reference_with_roles.is_some() { return None; }
+    let (source, surface) = scene.comparison_reference.as_ref()?;
+    let prompt = format!("As {}, answer {} about the unfinished comparison. The {surface} is in view. Choose fixed_point to suggest what to watch or same_setup to plan how to repeat the move. The question has not performed a new test.", scene.speaker, json!(draft));
+    let choice = ask_model(prompt, "reference", &["fixed_point", "same_setup"], 22, &mut generate)?;
+    let line = Engine::comparison_reference_line(surface, &choice)?;
+    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,
+        "division":{"step":"reference","source":source,"choice":choice}}));
+    let label = "Plan what to compare";
+    (checked(&text, label).as_deref() == Some("Possible fixed reference")).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    })
+}
+
+pub(super) fn coordinated_comparison(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, deed, completion, reference) = scene.coordinated_comparison.as_ref()?;
+    let context = reference.as_deref().map_or(String::new(), |surface|
+        format!(" The {surface} is already the reference you proposed. It hasn't supplied a reading."));
+    let prompt = format!(
+        "You are {}. Your priorities are {}. {} The visitor tried {}. You have no verified result.{context} Choose coord_observe to say what remains unresolved or coord_reference to plan the comparison against a still reference.",
+        scene.speaker, scene.own_persona, completion, json!(deed),
+    );
+    let choice = ask_model(prompt, "follow_up", &["coord_observe", "coord_reference"], 24, &mut generate)?;
+    let line = Engine::coordinated_comparison_reply(completion, &choice, reference.as_deref())?;
+    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,
+        "division":{"step":"perform","source":source,"observation":choice,"records_player_motion":true}}));
+    let label = "Carry out the coordinated comparison";
+    (checked(&text, label).as_deref() == Some("Role carried out")).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    })
+}
+
+pub(super) fn unverified_attempt(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    if !scene.agreed_player_attempt { return None; }
+    let role = scene.division.as_ref()?;
+    let prompt = format!(
+        "You are {}. Your priorities are {}. You agreed to {} and the visitor agreed to {}. Their latest words are {}. We can’t yet verify an effect. Ask one concrete question about what the visitor needs you to watch, hear or compare, without claiming either person finished, starting another job or saying what the player does.",
+        scene.speaker, scene.own_persona, role.helper_task, role.player_task, json!(draft),
+    );
+    let line = utter(prompt, &mut generate)
+        .filter(|line| line.ends_with('?') && !line[..line.len()-1].contains(['.', '?', ';', '!']))?;
+    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+    let label = "Clarify the agreed attempt";
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    })
+}
+
+pub(super) fn report_observation(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    mut preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let listening = scene.listening_attempt.is_some();
+    let (source, motion) = scene.listening_attempt.as_ref().or(scene.observation_attempt.as_ref())?;
+    let role = scene.division.as_ref().filter(|role| role.source == *source)?;
+    let (limits, choices): (&str, &[&str]) = if listening {
+        ("You listened as agreed. The scene cannot verify an audible count. Choose listen_answer to report uncertainty or listen_retry to suggest a wider interval in a new attempt.", &["listen_answer", "listen_retry"])
+    } else {
+        ("The gesture is visible. The scene supplies no measured change beyond it. Choose reference for a before/after test, position if another viewpoint needs checking, or limit to report only the visible action.", &["reference", "position", "limit"])
+    };
+    let prompt = format!(
+        "You are {}. Your outlook: {}. You agreed to {}. The visitor actually did this: {}. Their question: {}. {limits}",
+        scene.speaker, scene.disposition, role.helper_task, json!(motion), json!(draft),
+    );
+    let choice = ask_model(prompt, "report", choices, 22, &mut generate)?;
+    let line = Engine::agreed_observation_reply(motion, &choice)?;
+    let wire = json!({"act":"respond","original":draft,"line":line,
+        "division":{"step":"perform","source":source,"observation":choice,"records_player_motion":true}});
+    let text = format!("Open scene: {wire}");
+    let label = if listening { "Report what the observer could hear" } else { "Report what the observer could see" };
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES
+        && preview(&text, label).as_deref() == Some("Role carried out"))
+        .then(|| CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate { label: label.into(), text },
+            model_profile: profile.into(),
+        })
+}
+
+/// Match only a direct cue for the speaker's accepted inspection. A proposal,
+/// a question or a change of terms goes through the conversational paths.
+pub(super) fn inspection_completion(scene: &WayfindingScene, draft: &str) -> Option<String> {
+    let role = scene.division.as_ref()?;
+    if role.helper != scene.speaker || role.step != "accept" || role.recipient.is_some()
+        || role.condition.is_some() || draft.trim_end().ends_with('?')
+        || draft.to_ascii_lowercase().replace('’', "'").contains("don't")
+        || draft.to_ascii_lowercase().split(|c: char| !c.is_alphabetic())
+            .any(|word| matches!(word, "not" | "stop" | "cancel" | "instead" | "forget"))
+    {
+        return None;
+    }
+    let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if !Engine::explicit_work_cue(draft, task, false) {
+        return None;
+    }
+    let (verb, object) = task.split_once(' ')?;
+    if object.split_whitespace().any(|word| matches!(word, "and" | "or" | "while" | "then")) {
+        return None;
+    }
+    let past = match verb {
+        "read" => "read",
+        "check" => "checked",
+        "inspect" => "inspected",
+        _ => return None,
+    };
+    Some(format!("I {past} {object}. I don't have a result I can confirm yet."))
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
@@ -580,6 +869,65 @@ pub(super) fn interpret(
         .and_then(|r| r.recipient.as_deref())
         .and_then(|n| n.split_whitespace().next())
         .is_some_and(|n| words.starts_with(&format!("{},", n.to_lowercase())));
+    let checked_execution = record.filter(|role| {
+        let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+        role.helper == scene.speaker
+            && (role.step == "accept" && role.recipient.is_none()
+                || role.step == "choose" && role.choice.as_deref() == Some("accept"))
+            && (scene.active_observation_prompt.is_some() || scene.active_helper_observation.is_some()
+                || Engine::explicit_work_cue(draft, task, false)
+                || Engine::explicit_work_cue(draft, task, true)
+                || Engine::explicit_brief_work_cue(draft, task))
+    });
+    if let Some(role) = checked_execution {
+        let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+        let omits_brief_duration = Engine::explicit_brief_work_cue(draft, task);
+        let inspection = inspection_completion(scene, draft);
+        if inspection.is_some() || omits_brief_duration || task.contains(" and ") || scene.active_observation_prompt.is_some()
+            || scene.active_helper_observation.is_some()
+        {
+            let setup = inspection.as_ref()
+                .and_then(|_| Engine::inspection_setup_request(&role.player_task, draft));
+            let verified_lookup = scene.active_helper_observation.as_ref().is_some_and(|line|
+                Engine::unmeasured_compound_report(task).as_ref() == Some(line));
+            let (reason, allowed): (_, &[_]) = match (inspection.is_some() || verified_lookup, setup.as_deref()) {
+                (true, Some(request)) => (
+                    format!("Choose postpone only if you want to ask the player to get ready first. Your request would be {request}"),
+                    &["perform", "postpone"],
+                ),
+                (true, None) => ("The cue is clear and you have no confirmed obstacle. Carry out your own part.".into(), &["perform"]),
+                (false, _) => ("Choose postpone only if a known obstacle or an open term requires waiting.".into(), &["perform", "postpone"]),
+            };
+            let decision = ask_model(format!(
+                "{context} You already agreed to {}. The player now cues that task: {}. Choose perform to carry out your part now. {reason} Nobody else acts and no result beyond your own work has been established.",
+                json!(task), json!(draft),
+            ), "action", allowed, 24, &mut generate);
+            if let Some(choice) = decision {
+                let (line, division, outcome) = if choice == "perform" {
+                    if let Some(question) = &scene.active_observation_prompt {
+                        (question.clone(), json!({"step":"perform","source":role.source,"observation_prompt":true,"comparison_details":true}),
+                            "Comparison awaiting observation")
+                    } else if let Some(observation) = &scene.active_helper_observation {
+                        (observation.clone(), json!({"step":"perform","source":role.source,"helper_observation":true}),
+                            "Role carried out")
+                    } else {
+                        (inspection.unwrap_or_else(|| Engine::work_completion_line(&role.helper_task, &role.helper)),
+                            json!({"step":"perform", "source":role.source, "omits_brief_duration":omits_brief_duration}),
+                            "Role carried out")
+                    }
+                } else {
+                    (setup.unwrap_or_else(|| "Give me a moment before I do my part.".into()), Value::Null, "Scene conversation")
+                };
+                let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"division":division}));
+                let label = "Follow through on the agreed actions";
+                if preview(&text, label).as_deref() == Some(outcome) {
+                    return Some(CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { label: label.into(), text }, model_profile: profile.into(),
+                    });
+                }
+            }
+        }
+    }
     let cue = (!hazard && !quoted_cue)
         .then(|| {
             record.and_then(|r| match r.step.as_str() {
@@ -639,12 +987,18 @@ pub(super) fn interpret(
             .iter()
             .any(|phrase| words.contains(phrase))
         && record.is_some_and(|r| r.helper == scene.speaker && shares_subject(draft, &r.helper_task));
-    let proposal = if cue.is_some() || reviewing_duty {
+    let accepts_terms = record.is_some_and(|role| role.step == "counter" && role.helper == scene.speaker
+        && role.condition.as_deref().is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line)));
+    let proposal = if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
         None
     } else {
-        terms(draft, &mut generate)
+        terms(draft, &scene.speaker, &mut generate)
     };
-    let mut next = if let Some(act) = cue {
+    let mut next = if accepts_terms {
+        "accept".to_owned()
+    } else if checked_execution.is_some() {
+        "perform".to_owned()
+    } else if let Some(act) = cue {
         act.to_owned()
     } else if proposal.is_some() {
         "negotiate".to_owned()
@@ -673,7 +1027,7 @@ pub(super) fn interpret(
     } else {
         return None;
     };
-    if next == "ordinary" {
+    if next == "ordinary" || next == "perform" && checked_execution.is_none() {
         return None;
     }
     let mut background = String::new();
@@ -683,6 +1037,7 @@ pub(super) fn interpret(
             format!("Your proposed part: {helper}. The player retains this part: {player}.");
     } else if let Some(r) = record {
         data["source"] = json!(r.source);
+        if accepts_terms { data["confirm_mutual_condition"] = json!(true); }
         background=format!("Helper {} was asked to {}. Player's part: {}. The latest witnessed stage is {}: {} said {}. Recipient: {}. Last recorded condition: {}.",r.helper,r.helper_task,r.player_task,r.step,r.speaker,json!(r.answer),json!(r.recipient),json!(r.condition));
     }
     if next == "negotiate" {
@@ -767,8 +1122,10 @@ pub(super) fn interpret(
             } else {
                 format!("You are {}. Your colleague asks you: {}. Your documented observations: {}. Answer the specific question in first person as you would at work. If you cannot give an exact answer based on those observations, say what you still need to check. Do not invent a number, narrate the setting, or decide someone else's job.",speaker,json!(q),if speaker==&scene.speaker{json!(scene.evidence)}else{json!([])})
             }
-        } else if next == "accept" {
-            format!("{} is talking. Their motive: {}. They have agreed to one specific role: {}. Write their reply directly to the player in first person. Begin 'I will' and name that particular task. Stop after your own undertaking. One short sentence.",scene.speaker,scene.disposition,json!(own_task))
+        } else if next == "perform" {
+            let role = checked_execution?;
+            let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+            format!("Turn an action into a short spoken confirmation of what you now did. For 'check the rope', write 'I checked the rope.' For 'open the lid and slide it aside', write 'I opened the lid and slid it aside.' Action: {}. Keep every verb and object. Use past tense. Do not claim a physical effect beyond that action.", json!(task))
         } else if next == "recall" {
             if let Some(r) = record {
                 let lead = if scene.speaker == r.speaker {
@@ -783,7 +1140,11 @@ pub(super) fn interpret(
         } else {
             prompt
         };
-        let line = utter(prompt, &mut generate);
+        let line = if next == "accept" {
+            confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
+        } else {
+            utter(prompt, &mut generate)
+        };
         let Some(line) = line else {
             continue;
         };
@@ -818,15 +1179,30 @@ pub(super) fn interpret(
                 }
             }
         }
+        let stage = if next == "accept" && Engine::mutual_work_condition(&line) { "counter" } else { next.as_str() };
+        let line = if let Some((trial, surface)) = scene.reference_with_roles.as_ref()
+            .filter(|_| proposal.is_some() && matches!(stage, "accept" | "counter" | "decline"))
+        {
+            data["reference_trial"] = json!(trial);
+            format!("{line} {}", Engine::reference_for_agreement(surface))
+        } else if let Some(reference) = scene.reference_to_keep.as_ref()
+            .filter(|_| stage == "accept" && (proposal.is_some() || accepts_terms)
+                && proposal.as_ref().is_none_or(|(_, _, recipient)| recipient.is_none()))
+        {
+            data["reference_from"] = json!(reference.proposed_at);
+            format!("{line} {}", Engine::kept_reference_line(&reference.surface))
+        } else {
+            line
+        };
         let mut wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
         if !plain {
-            data["step"] = json!(next);
-            if next == "accept" {
+            data["step"] = json!(stage);
+            if stage == "accept" {
                 data["honor_visit_terms"] = json!(true);
             }
             wire["division"] = data.clone();
         }
-        let title = match next.as_str() {
+        let title = match stage {
             "accept" => "Roles agreed",
             "counter" => "Role terms open",
             "decline" => "Role declined",
@@ -854,6 +1230,13 @@ pub(super) fn interpret(
                 model_profile: profile.into(),
             });
         }
+    }
+    if checked_execution.is_some() {
+        // Without an accepted account, leave the duty open and retain the cue.
+        return Some(CreatorInterpretation::Clarification {
+            candidates: vec![],
+            model_profile: Some(profile.into()),
+        });
     }
     // A private cue that could not safely become an outward question
     // must not leave the player with the impression it was delivered.

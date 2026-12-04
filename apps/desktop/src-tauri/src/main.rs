@@ -386,8 +386,8 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
         .title("LocalLore")
         .inner_size(1280.0, 900.0)
         .min_inner_size(360.0, 480.0)
-        // Harness builds never show, activate or capture the user's desktop.
-        .visible(!testing && !secondary)
+        // The native close control must appear only after Tauri has attached its listeners.
+        .visible(false)
         .focused(false)
         .on_navigation(allows_app_navigation)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
@@ -409,6 +409,8 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
             area.height.saturating_sub(110).min(900),
         ))?;
         window.set_position(tauri::PhysicalPosition::new(origin.x + 24, origin.y + 40))?;
+    }
+    if !testing {
         window.show()?;
     }
     #[cfg(feature = "dev-harness")]
@@ -524,6 +526,24 @@ fn main() {
         test_bridge::run();
         return;
     }
+
+    #[cfg(all(windows, not(feature = "dev-harness")))]
+    if tauri::webview_version().is_err() {
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        use windows::core::w;
+
+        // This prompt must work before the WebView can render the reader.
+        unsafe {
+            MessageBoxW(
+                None,
+                w!("LocalLore could not start its Windows reader.\n\nInstall or repair Microsoft Edge WebView2 Evergreen Runtime (x64), then try again.\n\nOpen Quick start.md in the LocalLore install folder for the Microsoft download link. In Steam, use Library > LocalLore > Properties > Installed Files > Browse."),
+                w!("LocalLore needs WebView2"),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+        std::process::exit(1);
+    }
+
     let builder = tauri::Builder::default()
         .manage(Arc::new(capture_exports::CaptureBroker::default()))
         .manage(Arc::new(archive::ArchiveBroker::default()))

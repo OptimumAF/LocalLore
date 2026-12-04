@@ -519,6 +519,14 @@
     justify-content: flex-end;
 }
 
+.authored-reader .reader-latest-source[hidden],
+.authored-reader:not(:has(.reader-turn-response [data-reader-source]))
+    .reader-latest-source,
+.authored-reader:not(:has(.reader-turn-response [data-reader-source]))
+    .authored-reader-navigation:not(:has(button:not(.reader-latest-source))) {
+    display: none;
+}
+
 .reader-shell .reader-tool-actions button {
     min-height: 2.65rem;
 }

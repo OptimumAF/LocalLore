@@ -553,6 +553,8 @@ export function normalizeCreatorRules(
         !statScenes.length &&
         !speaker_agendas &&
         !keeper_loan &&
+        !rules.practical_objects?.length &&
+        !rules.field_equipment?.length &&
         !rules.advancement &&
         !rules.follow_on && !rules.later_assignments?.length
     )

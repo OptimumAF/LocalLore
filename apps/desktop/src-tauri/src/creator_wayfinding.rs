@@ -23,6 +23,15 @@ pub(super) fn meaning(draft: &str) -> Generation {
         prompt:format!("A visitor speaks to a coworker: {}. In one short sentence, what does the visitor want from their coworker or for themselves? Describe the main request without answering it.",json!(draft))}
 }
 
+/// A turn made entirely of questions offers options without declaring that
+/// the player quit. A separate declarative sentence keeps its own meaning.
+pub(super) fn only_questions(draft: &str) -> bool {
+    let draft = draft.trim_end();
+    draft.ends_with('?')
+        && draft.split_inclusive(['.', '!', '?', ';', '\n'])
+            .all(|clause| clause.trim().is_empty() || clause.trim_end().ends_with('?'))
+}
+
 pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) -> Generation {
     // Eligibility comes from the world. Imperatives, indirect invitations and
     // unfamiliar wording have the same available readings as explicit requests.
@@ -30,9 +39,11 @@ pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) ->
         Intent::Talk,
         Intent::Goal,
         Intent::Recruit,
-        Intent::Decline,
         Intent::Testimony,
     ];
+    if !only_questions(draft) {
+        intents.push(Intent::Decline);
+    }
     if !scene.exits.is_empty() {
         intents.push(Intent::Travel);
     }
@@ -41,7 +52,7 @@ pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) ->
     }
     Generation { role:Role::Director, max_tokens:18, schema:Some(json!({
         "type":"object","additionalProperties":false,"properties":{"intent":{"enum":intents}},"required":["intent"]
-    })), prompt:format!("A player is speaking to a coworker. Choose the single most direct meaning of their message. recruit means they want the coworker to be present or participate, including indirect requests and imperatives. travel means the player goes to a reachable person or place. goal means they want to pursue a priority of their choosing. talk means they want information or are chatting. testimony means they ask the coworker to give another person their firsthand account. trial means a proposal to test a physical setup. decline means they reject the job. The visitor's actual words take priority over the interpretation. Player: {}. Interpretation: {}. Reachable places and people: {}.",json!(draft),json!(meaning),json!(scene.exits)) }
+    })), prompt:format!("A player is speaking to a coworker. Choose the single most direct meaning of their message. recruit means they want the coworker to be present or participate, including indirect requests and imperatives. travel means the player goes to a reachable person or place. goal means the player declares a priority they have chosen. A question such as 'could we let them decide?' does not declare a goal. talk means they ask for information, permission to do something themselves, or discuss a possibility. A player asking 'could I...' does not ask the coworker to join. testimony means they ask the coworker to give another person their firsthand account. trial means a proposal to test a physical setup. decline means they reject the job. The visitor's actual words take priority over the interpretation. Player: {}. Interpretation: {}. Reachable places and people: {}.",json!(draft),json!(meaning),json!(scene.exits)) }
 }
 
 pub(super) fn explicit_outcome(effect: Option<&str>) -> bool {
@@ -148,8 +159,15 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
     let explicit = match words {
         [first, second, rest @ ..] if first == "i" && second == "invite" =>
             rest.first().is_some_and(|word| word == "you") || rest.starts_with(&address),
-        [modal, you, rest @ ..] if matches!(modal.as_str(), "will" | "would" | "can" | "could") && you == "you" =>
-            rest.iter().find(|word| word.as_str() != "please").is_some_and(|word| accompanies(word)),
+        [modal, you, rest @ ..] if matches!(modal.as_str(), "will" | "would" | "can" | "could") && you == "you" => {
+            let rest = rest.strip_prefix(&["please".into()]).unwrap_or(rest);
+            let action = match rest {
+                [like, to, action @ ..] if like == "like" && to == "to" => action,
+                [be, willing, to, action @ ..] if be == "be" && willing == "willing" && to == "to" => action,
+                _ => rest,
+            };
+            action.first().is_some_and(|word| accompanies(word))
+        }
         [first, ..] => accompanies(first),
         _ => false,
     };
@@ -178,7 +196,26 @@ pub(super) fn grounded_route(
     ]
     .iter()
     .any(|p| described.contains(p));
-    if draft.contains('?') && asks_about {
+    if draft.contains('?') {
+        // A tentative option is not a lasting priority or an invitation to
+        // this coworker. Explicit invitations were handled above.
+        let asks_permission_for_self = draft
+            .split_inclusive('?')
+            .filter(|clause| clause.ends_with('?'))
+            .any(|clause| {
+                tokens(clause).windows(2).any(|pair| {
+                    matches!(pair[0].as_str(), "may" | "can" | "could" | "should")
+                        && pair[1] == "i"
+                })
+            });
+        if asks_about
+            || picked == Intent::Goal
+            || (picked == Intent::Recruit && asks_permission_for_self)
+        {
+            return Intent::Talk;
+        }
+    }
+    if picked == Intent::Decline && only_questions(draft) {
         return Intent::Talk;
     }
     if stated_goal(draft).is_some() && !draft.contains('?') {

@@ -1,6 +1,6 @@
 import { TitleReport } from "./TitleReport";
 import { ListingMetadata } from "./ListingMetadata";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import {
     creatorLibrary,
     currentCreatorDraft,
@@ -179,7 +179,10 @@ async function makeDefinition(entry: CreatorTitle): Promise<Definition> {
     return definition;
 }
 
-function ImportPreview({ definition }: { definition: Definition }) {
+function ImportPreview({ definition, heading }: {
+    definition: Definition;
+    heading: Ref<HTMLHeadingElement>;
+}) {
     const [selected, setSelected] = useState("");
     return (
         <article
@@ -195,7 +198,7 @@ function ImportPreview({ definition }: { definition: Definition }) {
                         {definition.kind === "story" ? "Story" : "Character"} ·{" "}
                         {definition.place}
                     </small>
-                    <h3>{definition.title}</h3>
+                    <h3 ref={heading} tabIndex={-1}>{definition.title}</h3>
                     {definition.publication && <p>
                         Edition {definition.publication.edition}{definition.publication.creator ? ` · ${definition.publication.creator}` : ""}
                     </p>}
@@ -243,6 +246,30 @@ export function PortableTitleImport({
     const [notice, setNotice] = useState("");
     const [failure, setFailure] = useState("");
     const [downloads, setDownloads] = useState<CachePage>();
+    const panel = useRef<HTMLDivElement>(null);
+    const importFile = useRef<HTMLButtonElement>(null);
+    const reviewHeading = useRef<HTMLHeadingElement>(null);
+    const confirmImport = useRef<HTMLButtonElement>(null);
+    const openImported = useRef<HTMLButtonElement>(null);
+    const importTrigger = useRef<HTMLButtonElement | null>(null);
+    const nextFocus = useRef<"trigger" | "review" | "confirm" | "open" | null>(null);
+
+    useLayoutEffect(() => {
+        if (pending || !nextFocus.current || !panel.current) return;
+        const active = panel.current.ownerDocument.activeElement;
+        const trigger = importTrigger.current;
+        const targets = {
+            trigger: trigger?.isConnected ? trigger : importFile.current,
+            review: reviewHeading.current,
+            confirm: confirmImport.current,
+            open: openImported.current,
+        };
+        const target = targets[nextFocus.current];
+        nextFocus.current = null;
+        if (active === panel.current.ownerDocument.body || panel.current.contains(active)) {
+            target?.focus();
+        }
+    }, [pending, ready, selection]);
 
     async function scanDownloads(after?: string) {
         setPending(true);
@@ -255,7 +282,9 @@ export function PortableTitleImport({
         } finally { setPending(false); }
     }
 
-    async function select(workshopItemId?: string) {
+    async function select(trigger: HTMLButtonElement, workshopItemId?: string) {
+        importTrigger.current = trigger;
+        nextFocus.current = "trigger";
         setSelection(undefined);
         setReady(undefined);
         setFailure("");
@@ -276,9 +305,11 @@ export function PortableTitleImport({
                 setNotice(
                     `${picked.definition.title} is already in My Titles.`,
                 );
+                nextFocus.current = "open";
                 setReady(existing);
                 return;
             }
+            nextFocus.current = "review";
             setSelection(picked);
         } catch (error) {
             setFailure(presentFailure(error, "import"));
@@ -290,6 +321,7 @@ export function PortableTitleImport({
     async function importSelected() {
         if (!selection) return;
         const { definition, key } = selection;
+        nextFocus.current = "confirm";
         setPending(true);
         setFailure("");
         try {
@@ -302,6 +334,7 @@ export function PortableTitleImport({
             }
             setSelection(undefined);
             setNotice(`${title.title} is ready to play in My Titles.`);
+            nextFocus.current = "open";
             setReady(title);
             onImported?.(title);
         } catch (error) {
@@ -312,14 +345,15 @@ export function PortableTitleImport({
     }
 
     return (
-        <div className="portable-title-transfer">
+        <div className="portable-title-transfer" ref={panel}>
             {selection ? (
                 <>
-                    <ImportPreview definition={selection.definition} />
+                    <ImportPreview definition={selection.definition} heading={reviewHeading} />
                     <div className="portable-title-actions">
                         <button
                             type="button"
                             className="shell-secondary"
+                            ref={confirmImport}
                             onClick={() => void importSelected()}
                             disabled={pending}
                         >
@@ -329,6 +363,7 @@ export function PortableTitleImport({
                             type="button"
                             className="shell-secondary"
                             onClick={() => {
+                                nextFocus.current = "trigger";
                                 setSelection(undefined);
                                 setFailure("");
                             }}
@@ -342,21 +377,22 @@ export function PortableTitleImport({
                 <button
                     type="button"
                     className="shell-secondary"
-                    onClick={() => void select()}
+                    ref={importFile}
+                    onClick={(event) => void select(event.currentTarget)}
                     disabled={pending}
                 >
                     Import title file
                 </button>
             )}
             {notice && <p role="status">{notice}</p>}
-            {!selection && <details>
+            <details hidden={Boolean(selection)}>
                 <summary>Downloaded Workshop titles</summary>
                 <p>Find title files already on this computer. Preview an edition before adding it to your library. Existing episodes keep their own copy.</p>
                 <button type="button" className="shell-secondary" disabled={pending} onClick={() => void scanDownloads()}>Check downloads</button>
                 {downloads && !downloads.items.length && <p role="status">No downloaded LocalLore Workshop title files were found.</p>}
                 {!!downloads?.items.length && <ul>{downloads.items.map(item =>
                     <li key={item.id}>{item.title && item.edition ? <>
-                        <button type="button" className="shell-secondary" disabled={pending} onClick={() => void select(item.id)}>
+                        <button type="button" className="shell-secondary" disabled={pending} onClick={(event) => void select(event.currentTarget, item.id)}>
                             Preview {item.title} · {item.edition.slice(-8)}
                         </button>
                         <TitleReport item={item.id} title={item.title} edition={item.edition} />
@@ -367,11 +403,12 @@ export function PortableTitleImport({
                 )}</ul>}
                 {downloads?.more && <button type="button" disabled={pending}
                     onClick={() => void scanDownloads(downloads.items.at(-1)?.id)}>Show more downloads</button>}
-            </details>}
+            </details>
             {ready && (
                 <button
                     type="button"
                     className="shell-secondary"
+                    ref={openImported}
                     onClick={() => onOpenTitle(ready)}
                 >
                     Open {ready.title}

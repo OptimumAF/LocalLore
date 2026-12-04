@@ -87,6 +87,49 @@ pub(super) fn assess(
     source: u64,
     turn: &mut GameplayTurn,
 ) {
+    let scope = AssessmentEvidence::Course;
+    award_assessment(engine, state, rule, audience, source, turn, scope);
+}
+
+/// Declared object trials already validate location, operation, permission,
+/// cost and witnesses. Let authored courses grade that result without
+/// enabling the separate field-comparison or follow-on rule families.
+pub(super) fn assess_checked_practical(
+    engine: &Engine,
+    state: &mut CreatorState,
+    audience: &BTreeSet<String>,
+    source: u64,
+    turn: &mut GameplayTurn,
+) {
+    let Some(rule) = engine
+        .seed
+        .initial_world
+        .as_ref()
+        .and_then(|origin| origin.creator_rules.as_ref())
+        .and_then(|rules| rules.advancement.as_ref())
+    else {
+        return;
+    };
+    award_assessment(
+        engine, state, rule, audience, source, turn, AssessmentEvidence::DeclaredTrial,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum AssessmentEvidence {
+    Course,
+    DeclaredTrial,
+}
+
+fn award_assessment(
+    engine: &Engine,
+    state: &mut CreatorState,
+    rule: &Rule,
+    audience: &BTreeSet<String>,
+    source: u64,
+    turn: &mut GameplayTurn,
+    scope: AssessmentEvidence,
+) {
     let Some((id, name)) = teacher(engine, rule) else {
         return;
     };
@@ -96,15 +139,19 @@ pub(super) fn assess(
     if a.assessment_source.is_some() || !audience.contains(&id) {
         return;
     }
-    let evidence = turn.effects.iter().find(|e| {
-        e.accord
-            .as_ref()
-            .is_some_and(|acc| acc.kind == social_accord::Stage::Settled && acc.authority == id)
-            || e.kind == CreatorGameplayKind::Performed
+    let evidence = turn.effects.iter().find(|e| match scope {
+        AssessmentEvidence::Course => {
+            e.accord.as_ref().is_some_and(|acc| {
+                acc.kind == social_accord::Stage::Settled && acc.authority == id
+            }) || e.kind == CreatorGameplayKind::Performed
                 && (e.practical.is_some() || turn.field_comparison || turn.comparison)
+        }
+        AssessmentEvidence::DeclaredTrial => {
+            e.source == source && e.kind == CreatorGameplayKind::Performed && e.practical.is_some()
+        }
     });
     let Some(evidence) = evidence else { return };
-    if turn.recipe.mark_comparisons() {
+    if matches!(scope, AssessmentEvidence::DeclaredTrial) || turn.recipe.mark_comparisons() {
         let origin = engine
             .seed
             .initial_world
@@ -186,6 +233,139 @@ pub(super) fn addresses_technique(text: &str, ability: &str) -> bool {
     mentions(&input, ability)
         && contains(&input, "teach train learn rehearse practice practise drill study demonstrate apply perform use execute invoke")
         && !contains(&input, "told said says shared heard remembers")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvitationDecision {
+    Accept,
+    Decline,
+}
+
+fn refers_to_invitation(terms: &[&str], rule: &Rule) -> bool {
+    if terms.iter().any(|word| matches!(*word, "invite" | "invitation")) {
+        return true;
+    }
+    let offer = words(&rule.invitation).collect::<Vec<_>>();
+    let topic_word = |word: &str| {
+        word.len() >= 4
+            && !matches!(word, "could" | "would" | "will" | "with" | "your" | "this" | "that" | "take" | "want" | "join" | "come" | "from")
+    };
+    offer.windows(2).any(|pair| {
+        topic_word(&pair[0])
+            && topic_word(&pair[1])
+            && terms.windows(2).any(|term| term == [pair[0].as_str(), pair[1].as_str()])
+    })
+}
+
+fn explicit_invitation_answer(text: &str, rule: &Rule, name: &str) -> Option<InvitationDecision> {
+    let instructor = words(name).collect::<Vec<_>>();
+    text.split_inclusive(['.', '!', '?', ';', '\n']).find_map(|clause| {
+        let clause = clause.trim();
+        if clause.ends_with('?') || clause.starts_with(['"', '“', '\'', '‘', '(']) {
+            return None;
+        }
+        let line = clause.split_once(',').map_or(clause, |(address, rest)| {
+            let address = words(address).collect::<Vec<_>>();
+            if !address.is_empty()
+                && (address == instructor || instructor.starts_with(&address) && address.len() == 1)
+            {
+                rest.trim_start()
+            } else {
+                clause
+            }
+        });
+        let line = words(line).collect::<Vec<_>>();
+        if contains(&line, "if unless might maybe possibly later undecided") {
+            return None;
+        }
+        let tokens = line.iter().map(String::as_str).collect::<Vec<_>>();
+        let (decision, terms) = match tokens.as_slice() {
+            ["i", "accept" | "agree", rest @ ..]
+            | ["i", "ll" | "will", "accept" | "agree", rest @ ..]
+            | ["count", "me", "in", rest @ ..]
+            | ["put", "my", "name", "down", rest @ ..] => (InvitationDecision::Accept, rest),
+            ["i", "decline" | "refuse", rest @ ..]
+            | ["i", "must", "decline", rest @ ..]
+            | ["i", "have", "to", "decline", rest @ ..] => (InvitationDecision::Decline, rest),
+            _ => return None,
+        };
+        refers_to_invitation(terms, rule).then_some(decision)
+    })
+}
+
+pub(super) fn pending_invitation_addressed(
+    engine: &Engine,
+    state: &CreatorState,
+    rule: &Rule,
+    speaker: &str,
+    text: &str,
+) -> bool {
+    state.advancement.as_ref().is_some_and(|a| {
+        a.training_source.is_some() && a.invitation_answer.is_none()
+    }) && teacher(engine, rule).is_some_and(|(instructor, name)| {
+        instructor == speaker && explicit_invitation_answer(text, rule, &name).is_some()
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn recall_invitation(
+    engine: &Engine,
+    state: &CreatorState,
+    rule: &Rule,
+    speaker: &str,
+    audience: &BTreeSet<String>,
+    text: &str,
+    source: u64,
+    recipe: CreatorRecipe,
+) -> Option<GameplayTurn> {
+    let (instructor, _) = teacher(engine, rule)?;
+    if instructor != speaker || !audience.contains(speaker) || !text.trim_end().ends_with('?') {
+        return None;
+    }
+    let input = words(text).collect::<Vec<_>>();
+    let terms = input.iter().map(String::as_str).collect::<Vec<_>>();
+    if !contains(&input, "i me my we us")
+        || !contains(&input, "record recorded say said answer answered decide decided roster")
+        || contains(&input, "if unless suppose imagine pretend")
+        || !refers_to_invitation(&terms, rule)
+    {
+        return None;
+    }
+
+    let advancement = state.advancement.as_ref()?;
+    let lesson = advancement.training_source?;
+    let (basis, title, answer) = match advancement.invitation_answer.as_deref() {
+        Some("accepted") => (
+            advancement.invitation_source?,
+            "Invitation answered",
+            "I recorded your answer as yes.",
+        ),
+        Some("declined") => (
+            advancement.invitation_source?,
+            "Invitation answered",
+            "I recorded that you declined.",
+        ),
+        None => (lesson, "Lesson completed", "I’m still waiting for your answer."),
+        _ => return None,
+    };
+    let known = engine.records.iter().rev().filter_map(CanonicalRecord::receipt).any(|receipt| {
+        receipt.events().iter().any(|event| {
+            event.sequence() == basis
+                && matches!(event.outcome(), Effect::CreatorDialogue(effects)
+                    if effects.gameplay.iter().any(|entry| entry.title == title))
+                && audience.iter().chain(std::iter::once(&engine.seed.player)).all(|observer| {
+                    engine.actor_event_eligible(observer, &engine.scope, engine.revision(), event)
+                })
+        })
+    });
+    if !known {
+        return None;
+    }
+    let reply = format!("{answer} I asked, “{}”", rule.invitation);
+    let mut turn = GameplayTurn::recall(text, recipe);
+    turn.record(CreatorGameplayKind::Lead, "Invitation record", &reply, source, Some(basis));
+    turn.reply = Some(reply);
+    Some(turn)
 }
 
 pub(super) fn lesson(
@@ -299,6 +479,11 @@ pub(super) fn lesson(
     let asks_for_evidence = speaker == instructor && question && !named
         && has_any("convince convincing evidence demonstrate prove proof assess assessment qualify mark pass persuade")
         && !has_any("invitation invite");
+    let explicit_invitation = if recipe.explicit_training_invitations() && pending && speaker == instructor {
+        explicit_invitation_answer(text, rule, &name)
+    } else {
+        None
+    };
     let answers_invitation = pending
         && (invitation || accepts_invitation)
         && speaker == instructor
@@ -323,8 +508,9 @@ pub(super) fn lesson(
             let message = format!("{} Let me hear the terms you actually settle, or let me witness the practical result. Show me what your evidence leaves open.", rule.evidence);
             (Kind::Lead, "Assessment standard", message)
         }
-    } else if answers_invitation {
-        let (answer, response, kind) = if refusal {
+    } else if answers_invitation || explicit_invitation.is_some() {
+        let declining = explicit_invitation.map_or(refusal, |answer| answer == InvitationDecision::Decline);
+        let (answer, response, kind) = if declining {
             (
                 "declined",
                 "I'll take your name off the invitation. Your earned mark stands.",
@@ -491,7 +677,12 @@ pub(super) fn lesson(
             (
                 Kind::Lead,
                 "Completed assignment",
-                format!("You already completed this assignment. {}", rule.result),
+                if recipe.completed_course_readback() {
+                    format!("You already used {} at {} for this assignment. You haven't spent any more {}.",
+                        rule.ability, rule.assignment_place, effort.name)
+                } else {
+                    format!("You already completed this assignment. {}", rule.result)
+                },
             )
         } else if effort.value <= effort.min {
             (
@@ -528,6 +719,11 @@ pub(super) fn lesson(
         reply.push_str(" Your assessment, lesson and field assignment are all signed off. This term is complete.");
     }
     turn.reply = Some(reply.clone());
-    turn.record(kind, title, &reply, source, None);
+    let earlier = if recipe.completed_course_readback() && title == "Completed assignment" {
+        a.performance_source
+    } else {
+        None
+    };
+    turn.record(kind, title, &reply, source, earlier);
     Some(turn)
 }

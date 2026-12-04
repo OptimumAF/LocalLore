@@ -60,8 +60,29 @@ fn uses_own_vocative(text: &str, name: &str) -> bool {
     })
 }
 
+// Finding a note can coexist with an answer to the player's question. Do
+// not substitute wording for a turn that resolved or changed gameplay.
+fn allows_opening_voice(receipt: &Receipt) -> bool {
+    receipt.request().expected_revision == 0
+        && receipt.events().iter().all(|event| match event.outcome() {
+            Effect::Said(_) => true,
+            Effect::CreatorDialogue(effects) => {
+                effects.stats.is_empty()
+                    && effects.scenes.is_empty()
+                    && effects.gameplay.is_empty()
+                    && effects.ending.is_none()
+                    && effects.checked_action.is_none()
+                    && !effects.practical
+                    && !effects.comparison
+            }
+            _ => false,
+        })
+}
+
 #[derive(Serialize)]
 pub struct CreatorVoiceContext {
+    #[serde(skip)]
+    opening_voice_eligible: bool,
     #[serde(skip)]
     example_style: Option<String>,
     #[serde(skip)]
@@ -72,6 +93,8 @@ pub struct CreatorVoiceContext {
     comparison_intro: bool,
     #[serde(skip)]
     comparison_exchange: Option<u64>,
+    #[serde(skip)]
+    observer_account_source: Option<Option<u64>>,
     #[serde(skip)]
     observation_gap: Option<String>,
     #[serde(skip)]
@@ -85,6 +108,8 @@ pub struct CreatorVoiceContext {
     pub sourced_account: bool,
     #[serde(skip)]
     pub witnessed_motion: Option<(u64, String)>,
+    #[serde(skip)]
+    pub checked_trial: Option<String>,
     #[serde(flatten)]
     character: SharedCharacterContext,
     player_words: String,
@@ -175,6 +200,16 @@ fn example_style(lines: &[String]) -> Option<String> {
 }
 
 impl CreatorVoiceContext {
+    pub fn first_turn_opening(&self) -> Option<&str> {
+        if !self.opening_voice_eligible {
+            return None;
+        }
+        let place = self.character.opening_evidence.as_deref()?;
+        Some(self.character.location_name.as_deref().and_then(|name| {
+            place.strip_prefix(name)?.strip_prefix(". ")
+        }).unwrap_or(place))
+    }
+
     pub fn example_voice_direction(&self, focus: &str) -> String {
         match &self.example_style {
             Some(style) => format!("{focus} Style only: {style}").trim().to_string(),
@@ -1084,12 +1119,23 @@ struct VoiceKeeperTerms {
 struct SharedCharacterContext {
     #[serde(skip)]
     current_place: Option<String>,
+    // Author prose for selecting one complete observation. Never serialize it
+    // into the normal character prompt.
+    #[serde(skip)]
+    opening_evidence: Option<String>,
     #[serde(skip)]
     observation_under_constraint: Option<String>,
     #[serde(skip)]
     shared_given_name: bool,
     #[serde(skip)]
     perception_limits: Vec<String>,
+    object_observations: Vec<String>,
+    marking_observation: bool,
+    opposing_effect: Option<(String, &'static str, String)>,
+    #[serde(skip)]
+    situated_account: Option<Vec<(String, bool)>>,
+    #[serde(skip)]
+    declared_cost: Option<Vec<String>>,
     #[serde(skip)]
     location_name: Option<String>,
     #[serde(skip)]
@@ -1932,12 +1978,14 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut visit_invitation = None;
     let mut sourced_account = false;
     let mut witnessed_motion = None;
+    let mut checked_trial = None;
     let mut protected = false;
     let mut authored_response = false;
     let mut proposed_study = None;
     let mut open_method = None;
     let mut comparison_intro = false;
     let mut comparison_exchange = None;
+    let mut observer_account_source = None;
     let mut observation_gap = None;
     let mut scene_answer = false;
     let mut directed_work = false;
@@ -1948,6 +1996,15 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             continue;
         }
         if let Effect::CreatorDialogue(effects) = event.outcome() {
+            observer_account_source = observer_account_source.or_else(|| effects.gameplay.iter()
+                .find(|effect| effect.title == "Player reports trial sighting"
+                    || matches!(effect.title.as_str(), "Account of the view check" | "Own suggestion recalled"
+                        | "Helper’s next choice" | "Recalls the player’s trial sighting" | "Sighting account unavailable"
+                        | "What the trial can show" | "Observer recalls their own check" | "What to share about the comparison"
+                        | "Duty pause recalled" | "Duty timing discussed" | "Duty condition recalled"
+                        | "Pending sightline discussed")
+                        && effect.detail == reply.text)
+                .map(|effect| effect.agreement));
             if let Some(source) = effects.gameplay.iter()
                 .filter(|g| matches!(g.title.as_str(),"Demonstration recounted"|"Witness recalls demonstration")
                     || g.title=="Listener recalls the account" && g.detail.contains("I can only speak for the account I heard"))
@@ -1955,7 +2012,15 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 witnessed_motion = Some((source, reply.text.clone()));
             }
             sourced_account |= effects.gameplay.iter().any(|g|g.testimony.is_some() ||
-                matches!(g.title.as_str(),"Work account"|"Firsthand account shared"|"Listener recalls the account"|"Account unheard"|"Limits of the account"));
+                (g.title == "Completed assignment" && g.agreement.is_some()) ||
+                matches!(g.title.as_str(),"Work account"|"Firsthand account shared"|"Listener recalls the account"|"Account unheard"|"Limits of the account"|"Witness recalls trial"|"Invitation record"|"Duty on hold"|"Heard the player's account"));
+            checked_trial = checked_trial.or_else(|| {
+                effects.gameplay.iter().find_map(|effect| {
+                    let work = effect.practical.as_ref()?;
+                    (effect.kind == CreatorGameplayKind::Performed && !work.comparison)
+                        .then(|| bounded(&work.limit, 300))
+                })
+            });
             scene_answer |= effects.gameplay.iter().any(|g| g.title == "Scene observation");
             if text.starts_with("I invite you to help with ") {
                 visit_invitation = effects.gameplay.iter()
@@ -2119,6 +2184,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         })
         .cloned();
     Some(CreatorVoiceContext {
+        opening_voice_eligible: allows_opening_voice(receipt),
         field_method: proposed_study,
         open_method,
         comparison_intro,
@@ -2129,7 +2195,9 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         spoken_scene,
         sourced_account,
         witnessed_motion,
+        checked_trial,
         comparison_exchange,
+        observer_account_source,
         example_style: agenda.and_then(|agenda| example_style(&agenda.voice_examples)),
         character,
         player_words: bounded(text, 900),
@@ -2205,14 +2273,11 @@ fn shared_character_context(
         })
         .collect::<Option<Vec<_>>>()?;
     let shared = |id: &str| {
-        if !other_listeners
-            .iter()
-            .all(|observed| observed.contains_key(id))
-        {
-            return None;
-        }
         let proposition = &player_facts.get(id)?.proposition;
-        (proposition == &speaker_facts.get(id)?.proposition).then_some(proposition.as_str())
+        (proposition == &speaker_facts.get(id)?.proposition
+            && other_listeners.iter().all(|observed| {
+                observed.get(id).is_some_and(|fact| fact.proposition == *proposition)
+            })).then_some(proposition.as_str())
     };
     let prefix = seed.id.strip_prefix("world-")?;
     let actor_slot = character_slot(engine, speaker)?;
@@ -2224,7 +2289,7 @@ fn shared_character_context(
         let label = format!("Character {}: ", actor.name);
         bounded(value.strip_prefix(&label).unwrap_or(value), 280)
     });
-    let opening_scene =
+    let (opening_scene, opening_evidence) =
         actor
             .location
             .strip_prefix(&format!("l-{prefix}-"))
@@ -2248,7 +2313,10 @@ fn shared_character_context(
                     (resident.location == actor.location
                         && arrived
                         && original.discoverable_at.as_ref() == Some(&actor.location)
-                        && speaker_facts.get(&fact)?.proposition == original.proposition)
+                        && player_facts.get(&fact).is_none()
+                        && speaker_facts.get(&fact)?.proposition == original.proposition
+                        && other_listeners.iter().all(|observed| observed.get(&fact)
+                            .is_some_and(|view| view.proposition == original.proposition)))
                         .then_some(original.proposition.as_str())
                 })?;
                 let selected = (slot == usize::from(origin.accepted.player_location)
@@ -2259,10 +2327,17 @@ fn shared_character_context(
                 .then(|| alternate_scene(origin, &engine.scope().branch, slot))
                 .flatten();
                 let label = format!("Location {} is named ", actor.location);
-                Some(selected.unwrap_or_else(|| {
-                    bounded(observed.strip_prefix(&label).unwrap_or(observed), 340)
-                }))
-            });
+                let observed = observed.strip_prefix(&label).unwrap_or(observed);
+                Some(match selected {
+                    Some((place, opening)) => (
+                        format!("{}. {}", bounded(place, 48), bounded(opening, 310)),
+                        format!("{place}. {opening}"),
+                    ),
+                    None => (bounded(observed, 340), observed.to_owned()),
+                })
+            })
+            .map_or((None, None), |(context, full)| (Some(context), Some(full)));
+    let draft = topic;
     let topic = words(topic).collect::<Vec<_>>();
     let mut eligible_facts: Vec<_> = player_facts
         .keys()
@@ -2280,7 +2355,11 @@ fn shared_character_context(
             eligible_facts.push(description.strip_prefix(&label).unwrap_or(description));
         }
     }
+    let opposing_effect = evidence::opposing_effect(draft, &eligible_facts, opening_scene.as_deref());
+    let declared_cost = evidence::declared_cost(&topic, &eligible_facts);
+    let situated_account = evidence::situated_account(&topic, &eligible_facts);
     let perception_limits = evidence::perception_limits(&topic, &eligible_facts);
+    let (object_observations, marking_observation) = evidence::object_perception_evidence(&topic, &eligible_facts, opening_scene.as_deref());
     let observation_under_constraint =
         evidence::observation_under_constraint(&topic, &eligible_facts).map(str::to_owned);
     let excerpt_source = accepted_line
@@ -2482,9 +2561,15 @@ fn shared_character_context(
 
     Some(SharedCharacterContext {
         current_place: opening_scene,
+        opening_evidence,
         observation_under_constraint,
         shared_given_name: engine.state().actors.iter().any(|(id,other)|id!=speaker && other.name.split_whitespace().next()==actor.name.split_whitespace().next()),
         perception_limits,
+        object_observations,
+        marking_observation,
+        opposing_effect,
+        situated_account,
+        declared_cost,
         excerpt_source,
         location_name,
         speaker: bounded(&actor.name, 48),
@@ -2533,7 +2618,9 @@ fn bounded(text: &str, chars: usize) -> String {
         .collect()
 }
 
-fn alternate_scene(origin: &InitialWorldOriginV1, branch: &str, slot: usize) -> Option<String> {
+fn alternate_scene<'a>(
+    origin: &'a InitialWorldOriginV1, branch: &str, slot: usize,
+) -> Option<(&'a str, &'a str)> {
     let encoded = ["session-o-", "reply-o-", "continue-o-"]
         .into_iter()
         .find_map(|prefix| branch.strip_prefix(prefix))?;
@@ -2552,9 +2639,5 @@ fn alternate_scene(origin: &InitialWorldOriginV1, branch: &str, slot: usize) -> 
         .iter()
         .find(|opening| opening.id == id)?;
     let place = &origin.accepted.locations.get(slot)?.name;
-    Some(format!(
-        "{}. {}",
-        bounded(place, 48),
-        bounded(&opening.opening, 310)
-    ))
+    Some((place, &opening.opening))
 }

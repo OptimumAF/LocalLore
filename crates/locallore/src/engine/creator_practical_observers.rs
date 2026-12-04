@@ -356,7 +356,7 @@ pub(in super::super) fn observer_trial(
         }
         let destination = carrying.then(|| position(request)).flatten()
             .filter(|place| sources.iter().any(|s| contains(&tokens(s), place)));
-        let Some(site) = destination.or_else(|| reference(request, tool, sources)) else {
+        let Some(site) = destination.or_else(|| reference(request, tool, sources, n.recipe)) else {
             note(
                 turn,
                 K::Lead,

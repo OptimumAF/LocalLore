@@ -112,7 +112,16 @@ pub(super) fn account(
 ) -> Option<CreatorInterpretation> {
     if let Some(report) = &scene.report_reply {
         let options: Vec<_> = report.options.iter().map(|(_, line)| line).collect();
-        let prompt = format!("As {} at {}, choose your reply. Your outlook is {}. The visitor asks {}. You can relay only what was told to you, or keep the account private. Respond with your chosen wording.", scene.speaker, scene.here, scene.own_persona, json!(draft));
+        let limits = if report.is_unsigned_handoff() {
+            "Keep the account unsigned. Choose one of these checked replies, respecting who is here."
+        } else if report.delivers_personal_choice() {
+            "These are your own words. Decide whether to tell the named listener now or keep your preference private. Sharing it is not doing anything else."
+        } else if report.is_personal_choice_exchange() {
+            "Choose the answer that matches what you actually heard about their preference. Do not invent a choice or permission."
+        } else {
+            "You can relay only what was told to you, or keep the account private. Respond with your chosen wording."
+        };
+        let prompt = format!("As {} at {}, choose your reply. Your outlook is {}. The visitor asks {}. {limits}", scene.speaker, scene.here, scene.own_persona, json!(draft));
         let raw = generate(Generation { role: Role::Narrator, prompt, max_tokens: 125,
             schema: Some(json!({"type":"object","additionalProperties":false,"required":["reply"],
                 "properties":{"reply":{"enum":options}}})),
@@ -128,10 +137,36 @@ pub(super) fn account(
     let question = draft.split_inclusive(['.', '!', '?', ';', '\n'])
         .map(str::trim).find(|part| part.ends_with('?'))
         .map(|part| locallore::play::report_and_question(part).map_or(part, |(_, question)| question));
-    let reaction = if let Some(question) = question.filter(|_| !recall) {
-        answer_after_report(scene, claim, question, &mut generate)?
+    let reaction = if *recall {
+        let choices = ["I only know it from your account.", "I heard it from you."];
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 30,
+            prompt: format!("You are {}. The visitor asks {}. You heard their account earlier. Which answer suits your voice?", scene.speaker, json!(draft)),
+            schema: Some(json!({"type":"object","additionalProperties":false,"required":["reply"],
+                "properties":{"reply":{"enum":choices}}})),
+        }).ok()?;
+        let selected: Value = serde_json::from_str(&raw).ok()?;
+        choices.into_iter().find(|line| Some(*line) == selected["reply"].as_str())?.to_owned()
+    } else if let Some(answer) = question.and_then(|q| answer_after_report(scene, claim, q, &mut generate)) {
+        answer
     } else {
-        report_reaction(scene, draft, claim, &mut generate)?
+        // A clear report has already supplied its source. Choosing how to
+        // acknowledge it must not reinterpret that statement as a new goal.
+        let choices = [
+            "I can use your account to ask a better question.",
+            "I can check that before I make up my mind.",
+            "I'll keep your account separate from what I see for myself.",
+        ];
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 42,
+            prompt: format!("You are {}. The visitor tells you {}. Acknowledge their report without claiming you saw it or that anyone has agreed to act.", scene.speaker, json!(claim)),
+            schema: Some(json!({"type":"object","additionalProperties":false,"required":["reply"],
+                "properties":{"reply":{"enum":choices}}})),
+        }).ok()?;
+        let selected: Value = serde_json::from_str(&raw).ok()?;
+        choices.into_iter().find(|line| Some(*line) == selected["reply"].as_str())?.to_owned()
     };
     let line=format!("You told me, “{claim}.” {reaction}");
     let wire=format!("Open scene: {}",json!({"act":"respond","original":draft,"report_source":source,"line":line}));
@@ -140,34 +175,133 @@ pub(super) fn account(
     Some(CreatorInterpretation::LocalModel{candidate:CreatorActionCandidate{text:wire,label:expected.into()},model_profile:profile.into()})
 }
 
-fn report_reaction(
-    scene: &WayfindingScene, draft: &str, claim: &str,
-    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
-    let prompt=format!("You are {}. You learned this only through the visitor's report: {}. Their whole turn: {}. Give one short response about their concrete request, as your own opinion. You did not witness the absent person's choice; never attribute the words directly to them. Names are already in the report. No new visit, booking, or completed action. If asked for the source, explain that you heard the visitor's account. Output only your response.",scene.speaker,json!(claim),json!(draft));
-    let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:78,schema:Some(json!({
-        "type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^(I (can |could |would |think |only |wasn't |didn't |haven't )|I'd (rather |like to )|We (can |could ))[A-Za-z][^.!?\n]{3,85}[.!?]$"}},"required":["reply"]
-    }))}).ok()?;
-    let v:Value=serde_json::from_str(&raw).ok()?;
-    let reaction=v["reply"].as_str()?.trim();
-    let first_person= reaction.starts_with("I ")||reaction.starts_with("I'd ")||reaction.starts_with("We ");
-    let invents_person=reaction.split_whitespace().skip(1).any(|w| {
-        let w=w.trim_matches(|c:char|!c.is_alphanumeric());
-        w.len()>1 && w.chars().next().is_some_and(char::is_uppercase) && !matches!(w,"I'm"|"I'd"|"I've"|"I'll")
-    });
-    let claims_witness=reaction.to_lowercase().contains("i saw")||reaction.to_lowercase().contains("i can hear")||reaction.to_lowercase().contains("i could hear");
-    let reaction=if first_person && !invents_person && !claims_witness && spoken_question::displayable_speech(reaction,&scene.own_persona) && !spoken_question::echoes_player(draft,reaction) {
-        reaction.to_owned()
-    } else {
-        let options=["I didn't hear the choice firsthand.", "I'd like to leave that decision open.", "I can work with that for now."];
-        let raw=generate(Generation{role:Role::Narrator,prompt:format!("You are {} at {}. The visitor told you {}. Their question: {}. Pick your response based on what YOU heard and are willing to do.",scene.speaker,scene.here,json!(claim),json!(draft)),max_tokens:36,
-            schema:Some(json!({"type":"object","properties":{"reply":{"enum":options}},"required":["reply"],"additionalProperties":false}))}).ok()?;
-        let v:Value=serde_json::from_str(&raw).ok()?;
-        let selected=v["reply"].as_str()?;
-        if !options.contains(&selected) {return None;}
-        selected.to_owned()
+fn alternatives(draft: &str) -> Option<(&str, &str)> {
+    let question = draft.trim_end().strip_suffix('?')?
+        .rsplit(['.', '!', '?', '\n', ';']).next()?.trim();
+    let lower = question.to_ascii_lowercase();
+    let (left, right) = lower.split_once(" or ")?;
+    let leads = ["would you like ", "would you rather ", "would you prefer ", "do you prefer ",
+        "do you want ", "would you choose ", "should i ", "shall i ", "may i "];
+    let start = leads.iter().filter_map(|lead| left.match_indices(lead).find(|(i, _)|
+        *i == 0 || left[..*i].trim_end().ends_with(',')).map(|(i, _)| (i, *lead))).min()?;
+    let after = if start.1.ends_with("i ") { start.0 + start.1.len() - 2 } else { start.0 + start.1.len() };
+    let first = question[after..left.len()].trim_end_matches([',', ' ']);
+    let offset = leads.iter().find(|lead| right.starts_with(**lead)).map_or(0, |lead|
+        if lead.ends_with("i ") { lead.len()-2 } else { lead.len() });
+    let second = question[left.len()+4+offset..].trim();
+    (!first.is_empty() && !second.is_empty() && !second.to_ascii_lowercase().contains(" or ")).then_some((first, second))
+}
+
+/// Reflect the visitor's offer back from the speaker's point of view.
+fn as_preference(offer: &str) -> String {
+    let mut words = Vec::new();
+    for (i, word) in offer.split_whitespace().enumerate() {
+        words.push(match word.to_ascii_lowercase().as_str() {
+            "i" if i == 0 => "you to",
+            "i" | "me" => "you", "my" => "your", "mine" => "yours", "myself" => "yourself",
+            "yourself" => "myself",
+            "you" if i == 0 => "to", "you" => "me", "your" => "my", "yours" => "mine",
+            _ => word,
+        });
+    }
+    words.join(" ")
+}
+
+/// When the choice is who should speak, keep the roles attached to the
+/// offered work. Neither alternative is an instruction to deliver it now.
+fn role_alternatives(first: &str, second: &str) -> Option<[String; 2]> {
+    fn visitor_action(offer: &str) -> Option<&str> {
+        let lower = offer.to_ascii_lowercase();
+        ["have me ", "let me ", "ask me to ", "me to ", "i "].iter()
+            .find(|prefix| lower.starts_with(**prefix)).map(|prefix| offer[prefix.len()..].trim())
+    }
+    let (own, theirs, reverse) = match (visitor_action(first), visitor_action(second)) {
+        (None, Some(theirs)) => (first, theirs, false),
+        (Some(theirs), None) => (second, theirs, true),
+        _ => return None,
     };
-    Some(reaction)
+    let normalized = own.to_ascii_lowercase();
+    let own = own.strip_prefix("to ").unwrap_or(own);
+    if !["ask ", "tell ", "speak ", "talk ", "explain ", "invite ", "take ", "carry ", "pass ", "read ", "show ", "send "]
+        .iter().any(|verb| own.to_ascii_lowercase().starts_with(verb))
+        || normalized.starts_with("me ") || theirs.is_empty() { return None; }
+    let i_speak = format!("I'd rather {}.", as_preference(own));
+    let you_speak = format!("I'd like you to {}.", as_preference(theirs));
+    Some(if reverse { [you_speak, i_speak] } else { [i_speak, you_speak] })
+}
+
+pub(super) fn offered_preference(
+    scene: &WayfindingScene, draft: &str, profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (first, second) = alternatives(draft)?;
+    if let Some([first_line, second_line]) = role_alternatives(first, second) {
+        let choices = [first_line, second_line, "I'd rather leave that question here for now.".into(),
+            "I'd like to decide who asks a little later.".into()];
+        let raw = generate(Generation {role:Role::Narrator, max_tokens:88,
+            prompt:format!("You are {} at {}. Your outlook is {}. Your recent conversation: {}. The visitor asks {}. Choose who YOU would prefer to speak, or defer. The conversation has not been delivered. Choose your reply exactly.", scene.speaker, scene.here, scene.own_persona, json!(scene.recent.iter().rev().take(2).collect::<Vec<_>>()), json!(draft)),
+            schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"enum":choices}},"required":["reply"]}))}).ok()?;
+        let picked:Value=serde_json::from_str(&raw).ok()?;
+        let line=choices.iter().find(|line|Some(line.as_str())==picked["reply"].as_str())?;
+        return record_preference(draft,line,profile,checked);
+    }
+    let options = [as_preference(first), as_preference(second)];
+    let prompt = format!(
+        "You are {} at {}. Your motives: {}. The visitor asks {}. Choose only YOUR preference on this new decision. \
+         The visitor offered two possibilities, written here FROM YOUR perspective: A {}, B {}. \
+         You can choose A, B, neither, or time to decide. Nobody has carried it out. Other people decide separately. \
+         Say your choice in one brief first-person sentence that names the concrete difference.",
+        scene.speaker, scene.here, scene.own_persona, json!(draft), json!(options[0]), json!(options[1])
+    );
+    let raw = generate(Generation { role: Role::Narrator, prompt, max_tokens: 100, schema: Some(json!({
+        "type":"object","additionalProperties":false,"required":["choice","text"],"properties":{
+            "choice":{"enum":["A","B","neither","later"]},
+            "text":{"type":"string","pattern":r"^(I prefer |I'd prefer |I'd rather |I'd like |I want |I'd choose |I need |I don't want )[A-Za-z][^.!?\n]{2,104}[.!]$"}
+        }
+    })) }).ok()?;
+    let response: Value = serde_json::from_str(&raw).ok()?;
+    let choice = response["choice"].as_str()?;
+    let proposed = spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+        .filter(|line| spoken_question::displayable_speech(line, &scene.own_persona));
+    let words = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len()>2)
+        .map(str::to_lowercase).filter(|w| !matches!(w.as_str(), "you"|"your"|"yours"|"the"|"and"|"with"|
+            "that"|"would"|"there"|"want"|"prefer"|"rather"|"like"|"between"|"one"|"they"|"them")).collect::<Vec<_>>();
+    let line = match choice {
+        "A" | "B" => {
+            let chosen = usize::from(choice=="B");
+            let other = words(&options[1-chosen]);
+            let selected = words(&options[chosen]);
+            proposed.filter(|line| {
+                let reply = words(line);
+                // Repeating the verb is insufficient when someone else would perform it.
+                // "I want to wait outside" cannot select "you to wait outside".
+                let actor = options[chosen].split_once(" to ").map(|(actor, _)| actor.trim());
+                let voiced = line.to_lowercase();
+                let honors_actor = actor.is_none_or(|actor| {
+                    let actor = actor.to_lowercase();
+                    ["prefer ", "prefer for ", "like ", "want ", "rather ", "choose "].iter()
+                        .any(|lead| voiced.contains(&format!("{lead}{actor} ")))
+                });
+                honors_actor && selected.iter().any(|w| !other.contains(w) && reply.contains(w)) &&
+                    !other.iter().any(|w| !selected.contains(w) && reply.contains(w)) &&
+                    !line.to_ascii_lowercase().contains("not ") && !line.to_ascii_lowercase().contains("don't ")
+            }).unwrap_or_else(|| format!("I'd prefer {}.", options[chosen]))
+        }
+        "neither" => "I'd rather we didn't do either of those.".into(),
+        "later" => "I'd like a little longer to decide between those two.".into(),
+        _ => return None,
+    };
+    record_preference(draft,&line,profile,checked)
+}
+
+fn record_preference(draft: &str, line: &str, profile: &str,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"personal_words":{"answering":null}}));
+    let label = "Give them the choice";
+    if checked(&text,label).as_deref() != Some("In their own words") { return None; }
+    Some(CreatorInterpretation::LocalModel {candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile.into()})
 }
 
 pub(super) fn answer(
@@ -189,24 +323,31 @@ pub(super) fn answer(
         && !["should i", "can i", "would you help", "would you mind if", "where should", "how would i", "what would convince", "why would", "how would you know"]
             .iter().any(|s|lower.contains(s))
         && !(has("me") && (has("tell") || has("show") || has("stand")));
-    let perception = question && ["see", "hear", "visible", "spot", "sight", "view", "make out"].iter()
-        .any(|s|tokens.contains(s) || lower.contains("make out") || has("sightline") || has("viewpoint"))
+    let perception = question && (scene.marking_observation || ["see", "hear", "visible", "spot", "sight", "view", "make out"].iter()
+        .any(|s|tokens.contains(s) || lower.contains("make out") || has("sightline") || has("viewpoint")))
         && !has("prefer") && !has("rather") && !lower.contains("would you like");
     let (line, label, target, basis) = if perception {
-        let facts = &scene.perception_limits;
-        if facts.is_empty() { return None; }
+        let facts = if scene.marking_observation || scene.perception_limits.is_empty() {
+            &scene.object_observations
+        } else {
+            &scene.perception_limits
+        };
+        if facts.is_empty() && !scene.marking_observation { return None; }
         let mut statements: Vec<_> = facts.iter().map(|s|s.to_string()).collect();
         let scoped_view = has("from") && (has("where") || has("controls") || has("position") || has("stand") || has("stood"))
             || has("sightline") || has("viewpoint");
-        if facts.len() != 1 || !scoped_view {
+        if facts.is_empty() {
+            statements.push("I haven’t seen what’s marked on that surface. We can check it.".into());
+        } else if !scene.marking_observation && (facts.len() != 1 || !scoped_view) {
             statements.push("Different question".into());
         }
-        let prompt = format!("You are {}. The visitor asks {}. Which of these known physical limitations directly answers them? Pick the actual sentence, or Different question. Say what can be established from this viewpoint. A fact about one viewpoint does not establish what people at another position saw. {}",scene.speaker,json!(draft),json!(facts));
+        let prompt = format!("You are {}. The visitor asks {}. Which of these shared observations or physical limits directly answers them? Pick the actual sentence, or Different question. Say what can be established from this viewpoint. A fact about one viewpoint does not establish what people at another position saw. {}",scene.speaker,json!(draft),json!(facts));
         let line = generate(Generation { role: Role::Narrator, prompt, max_tokens: 80, schema:Some(json!({
-            "type":"object","properties":{"answer":{"enum":statements}},"required":["answer"],"additionalProperties":false
+            "type":"object","properties":{"answer":{"enum":statements.clone()}},"required":["answer"],"additionalProperties":false
         })) }).ok().and_then(|r|serde_json::from_str::<Value>(&r).ok())?["answer"].as_str()?.to_owned();
-        if !facts.contains(&line) { return None; }
-        (line.clone(), "Answer from this viewpoint", "Scene conversation", Some(line))
+        if line == "Different question" || !statements.contains(&line) { return None; }
+        let basis = facts.contains(&line).then(|| line.clone());
+        (line, "Answer from this viewpoint", "Scene conversation", basis)
     } else if preference {
         let alternatives = normalized.split_once(" or ").map(|(first, second)| {
             let first = first.rsplit(['.', '!', '?']).next().unwrap_or(first).trim();

@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::story_authoring::words;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -428,5 +429,392 @@ impl Engine {
             .into_iter()
             .chain([answer.to_owned()])
             .find(|answer| self.validate_story_narration(answer).is_ok()))
+    }
+}
+
+
+const EARLIER_READING: &str = "Player’s earlier reading";
+
+/// Keep advice about a choice or an instrument separate from a performed act.
+pub(crate) struct ScopedInquiry {
+    pub lines: Vec<String>,
+    title: &'static str,
+    agreement: Option<u64>,
+    control_report: Option<u64>,
+    record_detail: Option<String>,
+}
+
+impl ScopedInquiry {
+    /// The preview used to validate a selected response returns the last effect.
+    pub(crate) fn validated_title(&self) -> &'static str {
+        self.control_report.map_or(self.title, |_| EARLIER_READING)
+    }
+
+    pub(super) fn record(&self, draft: &str, line: &str, source: u64, recipe: CreatorRecipe)
+        -> super::creator_gameplay::GameplayTurn
+    {
+        let mut turn = super::creator_gameplay::GameplayTurn::recall(draft, recipe);
+        turn.social_reply = true;
+        turn.practical = self.title == "Trial result still open";
+        turn.record(CreatorGameplayKind::Lead, self.title, self.record_detail.as_deref().unwrap_or(line), source, self.agreement);
+        if let Some(control) = self.control_report {
+            turn.record(CreatorGameplayKind::Lead, EARLIER_READING, "Your account before the change.", source, Some(control));
+        }
+        turn.reply = Some(line.to_owned());
+        turn
+    }
+}
+
+fn scoped_question(draft: &str, speaker: &str) -> Option<Vec<String>> {
+    let text = draft.trim().strip_suffix('?')?.trim();
+    if text.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) {
+        return None;
+    }
+    let names_speaker = |name: &str| name.trim().eq_ignore_ascii_case(speaker)
+        || speaker.split_whitespace().next().is_some_and(|first| name.trim().eq_ignore_ascii_case(first));
+    let text = text.split_once(',').filter(|(name, _)| names_speaker(name))
+        .map_or(text, |(_, rest)| rest.trim());
+    Some(words(text).collect())
+}
+
+/// The name after "tell" is the proposed listener. Only an explicit
+/// question about sharing belongs here. A statement or a delivery stays in
+/// the dialogue and report paths.
+fn disclosure_question(expected_speaker: &str, draft: &str) -> Option<Vec<String>> {
+    let (question, after) = draft.trim().split_once('?')?;
+    if question.contains(['.', '!', ';', '\n', '"', '“', '”']) {
+        return None;
+    }
+    let after = after.trim().trim_end_matches('.');
+    if after.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) { return None; }
+    let after = words(after).collect::<Vec<_>>();
+    if !after.is_empty() && !(after.starts_with(&["i".into(), "want".into(), "to".into()])
+        && has(&after, &["separate", "mine", "credit", "attributed"])
+        && !has(&after, &["then", "actually", "now", "afterward"]))
+    {
+        return None;
+    }
+    let question = question.split_once(',').filter(|(name, _)| {
+        name.trim().eq_ignore_ascii_case(expected_speaker)
+            || expected_speaker.split_whitespace().next().is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
+    }).map_or(question, |(_, rest)| rest);
+    let words = words(question).collect::<Vec<_>>();
+    if has(&words, &["not", "never", "unless", "pretend"]) { return None; }
+    match words.as_slice() {
+        [what, modal, owner, remainder @ ..] if what == "what"
+            && matches!(modal.as_str(), "can" | "could" | "should" | "may")
+            && matches!(owner.as_str(), "i" | "we") => Some(remainder.to_vec()),
+        [condition, owner, remainder @ ..] if condition == "if" && matches!(owner.as_str(), "i" | "we")
+            && words.iter().any(|word| word == "what")
+            && has(&words, &["saw", "witnessed", "vouch", "firsthand"]) => Some(remainder.to_vec()),
+        _ => None,
+    }
+}
+
+fn named_chooser<'a>(engine: &'a Engine, speaker: &str, input: &[String]) -> Option<&'a str> {
+    let (remaining, permission) = match input {
+        [modal, you, verb, rest @ ..] if matches!(modal.as_str(), "can" | "could" | "would" | "will")
+            && you == "you" && matches!(verb.as_str(), "let" | "allow") => (rest, true),
+        [modal, rest @ ..] if matches!(modal.as_str(), "can" | "could" | "would" | "may") => (rest, false),
+        _ => return None,
+    };
+    let mut candidates = engine.state.actors.iter().filter_map(|(id, actor)| {
+        if id == speaker || id == &engine.seed.player || !actor.alive {
+            return None;
+        }
+        let first = actor.name.split_whitespace().next()?;
+        let full = words(&actor.name).collect::<Vec<_>>();
+        let act = remaining.strip_prefix(full.as_slice())
+            .or_else(|| remaining.first().filter(|word| word.eq_ignore_ascii_case(first)).map(|_| &remaining[1..]))?;
+        let choosing = act.first().is_some_and(|word| matches!(word.as_str(), "choose" | "pick" | "decide" | "select"))
+            || act.windows(3).any(|phrase| phrase == ["have", "a", "say"]);
+        let for_themselves = has(act, &["herself", "himself", "themself", "themselves"]);
+        (choosing || permission && for_themselves).then_some(first)
+    });
+    candidates.next().filter(|_| candidates.next().is_none())
+}
+
+impl Engine {
+    /// An incomplete comparison on a scene fixture is a request to establish
+    /// access, not a movement or an invitation inferred from the draft.
+    fn unarranged_fixture_trial(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, recipe: CreatorRecipe,
+    ) -> Option<ScopedInquiry> {
+        let motion = draft.trim().trim_end_matches(['.', '!']);
+        if motion.contains(['.', '?', '!', ';', ',', '\n', '"', '“', '”']) {
+            return None;
+        }
+        let input = words(motion).collect::<Vec<_>>();
+        let [player, verb, selection @ ..] = input.as_slice() else { return None };
+        if player != "i" || !matches!(verb.as_str(), "pull" | "tug" | "move" | "shift" | "nudge")
+            || has(selection, &["not", "never", "if", "would", "or", "and", "then", "until"])
+            || self.coordinated_comparison(speaker, audience, draft).is_some()
+        {
+            return None;
+        }
+        let selected = selection.strip_prefix(&["one".into(), "of".into(), "the".into()])
+            .or_else(|| selection.strip_prefix(&["one".into(), "of".into()]))
+            .or_else(|| selection.strip_prefix(&["one".into()]))?;
+        let selected = selected.strip_suffix(&["a".into(), "little".into()])
+            .or_else(|| selected.strip_suffix(&["slightly".into()])).unwrap_or(selected);
+        if selected.len() > 4 { return None; }
+        use crate::story_authoring::creator_noun_key as noun;
+        let target = noun(selected.last()?);
+        let mut plural = selected.to_vec();
+        *plural.last_mut()? = format!("{target}s");
+        let fixture = if self.fixture_in_current_scene(speaker, selected) {
+            selected
+        } else if recipe.singular_fixture_trials() && self.fixture_in_current_scene(speaker, &plural) {
+            &plural
+        } else {
+            return None;
+        };
+        let rules = self.seed.initial_world.as_ref()?.creator_rules.as_ref();
+        if rules.is_none() && !recipe.sparse_fixture_trials()
+            || rules.is_some_and(|rules| rules.practical_objects.iter()
+                .any(|tool| words(&tool.name).any(|part| noun(&part) == target)))
+            || self.state.items.keys().any(|item| words(item).any(|part| noun(&part) == target))
+        {
+            return None;
+        }
+        let prefix = format!("f-{}-world-", self.seed.id.strip_prefix("world-")?);
+        let player = self.observed_facts(&self.seed.player, self.scope(), self.revision()).ok()?;
+        let listeners = audience.iter()
+            .map(|id| self.observed_facts(id, self.scope(), self.revision()).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let fact = player.iter().filter(|(id, known)| id.starts_with(&prefix)
+            && listeners.iter().all(|facts| facts.get(*id)
+                .is_some_and(|prior| prior.proposition == known.proposition)))
+            .flat_map(|(_, known)| known.proposition.split_inclusive('.'))
+            .map(str::trim).find(|line| {
+                let terms = words(line).collect::<Vec<_>>();
+                starts(&terms, &["two"]) && terms.windows(fixture.len()).any(|part| {
+                    part == fixture || recipe.singular_fixture_trials()
+                        && part.split_last().zip(fixture.split_last()).is_some_and(|((left, prefix), (right, label))|
+                            prefix == label && noun(left) == noun(right))
+                })
+                    && terms.windows(2).any(|part| part == ["opposite", "directions"])
+                    && line.len() <= 120
+            })?;
+        let lines = vec![
+            format!("Hold on. {fact} Which one do you want to try, and what should I keep still?"),
+            format!("{fact} Let’s agree what stays fixed before you move one. Which one are you reaching for?"),
+        ];
+        Some(ScopedInquiry { lines, title: "Fixture comparison needs an arrangement", agreement: None, control_report: None, record_detail: None })
+    }
+
+    fn comparison_disclosure(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, name: &str,
+    ) -> Option<ScopedInquiry> {
+        let input = disclosure_question(name, draft)?;
+        let (action, rest) = input.split_first()?;
+        let (to_whom, before_listener) = match action.as_str() {
+            "tell" | "brief" => (rest, &[][..]),
+            "report" | "share" | "describe" | "pass" => {
+                let at = rest.iter().position(|word| matches!(word.as_str(), "to" | "with"))?;
+                (&rest[at + 1..], &rest[..at])
+            }
+            _ => return None,
+        };
+        let mut named = self.state.actors.iter().filter_map(|(id, person)| {
+            if id == speaker || id == &self.seed.player || !person.alive { return None; }
+            let full = words(&person.name).collect::<Vec<_>>();
+            let first = full.first()?;
+            let remaining = to_whom.strip_prefix(full.as_slice()).or_else(|| {
+                to_whom.first().filter(|name| *name == first).map(|_| &to_whom[1..])
+            })?;
+            Some((id, remaining))
+        });
+        let (recipient, after_listener) = named.next().filter(|_| named.next().is_none())?;
+        let after_listener = match after_listener {
+            [intro, subject @ ..] if matches!(intro.as_str(), "about" | "on" | "regarding") => subject,
+            _ => &[],
+        };
+        // A question may put the subject of "share" before the recipient.
+        // When asking hypothetically, discard the separate follow-up clause.
+        let end = after_listener.iter().position(|word| word == "what").unwrap_or(after_listener.len());
+        let topic = if before_listener.is_empty() { &after_listener[..end] } else { before_listener };
+        if topic.is_empty() { return None; }
+        let (control_report, agreement, lines) = self.trial_disclosure_advice(speaker, audience, recipient, topic)?;
+        Some(ScopedInquiry { lines, title: "What to share about the comparison", agreement, control_report, record_detail: None })
+    }
+
+    pub(crate) fn creator_scoped_inquiry(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<ScopedInquiry> {
+        self.scoped_inquiry(speaker, audience, draft, CreatorRecipe::for_seed(&self.seed))
+    }
+
+    pub(super) fn scoped_inquiry(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, recipe: CreatorRecipe,
+    ) -> Option<ScopedInquiry> {
+        if !recipe.scoped_inquiries() || !audience.contains(speaker) {
+            return None;
+        }
+        let actor = self.state.actors.get(speaker).filter(|actor| actor.alive)?;
+        if recipe.direct_duty_deferral() {
+            if let Some((source, condition, lines)) = self.pending_duty_deferral(speaker, audience, draft, recipe) {
+                let title = if condition.is_some() { DUTY_EVENT } else { "Duty on hold" };
+                return Some(ScopedInquiry { lines, title, agreement: Some(source), control_report: None, record_detail: condition });
+            }
+        }
+        if recipe.conditioned_duty_deferral() {
+            if let Some((agreement, title, lines)) = self.duty_event_dialogue(speaker, audience, draft, recipe) {
+                return Some(ScopedInquiry { lines, title, agreement, control_report: None, record_detail: None });
+            }
+        }
+        if recipe.coordinated_inspection_readback() {
+            if let Some((source, lines)) = self.coordinated_inspection_status(speaker, audience, draft, recipe) {
+                return Some(ScopedInquiry { lines, title: "Agreed inspection status", agreement: Some(source), control_report: None, record_detail: None });
+            }
+        }
+        if recipe.comparison_disclosure_questions() {
+            if let Some(advice) = self.comparison_disclosure(speaker, audience, draft, &actor.name) {
+                return Some(advice);
+            }
+        }
+        if recipe.own_suggestion_recall() {
+            if let Some(trial) = self.unarranged_fixture_trial(speaker, audience, draft, recipe) {
+                return Some(trial);
+            }
+        }
+        if recipe.pending_work_choices() {
+            // Strip the vocative at either end without accepting a second
+            // clause or addressing a participant other than the speaker.
+            let work_draft = draft.trim().strip_suffix('?').and_then(|text| {
+                let (body, name) = text.rsplit_once(',')?;
+                (name.trim().eq_ignore_ascii_case(&actor.name)
+                    || actor.name.split_whitespace().next().is_some_and(|first|
+                        name.trim().eq_ignore_ascii_case(first)))
+                    .then(|| format!("{}?", body.trim_end()))
+            });
+            if let Some(input) = scoped_question(work_draft.as_deref().unwrap_or(draft), &actor.name) {
+                if let Some((agreement, lines)) = self.pending_work_choice(speaker, audience, &input) {
+                    return Some(ScopedInquiry { lines, title: "Helper’s next choice", agreement, control_report: None, record_detail: None });
+                }
+            }
+        }
+        let input = scoped_question(draft, &actor.name)?;
+        if recipe.inspection_without_assumed_role() {
+            if let Some((agreement, lines)) = self.inspection_setup_question(speaker, audience, &input) {
+                let title = if agreement.is_some() { "Agreed inspection status" } else { "Inspection details requested" };
+                return Some(ScopedInquiry { lines, title, agreement, control_report: None, record_detail: None });
+            }
+        }
+        if recipe.bounded_compound_inspections() {
+            if let Some((source, line)) = self.compound_check_account(speaker, audience, &input) {
+                return Some(ScopedInquiry { lines: vec![line], title: "Agreed inspection status", agreement: Some(source), control_report: None, record_detail: None });
+            }
+        }
+        if recipe.pending_sightline_questions() {
+            if let Some((source, lines)) = self.pending_sightline_question(speaker, audience, &input) {
+                return Some(ScopedInquiry { lines, title: "Pending sightline discussed", agreement: Some(source), control_report: None, record_detail: None });
+            }
+        }
+        if recipe.discusses_duty_deferral() {
+            if let Some((source, title, lines)) = self.duty_timing_question(speaker, audience, &input, recipe) {
+                return Some(ScopedInquiry { lines, title, agreement: Some(source), control_report: None, record_detail: None });
+            }
+        }
+        if recipe.helper_view_recall() {
+            if let Some((agreement, lines)) = self.helper_view_account(speaker, audience, &input) {
+                return Some(ScopedInquiry { lines, title: "Observer recalls their own check", agreement, control_report: None, record_detail: None });
+            }
+        }
+        if recipe.named_duty_observations() {
+            if let Some((agreement, lines)) = self.named_duty_observation(speaker, audience, &input) {
+                return Some(ScopedInquiry { lines, title: "What the duty established", agreement, control_report: None, record_detail: None });
+            }
+        }
+        if recipe.trial_comparisons() {
+            if let Some((control, changed, lines)) = self.paired_trial_inquiry(speaker, audience, &input) {
+                return Some(ScopedInquiry {
+                    lines, title: "What the trial can show", agreement: Some(changed), control_report: Some(control), record_detail: None,
+                });
+            }
+        }
+        if recipe.trial_causal_questions() {
+            if let Some((agreement, lines)) = self.trial_causal_inquiry(speaker, audience, &input) {
+                return Some(ScopedInquiry { lines, title: "What the trial can show", agreement, control_report: None, record_detail: None });
+            }
+        }
+        if recipe.practical_witness_readback() {
+            if let Some((agreement, lines)) = self.practical_result_question(speaker, audience, &input) {
+                return Some(ScopedInquiry { lines, title: "Trial result still open", agreement, control_report: None, record_detail: None });
+            }
+        }
+        let asks_owner = starts(&input, &["who"])
+            && (input.windows(3).any(|part| part == ["gets", "to", "decide"] || part == ["has", "the", "choice"])
+                || has(&input[..input.len().min(4)], &["decides", "chooses", "picks"])
+                || input.windows(2).any(|part| (matches!(part[0].as_str(), "can" | "may")
+                    || recipe.inquiry_followups() && part[0] == "should")
+                    && matches!(part[1].as_str(), "choose" | "decide" | "pick")));
+        let named = named_chooser(self, speaker, &input);
+        if named.is_some() || asks_owner {
+            // An indirect follow-up can use the immediately preceding shared
+            // question. An unrelated private exchange cannot supply its subject.
+            let recent = asks_owner.then(|| self.receipts().last()).flatten()
+                .filter(|receipt| receipt.events().iter().all(|event| audience.is_subset(event.witnesses())))
+                .filter(|receipt| receipt.request().intent.addressed_dialogue().is_some_and(|(_, who, _)| who.as_str() == speaker))
+                .and_then(|receipt| {
+                    let intent = &receipt.request().intent;
+                    if recipe.inquiry_followups() { intent.original_input() }
+                    else { intent.addressed_dialogue().map(|(stored, _, _)| stored) }
+                })
+                .and_then(|text| scoped_question(text, &actor.name))
+                .and_then(|words| named_chooser(self, speaker, &words));
+            let lines = if let Some(name) = named.or(recent) {
+                vec![
+                    format!("Ask {name} what they’d like. I’ll leave their choice to them."),
+                    format!("I can give you my view, but {name} should get to say what works for them."),
+                ]
+            } else {
+                vec![
+                    "I’d ask the person who’ll have to live with the choice. Who do you have in mind?".into(),
+                    "Whose choice do you mean? I can tell you my part and leave theirs open.".into(),
+                ]
+            };
+            return Some(ScopedInquiry { lines, title: "Choice remains open", agreement: None, control_report: None, record_detail: None });
+        }
+
+        if recipe.scene_status_readback() {
+            if let Some((agreement, lines)) = self.scene_status_question(speaker, audience, &input) {
+                return Some(ScopedInquiry { lines, title: super::creator_scene_status::TITLE, agreement, control_report: None, record_detail: None });
+            }
+        }
+        let direct_question = has(&input[..input.len().min(1)], &["what", "which", "how"]);
+        let request_for_explanation = matches!(input.as_slice(),
+            [modal, you, tell, me, question, ..] if matches!(modal.as_str(), "can" | "could" | "would")
+                && you == "you" && tell == "tell" && me == "me" && matches!(question.as_str(), "what" | "how" | "whether"));
+        if !(direct_question || recipe.inquiry_followups() && request_for_explanation)
+            || !has(&input, &["can", "could", "does", "would"])
+            || !has(&input, &["tell", "show", "establish", "reveal", "measure", "prove"])
+            || starts(&input, &["what", "if"])
+            || has(&input, &["please", "suggest", "propose"])
+        {
+            return None;
+        }
+        use crate::story_authoring::creator_noun_key as noun;
+        let origin = self.seed.initial_world.as_ref()?;
+        let rules = origin.creator_rules.as_ref()?;
+        let mut tools = rules.practical_objects.iter().filter_map(|tool| {
+            let tail = words(&tool.name).last()?;
+            input.iter().any(|word| noun(word) == noun(&tail)).then_some((tool, tail))
+        });
+        let (tool, tail) = tools.next().filter(|_| tools.next().is_none())?;
+        let player_facts = self.observed_facts(&self.seed.player, self.scope(), self.revision()).ok()?;
+        let witnesses = audience.iter().map(|id| self.observed_facts(id, self.scope(), self.revision()).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let prefix = format!("f-{}-world-", self.seed.id.strip_prefix("world-")?);
+        let shared = player_facts.iter().filter(|(id, fact)| id.starts_with(&prefix)
+            && witnesses.iter().all(|facts| facts.get(*id).is_some_and(|prior| prior.proposition == fact.proposition)));
+        // A public answer uses the fact everyone in the exchange can inspect.
+        // A named tool alone is insufficient to establish its capabilities.
+        let grounded = shared.flat_map(|(_, fact)| fact.proposition.split_inclusive(['.', '!', '?']))
+            .map(str::trim).find(|line| line.ends_with('.') && line.len() <= 225
+                && words(line).any(|word| noun(&word) == noun(&tail))
+                && has(&words(line).collect::<Vec<_>>(), &["cannot", "only", "measures", "limits", "indicates", "shows"]))?;
+        let lines = vec![grounded.to_owned(), format!("Here’s what I know about the {}. {grounded}", tool.name)];
+        Some(ScopedInquiry { lines, title: "Available evidence", agreement: None, control_report: None, record_detail: None })
     }
 }

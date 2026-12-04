@@ -1,3 +1,10 @@
+.reader-shell.authored-reader {
+    --reading-width: 53rem;
+    --reader-narration: #181b21;
+    --reader-card: #1c2027;
+    --reader-voice-accent: #ebd0a5;
+}
+
 .reader-shell .authored-location {
     display: flex;
     align-items: center;
@@ -51,9 +58,75 @@
 }
 
 .reader-shell.authored-reader
-    .reader-compose-row:has(.reader-suggestions-toggle) {
+    .reader-compose-row:has(form) {
     grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: clamp(0.2rem, 1.4vw, 0.45rem);
+    column-gap: 0.45rem;
+    row-gap: 0.25rem;
+}
+
+.reader-shell.authored-reader .reader-compose-form {
+    grid-column: 1 / -1;
+}
+
+.reader-shell.authored-reader .reader-compose-row:has(form) > button {
+    grid-row: 2;
+    min-height: 2.25rem;
+    border-color: transparent;
+    color: var(--reader-muted);
+    background: transparent;
+}
+
+.reader-shell.authored-reader .reader-compose-row:has(form) > button:hover,
+.reader-shell.authored-reader .reader-compose-row > button[aria-expanded="true"] {
+    border-color: var(--reader-line);
+    color: var(--reader-accent);
+    background: var(--reader-surface);
+}
+
+.reader-shell.authored-reader .reader-suggestions-toggle {
+    grid-column: 2;
+}
+
+.reader-shell.authored-reader .reader-tools-toggle {
+    grid-column: 3;
+}
+
+.reader-shell.authored-reader .reader-compose-form textarea {
+    min-height: 3.4rem;
+    max-height: min(12rem, 24dvh);
+    padding: 0.68rem 0.9rem;
+}
+
+.reader-shell.authored-reader .reader-compose-form > .primary {
+    min-width: 4.5rem;
+    min-height: 3.4rem;
+}
+
+.reader-shell.authored-reader .reader-opening {
+    padding-block: 0.45rem 0.95rem;
+    border-block-end: 1px solid var(--reader-line);
+}
+
+.reader-shell.authored-reader .reader-opening .reader-voice-body {
+    max-inline-size: 65ch;
+    padding: 0 0 0.35rem;
+    border: 0;
+    background: transparent;
+}
+
+.reader-shell.authored-reader .reader-opening .reader-voice-copy {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.19em;
+    line-height: 1.62;
+}
+
+.reader-shell.authored-reader .reader-transcript .reader-voice-body {
+    max-inline-size: 70ch;
+}
+
+.reader-shell.authored-reader .reader-voice-player .reader-voice-body {
+    border-color: #564b3e;
+    background: #29241f;
 }
 
 .reader-shell.authored-reader .reader-tools-panel {
@@ -356,25 +429,54 @@
 }
 
 @media (max-width: 520px) {
-    .reader-shell.authored-reader .reader-compose-row:has(form) {
-        grid-template-columns: auto auto minmax(0, 1fr);
-        align-items: center;
+    .shell:is(.text-150, .text-200) .authored-reader .reader-compose-form textarea {
+        /* Keep two full lines visible and let longer drafts scroll locally. */
+        max-height: calc(2lh + 1.36rem + 2px);
     }
 
-    .reader-shell.authored-reader .reader-compose-form {
-        grid-column: 1 / -1;
+    .shell:is(.text-150, .text-200) .authored-reader .authored-reader-navigation .reader-jump {
+        min-height: 2.75rem;
+        padding: 0.25rem 0.5rem;
+        font-size: 0.625em;
     }
 
-    .reader-shell.authored-reader .reader-compose-row > button {
-        min-height: 2rem;
+    .reader-shell.authored-reader .reader-compose-row:has(form) > button {
+        min-height: 2.75rem;
         padding-inline: 0.55rem;
-        border-color: transparent;
-        color: var(--reader-muted);
-        background: transparent;
     }
 
     .authored-reader .reader-voice-player {
         max-width: 94%;
+    }
+}
+
+@media (max-width: 520px) and (min-height: 760px) {
+    .shell:is(.text-150, .text-200) .authored-reader .reader-compose:focus-within textarea {
+        max-height: min(calc(4lh + 1.36rem + 2px), 26dvh);
+    }
+
+    /* A linked exchange can share the ready row. Alerts keep their own rows. */
+    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-turn-response [data-reader-source])
+        .reader-compose:has(> .reader-model-line + .authored-reader-navigation
+            > .reader-latest-source:only-child:not([hidden])) {
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .reader-compose > * {
+        grid-column: 1 / -1;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-turn-response [data-reader-source])
+        .reader-compose > .reader-model-line:has(+ .authored-reader-navigation
+            > .reader-latest-source:only-child:not([hidden])) {
+        grid-column: 1;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-turn-response [data-reader-source])
+        .reader-compose > .reader-model-line + .authored-reader-navigation:has(
+            > .reader-latest-source:only-child:not([hidden])) {
+        grid-column: 2;
     }
 }
 

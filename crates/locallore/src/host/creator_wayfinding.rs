@@ -4,6 +4,14 @@
 use super::*;
 use std::collections::BTreeSet;
 
+pub struct CreatorDialoguePreview {
+    pub last_effect: Option<(crate::engine::CreatorGameplayEffect, bool)>,
+    pub earns_ending: bool,
+    pub witnessed_reply: bool,
+    pub practical: bool,
+    pub opening_voice_eligible: bool,
+}
+
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct WayfindingScene {
     pub speaker: String,
@@ -14,15 +22,78 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub current_place: Option<String>,
     #[serde(skip)]
+    pub opening_evidence: Option<String>,
+    #[serde(skip)]
     pub last_shared_movement: Option<String>,
+    #[serde(skip)]
+    pub surface_contact: Option<String>,
+    #[serde(skip)]
+    pub hypothetical_contact: Option<String>,
+    #[serde(skip)]
+    pub contact_report: Option<(u64, u8)>,
+    #[serde(skip)]
+    pub observation_attempt: Option<(u64, String)>,
+    #[serde(skip)]
+    pub listening_attempt: Option<(u64, String)>,
+    #[serde(skip)]
+    pub agreed_player_attempt: bool,
+    #[serde(skip)]
+    pub coordinated_comparison: Option<(u64, String, String, Option<String>)>,
+    #[serde(skip)]
+    pub comparison_reference: Option<(u64, String)>,
+    #[serde(skip)]
+    pub reference_with_roles: Option<(u64, String)>,
+    #[serde(skip)]
+    pub reference_to_keep: Option<crate::engine::TrialReference>,
+    #[serde(skip)]
+    pub active_observation_prompt: Option<String>,
+    pub active_helper_observation: Option<String>,
+    #[serde(skip)]
+    pub player_comparison_report: Option<(u64, String)>,
+    #[serde(skip)]
+    pub trial_sighting: Option<crate::engine::TrialSighting>,
+    #[serde(skip)]
+    pub observation_comparison: Option<(u64, String, String)>,
+    #[serde(skip)]
+    pub observation_account: Option<(u64, String, String)>,
+    #[serde(skip)]
+    pub practical_account: Option<(Option<u64>, String)>,
+    #[serde(skip)]
+    pub handoff_question: Option<(Option<u64>, String)>,
+    #[serde(skip)]
+    pub coordinated_account: Option<(Option<u64>, String)>,
+    #[serde(skip)]
+    pub recent_duty_account: Option<(Option<u64>, String)>,
+    #[serde(skip)]
+    pub listening_duty_account: Option<(Option<u64>, String)>,
+    #[serde(skip)]
+    pub recent_comparison_account: Option<(Option<u64>, String)>,
     /// Used to interpret the player's aim. A private goal must never enter another speaker's prompt.
     #[serde(skip)]
     active_player_goal: Option<String>,
     pub exits: Vec<(String, Vec<String>)>,
+    #[serde(skip)]
+    pub present_helpers: Vec<String>,
     pub props: Vec<(String, Vec<String>)>,
     pub evidence: Vec<String>,
     #[serde(skip)]
     pub perception_limits: Vec<String>,
+    #[serde(skip)]
+    pub object_observations: Vec<String>,
+    #[serde(skip)]
+    pub marking_observation: bool,
+    #[serde(skip)]
+    pub opposing_effect: Option<(String, &'static str, String)>,
+    #[serde(skip)]
+    pub situated_account: Option<Vec<(String, bool)>>,
+    #[serde(skip)]
+    pub declared_cost: Option<Vec<String>>,
+    #[serde(skip)]
+    pub inquiry: Option<(String, Vec<String>)>,
+    #[serde(skip)]
+    pub own_suggestion: Option<(u64, String, [String; 2])>,
+    #[serde(skip)]
+    pub position_question: Option<(String, Vec<String>)>,
     #[serde(skip)]
     pub observation_under_constraint: Option<String>,
     #[serde(skip)]
@@ -163,6 +234,9 @@ impl Host {
                 Some((named_location(to)?, residents))
             })
             .collect();
+        let present_helpers = engine.state().actors.iter()
+            .filter(|(id, actor)| *id != &seed.player && id.as_str() != speaker && actor.alive && &actor.location == here)
+            .map(|(_, actor)| actor.name.clone()).take(6).collect();
         let props = origin
             .creator_rules
             .as_ref()
@@ -308,10 +382,22 @@ impl Host {
         Ok(WayfindingScene {
             speaker: character.speaker,
             disposition: character.persona.unwrap_or_default(),
-            reported_preference: engine.reported_preference(speaker,&audience,draft),
-            report_reply: engine.report_reply(speaker, &audience, draft),
+            reported_preference: engine.reported_preference(speaker,&audience,draft)
+                .or_else(|| engine.current_trial_report(speaker, draft)),
+            report_reply: engine.personal_choice_reply(speaker, &audience, draft)
+                .or_else(|| engine.report_reply(speaker, &audience, draft))
+                .or_else(|| engine.unsigned_handoff_reply(speaker, &audience, draft)),
             own_scene_statements,
             perception_limits: character.perception_limits,
+            object_observations: character.object_observations,
+            marking_observation: character.marking_observation,
+            opposing_effect: character.opposing_effect,
+            situated_account: character.situated_account,
+            declared_cost: character.declared_cost,
+            position_question: engine.scene_position_question(speaker, &audience, draft),
+            own_suggestion: engine.own_suggestion_followup(speaker, &audience, draft),
+            inquiry: engine.creator_scoped_inquiry(speaker, &audience, draft)
+                .map(|answer| (answer.validated_title().to_owned(), answer.lines)),
             observation_under_constraint: character.observation_under_constraint,
             personal_words,
             witnessed_prompt,
@@ -338,9 +424,42 @@ impl Host {
                 .filter(|goal| goal.status == crate::engine::CreatorGoalStatus::Active)
                 .map(|goal| goal.title.clone()),
             current_place: character.current_place,
+            opening_evidence: character.opening_evidence,
             last_shared_movement,
+            surface_contact: engine.creator_surface_contact(speaker, draft)
+                .map(|action| action.replace(" with my ", " with your ")),
+            contact_report: engine.creator_contact_report(speaker, draft),
+            observation_attempt: engine.agreed_observation_attempt(speaker, &audience, draft),
+            listening_attempt: engine.agreed_listening_attempt(speaker, &audience, draft),
+            agreed_player_attempt: engine.attempting_agreed_part(speaker, &audience, draft),
+            coordinated_comparison: engine.coordinated_comparison(speaker, &audience, draft),
+            comparison_reference: engine.comparison_reference(speaker, &audience, draft),
+            reference_with_roles: engine.comparison_reference_with_roles(speaker, &audience, draft),
+            reference_to_keep: engine.trial_reference_to_keep(speaker, &audience, draft),
+            active_observation_prompt: engine.active_observation_prompt(speaker, &audience, draft),
+            active_helper_observation: engine.active_helper_observation(speaker, &audience, draft),
+            player_comparison_report: engine.player_comparison_report(speaker, &audience, draft),
+            trial_sighting: engine.trial_sighting(speaker, &audience, draft),
+            observation_comparison: engine.compare_observed_views(speaker, &audience, draft),
+            observation_account: engine.observed_views_account(speaker, &audience, draft),
+            practical_account: engine.firsthand_trial_account(speaker, &audience, draft),
+            handoff_question: engine.bounded_handoff_question(speaker, &audience, draft),
+            coordinated_account: engine.coordinated_trial_account(speaker, &audience, draft),
+            recent_duty_account: engine.recent_duty_account(speaker, &audience, draft),
+            listening_duty_account: engine.listening_duty_account(speaker, &audience, draft),
+            recent_comparison_account: engine.recent_comparison_account(speaker, &audience, draft),
+            hypothetical_contact: draft.trim().to_lowercase().strip_suffix('?')
+                .and_then(|question| {
+                    let contact = ["what would happen if i ", "what could happen if i ", "what if i "]
+                        .into_iter().find_map(|prefix| question.strip_prefix(prefix))?;
+                    // A would-be act supplies vocabulary for an answer only.
+                    // It never enters the action wire or the witness record.
+                    engine.creator_surface_contact(speaker, &format!("I {contact}"))
+                        .map(|action| action.replace(" with my ", " with your "))
+                }),
             here: here_name,
             exits,
+            present_helpers,
             props,
             evidence,
             recent,
@@ -410,6 +529,20 @@ impl Host {
         candidate: &str,
         interpretation: Option<crate::contracts::DialogueInterpretation>,
     ) -> Option<(crate::engine::CreatorGameplayEffect,bool)> {
+        self.creator_dialogue_preview(session, scope, revision, speaker, listeners, candidate, interpretation)
+            .and_then(|preview| preview.last_effect)
+    }
+
+    pub fn creator_dialogue_preview(
+        &self,
+        session: &str,
+        scope: &Scope,
+        revision: u64,
+        speaker: &str,
+        listeners: &[String],
+        candidate: &str,
+        interpretation: Option<crate::contracts::DialogueInterpretation>,
+    ) -> Option<CreatorDialoguePreview> {
         let mut state = self.state.lock().ok()?;
         let engine = current_engine(&mut state, session, scope, revision).ok()?;
         let audience = std::iter::once(speaker.to_owned())
@@ -428,7 +561,22 @@ impl Host {
                         let response:Vec<_>=words(line).collect();
                         let player:Vec<_>=words(original).collect();
                         let copied = response.windows(3).filter(|part|player.windows(3).any(|span|span==*part)).count();
-                        if response.len()>=8 && copied*4 >= (response.len()-2)*3 {return None;}
+                        if response.len() >= 8 && copied * 4 >= (response.len() - 2) * 3 {
+                            // An explicit agreement must be able to read back
+                            // the work verbatim. Only the helper's validated
+                            // clause can qualify. The engine still verifies
+                            // the original, both roles and the commitment.
+                            let work = &wire["division"];
+                            let own_role = wire["act"] == "respond" && work["step"] == "accept"
+                                && work["source"].is_null()
+                                && work["helper_task"].as_str().is_some_and(|task| {
+                                    Engine::work_acceptance_lines(task, &person.name)
+                                        .iter().any(|form| form == line)
+                                });
+                            if !own_role {
+                                return None;
+                            }
+                        }
                     }
                 }
             }
@@ -457,9 +605,19 @@ impl Host {
         let receipt = engine
             .preview(&request, &Engine::proposal(&request).ok()?)
             .ok()?;
-        creator_effects(&receipt).flat_map(|fx| {
+        let earns_ending = creator_effects(&receipt).any(|effect| effect.ending.is_some());
+        let last_effect = creator_effects(&receipt).flat_map(|fx| {
             fx.gameplay.iter().map(move |effect| (effect.clone(),fx.checked_action.is_some()))
-        }).last()
+        }).last();
+        let witnessed_reply = engine.witnessed_answer(&request).is_some();
+        let practical = creator_effects(&receipt).any(|effect| effect.practical);
+        Some(CreatorDialoguePreview {
+            last_effect,
+            earns_ending,
+            witnessed_reply,
+            practical,
+            opening_voice_eligible: allows_opening_voice(&receipt),
+        })
     }
 }
 
@@ -553,9 +711,12 @@ impl WayfindingScene {
                     "stay_here" => "[stay here]",
                     _ => return None,
                 };
+                // The command carries the full scope on one line. The
+                // interpretation retains the player’s original draft.
+                let terms = terms?.split_whitespace().collect::<Vec<_>>().join(" ");
                 (
                     "Invite this person to help",
-                    format!("I invite you to help with {} {mode}", terms?),
+                    format!("I invite you to help with {terms} {mode}"),
                 )
             }
             Testimony => (

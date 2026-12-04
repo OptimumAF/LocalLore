@@ -202,16 +202,212 @@ pub(super) enum CreatorRecipe {
     ActiveLoanWatch(u8),
     ActiveLoanTitle,
     ActiveLoanPlain,
+    CheckedToolTitle,
+    RecalledToolTitle,
+    ConsequentialToolTitle,
+    AttributedToolTitle,
+    ReportableToolTitle,
+    ReviewedToolTitle,
+    ResponsiveToolTitle,
+    InvitationRecallTitle,
+    CourseReadbackToolTitle,
+    AddressedTaskToolTitle,
+    AddressedTaskPlain,
+    AddressedTaskWatch(u8),
+    WitnessedDuty(u8),
+    ExplicitDuty(u8),
+    WorkQuestion(u8),
+    ScopedWorkQuestion(u8),
+    WorkFollowup(u8),
+    GroundedReport(u8),
+    PreparedComparison(u8),
+    ScopedTrial(u16),
+    TrialObjectName(u8),
+    DirectedDelay(u8),
+    PendingDuty(u8),
+    ReviewedPlain,
+    ReviewedWatch(u8),
+    LocatedTitle,
+    LocatedPlain,
+    LocatedWatch(u8),
+    ClarifiedTitle,
+    ClarifiedPlain,
+    ClarifiedWatch(u8),
 }
 
 impl CreatorRecipe {
+    pub(super) fn scoped_inquiries(self) -> bool {
+        matches!(self, Self::ScopedTrial(11..))
+    }
+
+    pub(super) fn inquiry_followups(self) -> bool {
+        matches!(self, Self::ScopedTrial(22..))
+    }
+
+    pub(super) fn local_positions(self) -> bool {
+        matches!(self, Self::ScopedTrial(33..))
+    }
+
+    pub(super) fn positioned_views(self) -> bool {
+        matches!(self, Self::ScopedTrial(44..))
+    }
+
+    pub(super) fn positioned_postures(self) -> bool {
+        matches!(self, Self::ScopedTrial(55..))
+    }
+
+    pub(super) fn requested_views(self) -> bool {
+        matches!(self, Self::ScopedTrial(66..))
+    }
+
+    pub(super) fn view_check_followthrough(self) -> bool {
+        matches!(self, Self::ScopedTrial(77..))
+    }
+
+    pub(super) fn directed_view_checks(self) -> bool {
+        matches!(self, Self::ScopedTrial(88..))
+    }
+
+    pub(super) fn relocated_view_checks(self) -> bool {
+        matches!(self, Self::ScopedTrial(99..))
+    }
+
+    pub(super) fn observer_alternatives(self) -> bool {
+        matches!(self, Self::ScopedTrial(110..))
+    }
+
+    pub(super) fn observer_move_cues(self) -> bool {
+        matches!(self, Self::ScopedTrial(121..))
+    }
+
+    pub(super) fn bound_observer_replies(self) -> bool {
+        matches!(self, Self::ScopedTrial(132..))
+    }
+
+    pub(super) fn observer_reply_readback(self) -> bool {
+        matches!(self, Self::ScopedTrial(143..))
+    }
+
+    pub(super) fn observer_agreement_holds(self) -> bool {
+        matches!(self, Self::ScopedTrial(154..))
+    }
+
+    pub(super) fn witness_timing(self) -> bool {
+        matches!(self, Self::ScopedTrial(165..))
+    }
+
+    pub(super) fn observer_event_timing(self) -> bool {
+        matches!(self, Self::ScopedTrial(176..))
+    }
+
+    pub(super) fn observer_result_questions(self) -> bool {
+        matches!(self, Self::ScopedTrial(187..))
+    }
+
+    pub(super) fn own_suggestion_recall(self) -> bool {
+        matches!(self, Self::ScopedTrial(198..))
+    }
+
+    pub(super) fn singular_fixture_trials(self) -> bool {
+        matches!(self, Self::ScopedTrial(209..))
+    }
+
+    pub(super) fn sparse_fixture_trials(self) -> bool {
+        matches!(self, Self::ScopedTrial(220..))
+    }
+
+    pub(super) fn pending_work_choices(self) -> bool {
+        matches!(self, Self::ScopedTrial(231..))
+    }
+
+    pub(super) fn trial_causal_questions(self) -> bool {
+        matches!(self, Self::ScopedTrial(242..))
+    }
+
+    pub(super) fn trial_comparisons(self) -> bool {
+        matches!(self, Self::ScopedTrial(253..))
+    }
+
+    pub(super) fn comparison_disclosure_questions(self) -> bool {
+        matches!(self, Self::ScopedTrial(264..))
+    }
+
+    pub(super) fn helper_view_recall(self) -> bool {
+        matches!(self, Self::ScopedTrial(275..))
+    }
+
+    pub(super) fn direct_duty_deferral(self) -> bool {
+        matches!(self, Self::ScopedTrial(286..))
+    }
+
+    pub(super) fn discusses_duty_deferral(self) -> bool {
+        matches!(self, Self::ScopedTrial(297..))
+    }
+
+    pub(super) fn conditioned_duty_deferral(self) -> bool {
+        matches!(self, Self::ScopedTrial(308..))
+    }
+
+    pub(super) fn player_wait_questions(self) -> bool {
+        matches!(self, Self::ScopedTrial(319..))
+    }
+
+    pub(super) fn pending_sightline_questions(self) -> bool {
+        matches!(self, Self::ScopedTrial(330..))
+    }
+
+    pub(super) fn witnessed_wait_continuations(self) -> bool {
+        matches!(self, Self::ScopedTrial(341..))
+    }
+
+    pub(super) fn group_practical_scope(self) -> bool {
+        matches!(self, Self::ScopedTrial(352..))
+    }
+
+    pub(super) fn practical_witness_readback(self) -> bool {
+        matches!(self, Self::ScopedTrial(363..))
+    }
+
+    pub(super) fn scene_status_readback(self) -> bool {
+        matches!(self, Self::ScopedTrial(374..))
+    }
+
+    pub(super) fn named_duty_observations(self) -> bool {
+        matches!(self, Self::ScopedTrial(385..))
+    }
+
+    pub(super) fn coordinated_inspection_readback(self) -> bool {
+        matches!(self, Self::ScopedTrial(396..))
+    }
+
+    pub(super) fn guided_inspection_setup(self) -> bool {
+        matches!(self, Self::ScopedTrial(407..))
+    }
+
+    pub(super) fn inspection_without_assumed_role(self) -> bool {
+        matches!(self, Self::ScopedTrial(418..))
+    }
+
+    pub(super) fn bounded_compound_inspections(self) -> bool {
+        matches!(self, Self::ScopedTrial(429..))
+    }
+
     pub(super) fn for_seed(seed: &Seed) -> Self {
         let rules = seed.initial_world.as_ref().and_then(|o| o.creator_rules.as_ref());
         let has_objects = rules.is_some_and(|rules| !rules.practical_objects.is_empty());
+        let placement = rules.is_some_and(|r| r.stats.iter().flat_map(|s| &s.changes)
+            .any(|c| c.action.is_some() && creator_gameplay::located_deed::placement(&c.phrase)));
+        if placement {
+            return match rules.filter(|r| r.follow_on.is_some()) {
+                Some(r) => Self::ClarifiedWatch(r.later_assignments.len() as u8),
+                None if has_objects => Self::ClarifiedTitle,
+                None => Self::ClarifiedPlain,
+            };
+        }
         match rules.filter(|r| r.follow_on.is_some()) {
-            Some(rules) => Self::ActiveLoanWatch(rules.later_assignments.len() as u8),
-            None if has_objects => Self::ActiveLoanTitle,
-            None => Self::ActiveLoanPlain,
+            Some(rules) => Self::ScopedTrial(431 + rules.later_assignments.len() as u16),
+            None if has_objects => Self::ScopedTrial(429),
+            None => Self::ScopedTrial(430),
         }
     }
     pub(super) fn recorded_versions(input_kind: bool, version: Option<u64>) -> &'static [Self] {
@@ -259,6 +455,95 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
+            (true, Some(version @ 700..=1249)) => {
+                const KINDS: [CreatorRecipe; 550] = {
+                    let mut entries = [CreatorRecipe::WitnessedDuty(0); 550];
+                    let mut kind = 0;
+                    while kind < 11 {
+                        entries[kind] = CreatorRecipe::WitnessedDuty(kind as u8);
+                        entries[kind + 11] = CreatorRecipe::ExplicitDuty(kind as u8);
+                        entries[kind + 22] = CreatorRecipe::WorkQuestion(kind as u8);
+                        entries[kind + 33] = CreatorRecipe::ScopedWorkQuestion(kind as u8);
+                        entries[kind + 44] = CreatorRecipe::WorkFollowup(kind as u8);
+                        entries[kind + 55] = CreatorRecipe::PendingDuty(kind as u8);
+                        entries[kind + 66] = CreatorRecipe::DirectedDelay(kind as u8);
+                        entries[kind + 77] = CreatorRecipe::TrialObjectName(kind as u8);
+                        entries[kind + 88] = CreatorRecipe::GroundedReport(kind as u8);
+                        entries[kind + 99] = CreatorRecipe::PreparedComparison(kind as u8);
+                        let mut scoped_trial = 0;
+                        while scoped_trial < 440 {
+                            entries[kind + 110 + scoped_trial] = CreatorRecipe::ScopedTrial((kind + scoped_trial) as u16);
+                            scoped_trial += 11;
+                        }
+                        kind += 1;
+                    }
+                    entries
+                };
+                let index = (version - 700) as usize;
+                &KINDS[index..=index]
+            }
+            (true, Some(689)) => &[Self::AddressedTaskToolTitle],
+            (true, Some(690)) => &[Self::AddressedTaskPlain],
+            (true, Some(version @ 691..=699)) => {
+                const WATCHES: [CreatorRecipe; 9] = {
+                    let mut entries = [CreatorRecipe::AddressedTaskWatch(0); 9];
+                    let mut depth = 0;
+                    while depth < entries.len() {
+                        entries[depth] = CreatorRecipe::AddressedTaskWatch(depth as u8);
+                        depth += 1;
+                    }
+                    entries
+                };
+                let index = (version - 691) as usize;
+                &WATCHES[index..=index]
+            }
+            (true, Some(688)) => &[Self::CourseReadbackToolTitle],
+            (true, Some(687)) => &[Self::InvitationRecallTitle],
+            (true, Some(686)) => &[Self::ResponsiveToolTitle],
+            (true, Some(675)) => &[Self::ReviewedToolTitle],
+            (true, Some(676)) => &[Self::ReviewedPlain],
+            (true, Some(version @ 677..=685)) => {
+                const WATCHES: [CreatorRecipe; 9] = {
+                    let mut entries = [CreatorRecipe::ReviewedWatch(0); 9];
+                    let mut depth = 0;
+                    while depth < entries.len() {
+                        entries[depth] = CreatorRecipe::ReviewedWatch(depth as u8);
+                        depth += 1;
+                    }
+                    entries
+                };
+                let index = (version - 677) as usize;
+                &WATCHES[index..=index]
+            }
+            (true, Some(674)) => &[Self::ReportableToolTitle],
+            (true, Some(673)) => &[Self::AttributedToolTitle],
+            (true, Some(672)) => &[Self::ConsequentialToolTitle],
+            (true, Some(671)) => &[Self::RecalledToolTitle],
+            (true, Some(660)) => &[Self::ClarifiedTitle],
+            (true, Some(661)) => &[Self::ClarifiedPlain],
+            (true, Some(version @ 662..=670)) => {
+                const WATCHES: [CreatorRecipe; 9] = {
+                    let mut entries = [CreatorRecipe::ClarifiedWatch(0); 9];
+                    let mut depth = 0;
+                    while depth < entries.len() { entries[depth] = CreatorRecipe::ClarifiedWatch(depth as u8); depth += 1; }
+                    entries
+                };
+                let index = (version-662) as usize;
+                &WATCHES[index..=index]
+            }
+            (true, Some(649)) => &[Self::LocatedTitle],
+            (true, Some(650)) => &[Self::LocatedPlain],
+            (true, Some(version @ 651..=659)) => {
+                const WATCHES: [CreatorRecipe; 9] = {
+                    let mut entries = [CreatorRecipe::LocatedWatch(0); 9];
+                    let mut depth = 0;
+                    while depth < entries.len() { entries[depth] = CreatorRecipe::LocatedWatch(depth as u8); depth += 1; }
+                    entries
+                };
+                let index = (version-651) as usize;
+                &WATCHES[index..=index]
+            }
+            (true, Some(648)) => &[Self::CheckedToolTitle],
             (true, Some(647)) => &[Self::ActiveLoanPlain],
             (true, Some(646)) => &[Self::ActiveLoanTitle],
             (true, Some(version @ 637..=645)) => {
@@ -1152,6 +1437,113 @@ impl CreatorRecipe {
     pub(super) fn early_tool_history(self) -> bool {
         matches!(self, Self::EarlyToolsV29 | Self::EarlyToolsV30)
     }
+    pub(super) fn fixture_answers(self) -> bool { matches!(self, Self::ClarifiedTitle | Self::ClarifiedPlain | Self::ClarifiedWatch(_)) }
+    pub(super) fn located_deeds(self) -> bool { self.fixture_answers() || matches!(self, Self::LocatedTitle | Self::LocatedPlain | Self::LocatedWatch(_)) }
+
+    fn reviewed_work(self) -> bool {
+        self.vocative_work_tasks() || matches!(self, Self::CourseReadbackToolTitle | Self::InvitationRecallTitle | Self::ResponsiveToolTitle | Self::ReviewedToolTitle | Self::ReviewedPlain | Self::ReviewedWatch(_))
+    }
+
+    pub(super) fn vocative_work_tasks(self) -> bool {
+        self.completed_duty_readback()
+            || matches!(self, Self::AddressedTaskToolTitle | Self::AddressedTaskPlain | Self::AddressedTaskWatch(_))
+    }
+
+    pub(super) fn completed_duty_readback(self) -> bool {
+        matches!(self, Self::WitnessedDuty(_) | Self::ExplicitDuty(_) | Self::WorkQuestion(_) | Self::ScopedWorkQuestion(_) | Self::WorkFollowup(_) | Self::PendingDuty(_) | Self::DirectedDelay(_) | Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn explicit_duty_cue(self) -> bool {
+        matches!(self, Self::ExplicitDuty(_) | Self::WorkQuestion(_) | Self::ScopedWorkQuestion(_) | Self::WorkFollowup(_) | Self::PendingDuty(_) | Self::DirectedDelay(_) | Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn separates_past_work_questions(self) -> bool {
+        matches!(self, Self::WorkQuestion(_) | Self::ScopedWorkQuestion(_) | Self::WorkFollowup(_) | Self::PendingDuty(_) | Self::DirectedDelay(_) | Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn narrows_unwitnessed_work(self) -> bool {
+        matches!(self, Self::ScopedWorkQuestion(_) | Self::WorkFollowup(_) | Self::PendingDuty(_) | Self::DirectedDelay(_) | Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn preserves_work_followup(self) -> bool {
+        matches!(self, Self::WorkFollowup(_) | Self::PendingDuty(_) | Self::DirectedDelay(_) | Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn honors_duty_delay(self) -> bool {
+        matches!(self, Self::PendingDuty(_) | Self::DirectedDelay(_) | Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn requires_direct_delay(self) -> bool {
+        matches!(self, Self::DirectedDelay(_) | Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn accepts_trial_object_alias(self) -> bool {
+        matches!(self, Self::TrialObjectName(_) | Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn scoped_trial(self) -> bool {
+        matches!(self, Self::ScopedTrial(_))
+    }
+
+    pub(super) fn prepares_comparison(self) -> bool {
+        matches!(self, Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn accepts_literal_trial_report(self) -> bool {
+        matches!(self, Self::GroundedReport(_) | Self::PreparedComparison(_) | Self::ScopedTrial(_))
+    }
+
+    pub(super) fn mixed_trial_cues(self) -> bool {
+        matches!(self, Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+    }
+
+    pub(super) fn explicit_training_invitations(self) -> bool {
+        matches!(self, Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+    }
+
+    pub(super) fn training_invitation_recall(self) -> bool {
+        matches!(self, Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+    }
+
+    pub(super) fn completed_course_readback(self) -> bool {
+        matches!(self, Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+    }
+
+    pub(super) fn verified_trial_witness_limits(self) -> bool {
+        self.reviewed_work()
+    }
+
+    pub(super) fn abbreviated_work_cues(self) -> bool {
+        self.reviewed_work()
+    }
+
+    pub(super) fn asks_about_finished_work(self) -> bool {
+        self.reviewed_work() || matches!(self, Self::RecalledToolTitle | Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle)
+    }
+
+    pub(super) fn assess_checked_practical(self) -> bool {
+        matches!(self, Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle | Self::ReviewedToolTitle | Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+    }
+
+    pub(super) fn named_work_actor(self) -> bool {
+        self.reviewed_work() || matches!(self, Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle)
+    }
+
+    pub(super) fn named_work_recipient(self) -> bool {
+        self.reviewed_work() || matches!(self, Self::AttributedToolTitle | Self::ReportableToolTitle)
+    }
+
+    pub(super) fn checked_work_execution(self) -> bool {
+        self.reviewed_work() || self == Self::ReportableToolTitle
+    }
+
+    pub(super) fn reported_trial_accounts(self) -> bool {
+        self.reviewed_work() || self == Self::ReportableToolTitle
+    }
+
+    pub(super) fn checked_title_tools(self) -> bool {
+        matches!(self, Self::CheckedToolTitle | Self::RecalledToolTitle | Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle | Self::ReviewedToolTitle | Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429) | Self::LocatedTitle | Self::ClarifiedTitle)
+    }
     pub(super) fn practical_methods(self) -> bool {
         matches!(self, Self::GroundedV29 | Self::EarlyToolsV29) || self.job_credit()
     }
@@ -1219,6 +1611,9 @@ impl CreatorRecipe {
         matches!(self, Self::DirectedHandoffTitle | Self::DirectedHandoffWatch(_)) || self.open_trial_conversation()
     }
     pub(super) fn open_trial_conversation(self) -> bool {
+        // New Studio trials use the declared tool and its witness, without enabling
+        // the separate field-mark investigation. Older trials replay under their recorded recipe.
+        if self.checked_title_tools() { return true; }
         matches!(self, Self::OpenTrialTitle | Self::OpenTrialWatch(_)) || self.comparative_trials()
     }
     pub(super) fn comparative_trials(self) -> bool {
@@ -1252,7 +1647,7 @@ impl CreatorRecipe {
         matches!(self, Self::SituatedWatch(_) | Self::SituatedTitle | Self::SituatedPlain) || self.directed_scene()
     }
     pub(super) fn active_loan_return(self) -> bool {
-        matches!(self, Self::ActiveLoanWatch(_) | Self::ActiveLoanTitle | Self::ActiveLoanPlain)
+        self.located_deeds() || self.reviewed_work() || matches!(self, Self::ActiveLoanWatch(_) | Self::ActiveLoanTitle | Self::ActiveLoanPlain | Self::CheckedToolTitle | Self::RecalledToolTitle | Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle)
     }
     pub(super) fn attributed_report_questions(self) -> bool {
         self.active_loan_return() || matches!(self, Self::ObserverAccountWatch(_) | Self::ObserverAccountTitle | Self::ObserverAccountPlain)
@@ -1377,7 +1772,9 @@ impl CreatorRecipe {
     }
     pub(super) fn later_assignment_count(self) -> usize {
         match self {
-            Self::Watch(count) | Self::ContextualWatch(count) | Self::WitnessedWatch(count) | Self::NegotiatedWatch(count) | Self::PracticalWatch(count) | Self::WitnessHandoffWatch(count) | Self::DirectedHandoffWatch(count) | Self::OpenTrialWatch(count) | Self::ComparativeWatch(count) | Self::RoleAssentWatch(count) | Self::SceneInquiryWatch(count) | Self::ControlledTrialWatch(count) | Self::KeeperCueWatch(count) | Self::SceneAccountWatch(count) | Self::AttestedWatch(count) | Self::ReportWatch(count) | Self::InitialSetupWatch(count) | Self::SituatedWatch(count) | Self::DirectedSceneWatch(count) | Self::WitnessDirectionWatch(count) | Self::OpenEpisodeWatch(count) | Self::SceneContinuationWatch(count) | Self::VerifiedVoiceWatch(count) | Self::ObservedActionWatch(count) | Self::WitnessedMotionWatch(count) | Self::PairedMotionWatch(count) | Self::IndependentMotionWatch(count) | Self::PositionedMotionWatch(count) | Self::LocatedMotionWatch(count) | Self::SituatedAdviceWatch(count) | Self::ScopedReturnWatch(count) | Self::WorkDivisionWatch(count) | Self::SeparateWorkWatch(count) | Self::AddressedWorkWatch(count) | Self::SpokenDeliveryWatch(count) | Self::CoveredShiftWatch(count) | Self::ReportRelayWatch(count) | Self::ConfirmedInspectionWatch(count) | Self::DetailedInspectionWatch(count) | Self::SecondLookWatch(count) | Self::OfferedLookWatch(count) | Self::LivedWatch(count) | Self::AddressedPlacesWatch(count) | Self::SpokenTermsWatch(count) | Self::SignalTermsWatch(count) | Self::NamedSignalWatch(count) | Self::StudioPledgeWatch(count) | Self::QualifiedActionWatch(count) | Self::TaskReplyWatch(count) | Self::NamedDeedWatch(count) | Self::ObserverSetupWatch(count) | Self::PositionedTrialWatch(count) | Self::ObserverAccountWatch(count) | Self::ActiveLoanWatch(count) => usize::from(count),
+            Self::Watch(count) | Self::ContextualWatch(count) | Self::WitnessedWatch(count) | Self::NegotiatedWatch(count) | Self::PracticalWatch(count) | Self::WitnessHandoffWatch(count) | Self::DirectedHandoffWatch(count) | Self::OpenTrialWatch(count) | Self::ComparativeWatch(count) | Self::RoleAssentWatch(count) | Self::SceneInquiryWatch(count) | Self::ControlledTrialWatch(count) | Self::KeeperCueWatch(count) | Self::SceneAccountWatch(count) | Self::AttestedWatch(count) | Self::ReportWatch(count) | Self::InitialSetupWatch(count) | Self::SituatedWatch(count) | Self::DirectedSceneWatch(count) | Self::WitnessDirectionWatch(count) | Self::OpenEpisodeWatch(count) | Self::SceneContinuationWatch(count) | Self::VerifiedVoiceWatch(count) | Self::ObservedActionWatch(count) | Self::WitnessedMotionWatch(count) | Self::PairedMotionWatch(count) | Self::IndependentMotionWatch(count) | Self::PositionedMotionWatch(count) | Self::LocatedMotionWatch(count) | Self::SituatedAdviceWatch(count) | Self::ScopedReturnWatch(count) | Self::WorkDivisionWatch(count) | Self::SeparateWorkWatch(count) | Self::AddressedWorkWatch(count) | Self::SpokenDeliveryWatch(count) | Self::CoveredShiftWatch(count) | Self::ReportRelayWatch(count) | Self::ConfirmedInspectionWatch(count) | Self::DetailedInspectionWatch(count) | Self::SecondLookWatch(count) | Self::OfferedLookWatch(count) | Self::LivedWatch(count) | Self::AddressedPlacesWatch(count) | Self::SpokenTermsWatch(count) | Self::SignalTermsWatch(count) | Self::NamedSignalWatch(count) | Self::StudioPledgeWatch(count) | Self::QualifiedActionWatch(count) | Self::TaskReplyWatch(count) | Self::NamedDeedWatch(count) | Self::ObserverSetupWatch(count) | Self::PositionedTrialWatch(count) | Self::ObserverAccountWatch(count) | Self::ActiveLoanWatch(count) | Self::LocatedWatch(count) | Self::ClarifiedWatch(count) | Self::ReviewedWatch(count) | Self::AddressedTaskWatch(count) => usize::from(count),
+            Self::WitnessedDuty(kind @ 2..) | Self::ExplicitDuty(kind @ 2..) | Self::WorkQuestion(kind @ 2..) | Self::ScopedWorkQuestion(kind @ 2..) | Self::WorkFollowup(kind @ 2..) | Self::PendingDuty(kind @ 2..) | Self::DirectedDelay(kind @ 2..) | Self::TrialObjectName(kind @ 2..) | Self::GroundedReport(kind @ 2..) | Self::PreparedComparison(kind @ 2..) => usize::from(kind - 2),
+            Self::ScopedTrial(kind) => usize::from((kind % 11).saturating_sub(2)),
             _ => 0,
         }
     }
@@ -1557,6 +1954,37 @@ impl CreatorRecipe {
             Self::ActiveLoanWatch(n) => Some(637 + u16::from(n)),
             Self::ActiveLoanTitle => Some(646),
             Self::ActiveLoanPlain => Some(647),
+            Self::CheckedToolTitle => Some(648),
+            Self::RecalledToolTitle => Some(671),
+            Self::ConsequentialToolTitle => Some(672),
+            Self::AttributedToolTitle => Some(673),
+            Self::ReportableToolTitle => Some(674),
+            Self::ReviewedToolTitle => Some(675),
+            Self::ResponsiveToolTitle => Some(686),
+            Self::InvitationRecallTitle => Some(687),
+            Self::CourseReadbackToolTitle => Some(688),
+            Self::AddressedTaskToolTitle => Some(689),
+            Self::AddressedTaskPlain => Some(690),
+            Self::AddressedTaskWatch(n) => Some(691 + u16::from(n)),
+            Self::WitnessedDuty(kind) => Some(700 + u16::from(kind)),
+            Self::ExplicitDuty(kind) => Some(711 + u16::from(kind)),
+            Self::WorkQuestion(kind) => Some(722 + u16::from(kind)),
+            Self::ScopedWorkQuestion(kind) => Some(733 + u16::from(kind)),
+            Self::WorkFollowup(kind) => Some(744 + u16::from(kind)),
+            Self::PendingDuty(kind) => Some(755 + u16::from(kind)),
+            Self::DirectedDelay(kind) => Some(766 + u16::from(kind)),
+            Self::TrialObjectName(kind) => Some(777 + u16::from(kind)),
+            Self::GroundedReport(kind) => Some(788 + u16::from(kind)),
+            Self::PreparedComparison(kind) => Some(799 + u16::from(kind)),
+            Self::ScopedTrial(kind) => Some(810 + kind),
+            Self::ReviewedPlain => Some(676),
+            Self::ReviewedWatch(n) => Some(677 + u16::from(n)),
+            Self::ClarifiedTitle => Some(660),
+            Self::ClarifiedPlain => Some(661),
+            Self::ClarifiedWatch(n) => Some(662 + u16::from(n)),
+            Self::LocatedTitle => Some(649),
+            Self::LocatedPlain => Some(650),
+            Self::LocatedWatch(n) => Some(651 + u16::from(n)),
             Self::AddressedPlacesWatch(n) => Some(516 + u16::from(n)),
             Self::AddressedPlacesTitle => Some(525),
             Self::AddressedPlacesPlain => Some(526),
@@ -1620,6 +2048,20 @@ fn recall_requested(text: &str, topics: &BTreeSet<String>, recipe: CreatorRecipe
 // A memory check asks whether a previous disclosure reached this audience.
 // Keep the topic separate from the question's own mention of those words.
 fn player_recall_topic(tokens: &[String]) -> Option<&[String]> {
+    if let Some((kind, rest)) = tokens.split_first() {
+        // “What label did I tell you I use?” names the topic before the
+        // question about the earlier disclosure. The rest describes its use.
+        if matches!(kind.as_str(), "what" | "which") {
+            if let Some(index) = rest.windows(4).take(5).position(|sequence| {
+                sequence.iter().map(String::as_str).eq(["did", "i", "tell", "you"])
+            }) {
+                if index > 0 {
+                    return Some(&rest[..index]);
+                }
+            }
+        }
+    }
+
     let prefix = [
         &["did", "you", "hear", "me"][..],
         &["have", "you", "heard", "me"],
@@ -1778,8 +2220,15 @@ impl Engine {
         }
         let (text, listener, audience) = request.intent.addressed_dialogue()?;
         let tokens = words(text).collect::<Vec<_>>();
+        let direct_question = text.split_once(',').and_then(|(address, question)| {
+            let name = &self.state.actors.get(listener)?.name;
+            (address.trim().eq_ignore_ascii_case(name)
+                || name.split_whitespace().next().is_some_and(|first| address.trim().eq_ignore_ascii_case(first)))
+                .then_some(question)
+        });
+        let direct_tokens = direct_question.map(|question| words(question).collect::<Vec<_>>());
         if let Some(topic) = include_player
-            .then(|| player_recall_topic(&tokens))
+            .then(|| player_recall_topic(direct_tokens.as_deref().unwrap_or(&tokens)))
             .flatten()
         {
             let terms = topic
@@ -2127,7 +2576,8 @@ impl Engine {
             events.push(said);
             return Ok(events);
         }
-        let work_account = creator_gameplay::work_division::raw_recall(self,speaker,audience,text,sequence,recipe);
+        let work_account = self.literal_trial_report(speaker, text, sequence, recipe)
+            .or_else(|| creator_gameplay::work_division::raw_recall(self,speaker,audience,text,sequence,recipe));
         let memory = work_account.as_ref().and_then(|t|t.reply.clone()).or_else(|| (recipe.ensemble_memory()
             && !(recipe.portable_handoffs()
                 && staged
@@ -2175,19 +2625,24 @@ impl Engine {
             let origin = self.seed.initial_world.as_ref().ok_or(Error::Rule)?;
             let rules = origin.creator_rules.as_ref();
             let mut public_result = None;
-            if recipe.player_commitments() && (rules.is_some() || recipe.ensemble_memory()) {
+            let local_position = self.local_position_choice(speaker, audience, text, recipe).is_some();
+            let standard_group = local_position
+                || recipe.player_commitments() && (rules.is_some() || recipe.ensemble_memory());
+            let group_equipment = recipe.group_practical_scope() && recipe.checked_title_tools();
+            let status_inquiry = recipe.scene_status_readback().then(||
+                self.scoped_inquiry(speaker, audience, text, recipe)
+                    .filter(|inquiry| inquiry.validated_title() == super::creator_scene_status::TITLE)).flatten();
+            let group_status = status_inquiry.is_some();
+            if standard_group || group_equipment || group_status {
                 let mut candidate = staged
                     .creator
                     .clone()
                     .unwrap_or_else(|| CreatorState::new(rules));
-                let turn = self.creator_gameplay(
-                    &mut candidate,
-                    speaker,
-                    audience,
-                    text,
-                    sequence,
-                    recipe,
-                )?;
+                let turn = if let Some(inquiry) = status_inquiry {
+                    inquiry.record(text, &inquiry.lines[0], sequence, recipe)
+                } else {
+                    self.creator_gameplay(&mut candidate, speaker, audience, text, sequence, recipe)?
+                };
                 let announced_goal = recipe.ensemble_memory()
                     && turn.effects.iter().any(|effect| {
                         matches!(
@@ -2197,7 +2652,23 @@ impl Engine {
                     });
                 let relationship = recipe.trust_history()
                     && turn.effects.iter().any(|effect| effect.trust.is_some());
-                let shared_method = recipe.player_methods()
+                let shared_position = local_position && turn.effects.iter().any(|effect| matches!(effect.title.as_str(),
+                    super::creator_scene_position::MOVED | super::creator_scene_position::CURRENT
+                        | super::creator_scene_position::UNKNOWN | super::creator_scene_position::VIEW
+                        | super::creator_scene_position::POSTURE | super::creator_scene_position::POSTURE_CHECK
+                        | super::creator_scene_position::POSTURE_RECALL
+                        | super::creator_scene_position::view_checks::OFFER
+                        | super::creator_scene_position::view_checks::RELOCATE
+                        | super::creator_scene_position::view_checks::ALTERNATIVE
+                        | super::creator_scene_position::view_checks::ALTERNATIVE_PAUSED
+                        | super::creator_scene_position::view_checks::ATTEMPT
+                        | super::creator_scene_position::view_checks::PAUSED
+                        | super::creator_scene_position::view_checks::WAIT_FOR_EVENT
+                        | super::creator_scene_position::view_checks::DROP_EVENT
+                        | super::creator_scene_position::view_checks::WAIT_FOR_WITNESS
+                        | super::creator_scene_position::view_checks::WITNESS_READINESS
+                        | super::creator_scene_position::view_checks::ACCOUNT));
+                let shared_method = shared_position || group_status || recipe.player_methods()
                     && (turn.social_reply
                         || turn.field_comparison
                         || turn.effects.iter().any(|effect| effect.accord.is_some()));
@@ -2218,7 +2689,7 @@ impl Engine {
                                 CreatorGameplayKind::Performed | CreatorGameplayKind::Setback
                             )
                         });
-                    if public_work {
+                    if public_work && (standard_group || group_status || turn.practical) {
                         let opening = self
                             .creator_opening(origin)
                             .map_or("", |opening| opening.id.as_str());

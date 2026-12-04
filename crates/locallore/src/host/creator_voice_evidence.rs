@@ -60,6 +60,178 @@ pub(super) fn asks_personal_preference(draft: &str) -> bool {
             ["would you", "do you want", "would feel", "would suit you"].iter().any(|s|t.contains(s))
 }
 
+/// A hypothetical cost is public information only when an eligible world
+/// statement actually declares the exchange. Never inspect an action's
+/// unpublished success message or an ending to answer this question.
+pub(super) fn declared_cost(query: &[String], facts: &[&str]) -> Option<Vec<String>> {
+    let has = |word: &str| query.iter().any(|w| w==word);
+    if !(has("would") || has("if") || has("will")) ||
+        !(has("cost") || has("spend") || has("sacrifice") ||
+          has("many") && has("how") && (has("happens") || has("take") || has("need"))) {
+        return None;
+    }
+    let topic: Vec<_>=query.iter().filter(|w| voice_keyword(w) && !matches!(w.as_str(),
+        "would"|"actually"|"cost"|"costs"|"takes"|"what"|"that"|"this"|"will"|"many"|"happens"|
+        "there"|"your"|"spend"|"need"|"take"|"sacrifice"|"could"|"were")).map(|w|noun_key(w)).collect();
+    let mut matches=Vec::new();
+    for s in facts.iter().flat_map(|f| f.split_inclusive(['.','!','?'])).map(str::trim) {
+        let w:Vec<_>=words(s).collect();
+        if !s.ends_with('.') || s.len()>230 || !w.iter().any(|w| matches!(w.as_str(),
+            "costs"|"cost"|"requires"|"consumes"|"spends"|"takes"|"leaves"|"forgoes"|"sacrifices")) {continue;}
+        let score=topic.iter().filter(|q|w.iter().any(|t|noun_key(t)==**q)).count();
+        if score>0 { matches.push((score,s)); }
+    }
+    let best=matches.iter().map(|(score,_)|*score).max().unwrap_or(0);
+    let unique:std::collections::BTreeSet<_>=matches.into_iter().filter(|(score,_)| *score==best).map(|(_,s)|s).collect();
+    Some(unique.into_iter().take(3).map(str::to_owned).collect())
+}
+
+/// A request for the limits of a position differs from asking what to do there.
+/// Keep only shared sentences about the subject or an explicit observation boundary.
+pub(super) fn situated_account(query: &[String], facts: &[&str]) -> Option<Vec<(String, bool)>> {
+    let text = query.join(" ");
+    let (_, tail) = text.split_once(" about ")?;
+    let (subject, position) = tail.split_once(" from ")?;
+    if !["here", "this spot", "this position", "where we stand", "where we re standing",
+        "where we are", "where you stand", "where you re standing"].contains(&position) {
+        return None;
+    }
+    let request = text.split_once(" about ")?.0.rsplit("what ").next()?;
+    let verbs: Vec<_> = request.split_whitespace()
+        .filter(|w| !matches!(*w, "honestly"|"actually"|"really"|"already"|"personally"|"still"|"confidently"))
+        .collect();
+    if !matches!(verbs.as_slice(),
+        ["can"|"could","we"|"you","say"|"tell"|"establish"|"verify"|"know"|"confirm"] |
+        ["do","we"|"you","know"]) {
+        return None;
+    }
+    let topics: Vec<_> = subject.split_whitespace().filter(|w| voice_keyword(w))
+        .map(noun_key).collect();
+    if topics.is_empty() { return None; }
+    let mut choices: Vec<_> = facts.iter().flat_map(|f| f.split_inclusive(['.', '!', '?']))
+        .map(str::trim).filter(|s| s.ends_with('.') && s.chars().count() <= 175)
+        .filter_map(|s| {
+            let lower = s.to_lowercase();
+            let limit = ["cannot see", "can't see", "cannot hear", "can't hear", "out of sight",
+                "out of earshot", "blocks the view", "not visible"].iter().any(|boundary| lower.contains(boundary));
+            (limit || words(s).any(|w| topics.contains(&noun_key(&w)))).then_some((s.to_owned(), limit))
+        }).collect();
+    choices.sort_by_cached_key(|(line, _)| std::cmp::Reverse(voice_relevance(query,line)));
+    choices.dedup();
+    Some(choices.into_iter().take(6).collect())
+}
+
+fn perception_object(query: &[String]) -> Option<&str> {
+    let topic = query.iter().position(|word| matches!(word.as_str(), "what" | "which" | "see" | "hear" | "visible" | "make"));
+    topic.and_then(|start| {
+        let clause = &query[start..];
+        let qualifier = clause.iter().position(|word| matches!(word.as_str(), "of" | "on"))?;
+        clause[qualifier + 1..].iter()
+            .take_while(|word| !matches!(word.as_str(), "from" | "at" | "in" | "before" | "while" | "can" | "could" | "is" | "are" | "do" | "does" | "would" | "you" | "we"))
+            .filter(|word| voice_keyword(word)).last().map(|word| noun_key(word))
+    })
+}
+
+fn marking_question(query: &[String]) -> Option<(&str, Option<&'static str>)> {
+    let verb = query.iter().position(|word| matches!(word.as_str(),
+        "drawn" | "drawing" | "doodle" | "written" | "inked" | "printed" | "stamped" | "markings" | "inscription"))?;
+    let on = query[verb + 1..].iter().position(|word| word == "on")? + verb + 1;
+    let trailing = &query[on + 1..];
+    let side = trailing.iter().take(3).find_map(|word| match word.as_str() {
+        "back" | "reverse" | "underside" => Some("back"),
+        "front" => Some("front"),
+        _ => None,
+    });
+    let object_words = if side.is_some() {
+        &trailing[trailing.iter().position(|word| word == "of")? + 1..]
+    } else { trailing };
+    let object = object_words.iter()
+        .take_while(|word| !matches!(word.as_str(), "from" | "at" | "here" | "now" | "or"))
+        .filter(|word| voice_keyword(word)).last()?;
+    Some((noun_key(object), side))
+}
+
+pub(super) fn object_perception_evidence(query: &[String], facts: &[&str], scene: Option<&str>) -> (Vec<String>, bool) {
+    let marking = marking_question(query);
+    let names_observation = query.iter().any(|word| matches!(word.as_str(), "see" | "hear" | "visible" | "spot"))
+        || query.windows(2).any(|words| words == ["make", "out"]);
+    let Some(object) = marking.map(|(object, _)| object).or_else(|| perception_object(query).filter(|_| names_observation))
+        else { return (Vec::new(), false) };
+    let asks_for_part = query.windows(2).any(|pair| matches!(pair[0].as_str(), "which" | "what")
+        && matches!(pair[1].as_str(), "part" | "side" | "edge" | "face" | "end" | "surface" | "section"));
+    let mut details = Vec::new();
+    for source in facts.iter().copied().chain(scene) {
+        let mut named_before = false;
+        for sentence in source.split_inclusive(['.', '!', '?']).map(str::trim) {
+            let names_object = words(sentence).any(|word| noun_key(&word) == object);
+            let lower = sentence.to_lowercase();
+            let describes_part = named_before && ["on the back ", "on the front ", "on the reverse ", "on its ", "inside it ", "its ", "underneath it "]
+                .iter().any(|start| lower.starts_with(start));
+            named_before = names_object;
+            let has_part = describes_part || names_object && words(sentence).any(|word| matches!(word.as_str(),
+                "back" | "front" | "edge" | "end" | "face" | "stamped" | "drawn" | "marked" | "surface"));
+            let relevant_mark = marking.is_none_or(|(_, side)| {
+                let terms: Vec<_> = words(sentence).collect();
+                terms.iter().any(|word| matches!(word.as_str(), "drawn" | "drawing" | "drew" |
+                    "doodle" | "written" | "writes" | "inked" | "printed" | "stamped" | "marked" |
+                    "markings" | "inscription" | "blank" | "inscribed"))
+                    && side.is_none_or(|part| terms.iter().any(|word| word == part ||
+                        part == "back" && matches!(word.as_str(), "reverse" | "underside")))
+            });
+            if (names_object || describes_part) && relevant_mark && (!asks_for_part || has_part) && sentence.ends_with('.')
+                && sentence.len() <= 210 && !sentence.contains(['“', '”', '"'])
+                && !details.iter().any(|(_, prior)| prior == sentence)
+            {
+                details.push((describes_part, sentence.to_owned()));
+            }
+        }
+    }
+    details.sort_by_key(|(specific_part, _)| !specific_part);
+    (details.into_iter().take(4).map(|(_, sentence)| sentence).collect(), marking.is_some())
+}
+
+
+pub(super) fn opposing_effect(
+    draft: &str, facts: &[&str], opening: Option<&str>,
+) -> Option<(String, &'static str, String)> {
+    let lower = draft.trim().strip_suffix('?')?.to_lowercase();
+    if lower.contains(['.', '?', '!', ';', '\n', '"', '“', '”'])
+        || !(lower.contains("tell which") || lower.contains("distinguish")
+            || lower.contains("tell them apart") || lower.contains("tell one from the other"))
+    {
+        return None;
+    }
+    let terms: Vec<_> = words(&lower).collect();
+    let mut answers = facts.iter().copied().chain(opening)
+        .flat_map(|source| source.split(['"', '“', '”']).step_by(2)
+            .flat_map(|part| part.split_inclusive(['.', '!', '?'])))
+        .map(str::trim)
+        .filter(|fact| fact.len() <= 180)
+        .filter_map(|fact| {
+            let clause = fact.strip_suffix(" in opposite directions.")?;
+            let (subject, action, target) = [
+                (" pull ", "pulls"), (" push ", "pushes"), (" move ", "moves"),
+                (" turn ", "turns"), (" tilt ", "tilts"), (" roll ", "rolls"),
+            ].into_iter().find_map(|(verb, singular)| {
+                clause.split_once(verb).map(|(subject, target)| (subject, singular, target))
+            })?;
+            let noun = words(subject).last()?;
+            let root = noun_key(&noun);
+            if root.len() < 3 || !terms.iter().any(|term| noun_key(term) == root)
+                || target.split_whitespace().count() > 6
+                || target.contains([',', ':', ';'])
+            {
+                return None;
+            }
+            let target = target.strip_prefix("a ").or_else(|| target.strip_prefix("an "))
+                .map_or_else(|| target.to_owned(), |noun| format!("the {noun}"));
+            Some((fact.to_owned(), action, target))
+        });
+    let answer = answers.next()?;
+    // Select only when the named object picks out one shared contrast.
+    answers.all(|other| other == answer).then_some(answer)
+}
+
 pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String> {
     let seeing = query.iter().any(|w| matches!(w.as_str(),"see"|"seen"|"visible"|"spot"|"sight"|"view"|"viewpoint")) ||
         query.windows(2).any(|p|p[0]=="make" && p[1]=="out");
@@ -67,6 +239,7 @@ pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String>
     if !seeing && !hearing {
         return Vec::new();
     }
+    let object = perception_object(query);
     let mut lines: Vec<_> = facts.iter().flat_map(|s|s.split_inclusive(['.', '!', '?'])).map(str::trim)
         .filter(|s|s.len() <= 230 && s.ends_with('.') && {
             let s = s.to_lowercase();
@@ -79,7 +252,9 @@ pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String>
     lines.into_iter().filter(|line|{
         let lower=line.to_lowercase();
         let auditory = [" hear", "earshot", "audible"].iter().any(|w|lower.contains(w));
-        ((seeing && !auditory) || (hearing && auditory)) && (voice_relevance(query,line)>0 ||
+        ((seeing && !auditory) || (hearing && auditory))
+            && object.is_none_or(|object| words(line).any(|word| noun_key(&word) == object))
+            && (voice_relevance(query,line)>0 ||
             query.iter().any(|w|matches!(w.as_str(),"from"|"position"|"personally"|"actually"|"viewpoint")))
     }).take(4).map(str::to_owned).collect()
 }

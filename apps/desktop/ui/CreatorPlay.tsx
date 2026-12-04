@@ -238,6 +238,7 @@ type CreatorPlayProps = {
     onSending: (sending: boolean) => void;
     onModelSettings: () => void;
     onLoadModel: () => void;
+    onRefreshModel: () => Promise<void>;
     onCancelModel: () => void;
     modelCancelReady: boolean;
     model: ModelState | null;
@@ -627,6 +628,7 @@ function CharacterDetails({
                             originalScope={
                                 knowledge.persona.source?.original_scope
                             }
+                            context={`Character profile. ${knowledge.persona.text}`}
                             onOpen={onOpenExchange}
                         />
                     </div>
@@ -640,6 +642,7 @@ function CharacterDetails({
                         history={history}
                         source={confidence.source?.sequence}
                         originalScope={confidence.source?.original_scope}
+                        context={`Shared privately. ${confidence.text}`}
                         onOpen={onOpenExchange}
                     />
                 </section>
@@ -656,6 +659,7 @@ function CharacterDetails({
                                     history={history}
                                     source={source}
                                     originalScope={originalScope}
+                                    context={`${shared ? "Shared account" : "Witnessed action"}. ${text}`}
                                     onOpen={onOpenExchange}
                                 />
                             </li>
@@ -667,17 +671,21 @@ function CharacterDetails({
                 <h3>Witnessed player dialogue</h3>
                 {dialogue.length ? (
                     <ul className="sheet-records">
-                        {dialogue.map((exchange) => (
-                            <li key={exchange.id}>
-                                <span>{playerWords(exchange)}</span>
-                                <CreatorSource
-                                    history={history}
-                                    source={exchange.after}
-                                    originalScope={exchange.originalScope}
-                                    onOpen={onOpenExchange}
-                                />
-                            </li>
-                        ))}
+                        {dialogue.map((exchange) => {
+                            const text = playerWords(exchange);
+                            return (
+                                <li key={exchange.id}>
+                                    <span>{text}</span>
+                                    <CreatorSource
+                                        history={history}
+                                        source={exchange.after}
+                                        originalScope={exchange.originalScope}
+                                        context={`Witnessed player dialogue. ${text}`}
+                                        onOpen={onOpenExchange}
+                                    />
+                                </li>
+                            );
+                        })}
                     </ul>
                 ) : (
                     <p className="sheet-dim">No accepted dialogue yet.</p>
@@ -837,6 +845,7 @@ function CreatorConversation({
     onSending,
     onModelSettings,
     onLoadModel,
+    onRefreshModel,
     onCancelModel,
     modelCancelReady,
     sessionNaming,
@@ -895,11 +904,12 @@ function CreatorConversation({
     const [rulesOnly, setRulesOnly] = useState(false);
     useEffect(() => { setRulesOnly(false); }, [title.scope.story, branch, model?.loaded]);
     const waitingForModel = modelBusy || (!model?.loaded && !rulesOnly);
+    const canRestartModel = model?.resident && model.error === "Runtime";
     const voiceStatus = modelBusy
         ? `${modelStatus(model, false, true)} · You can write while you wait`
         : model?.loaded ? "Local dialogue ready"
         : rulesOnly ? "Story rules only"
-        : model?.error === "Cancelled" ? "Local dialogue startup cancelled · Your draft stays here"
+        : model?.phase === "cancelled" ? "Local dialogue startup cancelled · Your draft stays here"
         : model?.error || model?.resident ? "Local dialogue needs attention · Your draft stays here"
         : model?.imported ? "Local dialogue is off · Your draft stays here"
         : model?.bundled ? "Included model unavailable · Your draft stays here"
@@ -985,7 +995,18 @@ function CreatorConversation({
     const deferredHandoff = writtenDestination ? undefined : creatorTravelHandoff(draft, readDestination);
     const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
         !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
-        !session || waitingForModel);
+        !pending && (!session || waitingForModel));
+    const pendingIntent = pending?.request.intent;
+    const savedTurn = pending?.committed
+        ? history?.exchanges.find(({ id }) => id === pending.request.turn)
+        : undefined;
+    const pendingSpeaker = pendingIntent?.kind === "group_dialogue" ? pendingIntent.value.speaker
+        : pendingIntent?.kind === "dialogue" ? pendingIntent.value.audience[0] : undefined;
+    const addressed = savedTurn?.actor ?? cast.find(({ id }) => id === pendingSpeaker);
+    const pendingListeners = savedTurn?.witnesses ?? (pendingIntent?.kind === "group_dialogue"
+        ? cast.filter(({ id }) => id !== pendingSpeaker && pendingIntent.value.audience.includes(id)).map(({ name }) => name)
+        : []);
+    const savedAudience = addressed ? `To ${addressed.name}${pendingListeners.length ? " · heard by " + pendingListeners.join(", ") : " · private"}` : undefined;
     const selectedOpening = creatorSessionOpening(title, branch);
     const openingArt = title.sceneImages?.find(
         ({ id }) => id === (selectedOpening?.image_id ?? "cover"),
@@ -1177,12 +1198,11 @@ function CreatorConversation({
                     opened.revision,
                 );
                 const slots = draftSlots(title, accepted.actor);
-                if (
-                    !restored.attempt &&
-                    loaded.text &&
-                    restored.selection?.slot === slots.reply
-                ) {
-                    resumeSelection.current = restored.selection;
+                const savedSelection = loaded.text && restored.selection?.slot === slots.reply
+                    ? restored.selection
+                    : undefined;
+                if (!restored.attempt && savedSelection) {
+                    resumeSelection.current = savedSelection;
                     focusDraft.current = true;
                 }
                 incomingDraft.current = "";
@@ -1226,6 +1246,7 @@ function CreatorConversation({
                             savedListeners,
                         );
                     } else {
+                        resumeSelection.current = savedSelection;
                         const resolved = parseConfirmedCreatorInterpretation(
                             attempt.resolved,
                         );
@@ -1351,9 +1372,9 @@ function CreatorConversation({
         return () => resize.disconnect();
     }, [sourceReturn]);
     useLayoutEffect(() => {
-        if (session && !opening && focusDraft.current && composer.current) {
+        if (session && !opening && composer.current && (focusDraft.current || resumeSelection.current)) {
+            if (focusDraft.current) composer.current.focus({ preventScroll: true });
             focusDraft.current = false;
-            composer.current.focus({ preventScroll: true });
             const edit = resumeSelection.current;
             resumeSelection.current = undefined;
             if (edit) {
@@ -1764,6 +1785,7 @@ function CreatorConversation({
                 }
                 if (work.expectVoice && localReplyFailed(voice) && !acceptStoryReply) {
                     setReaderDraft({ ...sendingDraft, pending: { ...work, committed: true } });
+                    await onRefreshModel();
                     return;
                 }
             }
@@ -1820,7 +1842,9 @@ function CreatorConversation({
                 void saveDraft({ ...sendingDraft, pending: null });
             }
             setError(
-                reason === "Rule" && ending && !traveling
+                reason === "Busy" && work && !work.committed
+                    ? "Your draft is still here. Select Check last turn to try saving again."
+                    : reason === "Rule" && ending && !traveling
                     ? "Set a new goal to continue writing this session."
                     : creatorPlayError(failure),
             );
@@ -1834,35 +1858,6 @@ function CreatorConversation({
 
     const status = (
         <>
-            {((!nearLatest && (history?.exchanges.length ?? 0) > 0) ||
-                sourceReturn) && (
-                <div className="reader-navigation">
-                    {!nearLatest && (history?.exchanges.length ?? 0) > 0 && (
-                        <button
-                            type="button"
-                            className="reader-jump"
-                            onClick={() => {
-                                const pane = feed.current;
-                                if (!pane) return;
-                                pane.scrollTop = pane.scrollHeight;
-                                setSourceReturn(null);
-                                rememberScroll(pane);
-                            }}
-                        >
-                            Jump to latest
-                        </button>
-                    )}
-                    {sourceReturn && (
-                        <button
-                            type="button"
-                            className="reader-jump"
-                            onClick={restoreReadingPosition}
-                        >
-                            Return to reading position
-                        </button>
-                    )}
-                </div>
-            )}
             {busy && (
                 <div className="reader-status">
                     <span role="status">
@@ -1911,7 +1906,10 @@ function CreatorConversation({
                         </button>
                         <button
                             type="button"
-                            onClick={() => composer.current?.focus()}
+                            onClick={() => {
+                                void saveDraft({ ...readerDraft, clarification: undefined });
+                                composer.current?.focus();
+                            }}
                         >
                             Edit wording
                         </button>
@@ -1961,6 +1959,52 @@ function CreatorConversation({
                         }}
                     >
                         Restore your original draft
+                    </button>
+                </div>
+            )}
+            {!!history?.exchanges.length && (
+                <div className="reader-navigation authored-reader-navigation">
+                    {!nearLatest && (
+                        <button
+                            type="button"
+                            className="reader-jump"
+                            onClick={() => {
+                                const pane = feed.current;
+                                if (!pane) return;
+                                pane.scrollTop = pane.scrollHeight;
+                                setSourceReturn(null);
+                                rememberScroll(pane);
+                            }}
+                        >
+                            Jump to latest
+                        </button>
+                    )}
+                    {sourceReturn && (
+                        <button
+                            type="button"
+                            className="reader-jump"
+                            onClick={restoreReadingPosition}
+                        >
+                            Return to reading position
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        className="reader-jump reader-latest-source"
+                        hidden={Boolean(sourceReturn)}
+                        onClick={(event) => {
+                            const sources = feed.current?.querySelectorAll<HTMLButtonElement>(
+                                ".reader-turn-response [data-reader-source]",
+                            );
+                            const last = sources?.item(sources.length - 1);
+                            if (last)
+                                openExchange(
+                                    Number(last.dataset.readerSource),
+                                    event.currentTarget,
+                                );
+                        }}
+                    >
+                        Read linked exchange
                     </button>
                 </div>
             )}
@@ -2062,6 +2106,19 @@ function CreatorConversation({
                 historyRef={feed}
                 historyLabel="Accepted conversation"
                 onHistoryScroll={(event) => rememberScroll(event.currentTarget)}
+                onHistoryKeyDown={(event) => {
+                    if (
+                        !sourceReturn ||
+                        event.key !== "Escape" ||
+                        event.defaultPrevented ||
+                        event.nativeEvent.isComposing ||
+                        !(event.target instanceof HTMLElement) ||
+                        !event.target.matches(".reader-transcript > li")
+                    )
+                        return;
+                    event.preventDefault();
+                    restoreReadingPosition();
+                }}
                 headerArt={
                     headerArt
                         ? {
@@ -2262,12 +2319,12 @@ function CreatorConversation({
                                 : "What do you do or say?"
                         }
                         label={
-                            direct
+                            savedAudience ?? (direct
                                 ? `Message ${actor.name}`
                                 : aloneHere ? "No one here to hear you · Choose a place to visit"
                                 : cast.length > 1
                                   ? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
-                                  : "Your turn"
+                                  : "Your turn")
                         }
                         status={
                             <>
@@ -2290,9 +2347,10 @@ function CreatorConversation({
                                         </button>
                                     )}
                                     {!modelBusy && !model?.loaded && (
-                                        model?.imported && !model.resident ? (
+                                        model?.imported && (!model.resident || canRestartModel) ? (
                                             <button type="button" className="shell-text-button" onClick={() => { setRulesOnly(false); onLoadModel(); }}>
-                                                {model.error ? "Retry local dialogue" : "Start local dialogue"}
+                                                {canRestartModel ? "Restart local dialogue"
+                                                    : model.error ? "Retry local dialogue" : "Start local dialogue"}
                                             </button>
                                         ) : (
                                             <button type="button" className="shell-text-button" onClick={onModelSettings}>
@@ -2480,7 +2538,8 @@ function CreatorConversation({
                             {[
                                 ...(history.citedExchanges ?? []).filter(turn => turn.after === sourceReturn?.cited),
                                 ...history.exchanges,
-                            ].map((exchange) => (
+                            ].filter((exchange) => !pending?.expectVoice || exchange.id !== pending.request.turn)
+                            .map((exchange) => (
                                 <AuthoredTurn
                                     key={exchange.id}
                                     exchange={exchange}

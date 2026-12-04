@@ -11,13 +11,18 @@ pub use creator_dialogue::{
 };
 mod creator_gameplay;
 pub use creator_gameplay::conduct::ConductKind;
-pub use creator_gameplay::work_division::{WorkDivisionView,ShiftView,RelayView};
+pub use creator_gameplay::work_division::{WorkDivisionView,ShiftView,RelayView,TrialReference,TrialSighting};
+pub(crate) use creator_gameplay::work_division::{DUTY_EVENT, DUTY_EVENT_RELEASED};
 pub use creator_gameplay::coordination::CreatorPlacement;
 #[cfg(feature = "host")]
 pub(crate) use creator_gameplay::literal_creator_action;
 pub(crate) use creator_gameplay::social_accord::Stage as SocialAccordStage;
 mod creator_inquiry;
+mod creator_scene_status;
 mod creator_report_reply;
+mod creator_personal_choice;
+mod creator_scene_position;
+pub use creator_scene_position::ScenePosition;
 pub use creator_report_reply::ReportReply;
 pub use creator_gameplay::{
     CreatorAgreement, CreatorAgreementStatus, CreatorCustody, CreatorGameplayEffect,

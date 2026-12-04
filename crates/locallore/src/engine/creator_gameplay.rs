@@ -1,3 +1,5 @@
+#[path = "creator_located_deed.rs"]
+pub(super) mod located_deed;
 use super::*;
 use crate::story_authoring::{creator_noun_key as noun_key, words};
 
@@ -76,6 +78,8 @@ pub enum CreatorGameplayKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CreatorGameplayEffect {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<ScenePosition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub division: Option<work_division::WorkDivisionView>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1038,7 +1042,7 @@ impl GameplayTurn {
         }
     }
 
-    fn record(
+    pub(super) fn record(
         &mut self,
         kind: CreatorGameplayKind,
         title: &str,
@@ -1047,6 +1051,7 @@ impl GameplayTurn {
         agreement: Option<u64>,
     ) {
         self.effects.push(CreatorGameplayEffect {
+            position: None,
             division: None,
             testimony: None,
             demonstration: None,
@@ -1061,6 +1066,36 @@ impl GameplayTurn {
             source,
             agreement,
         });
+    }
+
+    pub(super) fn record_observation_comparison(&mut self, before: &str, after: String, source: u64, basis: u64) {
+        self.input_kind = CreatorInputKind::Mixed;
+        self.record(CreatorGameplayKind::Performed, "Visible demonstration", &after, source, None);
+        if let Some(effect) = self.effects.last_mut() {
+            effect.demonstration = Some(after.clone());
+        }
+        let comparison = format!("First, {before}. Then, {after}. The change beyond the gesture remains unmeasured.");
+        self.record(CreatorGameplayKind::Shared, "Views compared", &comparison, source, Some(basis));
+    }
+
+    pub(super) fn recall_visual_count(&mut self, count: u8, source: u64, basis: u64) {
+        self.record(
+            CreatorGameplayKind::Lead,
+            "Visual cue recalled",
+            &format!("The witness counted {count} contacts by watching. Hearing and touch were not tested."),
+            source,
+            Some(basis),
+        );
+    }
+
+    pub(super) fn record_visual_count(&mut self, count: u8, source: u64) {
+        self.record(
+            CreatorGameplayKind::Shared,
+            "Visual cue count",
+            &format!("The witness counted {count} contacts by watching. Hearing and touch were not tested."),
+            source,
+            None,
+        );
     }
 
     fn setback(&mut self, detail: &str, source: u64) {
@@ -1163,6 +1198,13 @@ fn resolve_checked_change(
     }
     let direct = terms(pledge.or(request).unwrap_or_else(|| direct_tokens(&input)));
     let qualified = affirmative.map(|clause| terms(direct_tokens(clause)));
+    // A creator may have authored a more specific placement at this exact
+    // destination. Its own permission, costs and outcome take precedence.
+    let exact_authored = names.recipe.located_deeds() && rules.stats.iter().flat_map(|stat| &stat.changes)
+        .filter(|change| change.action.is_some()).any(|change| {
+            let pattern = words(&change.phrase).collect::<Vec<_>>();
+            terms(direct_tokens(&pattern)) == direct
+        });
     for (stat, definition) in state.stats.iter().zip(&rules.stats) {
         for change in &definition.changes {
             let Some(check) = &change.action else {
@@ -1175,7 +1217,11 @@ fn resolve_checked_change(
                 &pattern
             };
             let trigger = terms(trigger);
-            if (direct != trigger && qualified.as_ref() != Some(&trigger)) || request.is_some() && check.promise.is_none() {
+            let located = if names.recipe.located_deeds() && !exact_authored && request.is_none() && pledge.is_none() &&
+                qualified.is_none() && direct!=trigger {
+                located_deed::assess(names,origin,text,&trigger,&direct)
+            } else { None };
+            if (direct != trigger && qualified.as_ref() != Some(&trigger) && located.is_none()) || request.is_some() && check.promise.is_none() {
                 continue;
             }
             turn.input_kind = if request.is_some() || pledge.is_some() {
@@ -1195,6 +1241,10 @@ fn resolve_checked_change(
                         return true;
                     }
                 }
+            }
+            if let Some(Err(clarification)) = located {
+                turn.setback(&clarification, source);
+                return true;
             }
             if state.completed_actions.contains(&change.id) {
                 turn.setback(
@@ -2441,6 +2491,11 @@ impl Engine {
         if recipe.open_episode() && open_episode::is_wire(text) {
             return open_episode::accept(self, state, speaker, audience, text, source, recipe);
         }
+        if recipe.scoped_inquiries() {
+            if let Some(inquiry) = self.scoped_inquiry(speaker, audience, text, recipe) {
+                return Ok(inquiry.record(text, &inquiry.lines[0], source, recipe));
+            }
+        }
         // Handle an unambiguous authored deed even when the model is down or
         // its follow-up wording was rejected. A measurement is not a pickup.
         if recipe.named_deeds() {
@@ -2472,15 +2527,29 @@ impl Engine {
         if let Some(turn) = barriers::passage_constraint(text, None, source, recipe) {
             return Ok(turn);
         }
+        if let Some(choice) = self.local_position_choice(speaker, audience, text, recipe) {
+            return Ok(choice.record(self, state, text, 0, source, recipe));
+        }
         // A named lesson or performance keeps its authored prerequisites and
         // cost even when an earlier companion's open job could also be recalled.
         if recipe.named_signals() {
             if let Some(course) = self.seed.initial_world.as_ref()
                 .and_then(|world| world.creator_rules.as_ref())
-                .and_then(|rules| rules.advancement.as_ref())
-                .filter(|course| advancement::addresses_technique(text, &course.ability)) {
-                if let Some(turn) = advancement::lesson(self, state, course, speaker, text, source, recipe) {
-                    return Ok(turn);
+                .and_then(|rules| rules.advancement.as_ref()) {
+                if recipe.training_invitation_recall() {
+                    if let Some(turn) = advancement::recall_invitation(
+                        self, state, course, speaker, audience, text, source, recipe,
+                    ) {
+                        return Ok(turn);
+                    }
+                }
+                if advancement::addresses_technique(text, &course.ability)
+                    || recipe.explicit_training_invitations()
+                        && advancement::pending_invitation_addressed(self, state, course, speaker, text)
+                {
+                    if let Some(turn) = advancement::lesson(self, state, course, speaker, text, source, recipe) {
+                        return Ok(turn);
+                    }
                 }
             }
         }
@@ -2742,6 +2811,14 @@ impl Engine {
         let speaker_facts = self.observed_facts(speaker, &self.scope, self.revision())?;
         let player_facts = self.observed_facts(player, &self.scope, self.revision())?;
         let origin = self.seed.initial_world.as_ref().ok_or(Error::Version)?;
+        if recipe.fixture_answers() {
+            if let Some(mut turn) = located_deed::answer(state, origin, &names, text, source) {
+                if turn.checked_change.is_some() && recipe.portable_handoffs() {
+                    handoff::apply(self, speaker, audience, source, &mut turn);
+                }
+                return Ok(turn);
+            }
+        }
         let prefix = self
             .seed
             .id
@@ -2934,6 +3011,16 @@ impl Engine {
                 || recipe.open_cooperation() && input.iter().take(3).any(|w| w == "next"))
             && resolve_player_goal(state, &names, &world, text, &input, source, &mut turn)
         {
+            return Ok(turn);
+        }
+        // A named Studio instrument has authored uses and a keeper. Give that
+        // trial its own reading before general comparison or scene narration.
+        if recipe.checked_title_tools()
+            && practical::declared_title_turn(state, origin, &names, &world, text, source, &mut turn)
+        {
+            if recipe.assess_checked_practical() {
+                advancement::assess_checked_practical(self, state, audience, source, &mut turn);
+            }
             return Ok(turn);
         }
         if recipe.scene_account() {
@@ -3350,7 +3437,13 @@ impl Engine {
             }
         }
 
-        if future_or_conditional(&input) {
+        // A signed-off farewell is already spoken. A future detail in
+        // the next clause cannot perform work or undo that dialogue.
+        let farewell = recipe.scoped_trial()
+            && turn.ending_text.is_some()
+            && (starts(&first_words, &["goodbye"]) || starts(&first_words, &["farewell"]))
+            && !open_inquiry && !negated(&input, recipe);
+        if future_or_conditional(&input) && !farewell {
             turn.ending_text = None;
         }
         if let Some(agreement) =

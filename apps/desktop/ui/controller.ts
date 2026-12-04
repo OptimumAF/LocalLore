@@ -2067,6 +2067,14 @@ export class Controller {
                 this.fail(error);
         }
     }
+    async startReaderModel() {
+        if (this.state.modelBusy || this.state.disposed) return;
+        if (this.state.model?.resident && this.state.model.error === "Runtime") {
+            await this.modelAction("model_unload");
+            if (this.state.model?.resident) return;
+        }
+        await this.modelAction("model_load");
+    }
     async modelAction(command: "model_import" | "model_load" | "model_unload") {
         if (this.state.modelBusy || this.state.disposed) return;
         const operation = {

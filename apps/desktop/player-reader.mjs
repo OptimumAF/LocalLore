@@ -118,17 +118,20 @@ function pendingVoiceForDraft(profile, key, nextValue) {
     }
 }
 
-function saved(profile, turn, scope) {
+function saved(profile, turn, scope, allowPending = false) {
     const db = new DatabaseSync(path.join(profile, "stories-v1.sqlite"), {
         readOnly: true,
     });
     let row, witnesses;
     try {
-        const select = "select story_id,branch_id,turn_id,response_json from turns where turn_id=?";
+        const select = "select story_id,branch_id,turn_id,status,response_json from turns where turn_id=?";
         row = scope
             ? db.prepare(select + " and story_id=? and branch_id=?").get(turn, scope.story, scope.branch)
             : db.prepare(select).get(turn);
-        if (!row) throw Error("Turn has no committed receipt.");
+        if (row?.status !== "committed") {
+            if (allowPending) return null;
+            throw Error("Turn has no committed receipt.");
+        }
         const events = JSON.parse(row.response_json).events;
         witnesses = events.map((e) => ({
             sequence: e.sequence,
@@ -401,6 +404,9 @@ export async function createPlayer(paths, options) {
                     ).click();
                     return view();
                 case "title": {
+                    if (typeof a.title !== "string" || !a.title.trim()) {
+                        throw Error("Set title to a name listed in Discover.");
+                    }
                     const card = page
                         .locator("button.shell-card")
                         .filter({ hasText: a.title });
@@ -530,9 +536,12 @@ export async function createPlayer(paths, options) {
                             );
                     }
                     if (a.text !== undefined) await field.fill(a.text);
-                    await button(a.choice || "Send").waitFor({
-                        timeout: 30000,
-                    });
+                    const send = button(a.choice || "Send");
+                    await send.waitFor({ timeout: 30000 });
+                    if (!a.choice && await send.isDisabled()
+                        && await button("Recover local dialogue").isVisible()) {
+                        return { ...(await view()), pending: true };
+                    }
                     const recovery = page
                         .locator(".reader-status")
                         .getByRole("button", {
@@ -545,7 +554,7 @@ export async function createPlayer(paths, options) {
                     const initial = submissions.at(-1);
                     recoveringVoice = Boolean(retrying);
                     recoveredDraft = null;
-                    await button(a.choice || "Send").click({ timeout: 90000 });
+                    await send.click({ timeout: 90000 });
                     await page.waitForFunction(
                         ({ before, retrying }) => {
                             const list = document.querySelectorAll(
@@ -606,7 +615,8 @@ export async function createPlayer(paths, options) {
                     }
                     if (!id || (id === initial && !retrying))
                         return { pending: true, ...(await view()) };
-                    const rec = saved(paths.profile, id, recoveredDraft);
+                    const rec = saved(paths.profile, id, recoveredDraft, true);
+                    if (!rec) return { ...(await view()), pending: true, committed: false };
                     const visible = await page
                         .locator(
                             "#reader-turn-" +

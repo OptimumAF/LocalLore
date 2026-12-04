@@ -206,9 +206,11 @@ fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String
         .to_lowercase();
     if line.split_whitespace().count() < 4
         || line.len() > 270
+        || spoken_question::narrates_own_mind(line, speaker)
         || !spoken_question::displayable_speech(line, &scene.own_persona)
         || line.chars().any(char::is_control)
         || draft.to_lowercase().contains(content)
+        || spoken_question::echoes_player(draft, line)
         || [
             "the player",
             "the speaker",
@@ -351,7 +353,25 @@ fn personal_purpose(draft: &str) -> Option<&str> {
 }
 
 fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<String> {
-    let mut phrases = detail_phrases(draft);
+    // An article in a condition or a question is not a newly placed prop.
+    // Preserve a performed clause in mixed action-and-speech turns.
+    let mut phrases=vec![String::new()];
+    for sentence in draft.split_inclusive(['.', '!', '?', ';', '\n']) {
+        for clause in sentence.split([',', ':']) {
+            let clause=clause.trim();
+            let lower=clause.to_ascii_lowercase();
+            let aside=["before ", "after ", "while ", "until ", "unless ", "if ", "when "].iter().any(|p|lower.starts_with(p));
+            let question=sentence.trim_end().ends_with('?');
+            let asserted=["i ", "we ", "there is ", "there's ", "there are ", "here is ", "here's "]
+                .iter().any(|p|lower.starts_with(p));
+            if aside || question && !asserted {continue;}
+            let end = [" while ", " before ", " until ", " and what ", " and how ", " and why ", " and which ", " and can "]
+                .iter().filter_map(|delimiter|lower.find(delimiter)).min().unwrap_or(clause.len());
+            for phrase in detail_phrases(&clause[..end]) {
+                if !phrase.is_empty() && !phrases.contains(&phrase) {phrases.push(phrase);}
+            }
+        }
+    }
     let room = scene.evidence.join(" ").to_lowercase();
     let introduced = shared
         .iter()
@@ -386,6 +406,70 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
         }
     }
     phrases
+}
+
+fn time_unit(word: &str) -> bool {
+    matches!(word.trim_end_matches('s'),
+        "time" | "moment" | "second" | "minute" | "hour" | "day" | "night" | "beat")
+}
+
+fn interval_duration(phrase: &str) -> bool {
+    let mut words = phrase.split_whitespace().rev();
+    words.next().is_some_and(time_unit) && words.all(|word| {
+        word.parse::<u32>().is_ok() || matches!(word,
+            "a" | "an" | "the" | "next" | "another" | "few" | "some" | "more"
+            | "little" | "one" | "two" | "three" | "four" | "five" | "ten" | "couple" | "of")
+    })
+}
+
+/// An elapsed interval is a player's action, separate from a declaration
+/// that another person will wait or an incidental question about timing.
+pub(super) fn ends_with_elapsed_interval(draft: &str) -> bool {
+    let text = draft.trim_end().to_lowercase().replace('’', "'");
+    if text.ends_with('?') { return false; }
+    let Some(last) = text.split(['.', '!', '?', ';', '\n']).map(str::trim).rfind(|s| !s.is_empty()) else {
+        return false;
+    };
+    let last = last.strip_prefix("then ").unwrap_or(last);
+    if last.contains(['"', '“', '”']) { return false; }
+    let clean_context = |context: &str| {
+        matches!(context, "" | "here" | "quietly" | "in silence")
+            || ["in ", "at ", "near ", "beside ", "so ", "to see ", "to hear "]
+                .iter().any(|prefix| context.starts_with(prefix))
+    };
+    if let Some(rest) = ["i wait ", "we wait ", "i pause ", "we pause ", "let's wait "]
+        .iter().find_map(|prefix| last.strip_prefix(prefix))
+    {
+        let parts: Vec<_> = rest.split_whitespace().skip_while(|word|
+            matches!(*word, "for" | "quietly" | "here" | "just")).collect();
+        let Some(end) = parts.iter().position(|word| time_unit(word)) else { return false };
+        return interval_duration(&parts[..=end].join(" "))
+            && clean_context(&parts[end + 1..].join(" "));
+    }
+    let Some(rest) = ["let ", "i let ", "we let ", "let's let "].iter()
+        .find_map(|prefix| last.strip_prefix(prefix)) else { return false };
+    let Some((duration, context)) = rest.split_once(" pass")
+        .or_else(|| rest.split_once(" go by")).or_else(|| rest.split_once(" elapse"))
+    else { return false; };
+    interval_duration(duration) && clean_context(context.trim())
+}
+
+fn chooses_time_passage(draft:&str)->bool {
+    let text=draft.to_lowercase().replace('’',"'");
+    text.split_inclusive(['.', '!', '?', ';', '\n']).any(|sentence| {
+        let sentence=sentence.trim();
+        if sentence.ends_with('?') || sentence.contains(['"', '“', '”']) { return false; }
+        let sentence=sentence.trim_end_matches(['.', '!', ';']);
+        if ["what if ", "if ", "suppose ", "imagine ", "did ", "should ", "could ", "can ", "would ", "do "].iter().any(|p|sentence.starts_with(p)){return false;}
+        sentence.split([',', ':']).flat_map(|c|c.split(" and then ")).flat_map(|c|c.split(" and i ").enumerate().map(|(i,x)|if i>0{format!("i {x}")}else{x.to_owned()}))
+          .any(|clause|{
+            let clause=clause.trim().trim_start_matches("then ").trim_start_matches("now ");
+            ["i wait","we wait","i'll wait","we'll wait","let's wait","i choose to wait","i decide to wait",
+            "i let time pass","we let time pass","let time pass","skip ahead","skip forward","jump ahead",
+            "move ahead in time","fast forward","fast-forward","some time later","after a while"].iter().any(|p|
+               clause==*p || clause.strip_prefix(p).is_some_and(|rest|rest.starts_with(' ')))
+          })
+    })
 }
 
 fn directed_act(act: Act, draft: &str, detail: &str, purpose: Option<&str>) -> Act {
@@ -455,25 +539,7 @@ fn directed_act(act: Act, draft: &str, detail: &str, purpose: Option<&str>) -> A
                     "for me",
                 ]))
         }
-        Act::Wait => !mentions(&[
-            "i wait",
-            "we wait",
-            "i'll wait",
-            "i’ll wait",
-            "we'll wait",
-            "we’ll wait",
-            "let's wait",
-            "let’s wait",
-            "skip",
-            "time pass",
-            "fast forward",
-            "fast-forward",
-            "jump ahead",
-            "some time later",
-            "after a while",
-            "until later",
-            "move ahead",
-        ]),
+        Act::Wait => !chooses_time_passage(draft),
         _ => false,
     };
     if unsupported {
@@ -671,46 +737,58 @@ pub(super) fn propose(
     draft: &str,
     profile: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-    preview: impl FnOnce(&str, &str, &str, &str) -> Option<String>,
+    preview: impl Fn(&str, &str, &str, &str) -> Option<String>,
 ) -> Option<SceneReading> {
     let shared = basis(scene);
-    let phrases = detail_slate(scene, draft, &shared);
-    let schema = json!({"type":"object","additionalProperties":false,
-        "properties":{"act":{"enum":["respond","observe","wait","delegate","withdraw","finish"]},
+    let elapsed_interval = ends_with_elapsed_interval(draft);
+    let proposed: Proposal = if elapsed_interval {
+        Proposal { act: Act::Wait, detail: String::new(), purpose: String::new() }
+    } else {
+        let phrases = detail_slate(scene, draft, &shared);
+        let schema = json!({"type":"object","additionalProperties":false,
+            "properties":{"act":{"enum":["respond","observe","wait","delegate","withdraw","finish"]},
 
-        "detail":{"enum":phrases}, "purpose":{"type":"string","maxLength":120}},
-        "required":["act","detail","purpose"]});
-    let prompt=format!("Extract the player's action as JSON. A new mundane prop is a short quote from the message. Respond means talk/change subject. Observe means dealing with a thing in sight. Delegate means ask someone else to handle a responsibility. Wait means choose to advance time. Withdraw means stop doing a job. Finish means explicitly close the episode. Purpose is a verbatim NEW objective or empty. Player says: {}.",json!(draft));
-    let raw = generate(Generation {
-        role: Role::Director,
-        prompt,
-        schema: Some(schema),
-        max_tokens: 85,
-    })
-    .ok()?;
-    let proposed: Proposal = serde_json::from_str(&raw).ok()?;
+            "detail":{"enum":phrases}, "purpose":{"type":"string","maxLength":120}},
+            "required":["act","detail","purpose"]});
+        let prompt=format!("Extract the player's action as JSON. A new mundane prop is a short quote from the message. Respond means talk/change subject. Observe means dealing with a thing in sight. Delegate means ask someone else to handle a responsibility. Wait means choose to advance time. Withdraw means stop doing a job. Finish means explicitly close the episode. Purpose is a verbatim NEW objective or empty. Player says: {}.",json!(draft));
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt,
+            schema: Some(schema),
+            max_tokens: 85,
+        })
+        .ok()?;
+        serde_json::from_str(&raw).ok()?
+    };
     let selected = quotes_from(draft, &proposed.detail, 72);
     let explicit = personal_purpose(draft);
     // In a compound turn the player may retire a method and then state a
     // different objective. Consider the last stated purpose independently.
     let retiring_tactic = scene.retires_tactic(explicit.unwrap_or(draft));
-    let mut act = directed_act(proposed.act, draft, selected, explicit);
-    if retiring_tactic && act == Act::Withdraw {
+    let mut act = if elapsed_interval {
+        Act::Wait
+    } else {
+        directed_act(proposed.act, draft, selected, explicit)
+    };
+    if retiring_tactic && act == Act::Withdraw
+        || super::wayfinding::only_questions(draft) && matches!(act, Act::Withdraw | Act::Finish)
+    {
         act = Act::Respond;
     }
-    let detail = if act == Act::Observe || act == Act::Respond {
+    let detail = if !scene.agreed_player_attempt && (act == Act::Observe || act == Act::Respond) {
         selected
     } else {
         ""
     };
-    let purpose = if retiring_tactic {
+    let purpose = if retiring_tactic || elapsed_interval {
         ""
     } else {
         explicit.unwrap_or_else(|| {
-            if draft.contains('?') || matches!(act, Act::Wait | Act::Delegate | Act::Finish) {
+            if scene.agreed_player_attempt || draft.contains('?') || matches!(act, Act::Wait | Act::Delegate | Act::Finish) {
                 ""
             } else {
-                quotes_from(draft, &proposed.purpose, 160)
+                let purpose = quotes_from(draft, &proposed.purpose, 160);
+                if purpose.split_whitespace().count() >= 2 { purpose } else { "" }
             }
         })
     };
@@ -744,7 +822,7 @@ pub(super) fn propose(
             "Decide whether to take this job. Say what you personally are willing to do or decline."
         }
         Act::Wait => {
-            "Say what you could do while the player waits, without inventing a completed test."
+            "Speak as yourself. Say what YOU want to do with this time. Use I or me for yourself. Do not describe anyone else thinking, speaking, finishing or leaving."
         }
         Act::Withdraw | Act::Finish => {
             "Respond to the player's choice to leave the activity or end this episode."
@@ -774,6 +852,17 @@ pub(super) fn propose(
             }
         }
     }
+    if line.is_none() && elapsed_interval {
+        // The interval is the player's decision. Recover the speaker's reaction
+        // independently when unconstrained dialogue confuses the participants.
+        let options = ["I'd like a little time to think.", "I can wait here with you.",
+            "I'll give you a moment."];
+        let raw = generate(Generation {role:Role::Narrator, max_tokens:32,
+            prompt:format!("You are {} at {}. {}. The player is waiting. Would you like thinking time, to keep them company, or to give them a moment?",scene.speaker,scene.here,scene.disposition),
+            schema:Some(json!({"type":"object","properties":{"reply":{"enum":options}},"required":["reply"],"additionalProperties":false}))}).ok()?;
+        let parsed:Value=serde_json::from_str(&raw).ok()?;
+        line=options.into_iter().find(|opt|Some(*opt)==parsed["reply"].as_str()).map(String::from);
+    }
     let Some(line) = line else {
         return (act == Act::Delegate).then_some(SceneReading {
             act,
@@ -783,6 +872,18 @@ pub(super) fn propose(
             candidate: None,
         });
     };
+    if !elapsed_interval && explicit.is_none() && !retiring_tactic {
+        if let Some(division) = super::division::spoken_work_counteroffer(draft, &line) {
+            let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft,"division":division}));
+            let label = "Record the conditional work offer";
+            if preview(&text, draft, label, profile).as_deref() == Some("Role terms open") {
+                return Some(SceneReading {
+                    act: Act::Respond, has_detail: false, has_purpose: false, confirm_purpose: false,
+                    candidate: Some(CreatorActionCandidate { label: label.into(), text }),
+                });
+            }
+        }
+    }
     let mut wire = json!({"act":act,"basis":chosen,"detail":detail,"purpose":purpose,"line":line,"original":draft});
     if let Some((decision, quote)) = undertaking(act, &shared, draft, &line, &mut generate) {
         wire["undertaking"] = json!(decision);

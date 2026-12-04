@@ -22,24 +22,26 @@ pub(crate) fn drain_owned_work(
     evaluations.drain(epoch);
     archives.drain(epoch);
     let _ = evaluations.selected_cleanup_retired(epoch);
+    let retirement = retired.as_ref().map(|(job, _)| *job);
     models.close(host, retired);
     if let Some(host) = host {
         host.close_all();
     }
-    if models.cleanup_complete() {
+    let models_closed = retirement.is_some_and(|job| models.retired_cleanup_complete(job));
+    if models_closed {
         // Accepted handoff cleanup may have confirmed its actual witness only
         // during Models.close. Reconcile that same epoch's Job now, without
         // repeating uncertain cleanup or requiring another user close attempt.
         let _ = evaluations.selected_cleanup_retired(epoch);
     }
-    evaluations.cleanup_complete() && models.cleanup_complete()
+    evaluations.cleanup_complete() && models_closed
 }
 
 fn status(app: &tauri::AppHandle, phase: &str) {
     // Fixed bounded metadata only. Emission failure cannot certify cleanup.
     let _ = app.emit("locallore-close-status", json!({"version":1,"phase":phase}));
 }
-fn continuation_failed(app: &tauri::AppHandle, ticket: CloseTicket) {
+fn continuation_failed(app: &tauri::AppHandle, ticket: CloseTicket, operation: &str) {
     let restored = app
         .state::<WorkspaceState>()
         .close_gate
@@ -47,6 +49,7 @@ fn continuation_failed(app: &tauri::AppHandle, ticket: CloseTicket) {
         .map(|mut gate| gate.continuation_failed(ticket))
         .unwrap_or(false);
     if restored {
+        eprintln!("LocalLore close: {operation} failed after worker cleanup");
         status(app, "close_failed");
     }
 }
@@ -64,8 +67,12 @@ fn continue_close(app: &tauri::AppHandle, ticket: CloseTicket) {
                 crate::shutdown_harness::phase("destroy_issued", epoch);
                 if let Some(window) = handle.get_webview_window(&format!("main-{epoch}")) {
                     if window.destroy().is_err() {
-                        continuation_failed(&handle, ticket);
+                        continuation_failed(&handle, ticket, "destroy window");
                     }
+                } else {
+                    // A missing lookup is not a native Destroyed event. Restore the
+                    // same confirmed ticket so the reader can retry this close.
+                    continuation_failed(&handle, ticket, "resolve window");
                 }
             }
             Continuation::Exit { code } => {
@@ -75,7 +82,7 @@ fn continue_close(app: &tauri::AppHandle, ticket: CloseTicket) {
             }
         });
         if scheduled.is_err() {
-            continuation_failed(app, ticket);
+            continuation_failed(app, ticket, "schedule close");
         }
     }
 }

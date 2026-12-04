@@ -156,6 +156,11 @@ pub(super) fn resolve(
     source: u64,
     recipe: CreatorRecipe,
 ) -> Option<GameplayTurn> {
+    if recipe.own_suggestion_recall() {
+        if let Some((prior, _, lines)) = engine.own_suggestion_followup(speaker, audience, text) {
+            return Some(open_episode::recall_own_suggestion(text, source, prior, &lines[0], recipe));
+        }
+    }
     let context = if recipe.witnessed_motion() {
         demonstration::conversational_subject(engine, speaker, text, recipe)
             .map(|motion| format!("{text} About the movement: {motion}"))
@@ -329,6 +334,7 @@ pub(super) fn resolve(
         if !e.witnesses().contains(speaker)|| !audience.is_subset(e.witnesses()) {return None;}
         let Effect::CreatorDialogue(fx)=e.outcome() else{return None;};
         fx.gameplay.iter().rev().find_map(|g|{
+            if g.title == crate::engine::creator_personal_choice::SHARED { return None; }
             let t=g.testimony.as_ref()?;
             if !t.listeners.iter().any(|id|id==speaker) || located.as_ref().is_some_and(|q|q.place!=t.place) {return None;}
             if recipe.witnessed_motion() && demonstration::relevant_account(query,&t.evidence,recipe)==Some(false) {return None;}

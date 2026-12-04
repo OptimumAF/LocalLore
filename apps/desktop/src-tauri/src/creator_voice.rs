@@ -34,6 +34,8 @@ mod spoken_question;
 mod division;
 #[path = "creator_scoped_question.rs"]
 mod scoped_question;
+#[path = "creator_two_part_question.rs"]
+mod two_part_question;
 #[path = "creator_opening_question.rs"]
 mod opening_question;
 #[path = "creator_personal_voice.rs"]
@@ -212,6 +214,44 @@ pub(crate) async fn creator_turn_voice_for_player(
             let Some((owner, profile)) = model.creator_voice_runtime() else { return fallback(Fallback::ModelUnavailable); };
             let Ok(_permit) = permits.try_acquire_owned() else { return fallback(Fallback::Busy); };
             let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(&owner);
+            if let Some(next) = spoken_question::question_after_recall(context.player_words()) {
+                if let Some(answer) = spoken_question::answer_contact_followup(
+                    context.speaker(), evidence, next, |req| run_generation(&owner,current,req),
+                ) {
+                    if !current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                        return fallback(Fallback::Stale);
+                    }
+                    return match answer {
+                        Ok(text) => CreatorVoice::LocalModel {text,model_profile:profile,
+                            presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)},
+                        Err(reason) => fallback(reason),
+                    };
+                }
+                let request = Generation {
+                    role: Role::Narrator, max_tokens: 90,
+                    schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":160}},"required":["text"],"additionalProperties":false})),
+                    prompt: format!(
+                        "You are {}. You have already reported this witnessed fact: {}. Now answer the visitor's separate question: {}. Say how it could help, what limit you see, or what you would need to learn. Use a detail from the question. {} Do not repeat the recorded observation, establish a new result, or commit either of you to doing it. Reply with one short sentence as text.",
+                        context.speaker(), json!(evidence), json!(next), context.example_voice_direction(""),
+                    ),
+                };
+                let raw = match run_generation(&owner,current,request) {
+                    Ok(raw) => raw, Err(reason) => return fallback(reason),
+                };
+                if !current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                    return fallback(Fallback::Stale);
+                }
+                let Some(text) = spoken_question::spoken_reply(&raw, context.player_words(), context.speaker())
+                    .filter(|text| !context.repeats_witnessed_reply(text)
+                        && !evidence.contains(text)
+                        && !context.addresses_self(text)
+                        && context.ungrounded_prop(text).is_none())
+                else {
+                    return fallback(Fallback::WordingRejected);
+                };
+                return CreatorVoice::LocalModel {text,model_profile:profile,
+                    presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
+            }
             let request = Generation {
                 role:Role::Narrator, max_tokens:65,
                 schema:Some(json!({"type":"object","properties":{"question":{"type":"string","maxLength":125}},"required":["question"],"additionalProperties":false})),
@@ -226,8 +266,76 @@ pub(crate) async fn creator_turn_voice_for_player(
             return CreatorVoice::LocalModel {text:question.into(),model_profile:profile,
                 presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
         }
+        if let Some(opening) = context.first_turn_opening().and_then(|place|
+            opening_question::choices(place, context.speaker(), context.player_words(), true))
+        {
+            let witnessed_event = context.remembered_event();
+            let answer = |reason| CreatorVoice::AuthoredFallback {
+                reason, text: Some(opening.grounded_line().to_owned()), witnessed_event,
+            };
+            let Some((owner, profile)) = model.creator_voice_runtime() else {
+                return answer(Fallback::ModelUnavailable);
+            };
+            let Ok(_permit) = permits.try_acquire_owned() else {
+                return answer(Fallback::Busy);
+            };
+            let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(&owner);
+            let line = opening.speak(context.speaker(), context.player_words(), |request|
+                run_generation(&owner, current, request));
+            if !current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            return match line {
+                Ok(text) => CreatorVoice::LocalModel {
+                    text, model_profile: profile, presentation: None, suggested_lead: None,
+                    witnessed_event,
+                },
+                Err(reason) => answer(reason),
+            };
+        }
         if context.sourced_account || context.has_course_outcome() {
             return CreatorVoice::AuthoredFallback {reason:Fallback::RuleResponse,text:None,witnessed_event:context.remembered_event()};
+        }
+        if let Some(evidence) = &context.checked_trial {
+            // The accepted physical outcome is already visible. Let the model
+            // choose a next question without writing another past event.
+            let options = [
+                "Could we use this setup as a reference for the next check?",
+                "What would you like me to check next?",
+                "Would you like to compare this with another setup?",
+            ];
+            let Some((owner, profile)) = model.creator_voice_runtime() else {
+                return fallback(Fallback::ModelUnavailable, None);
+            };
+            let Ok(_permit) = permits.try_acquire_owned() else {
+                return fallback(Fallback::Busy, None);
+            };
+            let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(&owner);
+            let raw = match run_generation(&owner, current, Generation {
+                role: Role::Narrator,
+                max_tokens: 44,
+                prompt: format!("You are {}. {} Here is your accepted trial result: {}. Pick one question to ask the player next. No other part of the trial has taken place.",
+                    context.speaker(), context.example_voice_direction(""), json!(evidence)),
+                schema: Some(json!({"type":"object","properties":{"question":{"enum":options}},
+                    "required":["question"],"additionalProperties":false})),
+            }) {
+                Ok(raw) => raw,
+                Err(reason) => return fallback(reason, None),
+            };
+            if !current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            let reply = serde_json::from_str::<Value>(&raw).ok();
+            let selected = options.into_iter().find(|line| {
+                reply.as_ref().and_then(|value| value["question"].as_str()) == Some(*line)
+            });
+            return match selected {
+                Some(text) => CreatorVoice::LocalModel {
+                    text: text.into(), model_profile: profile, presentation: Some(VoicePresentation::Reaction),
+                    suggested_lead: None, witnessed_event: None,
+                },
+                None => fallback(Fallback::WordingRejected, None),
+            };
         }
         let connection =
             Connection::open_with_flags(preferences, OpenFlags::SQLITE_OPEN_READ_ONLY).ok();
@@ -312,7 +420,10 @@ pub(crate) async fn creator_turn_voice_for_player(
                     if let Some(prop) = context.ungrounded_prop(&response.text) {
                         return Err(format!("There is no source for {prop:?}. Speak from the evidence available here."));
                     }
-                    read_reply(raw, &context).map(|text| (text, None))
+                    read_reply(raw, &context).map(|text| (
+                        spoken_question::first_person_observation(text, context.speaker()),
+                        None,
+                    ))
                 }
             };
             generated.filter(|(text, _)| !context.repeats_witnessed_reply(text) && !context.addresses_self(text)
@@ -406,14 +517,188 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let Ok(_permit) = permits.clone().try_acquire_owned() else { return fallback(Fallback::Busy); };
             let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(&owner);
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
-            let raw_summary=host.creator_checked_dialogue_summary(&session,&scope,revision,&speaker,&listeners,&draft,None);
+            let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // Keep the original receipt (including any keyword note). Let the
+            // voice pass answer this verified opening question once, directly.
+            if original.as_ref().is_some_and(|preview| preview.opening_voice_eligible)
+                && scene.position_question.is_none() && scene.inquiry.is_none()
+                && opening_question::scene_choices(&scene, &draft).is_some()
+            {
+                return if current() { fallback(Fallback::Grounded) } else { fallback(Fallback::Stale) };
+            }
+            // Keep a checked group's operator, audience, and tool. The voice
+            // pass can react to the result after the engine accepts the turn.
+            if !listeners.is_empty() && scene.inquiry.is_none()
+                && original.as_ref().is_some_and(|preview| preview.practical)
+            {
+                return if current() { fallback(Fallback::Grounded) } else { fallback(Fallback::Stale) };
+            }
+            // An opening sound or an explicit recollection has an authored
+            // source. A later question about a new sound keeps its own route.
+            let opening_question = scene.recent.is_empty()
+                || opening_question::explicitly_recalls_opening_sound(&draft);
+            if scene.position_question.is_none() && scene.inquiry.is_none() && opening_question && original.as_ref().is_none_or(|result| {
+                !result.earns_ending && result.last_effect.as_ref().is_none_or(|(effect, checked)| {
+                    !checked && matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead)
+                })
+            }) {
+                if let Some((text, label)) = opening_question::answer(
+                    &scene, &draft, |request| run_generation(&owner,current,request),
+                ) {
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation),
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
+            let player_moves = || scene.surface_contact.is_some() || scene.agreed_player_attempt
+                || locallore::engine::Engine::visible_player_action(&draft).is_some()
+                || locallore::engine::Engine::proposed_player_pose(&draft).is_some();
+            let checked_answer = |text: &str, label: &str| host.creator_checked_dialogue_record(
+                &session, &scope, revision, &speaker, &listeners, text,
+                Some(locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
+                }),
+            );
+            if scene.own_suggestion.is_some() {
+                let answer = scoped_question::own_suggestion(
+                    &scene, &draft, &profile,
+                    |request| run_generation(&owner, current, request),
+                    |text, label| checked_answer(text, label).map(|effect| effect.title),
+                );
+                return if current() { answer.unwrap_or_else(|| fallback(Fallback::RuleResponse)) }
+                    else { fallback(Fallback::Stale) };
+            }
+            if scene.inquiry.is_some() || scene.position_question.as_ref().is_some_and(|(title, _)|
+                original.as_ref().and_then(|check| check.last_effect.as_ref()).is_some_and(|(effect, _)| &effect.title == title))
+            {
+                if let Some(answer) = scoped_question::inquiry(&scene, &draft, &profile,
+                    |request| run_generation(&owner, current, request),
+                    |text, label| checked_answer(text, label).map(|effect| effect.title),
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+                return if current() { fallback(Fallback::RuleResponse) } else { fallback(Fallback::Stale) };
+            }
+            if scene.report_reply.as_ref().is_some_and(|report| report.is_unsigned_handoff() || report.is_personal_choice_exchange())
+                && !player_moves()
+                && !original.as_ref().is_some_and(|result| result.earns_ending)
+            {
+                if let Some(answer) = choice_question::account(
+                    &scene, &draft, &profile, |request| run_generation(&owner, current, request),
+                    |text, label| checked_answer(text, label).map(|effect| effect.title),
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+                return if current() {
+                    CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None }
+                } else {
+                    fallback(Fallback::Stale)
+                };
+            }
+            // An explicit observation cue and a report for that observation
+            // belong to the current work, before conversational interpretations
+            // that might use the previous comparison.
+            if scene.active_observation_prompt.is_some() || scene.active_helper_observation.is_some()
+                || scene.player_comparison_report.is_some() {
+                let checked = |text: &str, label: &str| checked_answer(text, label).map(|effect| effect.title);
+                let answer = if scene.active_observation_prompt.is_some() || scene.active_helper_observation.is_some() {
+                    division::interpret(&scene, &draft, &profile, None, |request| run_generation(&owner, current, request), checked)
+                } else {
+                    division::player_comparison_report(&scene, &draft, &profile,
+                        |request| run_generation(&owner, current, request), checked)
+                };
+                return if current() {
+                    answer.unwrap_or(CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None })
+                } else {
+                    fallback(Fallback::Stale)
+                };
+            }
+            if scene.trial_sighting.is_some() {
+                if let Some(answer) = division::trial_sighting(&scene, &draft, &profile,
+                    |request| run_generation(&owner, current, request),
+                    |text, label| checked_answer(text, label).map(|effect| effect.title),
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+                // A failed voice must not replace the new observation with
+                // a recollection. Keep the unsent words in the composer.
+                return if current() {
+                    CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None }
+                } else { fallback(Fallback::Stale) };
+            }
+            // A witnessed player report carries an explicit owner. Route
+            // questions about it before generic witnessed-dialogue recall.
+            if (scene.recent_comparison_account.is_some() || scene.handoff_question.is_some())
+                && !player_moves()
+                && !original.as_ref().is_some_and(|result| result.earns_ending
+                    || result.last_effect.as_ref().is_some_and(|(effect, checked)| *checked
+                        && !matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead
+                            | locallore::engine::CreatorGameplayKind::Shared)))
+            {
+                if let Some(answer) = scoped_question::practical_account(
+                    &scene, &draft, &profile, |request| run_generation(&owner,current,request),
+                    |text, label| checked_answer(text, label).map(|effect| effect.title),
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+                return fallback(Fallback::Grounded);
+            }
+            // Known disclosure recall is read-only. It doesn't invite the
+            // listener to adopt the player's statement as their own.
+            if original.as_ref().is_some_and(|preview| preview.earns_ending || preview.witnessed_reply) {
+                return fallback(Fallback::Grounded);
+            }
+            let raw_summary = original.and_then(|preview| preview.last_effect);
+            if raw_summary.as_ref().is_some_and(|(effect, _)| effect.title == "Supervised trial offered")
+                && !player_moves() && scoped_question::asks_for_separate_check(&scene, &draft)
+            {
+                let label = "Consider how to verify it separately";
+                if let Some(text) = scoped_question::separate_check_reply(
+                    &scene, &draft, |request| run_generation(&owner, current, request),
+                ) {
+                    if current() && checked_answer(&text, label).is_some_and(|effect| effect.title == "Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() },
+                            model_profile: profile,
+                        };
+                    }
+                }
+                if current() {
+                    return CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None };
+                }
+                return fallback(Fallback::Stale);
+            }
             // An exact authored action or pledge has already supplied its own
             // permissions and consequences. Passing those words through a second
             // interpretation can turn a promise into an invitation or a goal.
-            if raw_summary.as_ref().is_some_and(|(effect,checked)|*checked && effect.title != "Follow-up still open") {
+            let explicit_wait = open_scene::ends_with_elapsed_interval(&draft);
+            if raw_summary.as_ref().is_some_and(|(effect,checked)| {
+                *checked && effect.title != "Follow-up still open"
+                    && !(explicit_wait && effect.title == "Action witnessed")
+            }) {
                 return fallback(Fallback::Grounded);
             }
             let current_record = raw_summary.map(|(effect,_)| effect);
+            // A checked report already states the scope of the witness’s
+            // observation. An improvised account must not replace that source.
+            if current_record.as_ref().is_some_and(|effect| {
+                let title = effect.title.as_str();
+                matches!(title, "Firsthand account unavailable" | "Completed assignment" | "Invitation record" | "Duty on hold")
+                    || effect.practical.is_some()
+                        && effect.kind == locallore::engine::CreatorGameplayKind::Performed
+                    || effect.conduct.is_some()
+                        && matches!(title,
+                            "Witness recalls trial" | "Firsthand trial account" | "Witness offers a handoff")
+            }) {
+                return fallback(Fallback::Grounded);
+            }
             // The speaker may credit the player's reading; they did not see it from the other end.
             if current_record.as_ref().is_some_and(|effect| effect.title == "Player reports their view") {
                 return fallback(Fallback::Grounded);
@@ -426,12 +711,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 return fallback(Fallback::Grounded);
             }
             let checked_work = |text: &str, label: &str| {
-                let spoken = host.creator_checked_dialogue_record(
-                    &session, &scope, revision, &speaker, &listeners, text,
-                    Some(locallore::contracts::DialogueInterpretation {
-                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
-                    }),
-                )?;
+                let spoken = checked_answer(text, label)?;
                 // An actor's latest job can be unrelated to the question.
                 // If the original words resolved a source (including no
                 // witness), a model paraphrase must report that same source.
@@ -442,6 +722,108 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 Some(spoken.title)
             };
+            // Keep a direct cue for an accepted inspection out of personal
+            // recollection and speculative scene narration.
+            if division::inspection_completion(&scene, &draft).is_some() {
+                let reading = division::interpret(
+                    &scene, &draft, &profile, current_record.as_ref().map(|record| record.title.as_str()),
+                    |request| run_generation(&owner, current, request), checked_work,
+                );
+                return if current() {
+                    reading.unwrap_or(CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None })
+                } else {
+                    fallback(Fallback::Stale)
+                };
+            }
+            if scene.practical_account.is_some() || scene.coordinated_account.is_some()
+                || scene.recent_duty_account.is_some() || scene.listening_duty_account.is_some() {
+                if let Some(report) = scoped_question::practical_account(
+                    &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
+                ) {
+                    return if current() { report } else { fallback(Fallback::Stale) };
+                }
+                return fallback(Fallback::Grounded);
+            }
+            if scene.observation_account.is_some() {
+                if let Some(report) = division::recall_observation_comparison(
+                    &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
+                ) {
+                    return if current() { report } else { fallback(Fallback::Stale) };
+                }
+                return fallback(Fallback::Grounded);
+            }
+            if scene.observation_comparison.is_some() {
+                if let Some(report) = division::report_observation_comparison(
+                    &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
+                ) {
+                    return if current() { report } else { fallback(Fallback::Stale) };
+                }
+                return fallback(Fallback::Grounded);
+            }
+            if scene.observation_attempt.is_some() || scene.listening_attempt.is_some() {
+                if let Some(report) = division::report_observation(
+                    &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
+                ) {
+                    return if current() { report } else { fallback(Fallback::Stale) };
+                }
+                return fallback(Fallback::Grounded);
+            }
+            if let Some(answer) = division::comparison_reference(
+                &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
+            ) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
+            if let Some(answer) = division::coordinated_comparison(
+                &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
+            ) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
+            if let Some(answer) = division::unverified_attempt(
+                &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
+            ) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
+            if scene.contact_report.is_some() {
+                if let Some((text, label)) = spoken_question::recount_contact(
+                    &scene, &draft, |request| run_generation(&owner,current,request),
+                ) {
+                    if current() && checked_work(&text,label).as_deref() == Some("Visual cue recalled") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { label: label.into(), text },
+                            model_profile: profile,
+                        };
+                    }
+                }
+                return fallback(Fallback::Grounded);
+            }
+            if current_record.as_ref().is_some_and(|effect| effect.title == "Heard the player's account")
+                && scene.reported_preference.as_ref().is_some_and(|(_, _, recall)| !recall)
+            {
+                if let Some(answer) = choice_question::account(&scene, &draft, &profile,
+                    |request| run_generation(&owner, current, request), checked_work)
+                {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+                return fallback(Fallback::Grounded);
+            }
+            // A reason on the first line can look like a new goal. Present the
+            // explicit time instruction before recording that speculative goal.
+            if explicit_wait
+                && current_record.as_ref().is_none_or(|effect| {
+                    matches!(effect.title.as_str(), "Goal set" | "Speaker's priority" | "Shared observation" | "Work still open" | "Action witnessed")
+                })
+            {
+                if let Some(wait) = open_scene::propose(&scene, &draft, &profile,
+                    |request| run_generation(&owner, current, request),
+                    |text, _, label, _| checked_work(text, label))
+                {
+                    return if current() { wait.accepted(&profile) } else { fallback(Fallback::Stale) };
+                }
+            }
+            if let Some(answer)=scoped_question::cost_answer(&scene,&draft,&profile,
+                |r|run_generation(&owner,current,r),checked_work) {
+                return if current(){answer}else{fallback(Fallback::Stale)};
+            }
             if let Some(answer) = task_scope::interpret(&scene, &draft, &profile,
                 |request| run_generation(&owner,current,request),
                 |clause| host.creator_checked_dialogue_summary(&session,&scope,revision,&speaker,&listeners,clause,None)
@@ -451,17 +833,54 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if let Some(answer)=choice_question::account(&scene,&draft,&profile, |r|run_generation(&owner,current,r),checked_work) {
                 return if current() {answer} else {fallback(Fallback::Stale)};
             }
+            // Reports and obligations above own their permissions. An explicit new preference
+            // otherwise belongs to the addressee, even if an older choice is in memory.
+            if scene.division.as_ref().is_none_or(|role| role.relay_intent.is_none()) {
+                if let Some(answer) = choice_question::offered_preference(&scene, &draft, &profile,
+                    |r| run_generation(&owner,current,r), checked_work) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
+            if let Some(answer) = scoped_question::capability(&scene, &draft, &profile,
+                |request| run_generation(&owner, current, request), checked_work) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
+            if !player_moves() || (scene.surface_contact.is_none() && !scene.agreed_player_attempt
+                && locallore::engine::Engine::visible_player_action(&draft).is_some())
+            {
+                if let Some(answer) = scoped_question::next_check(&scene, &draft, &profile,
+                    |request| run_generation(&owner, current, request), checked_work) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
+            if let Some(answer) = scoped_question::next_observer(&scene, &draft, &profile,
+                |request| run_generation(&owner, current, request), checked_work) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
+            if current_record.as_ref().is_some_and(|account| account.title == "Work account"
+                && account.agreement.is_some()
+                && scene.division.as_ref().is_some_and(|role| role.step == "perform" && account.agreement == Some(role.source)))
+                && locallore::engine::Engine::asks_about_other_observations(&draft)
+            {
+                return fallback(Fallback::Grounded);
+            }
+            if let Some((text,label)) = two_part_question::answer(&scene,&draft,|r| run_generation(&owner,current,r)) {
+                if current() && checked_work(&text,label).as_deref()==Some("Scene conversation") {
+                    return CreatorInterpretation::LocalModel {candidate:CreatorActionCandidate {label:label.into(),text},model_profile:profile};
+                }
+            }
             if let Some(answer) = scoped_question::answer(&scene, &draft, &profile,
                 |request| run_generation(&owner, current, request), checked_work) {
                 return if current() { answer } else { fallback(Fallback::Stale) };
             }
-            if scoped_question::observation_for_question(&scene, &draft).is_some() {
+            if scene.situated_account.is_some() || scoped_question::observation_for_question(&scene, &draft).is_some() {
                 // Keep the original source-grounded question when generation fails.
                 return fallback(Fallback::Grounded);
             }
             // A visible opening can answer a direct identity question even
             // when the general dialogue preview would route it as a new trial.
-            if let Some((text,label)) = opening_question::answer(&scene, &draft, |r| run_generation(&owner,current,r)) {
+            if let Some((text,label)) = (!scene.recent.is_empty()).then(||
+                opening_question::answer(&scene, &draft, |r| run_generation(&owner,current,r))).flatten() {
                 if checked_work(&text,label).as_deref() == Some("Scene conversation") {
                     return if current() {
                         CreatorInterpretation::LocalModel { candidate: CreatorActionCandidate {label:label.into(),text}, model_profile:profile }
@@ -477,6 +896,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{label:label.into(), text}, model_profile:profile };
                     }
                 }
+            }
+            if spoken_question::hypothetical_question(&draft) {
+                if let Some((text,label)) = spoken_question::answer_hypothetical(&scene,&draft,
+                    |request| run_generation(&owner,current,request)) {
+                    if current() && checked_work(&text,label).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile };
+                    }
+                }
+                return fallback(Fallback::Grounded);
             }
             // A stated reason and an invitation can share a single Send. Ask
             // the invitee for a decision before interpreting those clauses as
@@ -527,7 +955,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 return fallback(Fallback::Grounded);
             }
-            let known_motion=locallore::engine::Engine::visible_player_action(&draft);
+            let known_motion=scene.surface_contact.clone()
+                .or_else(||locallore::engine::Engine::visible_player_action(&draft));
             let needs_reading=known_motion.is_none();
             if let Some(movement) = known_motion.or_else(||locallore::engine::Engine::proposed_player_pose(&draft)) {
                 // Honour a validated loan, award or other material act in the same turn.

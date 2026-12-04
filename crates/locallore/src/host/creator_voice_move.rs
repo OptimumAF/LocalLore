@@ -274,6 +274,7 @@ impl CreatorVoiceContext {
     }
 
     pub fn remembered_event(&self) -> Option<u64> {
+        if let Some(source) = self.observer_account_source { return source; }
         self.comparison_exchange.or_else(|| self.personal_checkin().map(|h| h.source))
             .or_else(|| self.witnessed_result().map(|h| h.source))
     }

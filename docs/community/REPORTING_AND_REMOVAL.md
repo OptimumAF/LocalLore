@@ -6,7 +6,9 @@
 
 Open **Prepare a title report** on a title’s detail page. For a download, open **Library → Downloaded Workshop titles → Check downloads** and expand the report on its row. The preview identifies the edition or download, the category, your description and any displayed import error. Review the text and decide where to share it. A local preview creates no support ticket.
 
-For a broken local feature, post a fictional reproduction to the project’s issue tracker. To flag a published Workshop item, use the report control on its Steam item page. A copyright holder can use Valve’s dedicated infringement form. Avoid putting a private campaign or someone’s personal information in a public report. [Project bugs](https://github.com/OptimumAF/LocalLore/issues) · [Steam community reporting](https://help.steampowered.com/en/faqs/view/4DE7-17AA-0E8B-C1AD) · [Valve copyright notices](https://steamcommunity.com/dmca/create/)
+For a broken listing you can describe publicly, open the broken-listing form. Give the public title and edition or a fictional reproduction, the screen where it happened, and what you saw. GitHub makes the report public when you submit it. Keep your local report preview private if it contains anything you would not put in a public issue. [Report a broken listing](https://github.com/OptimumAF/LocalLore/issues/new?template=broken_listing.yml)
+
+For another broken feature, post a fictional reproduction to the project’s issue tracker. To flag a published Workshop item, use the report control on its Steam item page. A copyright holder can use Valve’s dedicated infringement form. Avoid putting a private campaign or someone’s personal information in a public report. [Project bugs](https://github.com/OptimumAF/LocalLore/issues) · [Steam community reporting](https://help.steampowered.com/en/faqs/view/4DE7-17AA-0E8B-C1AD) · [Valve copyright notices](https://steamcommunity.com/dmca/create/)
 
 ## Privacy contract
 - Current LocalLore previews are local. The user chooses which text to share. A future hosted submission should show its destination and complete fields before sending.
@@ -23,7 +25,9 @@ The owner (or a delegate the owner names) triages reports. For each: confirm the
 - Access, support and refund consequences follow the applicable Steam and store terms; this document makes no refund promise.
 
 ## Appeals and contact
-A creator can appeal a removal by contacting the project (contact path to be published with the release docs, #563). The owner reviews the appeal and replies with a reason.
+For a public listing bug, reply on the original GitHub issue when you have a corrected edition or can reproduce the problem after closure. Include the public edition and the result you want a maintainer to reconsider. This keeps the correction and the earlier decision together.
+
+For a moderation removal, reply privately to the operator who sent the decision, quoting its reference and the change or evidence you want reviewed. The owner reviews the appeal and replies with a reason. Opening community publishing still requires a monitored private contact for creators who cannot reply to the original notice.
 
 ## Verification still needed
 A separately entitled subscriber needs to exercise the actual Steam report route on an authorized test item. An unfamiliar participant needs to prepare a report unaided. A named operator must receive, resolve and handle an appeal before open publishing.

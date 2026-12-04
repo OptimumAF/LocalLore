@@ -689,6 +689,7 @@ impl Engine {
         };
         let mut out = prior.clone();
         out.player_task.clear();
+        out.trial_reference = None;
         out.helper_task.clear();
         out.condition = None;
         out.shift = None;
@@ -1153,6 +1154,7 @@ fn record(
         v.helper = r.issuer.clone();
         v.helper_task.clear();
         v.player_task.clear();
+        v.trial_reference = None;
         v.recipient = Some(r.recipient.clone());
         v.condition = None;
         if step != "decide_relay" { v.choice = None; }

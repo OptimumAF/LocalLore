@@ -60,19 +60,27 @@ export function CreatorSource({
     history,
     source,
     originalScope,
+    context,
     onOpen,
 }: {
     history: CreatorHistory | null;
     source?: number;
     originalScope?: Scope;
+    context?: string;
     onOpen: (boundary: number) => void;
 }) {
     if (source === undefined) return null;
     const exchange = sourceExchange(history, source, originalScope);
+    const words = context?.trim().split(/\s+/u) ?? [];
+    const excerpt = words.slice(0, 18).join(" ");
+    const label = excerpt
+        ? `View exchange. ${excerpt}${words.length > 18 ? "…" : ""} (source event ${source})`
+        : undefined;
     return exchange ? (
         <button
             type="button"
             className="sheet-source"
+            aria-label={label}
             onClick={() => onOpen(exchange.after)}
         >
             View exchange
@@ -101,6 +109,7 @@ export function EarlierExchange({
         <button
             type="button"
             className="sheet-source"
+            data-reader-source={earlier.after}
             onClick={(e) => reader.open(earlier.after, e.currentTarget)}
         >
             {label}

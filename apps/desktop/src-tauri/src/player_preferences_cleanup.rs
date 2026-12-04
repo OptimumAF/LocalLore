@@ -132,7 +132,7 @@ pub(super) fn preview_resources(
         direct: usize,
         recent_entries: usize,
         preview_entries: usize,
-        selected: usize,
+        selected: i64,
     }
     let mut count = Counts::default();
     if path.try_exists().map_err(|_| "Io")? {

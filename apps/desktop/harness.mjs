@@ -1,5 +1,6 @@
 // Application-owned native/headless evidence runner. Never attaches to other apps.
 import { spawn, execFile } from "node:child_process";
+import { ownedChromiumOptions } from "./owned-chromium.mjs";
 import { promisify } from "node:util";
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -143,7 +144,7 @@ if (mode === "native") {
         }
     }
     let bridge = new Bridge();
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch(await ownedChromiumOptions(chromium));
     const page = await browser.newPage({
         viewport: { width: 1280, height: 900 },
         reducedMotion: "reduce",

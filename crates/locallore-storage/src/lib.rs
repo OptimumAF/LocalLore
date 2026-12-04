@@ -41,11 +41,11 @@ use std::{
 };
 pub use turns::{ResumedStory, TurnError, TurnPhase, TurnRecord};
 
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 pub const MAX_INSPECTION_DATABASE_BYTES: u64 = 64 * 1024 * 1024;
 const APPLICATION_ID: u32 = 0x4c4c4f52;
 const SCHEMA: &str = include_str!("../migrations/001_initial.sql");
-const MIGRATIONS: [(u32, &str, &str); 4] = [
+const MIGRATIONS: [(u32, &str, &str); 5] = [
     (
         2,
         "locallore-storage-v2-derived-memory",
@@ -65,6 +65,11 @@ const MIGRATIONS: [(u32, &str, &str); 4] = [
         5,
         "locallore-storage-v5-mixed-history",
         include_str!("../migrations/005_mixed_history.sql"),
+    ),
+    (
+        6,
+        "locallore-storage-v6-actor-packet-jobs",
+        include_str!("../migrations/006_actor_packet_jobs.sql"),
     ),
 ];
 
@@ -345,6 +350,11 @@ impl Drop for Reserved {
 fn consistent_backup(source: &Connection, path: &Path) -> Result<()> {
     let mut reserved = Reserved::new(path)?;
     {
+        // Windows needs the extended name for both the reserved backup and its journal.
+        #[cfg(windows)]
+        let extended_path = path.canonicalize().map_err(|_| StorageError::Io)?;
+        #[cfg(windows)]
+        let path = extended_path.as_path();
         let mut destination = connect(path, false)?;
         let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -865,6 +875,8 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod schema6_migration_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,7 +11,7 @@ node apps/desktop/player.mjs evening send '{"text":"Cleo, what do you know about
 node apps/desktop/player.mjs evening stop
 ~~~
 
-On the prepared Windows PC the candidate binding is in D:\Dev\LocalLore-Agent\candidate.json. On another checkout, use the Node version and locked desktop dependencies in the [build guide](PLAY_AND_CREATE.md), install the pinned Playwright Chromium using its CLI, and provide the executable and compiled renderer explicitly on the first line. Use a package supporting the native player transport and its matching renderer directory.
+On the prepared Windows PC the candidate binding is in D:\Dev\LocalLore-Agent\candidate.json. On another checkout, use the Node version and locked desktop dependencies in the [build guide](PLAY_AND_CREATE.md), install full pinned Chromium with `npx playwright install --no-shell chromium`, and provide the executable and compiled renderer explicitly on the first line. Use a package supporting the native player transport and its matching renderer directory.
 
 ~~~powershell
 node apps/desktop/player.mjs evening start '{"exe":"D:/Games/LocalLore/LocalLore Desktop.exe","dist":"D:/Games/LocalLore/Agent renderer"}'
@@ -74,13 +74,15 @@ Set the local MCP server command to node with arguments pointing to the absolute
 
 ## Keep Windows background work off the interactive desktop
 
-For unattended Windows play and packaging, run each command through `scripts/windows-background.py`. Launch the Python process directly with a windowless process API (for Node, use `spawn` with `windowsHide: true`, `shell: false` and piped output). The helper starts the command on a separate, never-shown Windows desktop, inherits its output through pipes, and returns its exit code. Agent sessions keep separate profiles.
+For unattended Windows work, import `launchWindowsBackground` from `scripts/windows-background.mjs` into an already-running background Node process. It starts Python directly with hidden windows and piped output. The Python helper starts the command on a separate, never-shown desktop. Starting a separate PowerShell or Command Prompt before the helper can still show that first terminal.
+
+Run these examples from a terminal you already opened. Set `LOCALLORE_BACKGROUND_PYTHON` to use a specific Python executable.
 
 ~~~powershell
-python -B scripts/windows-background.py --probe
-python -B scripts/windows-background.py -- node apps/desktop/player.mjs evening start
-python -B scripts/windows-background.py -- node apps/desktop/player.mjs evening resume
-python -B scripts/windows-background.py -- node apps/desktop/player.mjs evening stop
+node scripts/windows-background.mjs --probe
+node scripts/windows-background.mjs -- node apps/desktop/player.mjs evening start
+node scripts/windows-background.mjs -- node apps/desktop/player.mjs evening resume
+node scripts/windows-background.mjs -- node apps/desktop/player.mjs evening stop
 ~~~
 
-Run these examples in an existing terminal. The probe checks the child desktop and console visibility and reports whether the foreground changed during the sample. A private desktop is for background tools; Steam, browser sign-in and user-interactive file pickers belong to their own authorized sessions.
+The probe checks the launcher and child consoles and reports whether the foreground changed during the sample. Use separate profiles for agent sessions. Steam, browser sign-in, and interactive file pickers need their own authorized sessions.

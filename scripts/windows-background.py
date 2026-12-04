@@ -111,9 +111,13 @@ def main():
     name = "LocalLoreBackground-" + uuid.uuid4().hex
     command = a.command[1:] if a.command[:1] == ["--"] else a.command
     if a.probe:
+        console_visible = bool(visible(console()))
         before = foreground()
         rc = run(name, [sys.executable, str(Path(__file__).resolve()), "--probe-child", name], cwd)
-        print(json.dumps({"foreground_unchanged_during_probe": before == foreground()}), flush=True)
+        print(json.dumps({
+            "launcher_console_visible": console_visible,
+            "foreground_unchanged_during_probe": before == foreground(),
+        }), flush=True)
         return rc
     if not command:
         p.error("Specify -- and a command, or --probe.")

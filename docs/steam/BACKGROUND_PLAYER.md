@@ -11,7 +11,7 @@ node apps/desktop/player.mjs evening send '{"text":"Cleo, what do you know about
 node apps/desktop/player.mjs evening stop
 ~~~
 
-On the prepared Windows PC the candidate binding is in D:\Dev\LocalLore-Agent\candidate.json. On another checkout, use the Node version and locked desktop dependencies in the [build guide](PLAY_AND_CREATE.md), install the pinned Playwright Chromium using its CLI, and provide the executable and compiled renderer explicitly on the first line. Use a package supporting the native player transport and its matching renderer directory.
+On the prepared Windows PC the candidate binding is in D:\Dev\LocalLore-Agent\candidate.json. On another checkout, use the Node version and locked desktop dependencies in the [build guide](PLAY_AND_CREATE.md), install full pinned Chromium with `npx playwright install --no-shell chromium`, and provide the executable and compiled renderer explicitly on the first line. Use a package supporting the native player transport and its matching renderer directory.
 
 ~~~powershell
 node apps/desktop/player.mjs evening start '{"exe":"D:/Games/LocalLore/LocalLore Desktop.exe","dist":"D:/Games/LocalLore/Agent renderer"}'

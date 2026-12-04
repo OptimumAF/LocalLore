@@ -3,6 +3,7 @@
 // existing public decoder only, never Rust/Store/IPC/WebView/model authority.
 // Supplemental R3 controller/Panel static-HTML cases below are separate evidence.
 import assert from "node:assert/strict";
+import { ownedChromiumOptions } from "./owned-chromium.mjs";
 import { build } from "esbuild";
 import { mkdir, readFile, writeFile, lstat, realpath } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -1583,15 +1584,14 @@ async function artifactGeometryReview() {
         evidence.browserExecutable = chromium.executablePath();
         launchAttempted = true;
         context = await bounded(
-            chromium.launchPersistentContext(path.join(directory, "profile"), {
+            chromium.launchPersistentContext(path.join(directory, "profile"), await ownedChromiumOptions(chromium, {
                 executablePath: evidence.browserExecutable,
-                headless: true,
                 timeout: 15000,
                 viewport: { width: 1280, height: 900 },
                 reducedMotion: "reduce",
                 acceptDownloads: false,
                 serviceWorkers: "block",
-            }),
+            })),
             "browser-launch",
             20000,
         );

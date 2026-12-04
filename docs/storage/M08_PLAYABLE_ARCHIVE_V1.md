@@ -8,6 +8,20 @@ have evolved separately; the original remaining-gate section below is historical
 See [current Archive3 qualification](M08_ARCHIVE3_COORDINATOR_QUALIFICATION_2026-10-23.md)
 and the desktop application's [current transfer instructions](../../apps/desktop/README.md).
 
+## Qualified source database schemas
+
+Import and export share a compatibility list for each portable envelope:
+
+| Envelope | Domain | Qualified source database schemas |
+| --- | --- | --- |
+| 1 | 1 | 1 through 5 |
+| 2 | 1 | 3 through 5 |
+| 3 | 2 | 5 |
+
+Export records the actual SQLite source schema. A future physical migration,
+including one that changes only derived memory, requires an explicit portable
+compatibility update before its source schema can appear in an archive.
+
 ## Archive3 extension
 
 The existing API, opaque validation token, JSON canonicalizer and atomic import

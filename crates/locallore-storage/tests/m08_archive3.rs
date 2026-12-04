@@ -688,6 +688,41 @@ fn immutable_archive1_assets_and_actual_retirement_keep_domain1_version1_and2_se
 }
 
 #[test]
+fn archive_envelopes_admit_only_their_qualified_source_database_schemas() {
+    let temp = Temp::new();
+    let mut source = temp.open("schema-matrix.sqlite");
+    let root = create(&mut source, "schema-matrix");
+    wait(&mut source, &root, "root-turn");
+    let v1 = source.export_archive(&root.story, &|| false).unwrap();
+
+    let parent = fork(&mut source, &root, "retired-parent", 1);
+    wait(&mut source, &parent, "parent-turn");
+    let child = fork(&mut source, &parent, "live-child", 2);
+    assert_eq!(retire(&mut source, &parent), Some(2));
+    let v2 = source.export_archive(&root.story, &|| false).unwrap();
+
+    author(&mut source, &child, "corrected", "OBSERVED_A", "PRIVATE_B");
+    let v3 = source.export_archive(&root.story, &|| false).unwrap();
+
+    for (version, archive, too_old) in [(1, v1, 0), (2, v2, 2), (3, v3, 4)] {
+        assert_eq!(archive.preview().version, version);
+        let original: Value = serde_json::from_slice(archive.bytes()).unwrap();
+        assert_eq!(original["payload"]["source_database_schema_version"], 5);
+        assert!(validate_archive(archive.bytes(), &|| false).is_ok());
+        for unqualified in [too_old, 6] {
+            let mut changed = original.clone();
+            changed["payload"]["source_database_schema_version"] = json!(unqualified);
+            // This tuple must be refused before its dependent checksum is read.
+            let altered = serde_json::to_vec(&changed).unwrap();
+            assert!(matches!(
+                validate_archive(&altered, &|| false),
+                Err(ArchiveError::Unsupported)
+            ));
+        }
+    }
+}
+
+#[test]
 fn maximal_escaped_author_fields_roundtrip_full_wrapper_and_private_reason() {
     let temp = Temp::new();
     let mut source = temp.open("escaped.sqlite");

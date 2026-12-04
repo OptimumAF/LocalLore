@@ -51,6 +51,7 @@ export interface Receipt {
         interpretation?: PlayInterpretation;
         repairs: number;
         profile: Record<string, Json>;
+        narration?: { speaker: string };
         stages: { stage: string; elapsed_ms: number }[];
         scene?: { version: 1; frame_sha256: string };
         story_presentation?: { version: 1; presentation_sha256: string };

@@ -392,6 +392,10 @@ impl CreatorRecipe {
         matches!(self, Self::ScopedTrial(429..))
     }
 
+    pub(super) fn referenced_work_cues(self) -> bool {
+        matches!(self, Self::ScopedTrial(440..))
+    }
+
     pub(super) fn for_seed(seed: &Seed) -> Self {
         let rules = seed.initial_world.as_ref().and_then(|o| o.creator_rules.as_ref());
         let has_objects = rules.is_some_and(|rules| !rules.practical_objects.is_empty());
@@ -405,9 +409,9 @@ impl CreatorRecipe {
             };
         }
         match rules.filter(|r| r.follow_on.is_some()) {
-            Some(rules) => Self::ScopedTrial(431 + rules.later_assignments.len() as u16),
-            None if has_objects => Self::ScopedTrial(429),
-            None => Self::ScopedTrial(430),
+            Some(rules) => Self::ScopedTrial(442 + rules.later_assignments.len() as u16),
+            None if has_objects => Self::ScopedTrial(440),
+            None => Self::ScopedTrial(441),
         }
     }
     pub(super) fn recorded_versions(input_kind: bool, version: Option<u64>) -> &'static [Self] {
@@ -455,9 +459,9 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
-            (true, Some(version @ 700..=1249)) => {
-                const KINDS: [CreatorRecipe; 550] = {
-                    let mut entries = [CreatorRecipe::WitnessedDuty(0); 550];
+            (true, Some(version @ 700..=1260)) => {
+                const KINDS: [CreatorRecipe; 561] = {
+                    let mut entries = [CreatorRecipe::WitnessedDuty(0); 561];
                     let mut kind = 0;
                     while kind < 11 {
                         entries[kind] = CreatorRecipe::WitnessedDuty(kind as u8);
@@ -471,7 +475,7 @@ impl CreatorRecipe {
                         entries[kind + 88] = CreatorRecipe::GroundedReport(kind as u8);
                         entries[kind + 99] = CreatorRecipe::PreparedComparison(kind as u8);
                         let mut scoped_trial = 0;
-                        while scoped_trial < 440 {
+                        while scoped_trial < 451 {
                             entries[kind + 110 + scoped_trial] = CreatorRecipe::ScopedTrial((kind + scoped_trial) as u16);
                             scoped_trial += 11;
                         }
@@ -1494,19 +1498,19 @@ impl CreatorRecipe {
     }
 
     pub(super) fn mixed_trial_cues(self) -> bool {
-        matches!(self, Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+        matches!(self, Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429 | 440))
     }
 
     pub(super) fn explicit_training_invitations(self) -> bool {
-        matches!(self, Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+        matches!(self, Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429 | 440))
     }
 
     pub(super) fn training_invitation_recall(self) -> bool {
-        matches!(self, Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+        matches!(self, Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429 | 440))
     }
 
     pub(super) fn completed_course_readback(self) -> bool {
-        matches!(self, Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+        matches!(self, Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429 | 440))
     }
 
     pub(super) fn verified_trial_witness_limits(self) -> bool {
@@ -1522,7 +1526,7 @@ impl CreatorRecipe {
     }
 
     pub(super) fn assess_checked_practical(self) -> bool {
-        matches!(self, Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle | Self::ReviewedToolTitle | Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429))
+        matches!(self, Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle | Self::ReviewedToolTitle | Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429 | 440))
     }
 
     pub(super) fn named_work_actor(self) -> bool {
@@ -1542,7 +1546,7 @@ impl CreatorRecipe {
     }
 
     pub(super) fn checked_title_tools(self) -> bool {
-        matches!(self, Self::CheckedToolTitle | Self::RecalledToolTitle | Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle | Self::ReviewedToolTitle | Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429) | Self::LocatedTitle | Self::ClarifiedTitle)
+        matches!(self, Self::CheckedToolTitle | Self::RecalledToolTitle | Self::ConsequentialToolTitle | Self::AttributedToolTitle | Self::ReportableToolTitle | Self::ReviewedToolTitle | Self::ResponsiveToolTitle | Self::InvitationRecallTitle | Self::CourseReadbackToolTitle | Self::AddressedTaskToolTitle | Self::WitnessedDuty(0) | Self::ExplicitDuty(0) | Self::WorkQuestion(0) | Self::ScopedWorkQuestion(0) | Self::WorkFollowup(0) | Self::PendingDuty(0) | Self::DirectedDelay(0) | Self::TrialObjectName(0) | Self::GroundedReport(0) | Self::PreparedComparison(0) | Self::ScopedTrial(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264 | 275 | 286 | 297 | 308 | 319 | 330 | 341 | 352 | 363 | 374 | 385 | 396 | 407 | 418 | 429 | 440) | Self::LocatedTitle | Self::ClarifiedTitle)
     }
     pub(super) fn practical_methods(self) -> bool {
         matches!(self, Self::GroundedV29 | Self::EarlyToolsV29) || self.job_credit()

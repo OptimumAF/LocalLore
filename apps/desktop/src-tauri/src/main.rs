@@ -92,10 +92,18 @@ struct WorkspaceState {
 }
 impl WorkspaceState {
     fn new(path: std::path::PathBuf) -> Result<Self, String> {
+        #[cfg(target_os = "linux")]
+        let incarnation = {
+            let mut bytes = [0; 16];
+            getrandom::fill(&mut bytes).map_err(|_| "Io".to_owned())?;
+            format!("{:032x}", u128::from_be_bytes(bytes))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let incarnation = exports::identifier()?;
         Ok(Self {
             close_gate: std::sync::Mutex::new(close_gate::CloseGate::default()),
             timeline_retirement: Arc::default(),
-            incarnation: exports::identifier()?,
+            incarnation,
             path,
             lease: Arc::new(WindowLease::default()),
             host: tokio::sync::OnceCell::new(),

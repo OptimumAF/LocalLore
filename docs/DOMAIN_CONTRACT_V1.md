@@ -166,6 +166,9 @@ A direct question about a previous report may quote the player's own
 accepted speech to a listener who heard it. That reply attributes the words to
 the player and preserves the existing facts and audience. Replay checks this
 attribution against the same accepted history.
+The current reply version can match equivalent location wording in the
+question and the player's earlier report. Older replies keep their original
+matching rules so reopening them yields the same words.
 
 ## Inference boundary and bounds
 

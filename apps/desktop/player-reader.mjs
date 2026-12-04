@@ -348,7 +348,7 @@ export async function createPlayer(paths, options) {
         await page
             .getByRole("button", { name: "Discover", exact: true })
             .waitFor({ timeout: 30000 });
-        const field = page.locator("#creator-message");
+        const field = page.locator(".reader-composer textarea:visible");
         const button = (name) =>
             page.getByRole("button", { name, exact: true });
         async function settled() {
@@ -379,6 +379,9 @@ export async function createPlayer(paths, options) {
                           text: e.value,
                           audience:
                               e.getAttribute("aria-label") ||
+                              e.closest(".reader-compose")
+                                  ?.querySelector(".reader-compose-context")
+                                  ?.textContent?.trim() ||
                               e.labels?.[0]?.textContent?.trim(),
                           start: e.selectionStart,
                           end: e.selectionEnd,
@@ -520,6 +523,11 @@ export async function createPlayer(paths, options) {
                     await settled();
                     return view();
                 case "send": {
+                    if (!(await page.locator("#creator-message").isVisible())) {
+                        throw Error(
+                            "Receipt-aware send requires a Studio-style reader. In Lantern Quay, use draft and click the Send button.",
+                        );
+                    }
                     if (a.after !== undefined) {
                         const current = await page
                             .locator('li[id^="reader-turn-"]')

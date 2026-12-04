@@ -22,6 +22,35 @@ limits. A range over a limit is refused as a unit. This is an in-memory
 source for future maintenance. The stored Packet 2 format and current raw
 Domain2 generation path keep their existing contracts.
 
+## Domain2 actor packet 3
+
+The native storage API builds and verifies one exact range through
+`Store::rebuild_domain2_memory_packet` and
+`Store::verify_domain2_memory_packet`. Version 3 uses method
+`deterministic-actor-observation-extractive-v3`. The encoding is compact UTF-8
+JSON without whitespace or a trailing line break. Field order is `version`,
+`method`, `scope`, `observer`, `from_exclusive`, `through_revision`,
+`record_count`, `prefix_sha256`, and `observations`. Scope and observations
+use the existing native `Scope` and `ActorEventV2` serializations. The latter
+retain the original event scope, sequence, and typed outcome, including
+statements, beliefs, canonical observations, and known-as-observed values.
+No coalescing or author payload is encoded. An empty observation field can
+represent completed records that the actor could not observe.
+
+The lowercase hexadecimal prefix binding is SHA-256 of the ASCII domain
+`locallore-domain2-memory-packet-prefix-v1` followed by one zero byte and the
+32-byte native accepted-history basis digest at the end of the range. That
+basis covers the selected scope, original accepted records, seed, and
+immutable lineage. The binding remains native verification metadata.
+
+A verifier takes trusted selectors and the actual selected SQLite history,
+applies the existing source limits, and rebuilds byte-for-byte under the
+65,536-byte packet limit. Oversized input is refused before reading history.
+The input is never decoded into a source of actor observations. A range
+supplies no proof of a contiguous packet set, closure, or later raw delta.
+Packet 2 bytes, stored jobs, archive envelopes and Domain2 Play fallback keep
+their existing contracts.
+
 ## Authority and API
 
 `locallore::memory_coverage` reads an already validated immutable Engine. The

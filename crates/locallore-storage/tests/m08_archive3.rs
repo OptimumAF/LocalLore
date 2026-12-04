@@ -5,11 +5,13 @@ use locallore::{
     author_correction::{AuthorCorrectionInputV1, AuthorCorrectionOperationV1, CanonicalRecord},
     contracts::*,
     engine::Engine,
-    memory_coverage::{MAX_PACKET_BYTES, MAX_RECEIPTS},
+    memory_coverage::{MAX_PACKETS, MAX_PACKET_BYTES, MAX_RECEIPTS},
 };
 use locallore_storage::{
     derived_memory::MemoryError,
-    memory_jobs::{Domain2MemoryChunkClaim, Domain2MemoryClosure, MemoryJobRequest},
+    memory_jobs::{
+        Domain2MemoryChunkClaim, Domain2MemoryClosure, Domain2MemoryPrefixClaim, MemoryJobRequest,
+    },
     validate_archive, ArchiveError, ForkRequest, StorageError, Store, TurnError,
 };
 use serde_json::{json, Value};
@@ -257,6 +259,10 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         .unwrap();
     assert_eq!(planned.packet(), &packet);
     assert_eq!(planned.claim().closure, Domain2MemoryClosure::Head);
+    let whole = source
+        .plan_next_domain2_memory_packet(&request, selected, 0, &|| false)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         source.plan_next_domain2_memory_packet(&request, selected, 6, &|| false),
         Ok(None)
@@ -483,6 +489,19 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .unwrap(),
         planned
     );
+    let prefix = reopened
+        .verify_domain2_memory_prefix(
+            &request,
+            selected,
+            Domain2MemoryPrefixClaim {
+                through_revision: 6,
+                chunks: &[whole.claim()],
+            },
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(prefix.chunks(), &[whole]);
+    assert_eq!(prefix.covered_through(), prefix.selected_head());
     let db = rusqlite::Connection::open_with_flags(
         temp.0.join("target.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -750,6 +769,94 @@ fn next_actor_packet_counts_hidden_canonical_records_at_the_contract_limit() {
     assert!(tail.packet().source().observations().is_empty());
     assert_eq!(tail.packet().source().range(), (end, end + 1));
     assert_eq!(tail.claim().closure, Domain2MemoryClosure::Head);
+    let ordered = [first.claim(), tail.claim()];
+    let historical_head = end + 1;
+    let verified = store
+        .verify_domain2_memory_prefix(
+            &request,
+            &engine,
+            Domain2MemoryPrefixClaim {
+                through_revision: historical_head,
+                chunks: &ordered,
+            },
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(verified.chunks().len(), 2);
+    assert_eq!(verified.chunks()[0], first);
+    assert_eq!(verified.chunks()[1], tail);
+    assert_eq!(verified.covered_through(), historical_head);
+    assert_eq!(verified.selected_head(), historical_head);
+    for forged in [
+        vec![ordered[1]],
+        vec![ordered[1], ordered[0]],
+        vec![ordered[0], ordered[0], ordered[1]],
+        vec![
+            Domain2MemoryChunkClaim {
+                closure: Domain2MemoryClosure::Head,
+                ..ordered[0]
+            },
+            ordered[1],
+        ],
+    ] {
+        assert_eq!(
+            store.verify_domain2_memory_prefix(
+                &request,
+                &engine,
+                Domain2MemoryPrefixClaim {
+                    through_revision: historical_head,
+                    chunks: &forged
+                },
+                &|| false,
+            ),
+            Err(MemoryError::Integrity)
+        );
+    }
+    let too_many = vec![ordered[0]; MAX_PACKETS + 1];
+    assert_eq!(
+        store.verify_domain2_memory_prefix(
+            &request,
+            &engine,
+            Domain2MemoryPrefixClaim {
+                through_revision: historical_head,
+                chunks: &too_many
+            },
+            &|| false,
+        ),
+        Err(MemoryError::TooLarge)
+    );
+    wait(&mut store, &request.scope, "append-after-verified-prefix");
+    let appended = store.resume(&request.scope).unwrap().engine;
+    let current = MemoryJobRequest {
+        expected_head: appended.revision(),
+        ..request
+    };
+    let retained = store
+        .verify_domain2_memory_prefix(
+            &current,
+            &appended,
+            Domain2MemoryPrefixClaim {
+                through_revision: historical_head,
+                chunks: &ordered,
+            },
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(retained.chunks(), verified.chunks());
+    assert_eq!(retained.covered_through(), historical_head);
+    assert_eq!(retained.selected_head(), historical_head + 1);
+    assert_eq!(
+        store.verify_domain2_memory_prefix(
+            &current,
+            &appended,
+            Domain2MemoryPrefixClaim {
+                through_revision: historical_head + 1,
+                chunks: &ordered
+            },
+            &|| false,
+        ),
+        Err(MemoryError::Integrity)
+    );
 }
 
 #[test]

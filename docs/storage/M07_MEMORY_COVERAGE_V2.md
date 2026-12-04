@@ -69,6 +69,17 @@ as an exact range with the existing range verifier. The typed closure is
 native-only, outside Packet 3 encoding, and grants no multi-packet coverage
 or consumption authority.
 
+### Verifying an ordered native prefix
+
+`Store::verify_domain2_memory_prefix` checks up to 32 ordered chunks in one
+selected history read. It starts at zero and compares each next packet and
+closure to a reconstruction. Gaps, overlap, duplicates, premature `Head`
+closures and mismatched covered revisions fail as a unit. A terminal `Head`
+can be verified against an exact historical end after a later append. The
+native result exposes both the covered revision and the newer selected
+head so the uncovered revisions remain explicit. It grants no authority to
+consume actor cache data during Play or to write a durable job.
+
 ## Authority and API
 
 `locallore::memory_coverage` reads an already validated immutable Engine. The

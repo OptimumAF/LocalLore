@@ -32,7 +32,16 @@ node apps/desktop/player.mjs evening resume
 node apps/desktop/player.mjs evening send
 ~~~
 
-Use view for visible controls and draft details, inspect for the accessibility tree, and audience to choose a speaker and any additional listeners present in the scene. Travel, profiles, memories, timelines and Studio use the ordinary reader controls. Use click with an exact button name, details to open a disclosure, fill for a labeled text field, toggle for a checkbox and select for a list. An optional zero-based index disambiguates repeated controls. `source` opens a linked exchange by its `visibleEnd` sequence. `record` takes a saved turn ID from the current reader’s native history window or its cited exchanges. Open the relevant episode first. An earlier or hidden turn can be outside that view. viewport and layout inspect the private renderer at desktop or phone dimensions. capture stores a PNG under the session. Pass video:true to start to retain that session's rendered play as a WebM after stop.
+Use view for visible controls and draft details, inspect for the accessibility tree, and audience to choose a speaker and any additional listeners present in the scene. Travel, profiles, memories, timelines and Studio use the ordinary reader controls. Use click with an exact button name, details to open a disclosure, fill for a labeled text field, toggle for a checkbox and select for a list. An optional zero-based index disambiguates repeated controls.
+
+Open the relevant episode before inspecting a saved turn. Pass the completed Send’s `turnId` as the `turn` argument to `record`. It reads turns from the current reader’s native history window or cited exchanges. An earlier or hidden turn can be outside that view. If the turn shows a **Read** link, pass its numeric `visibleEnd` as the `end` argument to `source` to open the linked exchange. Replace the example values below with those from your turn. In Windows PowerShell, `--%` preserves the JSON quotation marks.
+
+```powershell
+node --% apps/desktop/player.mjs evening record {\"turn\":\"saved-turn-id\"}
+node --% apps/desktop/player.mjs evening source {\"end\":42}
+```
+
+Use `viewport` and `layout` to inspect the private renderer at desktop or phone dimensions. capture stores a PNG under the session. Pass video:true to start to retain that session's rendered play as a WebM after stop.
 
 If the first action is committed but its voice needs recovery, Send returns `pending: true`, `committed: true` and the saved turn ID. Choose the displayed **Retry local reply** or **Use the story’s response** with the same send command’s `choice` argument. The game resumes that turn. Compare its ID with the original receipt.
 

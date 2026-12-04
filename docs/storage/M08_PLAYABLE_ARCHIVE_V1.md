@@ -18,8 +18,8 @@ Import and export share a compatibility list for each portable envelope:
 | 2 | 1 | 3 through 6 |
 | 3 | 2 | 5 and 6 |
 
-Schema 6 entries apply only to this isolated candidate. Release qualification
-requires matching Desktop and Android evidence against the actual Store.
+Desktop and Android use the same source-schema roster. Upgrading the local
+Store preserves the portable envelope and its original canonical history.
 
 Export records the actual SQLite source schema. A future physical migration,
 including one that changes only derived memory, requires an explicit portable

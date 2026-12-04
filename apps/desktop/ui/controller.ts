@@ -1717,14 +1717,26 @@ export class Controller {
             notice: "",
         });
         try {
-            const page = checkedPage(
-                await this.gateway.call({
+            const root = this.state.workspace?.stories.find(
+                (story) => story.scope.story === query.scope.story,
+            );
+            const [value, lineage] = await Promise.all([
+                this.gateway.call({
                     op: "inspection_query",
                     session: session.id,
                     query,
                 }),
-                query,
-            );
+                query.view === "history" &&
+                root &&
+                !sameScope(root.scope, query.scope)
+                    ? this.gateway
+                          .call({ op: "branches", story: query.scope.story })
+                          .then((catalog) =>
+                              decodeBranchCatalog(catalog, query.scope.story),
+                          )
+                    : undefined,
+            ]);
+            const page = checkedPage(value, query, lineage);
             if (!stillCurrent()) return;
             this.queryPatch({ page });
         } catch (error) {
@@ -2069,7 +2081,10 @@ export class Controller {
     }
     async startReaderModel() {
         if (this.state.modelBusy || this.state.disposed) return;
-        if (this.state.model?.resident && this.state.model.error === "Runtime") {
+        if (
+            this.state.model?.resident &&
+            this.state.model.error === "Runtime"
+        ) {
             await this.modelAction("model_unload");
             if (this.state.model?.resident) return;
         }

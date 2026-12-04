@@ -1,4 +1,5 @@
 import type { Command, Json } from "./model";
+import type { TimelineCatalog } from "./timeline-model";
 export type InspectionQuery = Extract<
     Command,
     { op: "inspection_query" }
@@ -270,8 +271,33 @@ export function rowSources(row: Row): Source[] {
 export function checkedPage(
     value: unknown,
     q: InspectionQuery,
+    lineage?: TimelineCatalog,
 ): InspectionPage {
     const p = value as InspectionPage;
+    const branchById = new Map(
+        lineage?.branches.map((branch) => [branch.scope.branch, branch]),
+    );
+    const selected = branchById.get(q.scope.branch);
+    if (lineage) {
+        if (lineage.story_id !== q.scope.story || !selected || selected.retired)
+            throw new Error("Scope");
+        if (selected.revision !== q.expected_head) throw new Error("Stale");
+    }
+    // A fork retains its parent through the cut, including the event at the cut.
+    // Use the exact owning branch at this sequence, never another branch in the story.
+    const originalBranch = (sequence: number) => {
+        if (!selected) return q.scope.branch;
+        let owner = selected;
+        while (
+            owner.fork_revision !== null &&
+            sequence <= owner.fork_revision
+        ) {
+            const parent = branchById.get(owner.parent_branch ?? "");
+            if (!parent) return undefined;
+            owner = parent;
+        }
+        return owner.scope.branch;
+    };
     const integer = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0;
     const source = (s: Source) =>
         s &&
@@ -311,7 +337,8 @@ export function checkedPage(
                         integer(r.event.sequence) &&
                         r.event.sequence <= p.revision &&
                         r.event.scope?.story === p.scope.story &&
-                        r.event.scope.branch === p.scope.branch &&
+                        r.event.scope.branch ===
+                            originalBranch(r.event.sequence) &&
                         Array.isArray(r.event.participants) &&
                         r.event.participants.every(
                             (v) => typeof v === "string",

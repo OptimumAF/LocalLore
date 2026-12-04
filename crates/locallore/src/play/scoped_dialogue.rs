@@ -5,6 +5,7 @@ use super::*;
 pub(crate) const PROMPT_VERSION: &str = "locallore-scoped-dialogue-v2";
 pub(crate) const LEGACY_PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
 pub(crate) const POLICY: &str = "scoped-authored-dialogue-v1";
+const GIFT_REPLY_POLICY: &str = "scoped-authored-action-reply-v1";
 #[cfg(feature = "host")]
 pub(crate) const SCHEMA_ID: &str = "locallore-scoped-reply-choice-v1";
 
@@ -12,6 +13,7 @@ pub(crate) const SCHEMA_ID: &str = "locallore-scoped-reply-choice-v1";
 enum Subject {
     Tideglass,
     ShoreSignal,
+    AfterPotionGift,
 }
 
 fn includes(words: &[String], words_to_find: &[&str]) -> bool {
@@ -39,7 +41,23 @@ fn subject(words: &[String]) -> Option<Subject> {
 
 type ReplySet = [&'static str; 2];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReplyKind {
+    Dialogue,
+    PotionGift,
+}
+
+impl ReplyKind {
+    fn policy(self) -> &'static str {
+        match self {
+            Self::Dialogue => POLICY,
+            Self::PotionGift => GIFT_REPLY_POLICY,
+        }
+    }
+}
+
 struct Question<'a> {
+    kind: ReplyKind,
     speaker: &'a str,
     #[cfg(feature = "host")]
     words: &'a str,
@@ -80,6 +98,10 @@ fn lines_for(
             })
     });
     Some(match (speaker, subject) {
+        ("mira", Subject::AfterPotionGift) => [
+            "The potion will do for my ankle. Stay a moment if you can. We can talk about the practice lantern before you climb.",
+            "For my ankle, this is enough. If you want to help with the beacon, I can show you the practice lantern here.",
+        ],
         ("mira", Subject::Tideglass) if asks_if_mark_matters => [
             "Yes. I'd still copy the cuts inside the dry well. Whoever holds the glass, that doesn't tell us what the keepers meant.",
             "I'd still follow the keeper's mark in the dry well. Knowing who's carrying the tideglass wouldn't tell me how to read those cuts.",
@@ -133,6 +155,29 @@ enum QuestionWording {
     BeforeConditionalAnswers,
 }
 
+fn addressed_speech(intent: &Intent) -> Option<(&str, &str, ReplyKind)> {
+    let (text, audience, kind) = match intent {
+        Intent::Dialogue { text, audience, .. } => (text, audience, ReplyKind::Dialogue),
+        Intent::Actions(commands) => match commands.as_slice() {
+            [Command::GoalInteraction { id, .. }, Command::Say { text, audience }]
+                if id == "written-give-potion" =>
+            {
+                (text, audience, ReplyKind::PotionGift)
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if audience.len() != 1 {
+        return None;
+    }
+    let speaker = audience.first()?;
+    if kind == ReplyKind::PotionGift && speaker != "mira" {
+        return None;
+    }
+    Some((text, speaker, kind))
+}
+
 fn question<'a>(
     engine: &Engine,
     request: &'a Request,
@@ -141,13 +186,10 @@ fn question<'a>(
     if engine.seed().id != crate::lantern_adventure::SEED_ID {
         return None;
     }
-    let Intent::Dialogue { text, audience, .. } = &request.intent else {
-        return None;
-    };
-    if audience.len() != 1 {
+    let (text, speaker, kind) = addressed_speech(&request.intent)?;
+    if kind == ReplyKind::PotionGift && wording != QuestionWording::AddressedFollowup {
         return None;
     }
-    let speaker = audience.first()?;
     let words = prose_words(text);
     if !text
         .trim_end_matches([' ', '\n', '\r', '"', '”'])
@@ -167,7 +209,14 @@ fn question<'a>(
         text
     };
     let asked_words = prose_words(asked);
-    let topic = subject(&asked_words).or_else(|| subject(&words)).or_else(|| {
+    let direct_topic = subject(&asked_words).or_else(|| subject(&words)).or_else(|| {
+        (kind == ReplyKind::PotionGift
+            && includes(&asked_words, &["need"])
+            && (includes(&asked_words, &["anything"])
+                || includes(&asked_words, &["what", "else"])))
+        .then_some(Subject::AfterPotionGift)
+    });
+    let topic = direct_topic.or_else(|| {
         // A brief follow-up can carry the last question's subject only within
         // this audience. An intervening turn with anyone else breaks the link.
         if !["there", "where", "look", "check"]
@@ -183,12 +232,15 @@ fn question<'a>(
             .take(4)
             .take_while(|turn| {
                 turn.play().is_some_and(|record| {
-                    record.policy == POLICY && record.narration.speaker == *speaker
+                    (record.policy == POLICY
+                        || (wording == QuestionWording::AddressedFollowup
+                            && record.policy == GIFT_REPLY_POLICY))
+                        && record.narration.speaker == speaker
                 })
             })
-            .find_map(|turn| match &turn.request().intent {
-                Intent::Dialogue { text, .. } => subject(&prose_words(text)),
-                _ => None,
+            .find_map(|turn| {
+                let (text, listener, _) = addressed_speech(&turn.request().intent)?;
+                (listener == speaker).then(|| subject(&prose_words(text))).flatten()
             })
     })?;
     let conditional = if wording == QuestionWording::BeforeConditionalAnswers {
@@ -197,6 +249,7 @@ fn question<'a>(
         conditional_consequence(asked, speaker)
     };
     Some(Question {
+        kind,
         speaker,
         #[cfg(feature = "host")]
         words: text,
@@ -238,7 +291,7 @@ pub(crate) fn execute(
     let approved = engine.preview(request, &proposal)?;
     let question = question(engine, request, QuestionWording::AddressedFollowup)
         .ok_or(Error::Agency)?;
-    let event_ids = reply_events(engine, &approved, question.speaker)?;
+    let event_ids = reply_events(engine, &approved, &question)?;
     profile.validate()?;
     let mut trace = Trace {
         sink,
@@ -280,7 +333,7 @@ pub(crate) fn execute(
     let mut receipt = approved;
     let record = PlayRecord {
         version: PLAY_VERSION,
-        policy: POLICY.into(),
+        policy: question.kind.policy().into(),
         prompt_version: PROMPT_VERSION.into(),
         profile: profile.clone(),
         repairs: 0,
@@ -309,21 +362,35 @@ pub(crate) fn execute(
     Ok(receipt)
 }
 
-fn reply_events(engine: &Engine, approved: &Receipt, speaker: &str) -> Result<Vec<u64>, Error> {
-    let [event] = approved.events() else {
-        return Err(Error::Agency);
+fn reply_events(engine: &Engine, approved: &Receipt, question: &Question<'_>) -> Result<Vec<u64>, Error> {
+    let player = &engine.seed().player;
+    let speaker = question.speaker;
+    let event = match (question.kind, approved.events()) {
+        (ReplyKind::Dialogue, [say]) => say,
+        (ReplyKind::PotionGift, [gift, say]) => {
+            let Effect::Given { item, from, to, quantity } = gift.outcome() else {
+                return Err(Error::Agency);
+            };
+            if item != "potion" || from != player || to != speaker || *quantity != 1
+                || !gift.witnesses().contains(player) || !gift.witnesses().contains(speaker)
+            {
+                return Err(Error::Agency);
+            }
+            say
+        }
+        _ => return Err(Error::Agency),
     };
     let Effect::Said(claim) = event.outcome() else {
         return Err(Error::Agency);
     };
-    if claim.speaker != engine.seed().player
+    if &claim.speaker != player
         || claim.audience.len() != 1
         || !claim.audience.contains(speaker)
         || !event.witnesses().contains(speaker)
     {
         return Err(Error::Agency);
     }
-    Ok(vec![event.sequence()])
+    Ok(approved.events().iter().map(|event| event.sequence()).collect())
 }
 
 fn reply_matches(record: &PlayRecord, question: &Question<'_>) -> bool {
@@ -357,14 +424,14 @@ pub(crate) fn validate(
             && question(engine, approved.request(), QuestionWording::BeforeConditionalAnswers)
                 .is_some_and(|previous| reply_matches(record, &previous)));
     if record.version != PLAY_VERSION
-        || record.policy != POLICY
+        || record.policy != current.kind.policy()
         || record.repairs != 0
         || record.context.is_some()
         || record.context_policy.is_some()
         || record.scene.is_some()
         || record.story_presentation.is_some()
         || record.narration.speaker != current.speaker
-        || record.narration.event_ids != reply_events(engine, approved, current.speaker)?
+        || record.narration.event_ids != reply_events(engine, approved, &current)?
         || !matches!(record.stages.as_slice(), [stage] if stage.stage == "total" && stage.elapsed_ms <= 120_000)
         || !valid_reply
     {

@@ -10,7 +10,7 @@ import {
     scriptedAdventureDialogue,
     type LanternAdventure,
 } from "./lantern-adventure";
-import type { PlayView } from "./model";
+import type { PlayView, Receipt } from "./model";
 
 type Topic =
     | "passengers"
@@ -255,6 +255,17 @@ function contextualTopic(
     return undefined;
 }
 
+export function scopedReplyKind(
+    receipt: Pick<Receipt, "play">,
+): "dialogue" | "after-action" | undefined {
+    switch (receipt.play?.policy) {
+        case "scoped-authored-dialogue-v1":
+            return "dialogue";
+        case "scoped-authored-action-reply-v1":
+            return "after-action";
+    }
+}
+
 // The native scoped answer already attaches its words to a private listener.
 // Keep a follow-up with an explicit reference to that answer on this route.
 function followsScopedReply(
@@ -265,8 +276,8 @@ function followsScopedReply(
     const last = play.receipts.at(-1);
     if (
         !last ||
-        last.play?.policy !== "scoped-authored-dialogue-v1" ||
-        last.play.narration?.speaker !== listener ||
+        !scopedReplyKind(last) ||
+        last.play?.narration?.speaker !== listener ||
         last.events.at(-1)?.sequence !== play.revision ||
         !/\b(?:there|where|look|check)\b/.test(question)
     ) {
@@ -395,7 +406,7 @@ export function resolveGoalConversation(
 function saidAtHead(play: PlayView): Speech | undefined {
     const latest = play.receipts.at(-1);
     if (latest?.events.at(-1)?.sequence !== play.revision) return;
-    if (latest.play?.policy === "scoped-authored-dialogue-v1") return;
+    if (scopedReplyKind(latest)) return;
     if (
         latest.request.intent.kind === "free_text" &&
         latest.play &&

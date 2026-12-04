@@ -234,6 +234,14 @@ fn player_data_dir(
     Ok(root)
 }
 
+#[cfg(all(windows, not(feature = "dev-harness")))]
+fn show_windows_reader_error(title: windows::core::PCWSTR, message: windows::core::PCWSTR) {
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+
+    // No WebView is available to show this error.
+    unsafe { MessageBoxW(None, message, title, MB_OK | MB_ICONERROR) };
+}
+
 fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn std::error::Error>> {
     let epoch = app
         .state::<WorkspaceState>()
@@ -392,7 +400,17 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
         .on_navigation(allows_app_navigation)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .initialization_script(script)
-        .build()?;
+        .build();
+    #[cfg(all(windows, not(feature = "dev-harness")))]
+    if !reopened && matches!(&window, Err(tauri::Error::Runtime(_))) {
+        use windows::core::w;
+
+        show_windows_reader_error(
+            w!("LocalLore could not open the reader"),
+            w!("Microsoft Edge WebView2 was detected, but the LocalLore reader could not open.\n\nFor a portable copy, extract the whole ZIP to a new, shorter, writable folder. Keep your original folder. To bring your saves along, quit LocalLore and copy the entire Player Data folder beside the new executable before opening it.\n\nIf you installed through Steam, verify the installed files. Open Quick start.md in the install folder for more help."),
+        );
+    }
+    let window = window?;
     if secondary {
         let primary = app
             .primary_monitor()?
@@ -529,18 +547,12 @@ fn main() {
 
     #[cfg(all(windows, not(feature = "dev-harness")))]
     if tauri::webview_version().is_err() {
-        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
         use windows::core::w;
 
-        // This prompt must work before the WebView can render the reader.
-        unsafe {
-            MessageBoxW(
-                None,
-                w!("LocalLore could not start its Windows reader.\n\nInstall or repair Microsoft Edge WebView2 Evergreen Runtime (x64), then try again.\n\nOpen Quick start.md in the LocalLore install folder for the Microsoft download link. In Steam, use Library > LocalLore > Properties > Installed Files > Browse."),
-                w!("LocalLore needs WebView2"),
-                MB_OK | MB_ICONERROR,
-            );
-        }
+        show_windows_reader_error(
+            w!("LocalLore needs WebView2"),
+            w!("LocalLore could not start its Windows reader.\n\nInstall or repair Microsoft Edge WebView2 Evergreen Runtime (x64), then try again.\n\nOpen Quick start.md in the LocalLore install folder for the Microsoft download link. In Steam, use Library > LocalLore > Properties > Installed Files > Browse."),
+        );
         std::process::exit(1);
     }
 

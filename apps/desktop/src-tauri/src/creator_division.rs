@@ -674,6 +674,28 @@ pub(super) fn trial_sighting(
     })
 }
 
+pub(super) fn player_view_check(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let source = scene.player_view_check?;
+    let prompt = format!(
+        "You are {}. Your outlook: {}. The visitor follows their agreed observation role in {}. You completed only your own part. Their view and the outcome are still unknown to you. Choose ask to invite their account or limit to say what you cannot vouch for.",
+        scene.speaker, scene.disposition, json!(draft),
+    );
+    let choice = ask_model(prompt, "view", &["ask", "limit"], 24, &mut generate)?;
+    let line = Engine::player_view_check_line(&choice)?;
+    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,
+        "division":{"step":"observer_check","source":source,"choice":choice}}));
+    let label = "Compare from your own position";
+    (checked(&text, label).as_deref() == Some("Player checks agreed view")).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    })
+}
+
 pub(super) fn player_comparison_report(
     scene: &WayfindingScene,
     draft: &str,
@@ -681,10 +703,10 @@ pub(super) fn player_comparison_report(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let (source, report) = scene.player_comparison_report.as_ref()?;
+    let (source, report, from_check) = scene.player_comparison_report.as_ref()?;
     let prompt = format!("You are {}. The traveler was the observer in the completed comparison. They report {}. Choose keep_account to use their viewpoint or check_again if you would want a second view. Let the report remain theirs.", scene.speaker,json!(report));
     let choice = ask_model(prompt, "report", &["keep_account", "check_again"], 24, &mut generate)?;
-    let line = Engine::player_comparison_line(&choice, draft)?;
+    let line = Engine::player_comparison_line(&choice, draft, *from_check)?;
     let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,
         "division":{"step":"observer_report","source":source,"choice":choice,"comparison_details":true}}));
     let label = "Record your comparison";

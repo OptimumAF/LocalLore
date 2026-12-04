@@ -155,8 +155,12 @@ A question about completed assigned work can cite the accepted fulfillment
 only when the player and every listener witnessed it. The spoken account
 credits the helper and distinguishes another participant's agreed role from
 an observed result. It records a linked recollection without performing either
-role or deciding what the other participant saw. Older account selectors and
-receipts retain their existing meaning.
+role or deciding what the other participant saw. A later comparison by the
+player can cite that same fulfilled role and record the attempted view. The
+player’s named reference remains a proposed comparison, and a later report
+records their account. The helper’s fulfillment, each position, and any
+physical result remain governed by their own evidence. Older account selectors
+and receipts retain their existing meaning.
 
 ## Inference boundary and bounds
 

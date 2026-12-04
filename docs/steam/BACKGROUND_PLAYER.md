@@ -42,6 +42,16 @@ With a pending voice, run the following command in the same session. The first r
 node apps/desktop/player.mjs evening send '{"choice":"Retry local reply"}'
 ~~~
 
+### Lantern Quay
+
+Use `begin`, `resume`, `draft`, and `view` in Lantern Quay as in Studio stories. To submit a Lantern Quay turn, click its ordinary **Send** button and read the visible transcript. The receipt-aware `send` command and its recovery options apply to the Studio-style reader.
+
+~~~powershell
+node apps/desktop/player.mjs evening draft '{"text":"I give the potion to Mira."}'
+node apps/desktop/player.mjs evening click '{"name":"Send"}'
+node apps/desktop/player.mjs evening view
+~~~
+
 ## Creator files
 
 Use a new session for each fresh catalog. The session's exchange directory stands in for an operating-system picker. Put the title to import there as story.locallore-title. Start the authored opening through Discover or Library after import. An adventure uses the archive preview, consent and import controls and the name adventure.json. Inspect the conflict preview before confirming. Export the private adventure only to someone who should receive its play history. The native transfer service limits its reads and writes to the session exchange.

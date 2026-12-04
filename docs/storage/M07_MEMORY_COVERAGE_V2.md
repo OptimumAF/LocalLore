@@ -6,6 +6,22 @@ generation, change canonical history, or complete M07. Claims/evidence belong to
 #11, not this document as a second tracker. Existing packet-v1 APIs/bytes, Store
 schema2 and the current compiler/Play path are unchanged.
 
+## Domain2 native source
+
+Before encoding or persisting a Domain2 packet, native code can use
+`Store::rebuild_domain2_memory_source` to read a bounded actor-observation
+window from the selected SQLite history. It requires the actual story, branch,
+observer, and head to match the selected native history. The exclusive start
+and inclusive end must both be completed canonical-record boundaries.
+Author-only intervals advance that range without adding an observation.
+
+The window retains known-as-observed discoveries and an opaque native prefix
+identity. It uses the Core actor visitor for visibility and enforces the
+existing 128-record, 256-observation and 1 MiB summed encoded-observation
+limits. A range over a limit is refused as a unit. This is an in-memory
+source for future maintenance. The stored Packet 2 format and current raw
+Domain2 generation path keep their existing contracts.
+
 ## Authority and API
 
 `locallore::memory_coverage` reads an already validated immutable Engine. The

@@ -162,6 +162,11 @@ records their account. The helper’s fulfillment, each position, and any
 physical result remain governed by their own evidence. Older account selectors
 and receipts retain their existing meaning.
 
+A direct question about a previous report may quote the player's own
+accepted speech to a listener who heard it. That reply attributes the words to
+the player and preserves the existing facts and audience. Replay checks this
+attribution against the same accepted history.
+
 ## Inference boundary and bounds
 
 `GenerationRequest` supplies immutable scope/turn/revision, profile/schema IDs,

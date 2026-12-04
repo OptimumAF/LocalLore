@@ -121,14 +121,35 @@ pub(super) fn situated_account(query: &[String], facts: &[&str]) -> Option<Vec<(
     Some(choices.into_iter().take(6).collect())
 }
 
+fn perception_target(query: &[String]) -> Option<&[String]> {
+    let start = query.iter().position(|word| matches!(word.as_str(),
+        "what" | "which" | "see" | "hear" | "visible" | "make"))?;
+    let clause = &query[start..];
+    let qualifier = clause.iter().position(|word| matches!(word.as_str(), "of" | "on"))?;
+    let target = &clause[qualifier + 1..];
+    let end = target.iter().position(|word| matches!(word.as_str(),
+        "from" | "at" | "in" | "before" | "while" | "can" | "could" | "is" | "are"
+        | "do" | "does" | "would" | "you" | "we")).unwrap_or(target.len());
+    Some(&target[..end])
+}
+
 fn perception_object(query: &[String]) -> Option<&str> {
-    let topic = query.iter().position(|word| matches!(word.as_str(), "what" | "which" | "see" | "hear" | "visible" | "make"));
-    topic.and_then(|start| {
-        let clause = &query[start..];
-        let qualifier = clause.iter().position(|word| matches!(word.as_str(), "of" | "on"))?;
-        clause[qualifier + 1..].iter()
-            .take_while(|word| !matches!(word.as_str(), "from" | "at" | "in" | "before" | "while" | "can" | "could" | "is" | "are" | "do" | "does" | "would" | "you" | "we"))
-            .filter(|word| voice_keyword(word)).last().map(|word| noun_key(word))
+    perception_target(query)?.iter().filter(|word| voice_keyword(word))
+        .last().map(|word| noun_key(word))
+}
+
+// A row and its seats name the same area. Match a group of seats or a
+// row, rather than treating a single seat as evidence about the whole row.
+fn seating_area(terms: &[String]) -> Option<&'static str> {
+    terms.windows(2).find_map(|pair| {
+        if !matches!(pair[1].as_str(), "row" | "seats") {
+            return None;
+        }
+        match pair[0].as_str() {
+            "back" | "rear" | "last" => Some("rear"),
+            "front" | "first" => Some("front"),
+            _ => None,
+        }
     })
 }
 
@@ -240,6 +261,7 @@ pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String>
         return Vec::new();
     }
     let object = perception_object(query);
+    let area = seeing.then(|| seating_area(perception_target(query)?)).flatten();
     let mut lines: Vec<_> = facts.iter().flat_map(|s|s.split_inclusive(['.', '!', '?'])).map(str::trim)
         .filter(|s|s.len() <= 230 && s.ends_with('.') && {
             let s = s.to_lowercase();
@@ -252,9 +274,17 @@ pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String>
     lines.into_iter().filter(|line|{
         let lower=line.to_lowercase();
         let auditory = [" hear", "earshot", "audible"].iter().any(|w|lower.contains(w));
+        // The words after the negative sight verb name what is hidden.
+        // A row mentioned as the origin is not the object of that restriction.
+        let same_area = area.is_some_and(|area| ["cannot see ", "can't see ",
+            "cannot make out ", "can't make out "].iter().any(|verb| {
+            lower.split_once(verb).is_some_and(|(_, target)| {
+                seating_area(&words(target).collect::<Vec<_>>()) == Some(area)
+            })
+        }));
         ((seeing && !auditory) || (hearing && auditory))
-            && object.is_none_or(|object| words(line).any(|word| noun_key(&word) == object))
-            && (voice_relevance(query,line)>0 ||
+            && (same_area || object.is_none_or(|object| words(line).any(|word| noun_key(&word) == object)))
+            && (same_area || voice_relevance(query,line)>0 ||
             query.iter().any(|w|matches!(w.as_str(),"from"|"position"|"personally"|"actually"|"viewpoint")))
     }).take(4).map(str::to_owned).collect()
 }

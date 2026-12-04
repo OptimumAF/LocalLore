@@ -176,6 +176,42 @@ export function valueText(value: unknown): string {
             .join(" · ");
     return String(value);
 }
+function provenanceLabel(key: string): string {
+    let parts: unknown;
+    try {
+        parts = JSON.parse(key);
+    } catch {
+        return "Evidence source";
+    }
+    if (
+        !Array.isArray(parts) ||
+        !parts.every((part) => typeof part === "string")
+    ) {
+        return "Evidence source";
+    }
+    const [kind, subject, detail, dimension] = parts as string[];
+    const label = (value: string) => words(value).replace(/\s+/g, " ").trim();
+    if (kind === "clock" && parts.length === 1) return "Story time";
+    if (kind === "field" && parts.length === 3) {
+        return `${subject} · ${label(detail)}`;
+    }
+    if (kind === "relationship" && parts.length === 4) {
+        return `${subject} to ${detail} · ${label(dimension)}`;
+    }
+    if (kind === "belief" && parts.length === 3) {
+        return `Belief · ${subject} · ${detail}`;
+    }
+    if (
+        parts.length === 2 &&
+        ["promise", "truth", "statement", "discovery", "observed"].includes(
+            kind,
+        )
+    ) {
+        return `${kind === "observed" ? "Observation" : label(kind)} · ${subject}`;
+    }
+    return "Evidence source";
+}
+
 export function rowLabel(row: Row): string {
     switch (row.kind) {
         case "clock":
@@ -193,7 +229,7 @@ export function rowLabel(row: Row): string {
         case "promise":
             return `${row.from} → ${row.to} · ${row.id}`;
         case "provenance":
-            return words(row.key);
+            return provenanceLabel(row.key);
         case "change":
             return (
                 rowLabel(row.after ?? row.before!) +

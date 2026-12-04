@@ -22,6 +22,11 @@ export function MemoryMaintenancePanel({
     );
     if (!context || !maintenance.matchesContext(context)) return null;
     const job = s.reply?.maintenance.job;
+    const actorLabels =
+        s.actors?.choices.map(
+            (actor) => actor.label.trim() || actor.observer,
+        ) ?? [];
+    const actorNames = actorLabels.map((label) => label.toLowerCase());
     const title = statusOnly
         ? "current-memory-job-status-title"
         : "memory-maintenance-title";
@@ -131,7 +136,13 @@ export function MemoryMaintenancePanel({
                                 <option value="">Choose a character</option>
                                 {s.actors.choices.map((actor, slot) => (
                                     <option value={slot} key={actor.observer}>
-                                        {actor.label || actor.observer}
+                                        {actorLabels[slot]}
+                                        {actorNames.indexOf(
+                                            actorNames[slot],
+                                        ) !==
+                                        actorNames.lastIndexOf(actorNames[slot])
+                                            ? " (" + actor.observer + ")"
+                                            : ""}
                                     </option>
                                 ))}
                             </select>

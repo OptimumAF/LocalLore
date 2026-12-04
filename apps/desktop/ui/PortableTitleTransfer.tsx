@@ -21,7 +21,7 @@ import { normalizeCreatorRules } from "./creator-rules";
 
 type Definition = Omit<CreatorDraft, "id">;
 type SelectedTitle = { definition: Definition; key: string };
-type CachedItem = { id: string; title?: string; edition?: string; error?: string };
+type CachedItem = { id: string; title?: string; edition?: string; editionNumber?: number | null; error?: string };
 type CachePage = { items: CachedItem[]; more: boolean };
 
 const portraitPrefix = "data:image/webp;base64,";
@@ -49,6 +49,8 @@ function presentFailure(failure: unknown, action: "import" | "export") {
             "The selected file couldn't be read. Try opening a local copy.",
         WorkshopReadFailed: "The downloaded Workshop folder could not be read.",
         WorkshopUnavailable: "There is no Workshop download folder for this installation.",
+        WorkshopEditionChanged: "This Workshop title changed. Check downloads to review the current edition.",
+        WorkshopDownloadUnavailable: "This Workshop title file is unavailable. Check its status in Steam, then check downloads again.",
         InvalidTitleExtension:
             "Use the .locallore-title extension for the saved file.",
         TitleWriteFailed:
@@ -282,7 +284,10 @@ export function PortableTitleImport({
         } finally { setPending(false); }
     }
 
-    async function select(trigger: HTMLButtonElement, workshopItemId?: string) {
+    async function select(
+        trigger: HTMLButtonElement,
+        workshop?: { id: string; editionKey: string },
+    ) {
         importTrigger.current = trigger;
         nextFocus.current = "trigger";
         setSelection(undefined);
@@ -293,7 +298,7 @@ export function PortableTitleImport({
         try {
             const picked = (await window.__TAURI__.core.invoke(
                 "portable_title_select",
-                { workshopItemId },
+                { workshopItemId: workshop?.id, workshopEditionKey: workshop?.editionKey },
             )) as SelectedTitle | null;
             if (!picked) return;
             if (!/^[0-9a-f]{32}$/.test(picked.key))
@@ -390,15 +395,20 @@ export function PortableTitleImport({
                 <p>Find title files already on this computer. Preview an edition before adding it to your library. Existing episodes keep their own copy.</p>
                 <button type="button" className="shell-secondary" disabled={pending} onClick={() => void scanDownloads()}>Check downloads</button>
                 {downloads && !downloads.items.length && <p role="status">No downloaded LocalLore Workshop title files were found.</p>}
-                {!!downloads?.items.length && <ul>{downloads.items.map(item =>
-                    <li key={item.id}>{item.title && item.edition ? <>
-                        <button type="button" className="shell-secondary" disabled={pending} onClick={(event) => void select(event.currentTarget, item.id)}>
-                            Preview {item.title} · {item.edition.slice(-8)}
+                {!!downloads?.items.length && <ul>{downloads.items.map(({ id, title, edition, editionNumber, error }) =>
+                    <li key={id}>{title && edition ? <>
+                        <button type="button" className="shell-secondary" disabled={pending} onClick={(event) => void select(event.currentTarget, { id, editionKey: edition })}>
+                            Preview {title}{editionNumber != null ? ` · Edition ${editionNumber}` : ""} · Item {id}
                         </button>
-                        <TitleReport item={item.id} title={item.title} edition={item.edition} />
+                        <TitleReport
+                            item={id}
+                            title={title}
+                            publicEdition={editionNumber}
+                            localReference={edition}
+                        />
                     </> : <>
-                        <span>Item {item.id} · {presentFailure(item.error, "import")}</span>
-                        <TitleReport item={item.id} problem={presentFailure(item.error, "import")} />
+                        <span>Item {id} · {presentFailure(error, "import")}</span>
+                        <TitleReport item={id} problem={presentFailure(error, "import")} />
                     </>}</li>
                 )}</ul>}
                 {downloads?.more && <button type="button" disabled={pending}

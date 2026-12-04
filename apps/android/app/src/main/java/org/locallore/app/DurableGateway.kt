@@ -159,7 +159,8 @@ internal class DurableGateway(
         }
         fields(workspace, setOf("persistent", "location", "schema_version", "database_schema_version", "stories"))
         check(workspace.get("persistent") == true && count(workspace, "schema_version") == 1L)
-        check(count(workspace, "database_schema_version") == 5L)
+        // This reader supports the verified predecessor and its paired-method Store migration.
+        check(count(workspace, "database_schema_version") in 5L..6L)
         text(workspace, "location")
         val rows = workspace.get("stories") as? JSONArray ?: error("Wire")
         check(rows.length() <= 256)
@@ -303,10 +304,8 @@ internal class DurableGateway(
         val presentation = PlayerPresentationWire.decode(view, owner.scope, playerRevision)
         val nativeObserver = presentation.observer
         val workspace = workspace()
-        // Host-v1's workspace contract and the SQLite implementation have separate versions.
-        val databaseSchema = workspace.getInt("database_schema_version")
-        check(databaseSchema == 5)
         val stories = workspaceStories(workspace)
+        val databaseSchema = workspace.getInt("database_schema_version")
         val root = checkNotNull(stories.singleOrNull { it.story == owner.scope.story })
         val timelines = decodeTimelines(call(command("branches").put("story", root.story)), root)
         val current = checkNotNull(timelines.singleOrNull { it.branch == owner.scope.branch })

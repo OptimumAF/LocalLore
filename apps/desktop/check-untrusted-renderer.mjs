@@ -1,5 +1,6 @@
 // App-owned headless check. The saved state is synthetic; this is not WebView or IPC evidence.
 import assert from "node:assert/strict";
+import { ownedChromiumOptions } from "./owned-chromium.mjs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -112,11 +113,10 @@ const assets = new Map([
         },
     ],
 ]);
-const browser = await chromium.launch({
-    headless: true,
+const browser = await chromium.launch(await ownedChromiumOptions(chromium, {
     timeout: 10_000,
     args: ["--host-resolver-rules=MAP * ~NOTFOUND"],
-});
+}));
 let snapshot, png;
 try {
     const context = await browser.newContext({

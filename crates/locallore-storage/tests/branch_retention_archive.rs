@@ -673,7 +673,7 @@ fn legacy_v2_schema3_and4_import_replay_and_reexport_preserve_retired_history() 
     let original: Value = serde_json::from_slice(archive.bytes()).unwrap();
     assert_eq!(original["version"], 2);
     assert_eq!(original["payload"]["domain_version"], 1);
-    assert_eq!(original["payload"]["source_database_schema_version"], 5);
+    assert_eq!(original["payload"]["source_database_schema_version"], 6);
     validate_archive(archive.bytes(), &|| false).unwrap();
 
     for schema in [3, 4] {
@@ -753,7 +753,7 @@ fn legacy_v2_schema3_and4_import_replay_and_reexport_preserve_retired_history() 
         let mut only_metadata_changed: Value = serde_json::from_slice(exported.bytes()).unwrap();
         assert_eq!(
             only_metadata_changed["payload"]["source_database_schema_version"],
-            5
+            6
         );
         // Restore exactly these two fields to compare the complete historical
         // envelope; never normalize receipts, lineage or projection digests.
@@ -776,7 +776,7 @@ fn future_v2_source_schema_refuses_before_import_without_partial_or_existing_sto
     validate_archive(archive.bytes(), &|| false).unwrap();
     let mut future: Value = serde_json::from_slice(archive.bytes()).unwrap();
     assert_eq!(future["version"], 2);
-    future["payload"]["source_database_schema_version"] = json!(6);
+    future["payload"]["source_database_schema_version"] = json!(7);
     rehash(&mut future);
     let future_bytes = bytes(&future);
 

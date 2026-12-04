@@ -412,7 +412,7 @@ fn durable_play25_discovery_archive3_roundtrip_preserves_observation_sources_and
     let wire: Value = serde_json::from_slice(archive.bytes()).unwrap();
     assert_eq!(wire["version"], 3);
     assert_eq!(wire["payload"]["domain_version"], 2);
-    assert_eq!(wire["payload"]["source_database_schema_version"], 5);
+    assert_eq!(wire["payload"]["source_database_schema_version"], 6);
     let validated = validate_archive(archive.bytes(), &|| false).unwrap();
     assert_eq!(
         serde_json::to_value(validated.preview()).unwrap(),

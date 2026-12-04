@@ -12,6 +12,10 @@ from unittest.mock import patch
 import zipfile
 from zlib import crc32
 
+from runpy import run_path
+
+gui_executable_header = run_path(str(Path(__file__).with_name("desktop_package_fixture.py")))["gui_executable_header"]
+
 spec = importlib.util.spec_from_file_location("desktop_package", Path(__file__).with_name("desktop-package.py"))
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
@@ -28,7 +32,7 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(self.pin.stop)
 
     def files(self):
-        files = {"LocalLore Desktop.exe": b"MZ synthetic application, never executed",
+        files = {"LocalLore Desktop.exe": gui_executable_header(),
                  "runtime/locallore-llama-worker.exe": self.worker,
                  "runtime/profile-v1.json": package.encode({"runtime_commit": package.RUNTIME_COMMIT, "downloads": False}),
                  "LICENSE": b"synthetic license", "README.txt": b"synthetic readme"}

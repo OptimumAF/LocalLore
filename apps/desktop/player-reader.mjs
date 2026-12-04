@@ -5,6 +5,7 @@ import { readFile, realpath, stat, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { ownedChromiumOptions } from "./owned-chromium.mjs";
 import { DatabaseSync } from "node:sqlite";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -296,7 +297,7 @@ export async function createPlayer(paths, options) {
             fingerprint.embeddedRendererVerified = true;
         }
         // Never connect to an existing browser, persistent user profile, or Steam.
-        browser = await chromium.launch({ headless: true });
+        browser = await chromium.launch(await ownedChromiumOptions(chromium));
         const viewport = options.viewport || { width: 1100, height: 850 };
         if (
             ![viewport.width, viewport.height].every(

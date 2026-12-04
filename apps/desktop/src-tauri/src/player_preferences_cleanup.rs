@@ -602,6 +602,30 @@ fn finalize_cleanup(
         ],
     )
     .map_err(|_| "Io")?;
+    // Keep the existing reservation value readable by earlier Desktop builds.
+    // The completed native provenance never passes through player preferences.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS native_template_removal_provenance (
+             story TEXT PRIMARY KEY NOT NULL,
+             receipt TEXT NOT NULL
+         )",
+    )
+    .map_err(|_| "Io")?;
+    let provenance = serde_json::json!({
+        "version": 1,
+        "template": locallore::lantern_adventure::SEED_ID,
+        "nonce": expected.nonce,
+        "story": expected.story,
+        "root": expected.root,
+        "removed_revision": expected.revision,
+        "database": expected.database,
+    });
+    tx.execute(
+        "INSERT INTO native_template_removal_provenance (story, receipt) VALUES (?1, ?2)
+         ON CONFLICT(story) DO UPDATE SET receipt = excluded.receipt",
+        params![expected.story, provenance.to_string()],
+    )
+    .map_err(|_| "Io")?;
     tx.execute(
         "DELETE FROM player_preferences WHERE preference_key = ?1",
         [format!("{PENDING_PREFIX}{}", expected.story)],
@@ -1271,6 +1295,7 @@ mod native_cleanup_oracle {
             .unwrap()
             .unwrap();
         assert_eq!(recovered, armed);
+        assert!(!table_exists(&sqlite, "native_template_removal_provenance").unwrap());
         drop(sqlite);
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
         assert_eq!(
@@ -1286,6 +1311,29 @@ mod native_cleanup_oracle {
             Err("CleanupHeld")
         );
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
+
+        let sqlite =
+            Connection::open_with_flags(&fixture.prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert!(!table_exists(&sqlite, "native_template_removal_provenance").unwrap());
+        drop(sqlite);
+
+        let blocked = Connection::open(&fixture.prefs).unwrap();
+        blocked
+            .execute_batch("CREATE TABLE native_template_removal_provenance (unusable TEXT)")
+            .unwrap();
+        assert_eq!(
+            finalize_cleanup(&fixture.canon, &fixture.prefs, &recovered),
+            Err("Io")
+        );
+        assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
+        assert_eq!(
+            lookup_pending(&blocked, &fixture.target.story).unwrap(),
+            Some(recovered.clone())
+        );
+        blocked
+            .execute_batch("DROP TABLE native_template_removal_provenance")
+            .unwrap();
+        drop(blocked);
 
         let startup = command
             .env("LOCALLORE_PENDING_ORACLE_STARTUP", "1")
@@ -1309,11 +1357,52 @@ mod native_cleanup_oracle {
         );
         drop(crate::WorkspaceState::new(fixture.canon.clone()).unwrap());
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), after);
-        assert!(lookup_pending(
-            &Connection::open_with_flags(&fixture.prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap(),
-            &fixture.target.story,
-        )
-        .unwrap()
-        .is_none());
+        assert_eq!(
+            exchange(&fixture.prefs, Snapshot::new(), Changes::new()).unwrap(),
+            after
+        );
+        let reopened =
+            Connection::open_with_flags(&fixture.prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert!(lookup_pending(&reopened, &fixture.target.story)
+            .unwrap()
+            .is_none());
+        let reservation: String = reopened
+            .query_row(
+                "SELECT value FROM player_preferences WHERE preference_key = ?1",
+                [format!("{RECEIPT_PREFIX}{}", fixture.target.story)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(reservation, RETIRED_LANTERN);
+        let (story, receipt): (String, String) = reopened
+            .query_row(
+                "SELECT story, receipt FROM native_template_removal_provenance",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(story, fixture.target.story);
+        assert_eq!(
+            serde_json::from_str::<Value>(&receipt).unwrap(),
+            json!({
+                "version": 1,
+                "template": lantern_adventure::SEED_ID,
+                "nonce": recovered.nonce,
+                "story": recovered.story,
+                "root": recovered.root,
+                "removed_revision": recovered.revision,
+                "database": recovered.database,
+            })
+        );
+        assert_eq!(
+            reopened
+                .query_row(
+                    "SELECT COUNT(*) FROM native_template_removal_provenance",
+                    [],
+                    |row| { row.get::<_, u64>(0) }
+                )
+                .unwrap(),
+            1
+        );
     }
 }

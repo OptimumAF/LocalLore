@@ -1224,3 +1224,41 @@ fn maximal_escaped_author_fields_roundtrip_full_wrapper_and_private_reason() {
             .created
     );
 }
+
+#[test]
+#[ignore = "writes disposable archive inputs to a caller-owned D: fixture directory"]
+fn produce_exact_schema5_archive_roster_for_schema6() {
+    use std::io::Write;
+
+    let output = PathBuf::from(std::env::var_os("LOCALLORE_SCHEMA5_ARCHIVE_DIR").unwrap());
+    let temp = Temp::new();
+    let mut source = temp.open("schema5-roster.sqlite");
+    assert_eq!(source.info().unwrap().schema_version, 5);
+
+    let root = create(&mut source, "schema5-archive-roster");
+    wait(&mut source, &root, "root-turn");
+    let ordinary = source.export_archive(&root.story, &|| false).unwrap();
+
+    let parent = fork(&mut source, &root, "retained-parent", 1);
+    wait(&mut source, &parent, "parent-turn");
+    let child = fork(&mut source, &parent, "live-child", 2);
+    assert_eq!(retire(&mut source, &parent), Some(2));
+    let retained = source.export_archive(&root.story, &|| false).unwrap();
+
+    let (corrected, _) = author(&mut source, &child, "corrected", "OBSERVED_A", "PRIVATE_B");
+    apply(
+        &mut source,
+        &corrected,
+        "native-observation",
+        vec![Command::Discover { fact: "relic-location".into() }],
+    );
+    let mixed = source.export_archive(&root.story, &|| false).unwrap();
+
+    for (expected, archive) in [(1, ordinary), (2, retained), (3, mixed)] {
+        assert_eq!(archive.preview().version, expected);
+        let path = output.join(format!("native-v5-archive{expected}.json"));
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+            .unwrap().write_all(archive.bytes()).unwrap();
+        println!("Archive {expected} SHA-256: {:x}", Sha256::digest(archive.bytes()));
+    }
+}

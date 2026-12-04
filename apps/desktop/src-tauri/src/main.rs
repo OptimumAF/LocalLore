@@ -18,6 +18,7 @@ mod author_ipc;
 mod author_ipc_review;
 mod capture_exports;
 mod close_gate;
+mod timeline_retirement;
 mod comparison_commands;
 mod comparison_native_commands;
 #[cfg(feature = "dev-harness")]
@@ -81,6 +82,7 @@ struct Reopen(AtomicBool);
 
 struct WorkspaceState {
     close_gate: std::sync::Mutex<close_gate::CloseGate>,
+    timeline_retirement: Arc<timeline_retirement::TimelineRetirement>,
     incarnation: String,
     path: std::path::PathBuf,
     lease: Arc<WindowLease>,
@@ -92,6 +94,7 @@ impl WorkspaceState {
     fn new(path: std::path::PathBuf) -> Result<Self, String> {
         Ok(Self {
             close_gate: std::sync::Mutex::new(close_gate::CloseGate::default()),
+            timeline_retirement: Arc::default(),
             incarnation: exports::identifier()?,
             path,
             lease: Arc::new(WindowLease::default()),
@@ -589,6 +592,7 @@ fn main() {
             author_ipc::author_commit_start,
             author_ipc::author_lookup_start,
             author_ipc::author_preview_discard,
+            timeline_retirement::branch_retirement,
             fork_commands::fork_start,
             fork_commands::fork_lookup,
             fork_commands::fork_boundaries,
@@ -672,6 +676,7 @@ fn main() {
         author_ipc::author_commit_start,
         author_ipc::author_lookup_start,
         author_ipc::author_preview_discard,
+        timeline_retirement::branch_retirement,
         fork_commands::fork_start,
         fork_commands::fork_lookup,
         fork_commands::fork_boundaries,

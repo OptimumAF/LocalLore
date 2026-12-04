@@ -514,8 +514,11 @@ try {
     fork.restore(null);
 }
 const capture = new CaptureController(gateway, () => controller.readTrace());
-const timeline = new TimelineController(gateway, (scope) =>
-    resumeTimeline(controller, scope),
+const timeline = new TimelineController(
+    gateway,
+    (scope) => resumeTimeline(controller, scope),
+    (request) => invoke("branch_retirement", { request }),
+    () => controller.library(),
 );
 function sharedBrokerBlocked() {
     const retained = brokerRetention.get();
@@ -788,7 +791,9 @@ if (!driver) {
     await controller.refreshModel();
     const { model } = controller.get();
     if (
-        model?.imported && !model.loaded && !model.resident &&
+        model?.imported &&
+        !model.loaded &&
+        !model.resident &&
         loadOnLaunch(model, getPlayerPreference(modelOnLaunchKey))
     ) {
         void controller.modelAction("model_load");

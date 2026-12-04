@@ -1309,6 +1309,33 @@ impl Host {
             trace.clear();
         }
     }
+    /// Keep the reviewed anchor alive and prevent any affected timeline from
+    /// becoming active during its native retirement transaction.
+    pub fn with_inactive_timelines<T>(
+        &self,
+        anchor: &str,
+        scope: &Scope,
+        revision: u64,
+        affected: &[String],
+        apply: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let state = self.state.lock().map_err(|_| "Internal")?;
+        let active = state.sessions.get(anchor).ok_or("Closed")?;
+        if active.engine.scope() != scope || state.persistence.is_none() {
+            return Err("Scope".into());
+        }
+        if active.engine.revision() != revision {
+            return Err("Stale".into());
+        }
+        if state.sessions.values().any(|session| {
+            let active = session.engine.scope();
+            active.story == scope.story && affected.contains(&active.branch)
+        }) {
+            return Err("BranchActive".into());
+        }
+        apply()
+    }
+
     /// Remove only retired/collected targets. Retained descendant sessions stay live.
     pub fn invalidate_branches(&self, story: &str, branches: &[String]) {
         // Lifecycle cleanup must revoke capabilities even after gameplay poison;

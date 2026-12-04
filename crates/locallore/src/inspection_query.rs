@@ -711,6 +711,17 @@ fn collect(engine: &Engine, lens: &Lens, view: View) -> Result<Vec<Row>, QueryEr
         }
         View::Knowledge => knowledge_rows(engine, lens, &mut rows)?,
         View::Promises => {
+            // Accepted clock events are ordered by increasing fictional time.
+            // A later, unrelated wait does not explain when a deadline passed.
+            let clock_events = engine
+                .receipts()
+                .iter()
+                .flat_map(Receipt::events)
+                .filter_map(|event| match event.outcome() {
+                    Effect::TimeAdvanced { from, to } => Some((*from, *to, event.sequence())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
             for (id, promise) in &engine.state().commitments {
                 if let Some(observer) = &lens.actor {
                     let incoming_visible = &promise.to == observer
@@ -725,6 +736,15 @@ fn collect(engine: &Engine, lens: &Lens, view: View) -> Result<Vec<Row>, QueryEr
                 if let Some(id) = visible_promise.completed_by {
                     sources.push(lens.source(&Evidence::Event(id)));
                 }
+                let status = visible_promise.status(engine.state().story_time);
+                if status == "overdue" {
+                    let crossing = clock_events.partition_point(|&(_, to, _)| to <= promise.deadline);
+                    if let Some((_, _, sequence)) = clock_events.get(crossing).copied().filter(
+                        |&(from, _, sequence)| from <= promise.deadline && lens.sees(sequence),
+                    ) {
+                        sources.push(lens.source(&Evidence::Event(sequence)));
+                    }
+                }
                 rows.push(Row::Promise {
                     key: key(&["promise", id]),
                     id: id.clone(),
@@ -732,7 +752,7 @@ fn collect(engine: &Engine, lens: &Lens, view: View) -> Result<Vec<Row>, QueryEr
                     to: promise.to.clone(),
                     terms: promise.terms.clone(),
                     deadline: promise.deadline,
-                    status: visible_promise.status(engine.state().story_time).into(),
+                    status: status.into(),
                     return_item: promise.return_item.clone(),
                     sources,
                     origin: ValueOrigin::DerivedComparison,

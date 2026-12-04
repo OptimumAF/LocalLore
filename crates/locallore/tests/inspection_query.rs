@@ -387,6 +387,69 @@ fn directed_edges_and_promise_status_use_scoped_history_and_story_time() {
 }
 
 #[test]
+fn overdue_promise_cites_only_the_visible_wait_that_crossed_its_deadline() {
+    let mut engine = Engine::new(seed()).unwrap();
+    let scope = engine.scope().clone();
+    commit(
+        &mut engine,
+        "promise",
+        vec![Command::Promise {
+            id: "seen-promise".into(),
+            to: "mira".into(),
+            terms: "Return the potion".into(),
+            deadline: 120,
+            return_item: Some("potion".into()),
+        }],
+    );
+    commit(&mut engine, "due", vec![Command::Wait { ticks: 20 }]);
+    commit(&mut engine, "crossing", vec![Command::Wait { ticks: 1 }]);
+    commit(&mut engine, "later", vec![Command::Wait { ticks: 1 }]);
+
+    for version in [1, 2] {
+        let v = |sequence| match version {
+            1 => Source::Event(sequence),
+            _ => Source::ScopedEvent {
+                original_scope: scope.clone(),
+                sequence,
+            },
+        };
+        let mut q = request(&engine, View::Promises);
+        q.version = version;
+        q.at_revision = Some(2);
+        let due = query(&engine, &q, false).unwrap();
+        assert_eq!(due.story_time, 120);
+        assert!(due.rows.iter().any(|row| {
+            matches!(row, Row::Promise { id, status, sources, .. }
+                if id == "return-key" && status == "open"
+                && sources == &[Source::Seed(engine.seed().id.clone())])
+        }));
+
+        q.at_revision = None;
+        let later = query(&engine, &q, false).unwrap();
+        assert!(later.rows.iter().any(|row| {
+            matches!(row, Row::Promise { id, status, sources, .. }
+                if id == "return-key" && status == "overdue"
+                && sources == &[Source::Seed(engine.seed().id.clone()), v(3)])
+        }));
+
+        q.observer = Observer::Character { id: "mira".into() };
+        let private = query(&engine, &q, true).unwrap();
+        assert_eq!(private.rows.len(), 1);
+        assert!(matches!(&private.rows[0], Row::Promise { id, sources, .. }
+            if id == "seen-promise" && sources == &[v(1)]));
+    }
+    let child = engine.fork("after-due", 3).unwrap();
+    let mut q = request(&child, View::Promises);
+    q.version = 2;
+    let inherited = query(&child, &q, false).unwrap();
+    assert!(inherited.rows.iter().any(|row| {
+        matches!(row, Row::Promise { id, status, sources, .. }
+            if id == "return-key" && status == "overdue" && sources.contains(
+                &Source::ScopedEvent { original_scope: scope.clone(), sequence: 3 }))
+    }));
+}
+
+#[test]
 fn query_bounds_unsupported_views_versions_and_branch_limits_fail_honestly() {
     let engine = Engine::new(seed()).unwrap();
     let mut q = request(&engine, View::Profiles);

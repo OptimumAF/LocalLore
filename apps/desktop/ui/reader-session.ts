@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 import type { Controller } from "./controller";
 import { submitGoalTurn } from "./goal-turn-input";
 import { sameScope, structural, type Intent, type PlayView } from "./model";
@@ -13,6 +13,7 @@ import {
     writeLocalDraft,
     type DraftAttempt,
     type DraftMode,
+    type DraftSelection,
     type DraftSlot,
     type DraftText,
 } from "./reader-drafts";
@@ -35,6 +36,7 @@ type ReaderSession = {
     submitting: boolean;
     draftKey: string;
     draftAttempt?: DraftAttempt;
+    draftSelection?: DraftSelection;
     drafts: Drafts;
     listeners: Set<() => void>;
 };
@@ -70,7 +72,7 @@ export function readerSession(
         const bookmarkKey = readerBookmarkKey(play.scope, play.player.observer);
         const bookmark = readReaderBookmark(bookmarkKey, play.revision);
         const draftKey = readerDraftKey(play.scope, play.player.observer);
-        const { text, mode, attempt } = readLocalDraft(draftKey);
+        const { text, mode, attempt, selection } = readLocalDraft(draftKey);
         const accepted =
             attempt &&
             play.receipts.some(
@@ -89,6 +91,8 @@ export function readerSession(
             submitting: false,
             draftKey,
             draftAttempt: accepted ? undefined : attempt,
+            draftSelection:
+                selection && text[selection.slot] ? selection : undefined,
             drafts: { mode: mode ?? "action", text },
             listeners: new Set(),
         };
@@ -102,6 +106,7 @@ function saveDrafts(session: ReaderSession) {
     return writeLocalDraft(session.draftKey, {
         ...session.drafts,
         attempt: session.draftAttempt,
+        selection: session.draftSelection,
     }).catch(() => {});
 }
 
@@ -109,6 +114,12 @@ function updateDrafts(session: ReaderSession, drafts: Drafts) {
     const slot = session.draftAttempt?.slot;
     if (slot && drafts.text[slot] !== session.drafts.text[slot])
         session.draftAttempt = undefined;
+    const selectionSlot = session.draftSelection?.slot;
+    if (
+        selectionSlot &&
+        drafts.text[selectionSlot] !== session.drafts.text[selectionSlot]
+    )
+        session.draftSelection = undefined;
     session.drafts = drafts;
     void saveDrafts(session);
     for (const notify of session.listeners) notify();
@@ -142,6 +153,48 @@ export function useReaderDrafts(controller: Controller, play: PlayView) {
                     [draftSlot(play, kind)]: value,
                 },
             }),
+    };
+}
+
+export function useReaderDraftSelection(
+    controller: Controller,
+    play: PlayView,
+    mode: DraftMode,
+    input: RefObject<HTMLTextAreaElement | null>,
+) {
+    const session = readerSession(controller, play);
+    const slot = draftSlot(play, mode);
+    useLayoutEffect(() => {
+        const field = input.current;
+        const selection = session.draftSelection;
+        if (
+            !field ||
+            selection?.slot !== slot ||
+            field.value !== session.drafts.text[slot]
+        )
+            return;
+        field.setSelectionRange(
+            selection.start,
+            selection.end,
+            selection.direction,
+        );
+        field.scrollTop = selection.scroll;
+    }, [input, session, slot]);
+
+    return (field: HTMLTextAreaElement) => {
+        const text = session.drafts.text[slot];
+        if (!text || field.value !== text) return;
+        const selection: DraftSelection = {
+            slot,
+            start: field.selectionStart,
+            end: field.selectionEnd,
+            direction: field.selectionDirection ?? "none",
+            scroll: Math.max(0, Math.round(field.scrollTop)),
+        };
+        if (structural(session.draftSelection) === structural(selection))
+            return;
+        session.draftSelection = selection;
+        void saveDrafts(session);
     };
 }
 

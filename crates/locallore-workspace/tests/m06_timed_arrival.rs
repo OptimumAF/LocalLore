@@ -242,6 +242,33 @@ fn timed_arrival_follows_the_clock_and_stays_on_its_witnessed_branch() {
     );
     assert_eq!(repeated["receipt"], receipt);
 
+    let polite = fork(&host, &created, "thank-ora", 6, 6);
+    let thanks = commit(
+        &host,
+        &polite,
+        "thanks",
+        6,
+        json!({"kind":"dialogue","value":{"text":"Thank you for the help, Ora.","audience":[volunteer]}}),
+    );
+    assert_eq!(
+        recap(&db, &polite).last_change.as_deref(),
+        Some("Tess arrived."),
+        "{thanks}"
+    );
+
+    assert_eq!(recap(&db, &polite).lead_source, Some(5));
+    commit(
+        &host,
+        &polite,
+        "more-time",
+        9,
+        actions(json!([{"op":"wait","ticks":1}])),
+    );
+    assert_ne!(
+        recap(&db, &polite).last_change.as_deref(),
+        Some("Tess arrived.")
+    );
+
     let on_time = fork(&host, &created, "cross-in-one", 6, 0);
     let crossed = commit(
         &host,

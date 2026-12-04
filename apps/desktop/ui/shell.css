@@ -380,7 +380,7 @@
     display: flex;
     align-items: flex-end;
     isolation: isolate;
-    min-height: clamp(17rem, 28vw, 25rem);
+    min-height: clamp(17rem, 27vw, 24rem);
     overflow: hidden;
     background: #252326;
     border: 1px solid #41392f;
@@ -449,7 +449,7 @@
 .shell-feature-copy h2,
 .shell-detail-intro h1 {
     font-family: var(--shell-display);
-    font-size: clamp(2.6em, 6vw, 5.3em);
+    font-size: clamp(2.4em, 5.4vw, 4.8em);
     font-weight: 500;
     letter-spacing: -0.055em;
     line-height: 0.98;

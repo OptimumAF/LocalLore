@@ -582,6 +582,29 @@ pub fn project_with_suggestion(
                         keeper_memory = Some(format!("{} · “{}”", job.keeper, effect.detail));
                     }
                 }
+                let unsigned_delivery = matches!(effect.title.as_str(), "Unsigned account awaiting recipient"
+                    | "Unsigned delivery awaits recipient" | "Unsigned account delivered");
+                let unsigned_work = effect.agreement.filter(|source| unsigned_delivery
+                    && observed.contains(&effect.source) && observed.contains(source));
+                if let (Some(work), Some(speaker)) = (unsigned_work, address.and_then(|(_, id, _)| state.actors.get(id))) {
+                    let recipient = effect.testimony.as_ref().and_then(|report| report.listeners.first())
+                        .and_then(|id| state.actors.get(id));
+                    let (waiting, next, finished) = if let Some(recipient) = recipient {
+                        (format!("{} heard {}’s unsigned account.", recipient.name, speaker.name),
+                            "Decide what to do with the unsigned account.".to_owned(), true)
+                    } else {
+                        (if effect.title == "Unsigned account awaiting recipient" {
+                            format!("{} is waiting to hear who should receive the unsigned account.", speaker.name)
+                        } else { format!("{} still needs to speak with the recipient.", speaker.name) },
+                            effect.detail.clone(), false)
+                    };
+                    handoffs.insert(work, EpisodeProgress {
+                        quoted_by: None,
+                        summary: OpenThread { waiting, next, source: effect.source },
+                        finished,
+                    });
+                    continue;
+                }
                 if let Some(work) = handoff_sources.get(&effect.source) {
                     if let Some(speaker) = address.and_then(|(_, id, _)| state.actors.get(id)) {
                         let finding = visible.iter().flat_map(|r| r.events()).find(|e| e.sequence() == *work)
@@ -957,6 +980,8 @@ pub fn project_with_suggestion(
         };
         lead = Some((effect.source, next));
     }
+    let latest_division = latest_division.filter(|(work, _)|
+        !engine.assessment_fulfills_practical_role(work, &observed));
     // A new firsthand account can become the last change while an earlier
     // counteroffer or delivered question is still unanswered.
     if let Some((work, kind)) = latest_division {
@@ -1077,6 +1102,75 @@ pub fn project_with_suggestion(
             }
         }
     }
+    // A completed lesson is more recent than the proposed division of
+    // work it fulfilled. Keep active objectives and other promises in
+    // their own fields, and only use progress the player witnessed.
+    if let Some(advancement) = creator.advancement.as_ref()
+        .filter(|_| assignment.is_none() && watch.is_none())
+    {
+        let known_change = advancement.last_source.filter(|source| {
+            observed.contains(source)
+                && direction.is_none_or(|d| d.source <= *source)
+                && latest_division.is_none_or(|(work, _)| work.source <= *source)
+                && witnessed_change.as_ref().is_none_or(|(at, _)| *at <= *source)
+        });
+        if known_change.is_some() {
+            last_change.clone_from(&advancement.last_change);
+        }
+        if let Some(source) = advancement.training_source.filter(|source| {
+            observed.contains(source)
+                && advancement.performance_source.is_none()
+                && direction.is_none_or(|d| d.source <= *source)
+                && lead.as_ref().is_none_or(|(at, _)| *at <= *source)
+        }) {
+            lead = Some((source, format!(
+                "Use {} at {} when you are ready.",
+                advancement.ability, advancement.assignment_place
+            )));
+            lead_speaker = None;
+        }
+    }
+    // A witnessed pause is the latest lead only while the same duty remains
+    // open. The agreement's original words still belong in its source record.
+    if let Some((work, _)) = latest_division.filter(|(work, _)| work.step == "accept" && work.recipient.is_none()) {
+        let hold = visible.iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .filter(|event| observed.contains(&event.sequence()))
+            .find_map(|event| {
+                let Effect::CreatorDialogue(fx) = event.outcome() else { return None };
+                fx.gameplay.iter().find(|effect| matches!(effect.title.as_str(), "Duty on hold"
+                    | crate::engine::DUTY_EVENT | crate::engine::DUTY_EVENT_RELEASED)
+                    && effect.agreement == Some(work.source))
+            }).filter(|effect| effect.title != crate::engine::DUTY_EVENT_RELEASED);
+        if let Some(hold) = hold.filter(|effect| {
+            direction.is_none_or(|direction| direction.source <= effect.source)
+                && lead.as_ref().is_none_or(|(source, _)| *source <= effect.source ||
+                    visible.iter().rev().flat_map(|receipt| receipt.events().iter()).any(|event| {
+                        event.sequence() == *source && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                            if turn.gameplay.iter().any(|step| step.agreement == Some(effect.source)
+                                && matches!(step.title.as_str(), "Duty pause recalled" | "Duty timing discussed"
+                                    | "Duty condition recalled" | "Pending sightline discussed")))
+                    }))
+                && witnessed_change.as_ref().is_none_or(|(source, _)| *source <= effect.source)
+        }) {
+            let task = Engine::work_action_for_helper(&work.helper_task, &work.helper);
+            let next = match engine.duty_event_for_player(work.source, &work.helper) {
+                Some((condition, false)) => {
+                    last_change = Some(format!("{} agreed to wait until {condition}.", work.helper));
+                    format!("{} will {task} after that happens and you give the cue.", work.helper)
+                }
+                Some((condition, true)) => {
+                    last_change = Some(format!("The condition for {}’s check has happened: {condition}.", work.helper));
+                    format!("Choose when to ask {} to {task}.", work.helper)
+                }
+                None => {
+                    last_change = Some(format!("{} is waiting before doing their part.", work.helper));
+                    format!("Choose when to ask {} to {task}.", work.helper)
+                }
+            };
+            lead = Some((hold.source, next));
+            lead_speaker = None;
+        }
+    }
     // The recipient's reply to a report is newer than the incident being
     // reported. Keep other outstanding agreements, but show the question
     // the player actually left with, from their own visible branch.
@@ -1085,7 +1179,13 @@ pub fn project_with_suggestion(
             let report = receipt.events().iter().find_map(|event| {
                 let Effect::CreatorDialogue(fx) = event.outcome() else { return None };
                 fx.gameplay.iter().find(|g| matches!(g.title.as_str(), "Heard the player's account" |
-                    "Passed on the visitor's account" | "Agreed to wait before sharing" | "Source of the relayed account"))
+                    "Passed on the visitor's account" | "Agreed to wait before sharing" |
+                    "Source of the relayed account" | "Views compared" | "Comparison recalled" |
+                    "Witness recalls trial" | "Witness offers a handoff" | "Handoff scope confirmed" | "Witness signs the handoff" |
+                    "Possible fixed reference" | "Comparison awaiting observation" | "Player reports comparison" | "Player reports trial sighting" |
+                    "Unsigned account awaiting recipient" | "Unsigned delivery awaits recipient" | "Unsigned account delivered" |
+                    "Shared their own preference" | "Source of the personal choice" | "Kept the preference private" |
+                    "View check discussed" | "Observer move discussed" | "Observer suggests another spot" | "Observer alternative paused" | "Observer check awaits witness" | "View checked from position" | "View check paused" | "Account of the view check"))
             });
             let answer = receipt.events().last().and_then(|event| match event.outcome() {
                 Effect::Said(claim) if &claim.speaker == speaker && claim.audience.contains(player) => Some(claim),
@@ -1100,15 +1200,159 @@ pub fn project_with_suggestion(
                         .find_map(|id| state.actors.get(id)).map(|recipient|
                             format!("{} heard your report from {}.", recipient.name, person.name)),
                     "Source of the relayed account" => Some(format!("{} explained where the account came from.",person.name)),
+                    "Views compared" => Some(format!("{} watched both hand positions. What changed beyond the gesture is still unknown.", person.name)),
+                    "Comparison recalled" => Some(format!("{} recalled both views and what they could establish.", person.name)),
+                    "Witness recalls trial" => Some(format!("{} described what they witnessed in the test.", person.name)),
+                    "Witness offers a handoff" => Some(format!("{} offered to put their name to the account. Decide whether to accept.", person.name)),
+                    "Handoff scope confirmed" => Some(format!("{} can sign for the check they actually made. The decision is yours.", person.name)),
+                    "Witness signs the handoff" => Some(format!("{} signed the account of the test.", person.name)),
+                    "Possible fixed reference" => Some(format!("{} suggested a way to compare positions.", person.name)),
+                    "Comparison awaiting observation" => Some(format!("{} carried out their part and is waiting for your observation.", person.name)),
+                    "Player reports comparison" => Some(format!("You reported that {}.", report.detail)),
+                    "Player reports trial sighting" => Some(format!("You told {}: “{}.”", person.name, report.detail)),
+                    "Unsigned account awaiting recipient" => Some(format!("{} is waiting to hear who should get the unsigned account.", person.name)),
+                    "Unsigned delivery awaits recipient" => Some(format!("{} still needs to speak with the recipient.", person.name)),
+                    "Shared their own preference" => answer.audience.iter().filter(|id| *id != player)
+                        .find_map(|id| state.actors.get(id)).map(|recipient|
+                            format!("{} told {} what they’d prefer.", person.name, recipient.name)),
+                    "Source of the personal choice" => Some(format!("{} explained who told them about the choice.", person.name)),
+                    "Kept the preference private" => Some(format!("{} chose to keep their preference private.", person.name)),
+                    "View check discussed" if report.kind == CreatorGameplayKind::Agreed =>
+                        Some(format!("{} agreed to check {} from their position.", person.name, report.detail)),
+                    "View check discussed" =>
+                        Some(format!("{} asked to wait before checking {}.", person.name, report.detail)),
+                    "Observer move discussed" if report.kind == CreatorGameplayKind::Agreed =>
+                        Some(format!("{} agreed to move and check {}.", person.name, report.detail)),
+                    "Observer move discussed" =>
+                        Some(format!("{} preferred to stay put for the check.", person.name)),
+                    "Observer suggests another spot" =>
+                        Some(format!("{} suggested a different place to check.", person.name)),
+                    "Observer alternative paused" =>
+                        Some(format!("{} is waiting for you to choose a place for the check.", person.name)),
+                    "Observer check awaits witness" =>
+                        Some(format!("{} is waiting for {} before making the check.", person.name, report.detail)),
+                    "View checked from position" =>
+                        Some(format!("{} checked from their position. The view is still uncertain.", person.name)),
+                    "View check paused" => Some(format!("{} is waiting before making the check.", person.name)),
+                    "Account of the view check" => Some(format!("{} explained what the check could establish.", person.name)),
+                    "Unsigned account delivered" => answer.audience.iter().filter(|id| *id != player)
+                        .find_map(|id| state.actors.get(id)).map(|recipient|
+                            format!("{} heard {}’s unsigned account.", recipient.name, person.name)),
                     _ => None,
                 };
                 if let Some(summary) = summary {
                     last_change = Some(summary);
                     let reaction = answer.text.strip_prefix(&attribution).unwrap_or(&answer.text).trim();
-                    lead = Some((report.source, reaction.to_owned()));
+                    let next = if report.title == "Comparison awaiting observation" {
+                        reaction.rsplit_once(". ").map_or(reaction, |(_, question)| question)
+                    } else {
+                        reaction
+                    };
+                    lead = Some((report.source, next.to_owned()));
                     lead_speaker = Some(person.name.clone());
                 }
             }
+        }
+    }
+    // Comparing two reports closes the request for the earlier observation.
+    // A new agreement, finding or goal can still take over the card.
+    let readings = visible.iter().rev().find_map(|receipt| {
+        let (_, speaker, _) = receipt.request().intent.addressed_dialogue()?;
+        let person = state.actors.get(speaker)?;
+        let compared = receipt.events().iter().find_map(|event| {
+            let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
+            if !observed.contains(&event.sequence())
+                || !turn.gameplay.iter().any(|effect| effect.title == "Player’s earlier reading")
+            {
+                return None;
+            }
+            turn.gameplay.iter().find(|effect| effect.title == "What the trial can show")
+        })?;
+        Some((compared.source, &person.name))
+    });
+    if let Some((source, person)) = readings.filter(|(source, _)| {
+        lead.as_ref().is_none_or(|(next, _)| next <= source)
+            && goal.is_none_or(|g| g.status == CreatorGoalStatus::Active && g.source <= *source)
+            && direction.is_none_or(|d| d.source <= *source)
+            && latest_division.is_none_or(|(work, _)| work.source <= *source)
+            && witnessed_change.as_ref().is_none_or(|(change, _)| change <= source)
+    }) {
+        last_change = Some(format!("{person} compared your two readings. The cause is still uncertain."));
+        lead = Some((source, "Decide whether to share the readings or make another check.".into()));
+        lead_speaker = None;
+    }
+    if let Some((position, source)) = engine.latest_scene_position(player, &BTreeSet::from([player.clone()])) {
+        let posture = visible.iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|event| event.sequence() > source)
+            .filter(|event| observed.contains(&event.sequence()))
+            .find_map(|event| {
+                let Effect::CreatorDialogue(fx) = event.outcome() else { return None };
+                fx.gameplay.iter().find(|effect| effect.title == "Posture witnessed"
+                    && effect.agreement == Some(source))
+            });
+        let newest = posture.map_or(source, |effect| effect.source);
+        if lead.as_ref().is_none_or(|(next, _)| *next <= newest) {
+            let company = position.actors.iter().find(|actor| *actor != player)
+                .and_then(|actor| state.actors.get(actor));
+            last_change = Some(company.map_or_else(
+                || format!("You went to {}.", position.anchor),
+                |person| format!("You and {} went to {}.", person.name, position.anchor),
+            ));
+            if let Some(posture) = posture {
+                last_change = Some(posture.detail.clone());
+            }
+            lead = Some((newest, format!("Decide what to check from {}.", position.anchor)));
+            lead_speaker = None;
+        }
+    }
+    if let Some((check, person)) = engine.open_view_check_for_player() {
+        let timing = engine.observer_event_for_player(check.source, person);
+        let answered_question = lead.as_ref().is_some_and(|(next, _)| {
+            visible.iter().rev().flat_map(|receipt| receipt.events().iter().rev()).any(|event| {
+                event.sequence() == *next && matches!(event.outcome(), Effect::CreatorDialogue(dialogue)
+                    if dialogue.gameplay.iter().any(|effect| effect.source == *next
+                        && (matches!(effect.title.as_str(),
+                            "Current scene position" | "View from the current position" | "Witness recalls posture")
+                            || effect.title == "Account of the view check" && effect.agreement == Some(check.source))))
+            })
+        });
+        let plan_source = timing.as_ref().map_or(check.source, |(_, source, _)| *source);
+        if answered_question || lead.as_ref().is_none_or(|(next, _)| *next <= plan_source) {
+            let (summary, next) = match check.title.as_str() {
+                "Observer suggests another spot" => (
+                    format!("{person} suggested checking {}.", check.detail),
+                    "Decide whether to use the suggested spot.".into(),
+                ),
+                "Observer move discussed" => (
+                    format!("{person} agreed to move and check {}.", check.detail),
+                    format!("Decide when {person} should move."),
+                ),
+                _ => (
+                    format!("{person} agreed to check {} from their position.", check.detail),
+                    format!("Decide when {person} should look."),
+                ),
+            };
+            let waiting_for_cue = visible.iter().rev().flat_map(|receipt| receipt.events().iter().rev()).any(|event| {
+                event.sequence() == check.source && matches!(event.outcome(), Effect::CreatorDialogue(dialogue)
+                    if dialogue.gameplay.iter().any(|effect| effect.title == "View check paused"
+                        && effect.agreement == Some(check.source)))
+            });
+            last_change = Some(summary);
+            let next = if let Some(witness) = engine.waits_for_observer_witness(check.source) {
+                format!("Ask {witness} whether they’re ready for the check.")
+            } else if let Some((condition, _, seen)) = timing {
+                if seen {
+                    format!("{person} is ready to check. Decide when to give the cue.")
+                } else {
+                    format!("{person} is waiting until {condition}.")
+                }
+            } else if waiting_for_cue {
+                format!("{person} is waiting for your cue.")
+            } else {
+                next
+            };
+            lead = Some((plan_source, next));
+            lead_speaker = Some(person.to_owned());
         }
     }
     remaining.sort_by_key(|(source, _)| std::cmp::Reverse(*source));

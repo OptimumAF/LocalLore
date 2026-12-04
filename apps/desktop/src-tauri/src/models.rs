@@ -655,6 +655,8 @@ impl ModelManager {
                     "loaded"
                 } else if failure.is_some() {
                     "failed"
+                } else if finished_startup && error == Some("Cancelled") {
+                    "cancelled"
                 } else {
                     "unloaded"
                 };

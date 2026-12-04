@@ -92,20 +92,385 @@ fn subject_in<'a>(sentence: &'a str, anchors: &[&str]) -> Option<&'a str> {
         .then_some(subject)
 }
 
+/// A read or sightline question may refer to the surface in front of this
+/// character. Leave other locations and hypothetical positions to the reader.
+fn viewed_surface(question: &str) -> Option<&str> {
+    let indirect_detail = ["can you make out what ", "could you make out what ",
+        "can you see what ", "could you see what ", "can you read what "]
+        .iter().find_map(|lead| question.strip_prefix(lead))
+        .and_then(|detail| {
+            let (clause, medium) = detail.split_once(" on ")?;
+            let subject_and_verb = tokens(clause).collect::<Vec<_>>();
+            if !(2..=4).contains(&subject_and_verb.len())
+                || !subject_and_verb.last().is_some_and(|word| matches!(*word,
+                    "drew" | "wrote" | "sketched" | "painted" | "stamped" | "inscribed"))
+                || subject_and_verb.iter().any(|word| matches!(*word,
+                    "never" | "not" | "if" | "might" | "would" | "nobody"))
+            {
+                return None;
+            }
+            Some(medium)
+        });
+    let surface = indirect_detail.or_else(|| ["what can you read on ", "what can you see on ", "what do you see on ",
+        "what can you make out on ", "what can you read from ", "what's visible on ",
+        "what is visible on "].iter().find_map(|lead| question.strip_prefix(lead)))?;
+    let (surface, origin) = surface.split_once(" from ").unwrap_or((surface, "here"));
+    if !["here", "where you are", "where you're standing", "where you’re standing",
+        "where you stand", "this spot", "this seat"].contains(&origin)
+    {
+        return None;
+    }
+    let medium = ["the ", "this ", "that ", "her ", "his ", "their ", "its "]
+        .iter().find_map(|article| surface.strip_prefix(article))?;
+    let words = tokens(medium).collect::<Vec<_>>();
+    (!words.is_empty() && words.len() <= 5
+        && !words.iter().any(|word| matches!(*word, "if" | "anything" | "or" | "and" | "behind")))
+        .then_some(medium)
+}
+
+/// A literal opening detail can answer a question about what was depicted or
+/// written. The shared snapshot identifies the object; it does not identify
+/// an author when the prose leaves that person unnamed.
+fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a str)> {
+    let visible_medium = viewed_surface(question);
+    let depicted_on = ["what do ", "what does "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))
+        .and_then(|clause| clause.split_once(" on ").or_else(|| clause.split_once(" in ")))
+        .and_then(|(subject, object)| {
+            let subject = tokens(subject).last()?;
+            let medium = [" show", " depict"]
+                .iter()
+                .find_map(|verb| object.strip_suffix(verb))?;
+            let medium = medium.strip_prefix("the ").unwrap_or(medium);
+            (matches!(subject, "lines" | "marks" | "drawing" | "sketch" | "picture" | "illustration")
+                && !medium.is_empty())
+                .then_some(medium)
+        }).or(visible_medium);
+    let forms: &[&str] = if visible_medium.is_some() {
+        &["drew", "drawn", "draws", "sketched", "painted", "depicts", "shows", "reads", "wrote", "written", "stamped", "inscribed"]
+    } else if depicted_on.is_some() {
+        &["drew", "drawn", "draws", "sketched", "painted", "depicts", "shows"]
+    } else if let Some(prompt) =
+        ["what did ", "what shape did ", "what picture did ", "what words did "]
+            .iter()
+            .find_map(|prefix| question.strip_prefix(prefix))
+    {
+        let clause = prompt.split_once(" on ").map_or(prompt, |(clause, _)| clause);
+        match tokens(clause).last()? {
+            "draw" => &["drew", "drawn", "draws"],
+            "sketch" => &["sketched", "sketches"],
+            "paint" => &["painted", "paints"],
+            "write" => &["wrote", "written", "writes"],
+            "inscribe" => &["inscribed", "inscribes"],
+            _ => return None,
+        }
+    } else {
+        let medium = ["what shape do you see ", "what picture do you see ", "what do you see "]
+            .iter()
+            .find_map(|prefix| question.strip_prefix(prefix))?
+            .strip_prefix("on ")
+            .or_else(|| question.split_once(" you see in ").map(|(_, medium)| medium))?;
+        match tokens(medium).last()? {
+            "drawing" => &["drew", "drawn", "draws"],
+            "sketch" => &["sketched", "sketches"],
+            "painting" => &["painted", "paints"],
+            "illustration" | "picture" => &["drew", "drawn", "sketched", "painted", "depicts", "shows"],
+            _ => return None,
+        }
+    };
+    let mut previous = None;
+    let mut matches = opening_sentences(opening).filter_map(|line| {
+        let before = previous.replace(line);
+        if let Some(medium) = depicted_on {
+            let names_medium = |text: &str| {
+                let parts = tokens(medium).collect::<Vec<_>>();
+                !parts.is_empty() && tokens(&text.to_lowercase()).collect::<Vec<_>>()
+                    .windows(parts.len()).any(|words| words == parts.as_slice())
+            };
+            let on_its_surface = ["on the back ", "on the front ", "on its surface "]
+                .iter().any(|lead| line.to_lowercase().starts_with(lead));
+            if !(names_medium(line) || on_its_surface && before.is_some_and(names_medium)) {
+                return None;
+            }
+        }
+        let mut words = tokens(line);
+        let mut negated = false;
+        let verb = words.find(|word| {
+            negated |= matches!(word.to_ascii_lowercase().as_str(), "never" | "not" | "didn" | "hadn");
+            forms.iter().any(|f| word.eq_ignore_ascii_case(f))
+        })?;
+        let start = verb.as_ptr() as usize - line.as_ptr() as usize + verb.len();
+        let object = line.get(start..)?.trim().trim_end_matches('.');
+        let first = tokens(object).next()?.to_ascii_lowercase();
+        (!negated && !matches!(first.as_str(), "it" | "them" | "on" | "at" | "in" | "over")
+            && object.len() <= 125)
+            .then_some((line, object))
+    });
+    matches.next().filter(|_| matches.next().is_none())
+}
+
+const OPENING_LOOKBACK: &[&str] = &[
+    "when we arrived", "when we got here", "at the start", "at the beginning",
+    "when i arrived", "when i came in",
+];
+
+pub(super) fn explicitly_recalls_opening_sound(draft: &str) -> bool {
+    let lower = draft.to_lowercase();
+    draft.trim_end().ends_with('?')
+        && OPENING_LOOKBACK.iter().any(|cue| lower.contains(cue))
+        && tokens(&lower).any(|word| matches!(word, "hear" | "heard" | "hearing"))
+}
+
+/// A question about other sounds asks for the limit of the account. An
+/// authored reaction establishes that cue, never the silence of everyone else.
+fn opening_sound<'a>(opening: &'a str, question: &str) -> Option<(&'a str, bool)> {
+    let phrasing = tokens(question).collect::<Vec<_>>();
+    let hears = phrasing.iter().any(|word| matches!(*word, "hear" | "heard" | "hearing"));
+    let describes_sound = phrasing.iter().any(|word| matches!(*word,
+        "sound" | "sounds" | "noise" | "noises" | "reaction" | "voice" | "clap" | "whistle" | "knock"))
+        || question.starts_with("what did you hear") && !phrasing.contains(&"about");
+    let direct = describes_sound
+        && matches!(phrasing.first(), Some(&"what" | &"which" | &"whose"))
+        && (hears || question.contains("came through") || question.contains("just sound"))
+        && !phrasing.iter().any(|word| matches!(*word,
+            "say" | "said" | "told" | "tell" | "if" | "would" | "might"));
+    let asks_exclusivity = phrasing.contains(&"only")
+        && phrasing.iter().any(|word| matches!(*word, "person" | "sound" | "voice" | "noise" | "reaction"))
+        && !phrasing.iter().any(|word| matches!(*word, "say" | "said" | "told" | "tell"));
+    let asks_beyond = phrasing.iter().any(|word| matches!(*word, "besides" | "else" | "other"))
+        || question.contains(" apart from ") || asks_exclusivity;
+    if !(hears && asks_beyond || direct) {
+        return None;
+    }
+    let named = [" besides ", " apart from ", " other than "]
+        .iter()
+        .find_map(|qualifier| question.split_once(qualifier).map(|(_, rest)| rest))
+        .or_else(|| asks_exclusivity.then_some(question));
+    let query = named.unwrap_or(question);
+    let mut candidates = opening_sentences(opening).filter(|fact| {
+        let lower = fact.to_lowercase();
+        let words: Vec<_> = tokens(&lower).collect();
+        const SOUND: &[&str] = &[
+            "clap", "claps", "clapped", "applauds", "applauded", "laughs", "laughed",
+            "cries", "cried", "shouts", "shouted", "whispers", "whispered", "rings",
+            "rang", "rattles", "rattled", "creaks", "creaked", "hums", "hummed",
+            "sings", "sang", "knocks", "knocked", "whistles", "whistled",
+        ];
+        !words.iter().any(|word| matches!(*word, "not" | "never" | "might" | "could" | "would"))
+            && words.iter().any(|word| SOUND.contains(word))
+            && (named.is_none() || tokens(query).filter(|word| word.len() >= 3 && !connective(word))
+                .any(|word| words.contains(&word)))
+    });
+    candidates.next().filter(|_| candidates.next().is_none()).map(|fact| (fact, asks_beyond))
+}
+
+fn opening_comparison<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    let (comparison, other) = question.split_once(" or ")?;
+    let comparison = comparison.trim_end_matches([',', ' ']).rsplit(',').next()?.trim();
+    let subject = ["did either ", "did both ", "were both ", "was either "]
+        .into_iter().find_map(|prefix| comparison.strip_prefix(prefix))?;
+    let noun = tokens(subject).next()?;
+    if matches!(noun, "of" | "one" | "you" | "they") { return None; }
+    let named = |text: &str| tokens(text).any(|word| {
+        word.to_ascii_lowercase().trim_end_matches('s') == noun.trim_end_matches('s')
+    });
+    let mut facts = opening_sentences(opening).filter(|fact| named(fact));
+    let fact = facts.next()?;
+    if facts.next().is_some() { return None; }
+    let fact_terms = tokens(fact).map(str::to_ascii_lowercase).collect::<Vec<_>>();
+    // If the prose already uses a term from either answer, the comparison
+    // may have a known answer. Leave that to the direct grounded routes.
+    if tokens(comparison).chain(tokens(other)).any(|word| {
+        word.len() >= 4 && !named(word) && !matches!(word, "both" | "either" | "your" | "against" | "when" | "just")
+            && fact_terms.iter().any(|fact_term| fact_term == word)
+    }) {
+        return None;
+    }
+    Some(OpeningAnswer {
+        fact,
+        options: [
+            "I couldn’t tell which happened. We can check both before we go on.".into(),
+            format!("I can’t say which it was. Let’s check the {noun} before we assume either answer."),
+        ],
+    })
+}
+
+/// Answer how an object arrived from a unique, visible movement of the
+/// named object itself. A person's motive or ownership needs other evidence.
+fn opening_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    let rest = question.strip_prefix("how did ")?;
+    let object = [" reach you", " get to you", " get here", " arrive here"]
+        .into_iter()
+        .find_map(|suffix| rest.strip_suffix(suffix))?;
+    let article = |word: &str| matches!(word, "a" | "an" | "the" | "this" | "that");
+    let name: Vec<_> = tokens(object).skip_while(|word| article(word)).collect();
+    if !(1..=5).contains(&name.len()) || name.iter().any(|word| matches!(*word, "it" | "or" | "and")) {
+        return None;
+    }
+    let mut arrivals = opening_sentences(opening).filter_map(|fact| {
+        let mut words = tokens(fact).peekable();
+        if words.peek().is_some_and(|word| article(&word.to_ascii_lowercase())) {
+            words.next();
+        }
+        for part in &name {
+            if !words.next()?.eq_ignore_ascii_case(part) {
+                return None;
+            }
+        }
+        let verb = words.next()?;
+        let past = match verb.to_ascii_lowercase().as_str() {
+            "slides" | "slid" => "slid",
+            "rolls" | "rolled" => "rolled",
+            "drifts" | "drifted" => "drifted",
+            "floats" | "floated" => "floated",
+            "falls" | "fell" => "fell",
+            "drops" | "dropped" => "dropped",
+            "comes" | "came" => "came",
+            _ => return None,
+        };
+        let start = verb.as_ptr() as usize - fact.as_ptr() as usize + verb.len();
+        let path = fact.get(start..)?.trim().strip_suffix('.')?;
+        let mut route = tokens(path);
+        if !matches!(route.next()?, "under" | "through" | "from" | "out" | "down" | "into" | "across" | "off" | "over" | "along" | "past")
+            || path.len() > 90 || path.contains([',', ':', ';'])
+            || route.any(|word| matches!(word, "and" | "or" | "then" | "if" | "not" | "never" | "maybe"))
+        {
+            return None;
+        }
+        Some(OpeningAnswer {
+            fact,
+            options: [format!("It {past} {path}."), format!("As far as I can tell, it {past} {path}.")],
+        })
+    });
+    arrivals.next().filter(|_| arrivals.next().is_none())
+}
+
+pub(super) struct OpeningAnswer<'a> {
+    fact: &'a str,
+    options: [String; 2],
+}
+
+impl OpeningAnswer<'_> {
+    pub(super) fn grounded_line(&self) -> &str {
+        &self.options[0]
+    }
+
+    pub(super) fn speak(
+        &self,
+        speaker: &str,
+        draft: &str,
+        mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    ) -> Result<String, Fallback> {
+        let prompt = format!("You are {speaker}. The scene opened with this shared visible fact: {}. The visitor asks {}. Decide how to answer within that evidence. Choose first for {} or second for {}.",
+            json!(self.fact), json!(draft), json!(self.options[0]), json!(self.options[1]));
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 22,
+            schema: Some(json!({
+                "type":"object","properties":{"answer":{"enum":["first", "second"]}},
+                "required":["answer"],"additionalProperties":false
+            })),
+        })?;
+        let response: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+        match response["answer"].as_str() {
+            Some("first") => Ok(self.options[0].clone()),
+            Some("second") => Ok(self.options[1].clone()),
+            _ => Err(Fallback::WordingRejected),
+        }
+    }
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
-    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
+    let answer = scene_choices(scene, draft)?;
+    let line = answer.speak(&scene.speaker, draft, generate).ok()?;
+    let wire = json!({"act":"respond","basis":answer.fact,"line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), "Ask about the opening"))
+}
+
+pub(super) fn scene_choices<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<OpeningAnswer<'a>> {
+    let opening = scene.opening_evidence.as_deref()?;
+    // The location label is not a second observation about a named object.
+    let prose = opening.strip_prefix(&scene.here).and_then(|rest| rest.strip_prefix(". ")).unwrap_or(opening);
+    choices(prose, &scene.speaker, draft, scene.recent.is_empty())
+}
+
+/// Both interpretation and recovery use the same authored words. A late model
+/// can select delivery, but cannot replace the visible opening fact.
+pub(super) fn choices<'a>(
+    opening: &'a str,
+    speaker: &str,
+    draft: &str,
+    at_opening: bool,
+) -> Option<OpeningAnswer<'a>> {
     let question = draft.trim().strip_suffix('?')?;
     if question.contains(['?', '!', '.', ';', '\n']) {
         return None;
     }
+    let name = speaker.split_whitespace().next().unwrap_or(speaker);
+    let addresses_speaker = |address: &str| {
+        address.trim().eq_ignore_ascii_case(name) || address.trim().eq_ignore_ascii_case(speaker)
+    };
+    let question = question.split_once(',')
+        .filter(|(address, _)| addresses_speaker(address))
+        .map_or(question, |(_, question)| question.trim());
+    let question = question.rsplit_once(',')
+        .filter(|(_, address)| addresses_speaker(address))
+        .map_or(question, |(question, _)| question.trim());
+    let question = [speaker, name].into_iter().find_map(|address| {
+        let prefix = question.get(..address.len())?;
+        let rest = question.get(address.len()..)?;
+        (prefix.eq_ignore_ascii_case(address) && rest.starts_with(' ')).then(|| rest.trim_start())
+    }).unwrap_or(question);
     let normalized = question
         .to_lowercase()
         .replace("who’s", "who is")
         .replace("who's", "who is");
-    let mut words = tokens(&normalized);
+    // A conversational setup can precede the actual question. Keep actions,
+    // conditions and attributed quotations outside this narrow opening lookup.
+    let asks_at_start = OPENING_LOOKBACK.iter().any(|cue| normalized.contains(cue));
+    let framed = normalized.rsplit_once([',', ':']).and_then(|(frame, next)| {
+        let next = next.trim_start();
+        let preface = ["before ", "while ", "since ", "speaking of ", "as for ", "i'm curious", "i’m curious"]
+            .iter().any(|prefix| frame.starts_with(prefix))
+            || OPENING_LOOKBACK.contains(&frame.trim())
+            || matches!(frame.trim(), "from here" | "from this spot" | "from where we are" |
+                "from where we're sitting" | "from where we’re sitting" |
+                "from where you're standing" | "from where you’re standing");
+        let question = ["what ", "who ", "how ", "did ", "was ", "were ", "could ", "can ", "do "]
+            .iter().any(|prefix| next.starts_with(prefix));
+        (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
+    });
+    let normalized = framed.unwrap_or(&normalized);
+    if let Some((fact, asks_beyond)) = (at_opening || asks_at_start)
+        .then(|| opening_sound(opening, normalized)).flatten()
+    {
+        let sound = if !at_opening { format!("At the start: {fact}") } else { fact.to_owned() };
+        let options = if asks_beyond {
+            [
+                format!("{sound} I can't say what else was audible."),
+                format!("I can't tell you about any other sounds. {sound}"),
+            ]
+        } else {
+            [sound.clone(), format!("{sound} That's the sound I can identify.")]
+        };
+        return Some(OpeningAnswer { fact, options });
+    }
+    if let Some((fact, object)) = at_opening.then(|| opening_object(opening, normalized)).flatten() {
+        return Some(OpeningAnswer { fact, options: [format!("{object}."), format!("It shows {object}.")] });
+    }
+    if let Some(answer) = at_opening.then(|| opening_arrival(opening, normalized)).flatten() {
+        return Some(answer);
+    }
+    if let Some(answer) = at_opening.then(|| opening_comparison(opening, normalized)).flatten() {
+        return Some(answer);
+    }
+    let mut words = tokens(normalized);
     if !matches!(words.next()?, "who" | "what") {
         return None;
     }
@@ -113,7 +478,7 @@ pub(super) fn answer(
     if anchors.len() < 2 {
         return None;
     }
-    let mut possible = opening_sentences(scene.current_place.as_deref()?)
+    let mut possible = opening_sentences(opening)
         .filter_map(|fact| Some((fact, subject_in(fact, &anchors)?)));
     let (fact, subject) = possible.next()?;
     if possible.next().is_some() {
@@ -122,35 +487,23 @@ pub(super) fn answer(
     // Old dialogue might express uncertainty, or the situation may since
     // have changed. Either way the visible opening remains an attributed,
     // time-bounded observation, not a new check of the present situation.
-    let first_name = scene.speaker.split_whitespace().next().unwrap_or("");
-    let is_speaker =
-        subject.eq_ignore_ascii_case(&scene.speaker) || subject.eq_ignore_ascii_case(first_name);
+    let is_speaker = subject.eq_ignore_ascii_case(speaker) || subject.eq_ignore_ascii_case(name);
     let spoken = ["The ", "An ", "A "]
         .iter()
         .find(|prefix| subject.starts_with(**prefix))
         .map(|prefix| format!("{}{}", prefix.to_lowercase(), &subject[prefix.len()..]))
         .unwrap_or_else(|| subject.to_string());
-    let options = match (is_speaker, scene.recent.is_empty()) {
-        (true, true) => vec!["That was me.".to_owned(), "I did.".to_owned()],
-        (true, false) => vec![
+    let options = match (is_speaker, at_opening) {
+        (true, true) => ["That was me.".to_owned(), "I did.".to_owned()],
+        (true, false) => [
             "That was me at the start.".to_owned(),
             "At the start, I did.".to_owned(),
         ],
-        (false, true) => vec![format!("{subject}."), format!("That was {spoken}.")],
-        (false, false) => vec![
+        (false, true) => [format!("{subject}."), format!("That was {spoken}.")],
+        (false, false) => [
             format!("{subject}, when we got here."),
             format!("At the start, it was {spoken}."),
         ],
     };
-    let prompt = format!("You are {} at {}. The scene began with this recorded fact: {}. The visitor asks {}. Who or what did that in the opening? Choose one spoken answer identifying the grammatical subject. Each option answers the same established fact. Recall the opening only. This does not claim that a new check happened or that the situation is unchanged.",
-        scene.speaker, scene.here, json!(fact), json!(draft));
-    let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:52,
-        schema:Some(json!({"type":"object","properties":{"answer":{"enum":options}},"required":["answer"],"additionalProperties":false}))}).ok()?;
-    let response: Value = serde_json::from_str(&raw).ok()?;
-    let line = response["answer"].as_str()?;
-    if !options.iter().any(|s| s == line) {
-        return None;
-    }
-    let wire = json!({"act":"respond","basis":fact,"line":line,"original":draft});
-    Some((format!("Open scene: {wire}"), "Ask about the opening"))
+    Some(OpeningAnswer { fact, options })
 }

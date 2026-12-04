@@ -62,9 +62,17 @@ const accountSourceLabel: Record<string, string> = {
     return_place_relay: "Read who agreed to help",
     recall_place_relay: "Read the exchange",
     "Work account": "Read the exchange they heard",
+    "Visual cue recalled": "Read the cue count",
+    "Role carried out": "Read the agreement",
+    "What the duty established": "Read the duty record",
+    "Agreed inspection status": "Read the inspection agreement",
+    "Views compared": "Read the first view",
+    "Comparison recalled": "Read the comparison",
     "Advice about the account": "Read the original account",
     "Account needs checking": "Read the permission",
     "Attributed account": "Read the earlier exchange",
+    "Invitation record": "Read the invitation decision",
+    "Completed assignment": "Read when you completed the assignment",
 };
 
 // Earlier versions saved layout-only alternatives in this turn-scoped slot.

@@ -677,6 +677,24 @@ function DetailFields({
             />
         );
     }
+    function renameStartingPlace(place: string) {
+        const nextPlace = defaultsFor({ ...draft, place }).place;
+        const atOpening = (character: CreatorSupportingCharacter) =>
+            character.place.trim() === fallback.place;
+        const supportingCharacter = draft.supportingCharacter;
+        change({
+            place,
+            supportingCharacter:
+                supportingCharacter && atOpening(supportingCharacter)
+                    ? { ...supportingCharacter, place: nextPlace }
+                    : supportingCharacter,
+            ensemble: draft.ensemble?.map((character) =>
+                atOpening(character)
+                    ? { ...character, place: nextPlace }
+                    : character,
+            ),
+        });
+    }
     function changeSupportingCharacter(
         supportingCharacter?: CreatorSupportingCharacter,
     ) {
@@ -832,7 +850,7 @@ function DetailFields({
                         maxLength={48}
                         placeholder={fallback.place}
                         onChange={(event) =>
-                            change({ place: event.target.value })
+                            renameStartingPlace(event.target.value)
                         }
                     />
                 </label>
@@ -987,7 +1005,7 @@ function DetailFields({
                                     />
                                 </label>
                                 {[
-                                    draft.place,
+                                    fallback.place,
                                     draft.supportingCharacter?.place ?? "",
                                     ...members
                                         .slice(0, i)
@@ -1064,7 +1082,7 @@ function DetailFields({
                     <datalist id={section("ensemble-places")}>
                         {[
                             ...new Set([
-                                draft.place,
+                                fallback.place,
                                 draft.supportingCharacter.place,
                                 ...(draft.ensemble ?? []).map(
                                     (person) => person.place,
@@ -1086,7 +1104,7 @@ function DetailFields({
                                         {
                                             name: "",
                                             persona: "",
-                                            place: draft.place,
+                                            place: fallback.place,
                                             opening: "",
                                         },
                                     ],

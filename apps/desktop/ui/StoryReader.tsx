@@ -3,6 +3,7 @@ import {
     useId,
     useRef,
     useState,
+    type KeyboardEventHandler,
     type ReactNode,
     type Ref,
     type UIEventHandler,
@@ -15,6 +16,7 @@ export function StoryReader({
     composer,
     historyRef,
     onHistoryScroll,
+    onHistoryKeyDown,
     historyLabel = "Story and accepted turns",
     className,
 }: {
@@ -24,6 +26,7 @@ export function StoryReader({
     composer: ReactNode;
     historyRef?: Ref<HTMLDivElement>;
     onHistoryScroll?: UIEventHandler<HTMLDivElement>;
+    onHistoryKeyDown?: KeyboardEventHandler<HTMLDivElement>;
     historyLabel?: string;
     className?: string;
 }) {
@@ -71,6 +74,7 @@ export function StoryReader({
                 aria-label={historyLabel}
                 ref={historyRef}
                 onScroll={onHistoryScroll}
+                onKeyDown={onHistoryKeyDown}
             >
                 <div className="reader-column reader-story">{children}</div>
             </div>

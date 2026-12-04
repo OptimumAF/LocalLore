@@ -25,6 +25,7 @@ export function modelStatus(
     if (checking) return "Checking model status";
     if (!model) return "Model status unavailable";
     if (model.loaded) return "Active on this device";
+    if (model.phase === "cancelled") return "Startup cancelled · Ready to load";
     if (model.error || model.resident) return "Model needs attention";
     if (model.imported) return "Installed · Ready to load";
     return "Model not installed";

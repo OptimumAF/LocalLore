@@ -731,7 +731,10 @@ impl LocalRuntime {
             .as_ref()
             .ok_or(Error::WorkerUnavailable)?
             .try_send(bytes)
-            .map_err(|_| Error::Busy)
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => Error::Busy,
+                mpsc::TrySendError::Disconnected(_) => Error::WorkerUnavailable,
+            })
     }
     fn call(
         &mut self,
@@ -758,7 +761,12 @@ impl LocalRuntime {
         if let Some(g) = generation {
             value["generation"] = json!({"role":g.role,"prompt":g.prompt,"schema":g.schema,"max_tokens":g.max_tokens});
         }
-        self.send(value)?;
+        if let Err(error) = self.send(value) {
+            if error == Error::WorkerUnavailable {
+                return self.fail(error);
+            }
+            return Err(error);
+        }
         let started = Instant::now();
         let mut cancelled = None;
         loop {

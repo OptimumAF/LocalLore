@@ -7,6 +7,26 @@ pub struct ReportReply {
     pub source: u64,
     pub claim: String,
     pub options: Vec<(&'static str, String)>,
+    pub(crate) testimony: Option<super::creator_gameplay::testimony::Testimony>,
+}
+
+impl ReportReply {
+    pub fn is_unsigned_handoff(&self) -> bool {
+        self.options.first().is_some_and(|(label, _)| label.starts_with("Unsigned "))
+    }
+
+    pub fn is_personal_choice_exchange(&self) -> bool {
+        use super::creator_personal_choice::{HEARD, PENDING, PRIVATE, SHARED, UNKNOWN};
+        self.options.first().is_some_and(|(label, _)| matches!(*label, SHARED | PRIVATE | PENDING | HEARD | UNKNOWN))
+    }
+
+    pub fn delivers_personal_choice(&self) -> bool {
+        self.is_personal_choice_exchange() && self.testimony.is_some()
+    }
+
+    pub fn delivers_unsigned_account(&self) -> bool {
+        self.is_unsigned_handoff() && self.testimony.is_some()
+    }
 }
 
 impl Engine {
@@ -66,6 +86,26 @@ impl Engine {
                     if actor == speaker && record.title == "Agreed to wait before sharing" {
                         deferred.extend(record.agreement);
                     }
+                    let received_report = record.testimony.as_ref().filter(|account|
+                        !retelling && source_question && audience.is_subset(ev.witnesses())
+                            && record.title == "Unsigned account delivered"
+                            && account.listeners.iter().any(|listener| listener == speaker));
+                    if let Some(account) = received_report {
+                        let teller = name(&account.observer)?;
+                        let place: Vec<_> = crate::story_authoring::words(&account.place).collect();
+                        let named_check = !place.is_empty() && words.windows(place.len()).any(|part| part == place)
+                            && words.iter().any(|word| matches!(word.as_str(), "check" | "checked" | "trial" | "test" | "tested" | "report" | "account"));
+                        let named_teller = teller.split_whitespace().next().is_some_and(|first| words.contains(&first.to_lowercase()))
+                            && words.iter().any(|word| matches!(word.as_str(), "unsigned" | "report" | "account"));
+                        if named_check || named_teller {
+                            let evidence = &account.evidence;
+                            let options = vec![
+                                ("Source of the unsigned account", format!("{teller} told me how the check was done: “{evidence}”")),
+                                ("Source of the unsigned account", format!("I heard it from {teller}: “{evidence}” That was their report.")),
+                            ];
+                            return Some(ReportReply {source: record.source, claim: evidence.clone(), options, testimony: None});
+                        }
+                    }
                     if !matches!(record.title.as_str(), "Heard the player's account" | "Passed on the visitor's account") { continue; }
                     let terms: Vec<_> = crate::story_authoring::words(&record.detail).collect();
                     let Some(subject) = terms.first() else { continue; };
@@ -74,7 +114,7 @@ impl Engine {
                             "that"|"they"|"some"|"with"|"their"|"told"|"would"|"about") && words.contains(w));
                     if hold && actor == speaker && record.title == "Heard the player's account"
                         && words.contains(subject) && same_topic {
-                        return Some(ReportReply {source:record.source,claim:record.detail.clone(),options:vec![
+                        return Some(ReportReply {source:record.source,claim:record.detail.clone(),testimony:None,options:vec![
                             ("Agreed to wait before sharing", "I'll keep that between us for now. You can decide whether to pass it on.".into()),
                             ("Agreed to wait before sharing", "I can wait. Let me know when they've had their say.".into()),
                         ]});
@@ -96,12 +136,12 @@ impl Engine {
                         if !named_job || !volunteered || deferred.contains(&record.source) {
                             options.push(("Kept the account private","I'd like them to give permission before I repeat their choice.".into()));
                         }
-                        return Some(ReportReply {source:record.source,claim:record.detail.clone(),options});
+                        return Some(ReportReply {source:record.source,claim:record.detail.clone(),testimony:None,options});
                     }
                     if !retelling && source_question && actor != speaker && record.title == "Passed on the visitor's account"
                         && audience.is_subset(ev.witnesses()) {
                         let teller = name(actor)?.split_whitespace().next()?;
-                        let account = ReportReply {source:record.source,claim:record.detail.clone(),options:vec![
+                        let account = ReportReply {source:record.source,claim:record.detail.clone(),testimony:None,options:vec![
                             ("Source of the relayed account",format!("{teller} passed on what you reported: “{}.” That's who I heard it from.",record.detail)),
                             ("Source of the relayed account",format!("I heard it from {teller}, who was repeating your account: “{}.”",record.detail)),
                         ]};

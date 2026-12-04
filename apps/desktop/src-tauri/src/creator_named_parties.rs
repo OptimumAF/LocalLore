@@ -1,6 +1,7 @@
 //! Resolve who a player addresses and who a spoken account is for. The
 //! model only sees the names currently on the reader's audience sheet.
 use super::*;
+use locallore::engine::Engine;
 
 #[derive(Deserialize)]
 pub struct Person {
@@ -171,10 +172,33 @@ pub(crate) async fn creator_named_parties_for_player(
             }).collect::<Vec<_>>();
         let vocative = direct_name.first().copied()
             .filter(|p| direct_name.iter().all(|other| other.id == p.id));
+        let selected = people.iter().find(|p| p.id == speaker)?;
+        let operator = vocative.unwrap_or(selected);
+        // A named receiver belongs to this turn only when the engine
+        // resolves a specific, authorized unsigned account for them.
+        if words.len() <= 5 || words.iter().any(|word| matches!(word.as_str(), "unsigned" | "without" | "sign")) {
+            for receiver in people.iter().filter(|person| person.id != operator.id && at(&words, &person.name).is_some()) {
+                let mut hearers = listeners.iter().filter(|id| **id != operator.id).cloned().collect::<Vec<_>>();
+                if operator.id != selected.id && listeners.contains(&operator.id) {
+                    hearers.push(selected.id.clone());
+                }
+                hearers.push(receiver.id.clone());
+                hearers.sort();
+                hearers.dedup();
+                let resolved = host.creator_wayfinding_scene(&session, &scope, revision, &operator.id, &draft, &hearers)
+                    .ok().and_then(|scene| scene.report_reply)
+                    .is_some_and(|account| account.delivers_unsigned_account());
+                if resolved {
+                    return Some(Parties {
+                        speaker: operator.id.clone(), listeners: hearers, accepted: draft,
+                        label: "Give the unsigned account".into(), profile: None,
+                    });
+                }
+            }
+        }
         if indirect && vocative.is_none() {
             return None;
         }
-        let selected = people.iter().find(|p| p.id == speaker)?;
         let mentions: Vec<_> = people
             .iter()
             .filter_map(|p| Some((at(&words, &p.name)?, p)))
@@ -192,17 +216,45 @@ pub(crate) async fn creator_named_parties_for_player(
                 })
                 .map(|(_, p)| *p)
         });
-        let leading = vocative.or_else(|| mentions.iter().find(|(i, _)| *i == 0).map(|(_, p)| *p)).or(trailing);
+        // "Ilan told me ..." names a source, not a person to summon.
+        // Preserve the selected audience unless the player actually addressed
+        // someone with a vocative.
+        if vocative.is_none() && trailing.is_none() && mentions.iter().any(|(index, person)| {
+            if *index != 0 {
+                return false;
+            }
+            let full_name = tokens(&person.name);
+            let after_name = if words.starts_with(&full_name) { full_name.len() } else { 1 };
+            words.get(after_name).is_some_and(|word| {
+                matches!(word.as_str(), "said" | "says" | "told" | "tells" | "reported" | "reports"
+                    | "explained" | "explains" | "heard" | "hears" | "asked" | "asks")
+            })
+        }) {
+            return None;
+        }
+        let named_work = Engine::named_work_actor(&draft, people.iter().map(|person| person.name.as_str()))
+            .and_then(|(name, _)| people.iter().find(|person| person.name == name));
+        let leading = vocative
+            .or_else(|| mentions.iter().find(|(i, _)| *i == 0).map(|(_, p)| *p))
+            .or(trailing)
+            .or(named_work);
         let handing = [
             "tell", "explain", "show", "describe", "share", "give", "walk", "talk", "relay",
             "pass", "report", "repeat", "recount", "answer", "speak",
         ];
         let tell = words.iter().position(|w| handing.contains(&w.as_str()));
+        // Hearing an event in the scene is different from hearing somebody
+        // recount it. The former still needs the ordinary scene interpreter.
+        let audible_event = words.iter().any(|word| matches!(word.as_str(),
+            "sound" | "sounds" | "noise" | "noises" | "footsteps" | "bell" |
+            "react" | "clap" | "clapped" | "laugh" | "laughed" | "gasp" |
+            "knock" | "knocked" | "rattle" | "rattled" | "creak" | "creaked"));
+        let received_words = words.iter().any(|word| matches!(word.as_str(),
+            "told" | "said" | "hearsay" | "secondhand" | "reported"));
+        let names_an_account = words.iter().any(|word| matches!(word.as_str(), "account" | "rumor"));
         let hearsay = (words.iter().any(|w|w=="did")
             && words.windows(2).any(|pair| matches!((pair[0].as_str(),pair[1].as_str()),("tell","you")|("say","to"))))
-            || ["told", "said", "heard", "hearsay", "secondhand", "reported"]
-            .iter()
-            .any(|w| words.iter().any(|t| t == w));
+            || received_words || ((!audible_event || names_an_account) && words.iter().any(|word| word == "heard"));
         // Only an explicitly addressed recipient can gain access beyond the
         // selected audience. References to an absent person confer no access.
         let recipient = mentions
@@ -241,7 +293,9 @@ pub(crate) async fn creator_named_parties_for_player(
             return None;
         }
         let runtime = model.creator_voice_runtime();
-        let reading = runtime.as_ref().and_then(|(owner, profile)| {
+        let reading = runtime.as_ref().filter(|_| {
+            leading.is_none() || (recipient.is_some() || hearsay)
+        }).and_then(|(owner, profile)| {
             let _permit = permits.try_acquire().ok()?;
             let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(owner);
             let raw = run_generation(owner, current, generation(&draft, &people)).ok()?;
@@ -288,16 +342,38 @@ pub(crate) async fn creator_named_parties_for_player(
         // A person can pass on a report without claiming they witnessed
         // the original. Resolve the exact consent, listener and source
         // before expanding the effective audience or routing to testimony.
-        if !indirect && hearsay {
+        if !indirect && (hearsay || receiver.is_some()) {
             let mut hearers = group.clone();
             if let Some(to) = receiver {
                 if !hearers.contains(&to.id) { hearers.push(to.id.clone()); }
             }
-            if host.creator_wayfinding_scene(&session, &scope, revision, &resolved.id, &draft, &hearers)
-                .ok().is_some_and(|scene| scene.report_reply.is_some()) {
-                return Some(Parties {speaker:resolved.id.clone(),listeners:hearers,accepted:draft.clone(),
-                    label:"Discuss the reported account".into(),profile:None});
+            if let Ok(scene) = host.creator_wayfinding_scene(&session, &scope, revision, &resolved.id, &draft, &hearers) {
+                if receiver.is_none() && scene.own_suggestion.is_some() {
+                    return Some(Parties {
+                        speaker: resolved.id.clone(), listeners: hearers, accepted: draft,
+                        label: "Ask about the speaker's suggestion".into(), profile: None,
+                    });
+                }
+                if scene.report_reply.is_some_and(|report| hearsay || report.delivers_personal_choice()) {
+                    return Some(Parties {speaker:resolved.id.clone(),listeners:hearers,accepted:draft.clone(),
+                        label:"Discuss the reported account".into(),profile:None});
+                }
             }
+        }
+        // Resolving a vocative must not turn a disclosed account (or a
+        // source question about one) into recall of a different testimony.
+        // Keep the entire draft for the ordinary, source-aware interpreter.
+        if hearsay && !sharing && lease.valid(epoch)
+            && host.creator_wayfinding_scene(&session, &scope, revision, &resolved.id, &draft, &group)
+                .ok().is_some_and(|scene| scene.reported_preference.is_some())
+        {
+            return Some(Parties {
+                speaker: resolved.id.clone(),
+                listeners: group,
+                accepted: draft,
+                label: "Discuss the reported account".into(),
+                profile: None,
+            });
         }
         let (accepted, action_label) = if recalling {
             (

@@ -932,7 +932,8 @@ export async function acceptCreatorExchange(
         ? await creatorHost
               .call({ op: "turn_status", ...selected })
               .catch((error) => {
-                  if (error instanceof Error && error.message === "NotFound")
+                  if (error instanceof Error &&
+                      (error.message === "UnknownTurn" || error.message === "NotFound"))
                       return submit();
                   throw error;
               })

@@ -526,6 +526,24 @@ fn main() {
         test_bridge::run();
         return;
     }
+
+    #[cfg(all(windows, not(feature = "dev-harness")))]
+    if tauri::webview_version().is_err() {
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        use windows::core::w;
+
+        // This prompt must work before the WebView can render the reader.
+        unsafe {
+            MessageBoxW(
+                None,
+                w!("LocalLore could not start its Windows reader.\n\nInstall or repair Microsoft Edge WebView2 Evergreen Runtime (x64), then try again.\n\nOpen Quick start.md in the LocalLore install folder for the Microsoft download link. In Steam, use Library > LocalLore > Properties > Installed Files > Browse."),
+                w!("LocalLore needs WebView2"),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+        std::process::exit(1);
+    }
+
     let builder = tauri::Builder::default()
         .manage(Arc::new(capture_exports::CaptureBroker::default()))
         .manage(Arc::new(archive::ArchiveBroker::default()))

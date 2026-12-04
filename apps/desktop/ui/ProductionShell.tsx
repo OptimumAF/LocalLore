@@ -1389,7 +1389,8 @@ export function ProductionShell({
                                 />
                             )
                         }
-                        onLoadModel={() => void c.modelAction("model_load")}
+                        onLoadModel={() => void c.startReaderModel()}
+                        onRefreshModel={() => c.refreshModel()}
                         onCancelModel={() => void c.cancelModel()}
                         modelCancelReady={s.modelCancelReady}
                         model={s.model}

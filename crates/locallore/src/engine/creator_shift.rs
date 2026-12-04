@@ -476,6 +476,7 @@ impl Engine {
                     .map(|s| format!("watch the {}", s.subject))
                     .unwrap_or_default();
                 v.player_task.clear();
+                v.trial_reference = None;
                 v.answer.clear();
                 v.condition = None;
                 v.cover_line = None;
@@ -748,6 +749,7 @@ fn disclosure(
         disclosed.answer = line.into();
         disclosed.speaker = actor.name.clone();
         disclosed.player_task.clear();
+        disclosed.trial_reference = None;
         disclosed.condition = None;
         disclosed.helper_task = format!("watch the {}", s.subject);
         turn.effects.last_mut().unwrap().division = Some(disclosed);
@@ -802,6 +804,7 @@ pub(in crate::engine) fn departure_checkpoint(
         view.step = "checkpoint".into();
         view.source = *seq;
         view.player_task.clear();
+        view.trial_reference = None;
         view.answer = p.report(true);
         let marker = view.shift.as_mut().ok_or(Error::Rule)?;
         marker.checkpoint = Some(*seq);

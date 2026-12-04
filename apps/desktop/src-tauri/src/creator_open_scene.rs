@@ -408,47 +408,58 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
     phrases
 }
 
-/// Incidental waiting belongs to the surrounding conversation. A temporal
-/// action starts an independent clause and is chosen by the player.
-// A terminal instruction to let an interval elapse is an action even when a
-// preceding sentence explains why the player is waiting. Other people and
-// objects can also "pass"; only an actual interval takes this path.
+fn time_unit(word: &str) -> bool {
+    matches!(word.trim_end_matches('s'),
+        "time" | "moment" | "second" | "minute" | "hour" | "day" | "night" | "beat")
+}
+
+fn interval_duration(phrase: &str) -> bool {
+    let mut words = phrase.split_whitespace().rev();
+    words.next().is_some_and(time_unit) && words.all(|word| {
+        word.parse::<u32>().is_ok() || matches!(word,
+            "a" | "an" | "the" | "next" | "another" | "few" | "some" | "more"
+            | "little" | "one" | "two" | "three" | "four" | "five" | "ten" | "couple" | "of")
+    })
+}
+
+/// An elapsed interval is a player's action, separate from a declaration
+/// that another person will wait or an incidental question about timing.
 pub(super) fn ends_with_elapsed_interval(draft: &str) -> bool {
     let text = draft.trim_end().to_lowercase().replace('’', "'");
-    if text.ends_with('?') {
-        return false;
-    }
+    if text.ends_with('?') { return false; }
     let Some(last) = text.split(['.', '!', '?', ';', '\n']).map(str::trim).rfind(|s| !s.is_empty()) else {
         return false;
     };
     let last = last.strip_prefix("then ").unwrap_or(last);
-    let Some(rest) = ["let ", "i let ", "we let ", "let's let "].iter().find_map(|p| last.strip_prefix(p)) else {
-        return false;
+    if last.contains(['"', '“', '”']) { return false; }
+    let clean_context = |context: &str| {
+        matches!(context, "" | "here" | "quietly" | "in silence")
+            || ["in ", "at ", "near ", "beside ", "so ", "to see ", "to hear "]
+                .iter().any(|prefix| context.starts_with(prefix))
     };
-    let (subject, verb) = match rest.split_once(" pass") {
-        Some(parts) => parts,
-        None => match rest.split_once(" go by").or_else(|| rest.split_once(" elapse")) {
-            Some(parts) => parts,
-            None => return false,
-        },
-    };
-    if !matches!(verb.trim(), "" | "here" | "quietly" | "in silence") {
-        return false;
+    if let Some(rest) = ["i wait ", "we wait ", "i pause ", "we pause ", "let's wait "]
+        .iter().find_map(|prefix| last.strip_prefix(prefix))
+    {
+        let parts: Vec<_> = rest.split_whitespace().skip_while(|word|
+            matches!(*word, "for" | "quietly" | "here" | "just")).collect();
+        let Some(end) = parts.iter().position(|word| time_unit(word)) else { return false };
+        return interval_duration(&parts[..=end].join(" "))
+            && clean_context(&parts[end + 1..].join(" "));
     }
-    let mut words = subject.split_whitespace().rev();
-    let unit = words.next().unwrap_or("").trim_end_matches('s');
-    matches!(unit, "time" | "moment" | "second" | "minute" | "hour" | "day" | "night" | "beat")
-        && words.all(|word| {
-            word.parse::<u32>().is_ok() || matches!(word,
-                "a" | "an" | "the" | "next" | "another" | "few" | "some" | "more"
-                | "little" | "one" | "two" | "three" | "four" | "five" | "ten" | "couple" | "of")
-        })
+    let Some(rest) = ["let ", "i let ", "we let ", "let's let "].iter()
+        .find_map(|prefix| last.strip_prefix(prefix)) else { return false };
+    let Some((duration, context)) = rest.split_once(" pass")
+        .or_else(|| rest.split_once(" go by")).or_else(|| rest.split_once(" elapse"))
+    else { return false; };
+    interval_duration(duration) && clean_context(context.trim())
 }
 
 fn chooses_time_passage(draft:&str)->bool {
     let text=draft.to_lowercase().replace('’',"'");
-    text.split(['.', '!', '?', ';', '\n']).any(|sentence| {
+    text.split_inclusive(['.', '!', '?', ';', '\n']).any(|sentence| {
         let sentence=sentence.trim();
+        if sentence.ends_with('?') || sentence.contains(['"', '“', '”']) { return false; }
+        let sentence=sentence.trim_end_matches(['.', '!', ';']);
         if ["what if ", "if ", "suppose ", "imagine ", "did ", "should ", "could ", "can ", "would ", "do "].iter().any(|p|sentence.starts_with(p)){return false;}
         sentence.split([',', ':']).flat_map(|c|c.split(" and then ")).flat_map(|c|c.split(" and i ").enumerate().map(|(i,x)|if i>0{format!("i {x}")}else{x.to_owned()}))
           .any(|clause|{
@@ -726,7 +737,7 @@ pub(super) fn propose(
     draft: &str,
     profile: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-    preview: impl FnOnce(&str, &str, &str, &str) -> Option<String>,
+    preview: impl Fn(&str, &str, &str, &str) -> Option<String>,
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
@@ -759,10 +770,12 @@ pub(super) fn propose(
     } else {
         directed_act(proposed.act, draft, selected, explicit)
     };
-    if retiring_tactic && act == Act::Withdraw {
+    if retiring_tactic && act == Act::Withdraw
+        || super::wayfinding::only_questions(draft) && matches!(act, Act::Withdraw | Act::Finish)
+    {
         act = Act::Respond;
     }
-    let detail = if act == Act::Observe || act == Act::Respond {
+    let detail = if !scene.agreed_player_attempt && (act == Act::Observe || act == Act::Respond) {
         selected
     } else {
         ""
@@ -771,10 +784,11 @@ pub(super) fn propose(
         ""
     } else {
         explicit.unwrap_or_else(|| {
-            if draft.contains('?') || matches!(act, Act::Wait | Act::Delegate | Act::Finish) {
+            if scene.agreed_player_attempt || draft.contains('?') || matches!(act, Act::Wait | Act::Delegate | Act::Finish) {
                 ""
             } else {
-                quotes_from(draft, &proposed.purpose, 160)
+                let purpose = quotes_from(draft, &proposed.purpose, 160);
+                if purpose.split_whitespace().count() >= 2 { purpose } else { "" }
             }
         })
     };
@@ -858,6 +872,18 @@ pub(super) fn propose(
             candidate: None,
         });
     };
+    if !elapsed_interval && explicit.is_none() && !retiring_tactic {
+        if let Some(division) = super::division::spoken_work_counteroffer(draft, &line) {
+            let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft,"division":division}));
+            let label = "Record the conditional work offer";
+            if preview(&text, draft, label, profile).as_deref() == Some("Role terms open") {
+                return Some(SceneReading {
+                    act: Act::Respond, has_detail: false, has_purpose: false, confirm_purpose: false,
+                    candidate: Some(CreatorActionCandidate { label: label.into(), text }),
+                });
+            }
+        }
+    }
     let mut wire = json!({"act":act,"basis":chosen,"detail":detail,"purpose":purpose,"line":line,"original":draft});
     if let Some((decision, quote)) = undertaking(act, &shared, draft, &line, &mut generate) {
         wire["undertaking"] = json!(decision);

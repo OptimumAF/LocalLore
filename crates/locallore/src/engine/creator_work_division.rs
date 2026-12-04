@@ -1,8 +1,34 @@
 //! A character may undertake their share of a job. Asking somebody and
 //! hearing that person's answer are separate witnessed events.
 use super::*;
+use crate::engine::creator_scene_position::view_checks::{address_scene_condition, asks_about_scene_condition, continues_scene_wait, releases_scene_condition};
+
+fn supposes_waiting(question: &[String], recipe: CreatorRecipe) -> bool {
+    question.first().is_some_and(|word| matches!(word.as_str(), "what" | "would" | "how")
+        || recipe.player_wait_questions() && word == "could")
+        && question.windows(3).any(|part| part[0] == "if"
+            && (matches!(part[1].as_str(), "you" | "we")
+                || recipe.player_wait_questions() && part[1] == "i")
+            && matches!(part[2].as_str(), "wait" | "waited" | "paused"))
+}
+
+fn asks_waiting_hypothetical(draft: &str, speaker: &str, recipe: CreatorRecipe) -> bool {
+    let Some(body) = draft.trim().strip_suffix('?') else { return false };
+    if body.contains(['?', '.', '!', ';', '\n', '"', '“', '”']) { return false; }
+    let question = body.split_once(',').filter(|(name, _)| {
+        name.trim().eq_ignore_ascii_case(speaker)
+            || speaker.split_whitespace().next().is_some_and(|word| name.trim().eq_ignore_ascii_case(word))
+    }).map_or(body, |(_, question)| question);
+    supposes_waiting(&words(question).collect::<Vec<_>>(), recipe)
+}
+
+pub(crate) const DUTY_EVENT: &str = "Duty awaits event";
+pub(crate) const DUTY_EVENT_RELEASED: &str = "Duty event condition released";
 #[path = "creator_relay.rs"]
 mod relay;
+#[path = "creator_trial_sightings.rs"]
+mod sightings;
+pub use sightings::TrialSighting;
 #[path = "creator_shift.rs"]
 mod shift;
 pub use relay::RelayView;
@@ -15,12 +41,43 @@ pub(super) struct Reading {
     // Older agreements retain the travel semantics saved in their original request.
     #[serde(default)]
     honor_visit_terms: bool,
+    #[serde(default)]
+    confirm_mutual_condition: bool,
+    #[serde(default)]
+    observation_prompt: bool,
+    #[serde(default)]
+    helper_observation: bool,
+    // Extended observation syntax must be explicit on the saved request.
+    #[serde(default)]
+    comparison_details: bool,
+    #[serde(default)]
+    omits_brief_duration: bool,
     step: String,
     helper_task: Option<String>,
     player_task: Option<String>,
     recipient: Option<String>,
     source: Option<u64>,
     choice: Option<String>,
+    observation: Option<String>,
+    reference_trial: Option<u64>,
+    reference_from: Option<u64>,
+    #[serde(default)]
+    records_player_motion: bool,
+}
+
+impl Reading {
+    pub(super) fn records_player_motion(&self) -> bool {
+        self.records_player_motion && self.observation.is_some()
+    }
+}
+
+/// A witnessed suggestion we retain as a candidate for a later trial.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TrialReference {
+    pub proposed_at: u64,
+    pub earlier_trial: u64,
+    pub surface: String,
+    target: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -49,11 +106,61 @@ pub struct WorkDivisionView {
     pub choice: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial_reference: Option<TrialReference>,
+}
+
+fn work_terms(text: &str) -> Vec<String> {
+    words(text)
+        .filter(|word| !matches!(word.as_str(), "a" | "an" | "the"))
+        .collect()
 }
 
 fn normalized(s: &str) -> String {
     s.to_lowercase().replace('’', "'")
 }
+fn coordinated_target(terms: &[String]) -> Option<&str> {
+    coordinated_fixture(terms, false)
+}
+
+fn coordinated_fixture(terms: &[String], allow_relative: bool) -> Option<&str> {
+    let (action, object) = terms.split_first()?;
+    if !matches!(action.as_str(), "draw" | "pull" | "tug" | "tilt" | "press" | "turn") { return None; }
+    let target = object.iter().take_while(|word| !matches!(word.as_str(),
+        "at" | "into" | "toward" | "towards" | "away" | "on" | "with" | "until" | "then" | "so")
+        && (!allow_relative || !matches!(word.as_str(),
+            "near" | "nearest" | "closer" | "closest" | "farther" | "farthest" | "beside" | "against"))).last()?;
+    let root = target.trim_end_matches('s');
+    (root.len() >= 3 && !matches!(root, "one" | "them" | "it" | "him" | "her" | "you" | "me")).then_some(root)
+}
+
+fn without_brief_duration(terms: &[String]) -> Option<&[String]> {
+    // work_terms removes articles before matching the qualifier.
+    let suffixes: &[&[&str]] = &[&["for", "moment"], &["for", "bit"], &["briefly"]];
+    suffixes.iter().find_map(|suffix| {
+        let end = terms.len().checked_sub(suffix.len())?;
+        (end >= 2 && terms[end..].iter().map(String::as_str).eq(suffix.iter().copied()))
+            .then_some(&terms[..end])
+    })
+}
+
+fn mentions_duty_action(reported: &str, verb: &str) -> bool {
+    reported == verb
+        || ["ing", "ed"].iter().any(|suffix| {
+            reported.strip_suffix(suffix).is_some_and(|stem| {
+                stem == verb || stem == verb.trim_end_matches('e')
+                    || stem.strip_suffix(stem.chars().last().unwrap_or(' ')) == Some(verb)
+            })
+        })
+        || matches!((reported, verb), ("held", "hold") | ("kept", "keep")
+            | ("drew", "draw") | ("laid", "lay") | ("steadied", "steady"))
+}
+
+fn sets_aside_reference(terms: &[String]) -> bool {
+    terms.iter().any(|term| matches!(term.as_str(),
+        "without" | "instead" | "forget" | "ditch" | "different" | "another" | "not" | "never"))
+}
+
 fn has_name(text: &str, name: &str) -> bool {
     let hay = words(text).collect::<Vec<_>>();
     let needle = words(name).collect::<Vec<_>>();
@@ -279,6 +386,70 @@ struct Recipient {
     place: String,
 }
 impl Engine {
+    /// A direct question about an accomplished act cannot create a new duty.
+    pub fn asks_about_past_work(draft: &str, speaker: &str) -> bool {
+        let Some((question, _)) = draft.split_once('?') else { return false };
+        let question = question.trim();
+        let question = question.split_once(',').filter(|(address, _)| {
+            let address = address.trim();
+            address.eq_ignore_ascii_case(speaker)
+                || speaker.split_whitespace().next()
+                    .is_some_and(|name| address.eq_ignore_ascii_case(name))
+        }).map_or(question, |(_, question)| question.trim());
+        words(question).next().is_some_and(|auxiliary|
+            matches!(auxiliary.as_str(), "did" | "has" | "have" | "had" | "was" | "were"))
+    }
+
+    /// A separate question asks the witness for more than the recorded duty.
+    pub fn asks_about_other_observations(original: &str) -> bool {
+        let Some((_, remainder)) = original.split_once('?') else { return false };
+        let next = remainder.trim().to_ascii_lowercase();
+        next.ends_with('?') &&
+            ["what did you see ", "what did you hear "].iter().any(|prefix| next.starts_with(prefix))
+    }
+
+    /// Identify the actor explicitly put forward for a prospective job.
+    /// A name elsewhere in the draft is a reference, not an addressee.
+    pub fn named_work_actor<'name, 'draft>(
+        draft: &'draft str,
+        names: impl Iterator<Item = &'name str> + Clone,
+    ) -> Option<(&'name str, &'draft str)> {
+        let draft = draft.trim_start();
+        let question = draft.split_once(',').filter(|(address, _)| {
+            names.clone().any(|name| {
+                address.trim().eq_ignore_ascii_case(name)
+                    || name.split_whitespace().next().is_some_and(|first|
+                        address.trim().eq_ignore_ascii_case(first))
+            })
+        }).map_or(draft, |(_, question)| question.trim_start());
+        let (modal, subject) = question.split_once(char::is_whitespace)?;
+        if !["can", "could", "will", "would"].iter().any(|word| modal.eq_ignore_ascii_case(word)) {
+            return None;
+        }
+        let subject = subject.trim_start();
+        let candidates = names.filter_map(|name| {
+            [name, name.split_whitespace().next()?].into_iter().find_map(|form| {
+                let task = subject.get(form.len()..)?;
+                (subject.get(..form.len())?.eq_ignore_ascii_case(form)
+                    && task.starts_with(char::is_whitespace))
+                .then_some((form.len(), name, task.trim_start()))
+            })
+        }).collect::<Vec<_>>();
+        let longest = candidates.iter().map(|(len, _, _)| *len).max()?;
+        let mut definite = candidates.into_iter().filter(|(len, _, _)| *len == longest);
+        let (_, name, task) = definite.next()?;
+        // Questions about knowledge or a past event do not solicit a new duty.
+        let predicate = words(task).next()?;
+        if definite.next().is_some()
+            || !task.starts_with(char::is_alphabetic)
+            || ["be", "have", "know", "remember", "ever"]
+                .iter().any(|word| predicate.eq_ignore_ascii_case(word))
+        {
+            return None;
+        }
+        Some((name, task))
+    }
+
     fn place_name_for_division(&self, id: &str) -> Option<String> {
         let index = id.rsplit('-').next()?.parse::<usize>().ok()?;
         Some(
@@ -292,6 +463,546 @@ impl Engine {
                 .clone(),
         )
     }
+    /// A second worker mentioned in a condition is not the recipient of a
+    /// relay. A relay needs language directing this helper to address them.
+    pub fn named_work_recipient(task: &str, name: &str) -> bool {
+        let task = words(task).collect::<Vec<_>>();
+        let name = words(name).collect::<Vec<_>>();
+        let Some(first) = name.first() else { return false };
+        task.iter().enumerate().any(|(at, word)| {
+            if word != first || at == 0 {
+                return false;
+            }
+            match task[at - 1].as_str() {
+                "ask" | "tell" | "offer" | "give" | "show" | "invite" => true,
+                "to" | "with" => task[..at - 1].iter().rev().take(5).any(|word| {
+                    matches!(word.as_str(), "ask" | "tell" | "offer" | "give"
+                        | "show" | "invite" | "say" | "report" | "share"
+                        | "speak" | "talk" | "explain" | "reply" | "relay")
+                }),
+                _ => false,
+            }
+        })
+    }
+
+    /// The completed part of a duty excludes the other worker's condition or
+    /// parallel action. Their agreement and actions require their own turn.
+    pub fn agreed_work_action(task: &str) -> &str {
+        let trimmed = task.split(['.', '?', '!', ';', '\n']).next().unwrap_or(task);
+        let low = trimmed.to_ascii_lowercase();
+        let end = [" while ", " if ", " once ", " when "]
+            .iter()
+            .filter_map(|condition| low.find(condition))
+            .min()
+            .unwrap_or(trimmed.len());
+        trimmed[..end].trim()
+    }
+
+    /// Strip the addressee and politeness from a stored duty only when
+    /// they belong to its validated helper.
+    pub fn work_action_for_helper<'a>(task: &'a str, helper: &str) -> &'a str {
+        let action = Self::agreed_work_action(task);
+        let action = action.split_once(',').filter(|(name, _)| {
+            name.trim().eq_ignore_ascii_case(helper)
+                || helper.split_whitespace().next()
+                    .is_some_and(|first| first.eq_ignore_ascii_case(name.trim()))
+        }).map_or(action, |(_, action)| action.trim());
+        let lower = action.to_ascii_lowercase();
+        let start = if lower.starts_with("please ") { "please ".len() } else { 0 };
+        let end = if lower.ends_with(" now") { action.len() - " now".len() } else { action.len() };
+        action.get(start..end).unwrap_or(action).trim()
+    }
+
+    /// The helper may read their own assigned clause back as a commitment.
+    /// Keep unresolved pronouns in the quoted terms instead of changing owners.
+    pub fn work_acceptance_lines(task: &str, helper: &str) -> [String; 2] {
+        let task = task.trim_matches([' ', '.', ',', ';', '!', '?']);
+        let task = task.split_once(',').filter(|(name, _)| {
+            name.trim().eq_ignore_ascii_case(helper)
+                || helper.split_whitespace().next().is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
+        }).map_or(task, |(_, action)| action.trim());
+        let task = task.strip_prefix("please ").or_else(|| task.strip_prefix("Please ")).unwrap_or(task);
+        let has_player_referents = words(task).any(|word| matches!(word.as_str(),
+            "my" | "mine" | "our" | "ours" | "me" | "us" | "your" | "yours"));
+        let owned = if has_player_referents { "take the part you proposed" } else { task };
+        [format!("I will {owned}."), format!("I’ll {owned}.")]
+    }
+
+    /// A bounded alternative when the model cannot phrase a duty's result
+    /// without changing who did it or inventing what happened.
+    pub fn work_completion_line(task: &str, helper: &str) -> String {
+        let action = Self::work_action_for_helper(task, helper);
+        format!("I finished the part we agreed on. My part was to {action}.")
+    }
+
+    /// Recognize an instruction about an already accepted duty. A player
+    /// doing their own work cannot supply a cue to finish a helper's duty.
+    pub fn signed_work_cue(draft: &str, task: &str) -> bool {
+        Self::work_cue(draft, task, false, false, false)
+    }
+
+    /// A shortened cue may omit a known modifier while preserving the verb,
+    /// object head and order. The caller still checks all live agreements.
+    pub fn shortened_work_cue(draft: &str, task: &str) -> bool {
+        Self::work_cue(draft, task, true, false, false)
+    }
+
+    pub fn explicit_work_cue(draft: &str, task: &str, shortened: bool) -> bool {
+        !Self::asks_to_delay_duty(draft, true) && Self::work_cue(draft, task, shortened, true, false)
+    }
+
+    /// An exact execution cue may refer back to an unmeasured brief duration.
+    /// The original agreed action and its duration stay on the record.
+    pub fn explicit_brief_work_cue(draft: &str, task: &str) -> bool {
+        !Self::asks_to_delay_duty(draft, true) && Self::work_cue(draft, task, true, true, true)
+    }
+
+    fn asks_to_delay_duty(draft: &str, direct: bool) -> bool {
+        const PAUSE: [&str; 6] = ["not yet", "hold off", "wait until", "wait till", "wait for my cue", "hold that thought"];
+        if draft.contains(['"', '“', '”']) {
+            return false;
+        }
+        let text = normalized(draft);
+        if !direct && PAUSE.iter().any(|phrase| text.contains(phrase)) {
+            return true;
+        }
+        text.split_inclusive(['.', '?', '!', ';', ',', '\n']).any(|clause| {
+            if direct && clause.ends_with('?') {
+                return false;
+            }
+            let clause = clause.trim()
+                .trim_start_matches("but ")
+                .trim_start_matches("please ")
+                .trim_end_matches(['.', '?', '!', ';', ',']);
+            direct && PAUSE.iter().any(|phrase| clause.strip_prefix(phrase)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace)))
+                || (clause.starts_with("don't ") || clause.starts_with("do not "))
+                    && words(clause).any(|word| word == "yet")
+        })
+    }
+
+    fn deferrable_duty(&self, speaker: &str, audience: &BTreeSet<String>) -> Option<WorkDivisionView> {
+        let role = self.division_for(speaker, audience, true, true)?;
+        (role.step == "accept" && role.recipient.is_none()
+            && self.state.actors.get(speaker)?.name == role.helper).then_some(role)
+    }
+
+    fn duty_event_gate(
+        &self, role: u64, speaker: &str,
+    ) -> Option<(&CreatorGameplayEffect, &BTreeSet<String>)> {
+        self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .filter(|event| event.witnesses().contains(speaker) && event.witnesses().contains(&self.seed.player))
+            .find_map(|event| {
+                let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
+                let condition = turn.gameplay.iter().find(|effect| effect.agreement == Some(role)
+                    && matches!(effect.title.as_str(), DUTY_EVENT | DUTY_EVENT_RELEASED))?;
+                Some((condition, event.witnesses()))
+            })
+            .filter(|(condition, _)| condition.title == DUTY_EVENT)
+    }
+
+    fn duty_event_proof(&self, gate: &CreatorGameplayEffect, speaker: &str, audience: &BTreeSet<String>,
+        recipe: CreatorRecipe,
+    ) -> Option<u64> {
+        self.state.actors.get(speaker).and_then(|actor| {
+            let mut observers = audience.clone();
+            observers.insert(self.seed.player.clone());
+            self.witnessed_condition_since(&gate.detail, gate.source, &observers, &actor.location, recipe)
+        })
+    }
+
+    pub(crate) fn duty_event_for_player(&self, role: u64, helper: &str) -> Option<(String, bool)> {
+        let mut actors = self.state.actors.iter().filter(|(_, actor)| actor.name == helper);
+        let (speaker, _) = actors.next().filter(|_| actors.next().is_none())?;
+        let (gate, _) = self.duty_event_gate(role, speaker)?;
+        let heard = self.duty_event_proof(gate, speaker, &BTreeSet::from([speaker.clone()]),
+            CreatorRecipe::for_seed(&self.seed)).is_some();
+        Some((address_scene_condition(&gate.detail), heard))
+    }
+
+    pub(in crate::engine) fn duty_event_dialogue(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, recipe: CreatorRecipe,
+    ) -> Option<(Option<u64>, &'static str, Vec<String>)> {
+        let role = self.deferrable_duty(speaker, audience)?;
+        let (gate, witnesses) = self.duty_event_gate(role.source, speaker)?;
+        let proof = self.duty_event_proof(gate, speaker, audience, recipe);
+        let observed = proof.is_some();
+        let cue = !draft.trim_end().ends_with('?') && self.matches_work_cue(draft, speaker, audience, &role, recipe, false);
+        let terms: Vec<_> = words(draft).collect();
+        let hypothetical = recipe.player_wait_questions()
+            && asks_waiting_hypothetical(draft, &role.helper, recipe);
+        let question = draft.trim_end().ends_with('?') && {
+            terms.starts_with(&["why".into(), "are".into(), "you".into(), "waiting".into()])
+                || terms.starts_with(&["what".into(), "are".into(), "you".into(), "waiting".into()])
+                || asks_about_scene_condition(draft, &gate.detail)
+        };
+        let waiting = recipe.witnessed_wait_continuations() && continues_scene_wait(draft, &gate.detail);
+        let release = releases_scene_condition(draft);
+        if !(question || hypothetical || waiting || cue && !observed || release) { return None; }
+        let private = "Let’s discuss our timing separately before I do my part.";
+        if !audience.is_subset(witnesses) {
+            return Some((None, "Duty timing held privately", vec![private.into()]));
+        }
+        let condition = address_scene_condition(&gate.detail);
+        if release {
+            return Some((Some(role.source), DUTY_EVENT_RELEASED, vec![
+                "I won’t wait for that event anymore. Give me the cue when you’re ready.".into(),
+                "We can set that condition aside. Tell me when to do my part.".into(),
+            ]));
+        }
+        if hypothetical {
+            let state = if observed { "That has already happened." } else { "I haven’t witnessed it yet." };
+            return Some((Some(gate.source), "Duty timing discussed", vec![
+                format!("Waiting would leave the plan in place. We agreed to wait until {condition}. {state}"),
+                format!("My agreed part is still the same. Our condition is that {condition}. {state}"),
+            ]));
+        }
+        if waiting && !observed {
+            return Some((Some(gate.source), "Duty wait continued", vec![
+                format!("I’ll wait with you until {condition}. If you want a different cue, tell me what to watch for."),
+                format!("We can keep the plan. I still need to witness that {condition} before I start."),
+            ]));
+        }
+        let lines = if observed {
+            vec![
+                format!("We agreed to wait until {condition}. That has happened. Tell me when to start."),
+                "I witnessed the condition we were waiting for. I’ll start when you give the cue.".into(),
+            ]
+        } else {
+            vec![
+                format!("We agreed to wait until {condition}. I haven’t witnessed that yet."),
+                format!("I’m still waiting until {condition}. Tell me if you want to change the plan."),
+            ]
+        };
+        let source = if recipe.witnessed_wait_continuations() { proof.unwrap_or(gate.source) } else { gate.source };
+        Some((Some(source), "Duty condition recalled", lines))
+    }
+
+    /// Asking whether the waiting witness can see the subject does not
+    /// order the check or make an agreed angle a firsthand reading.
+    pub(in crate::engine) fn pending_sightline_question(
+        &self, speaker: &str, audience: &BTreeSet<String>, question: &[String],
+    ) -> Option<(u64, Vec<String>)> {
+        let lead: &[&[&str]] = &[
+            &["while", "we", "wait"], &["while", "i", "wait"],
+            &["in", "the", "meantime"], &["until", "then"],
+        ];
+        let question = lead.iter().find(|phrase| question.get(..phrase.len()).is_some_and(|start| start == **phrase))
+            .map_or(question, |phrase| &question[phrase.len()..]);
+        let [modal, you, see, target @ ..] = question else { return None };
+        if !matches!(modal.as_str(), "can" | "could") || you != "you" || see != "see" {
+            return None;
+        }
+        let from = target.iter().position(|word| word == "from")?;
+        if !matches!(&target[from + 1..], [here] if here == "here" || here == "there")
+            && target[from + 1..] != ["your", "spot"]
+            && target[from + 1..] != ["where", "you", "are"]
+        {
+            return None;
+        }
+        let role = self.deferrable_duty(speaker, audience)?;
+        let (subject, mark, _) = self.observer_focus(speaker, &role.helper_task, true)?;
+        let asked = work_terms(&target[..from].join(" "));
+        let known = work_terms(&subject);
+        if asked.is_empty() || !known.windows(asked.len()).any(|part| part == asked) {
+            return None;
+        }
+        let source = self.duty_event_gate(role.source, speaker).filter(|(_, witnesses)| audience.is_subset(witnesses))
+            .map_or(role.source, |(gate, _)| gate.source);
+        Some((source, vec![
+            format!("I haven’t checked what I can see from here. We agreed to watch {subject} against {mark}."),
+            format!("The check is to watch {subject} against {mark}. I can’t vouch for this view until I look."),
+        ]))
+    }
+
+    pub(in crate::engine) fn duty_timing_question(
+        &self, speaker: &str, audience: &BTreeSet<String>, question: &[String], recipe: CreatorRecipe,
+    ) -> Option<(u64, &'static str, Vec<String>)> {
+        let waiting = [["what", "are", "you", "waiting", "for"].as_slice(),
+            ["why", "are", "you", "waiting"].as_slice()]
+            .iter().any(|phrase| question.get(..phrase.len()).is_some_and(|start| start == *phrase));
+        let hypothetical = supposes_waiting(question, recipe);
+        if !(waiting || hypothetical) { return None; }
+        let role = self.deferrable_duty(speaker, audience)?;
+        let action = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let task = work_terms(action);
+        if let Some(at) = question.iter().position(|word| word == "before") {
+            let topic = work_terms(&question[at + 1..].join(" "));
+            // "Before you watch it" can rely on our current duty. If the
+            // player names a different job, don't answer as if it were this one.
+            if !topic.iter().any(|word| task.contains(word)
+                || word.strip_suffix("ing").is_some_and(|stem| task.iter().any(|part| part == stem)))
+            {
+                return None;
+            }
+        }
+        let hold = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|event| event.sequence() > role.source)
+            .filter(|event| event.witnesses().contains(speaker) && audience.is_subset(event.witnesses()))
+            .find(|event| matches!(event.outcome(), Effect::CreatorDialogue(turn) if turn.gameplay.iter()
+                .any(|effect| effect.title == "Duty on hold" && effect.agreement == Some(role.source))));
+        if waiting {
+            return Some((hold?.sequence(), "Duty pause recalled", vec![
+                format!("You asked me to wait for your cue. My part is still to {action}."),
+                format!("I’m holding off as you asked. When you give the cue, my part is to {action}."),
+            ]));
+        }
+        Some((hold.map_or(role.source, AcceptedEvent::sequence), "Duty timing discussed", vec![
+            format!("Waiting would leave our plan in place. My part would still be to {action}."),
+            format!("We can leave the timing open. I would still {action} when you give the cue."),
+        ]))
+    }
+
+    /// Defer a live duty on a direct request. A question about a hypothetical
+    /// pause and a pause aimed at a different job do not change this plan.
+    pub(in crate::engine) fn pending_duty_deferral(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, recipe: CreatorRecipe,
+    ) -> Option<(u64, Option<String>, Vec<String>)> {
+        let role = self.deferrable_duty(speaker, audience)?;
+        if draft.contains(['"', '“', '”']) {
+            return None;
+        }
+        let action = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let task = work_terms(action);
+        let verb = task.first()?;
+        let full = normalized(draft);
+        let mut pauses = 0;
+        let mut condition = None;
+        for clause in full.split_inclusive(['.', '!', ';', '?', '\n']).map(str::trim) {
+            if clause.is_empty() { continue; }
+            let sentence = clause.trim_end_matches(['.', '!', ';', '?']);
+            let sentence = sentence.split_once(',').filter(|(name, _)| {
+                name.trim().eq_ignore_ascii_case(&role.helper)
+                    || role.helper.split_whitespace().next().is_some_and(|first|
+                        name.trim().eq_ignore_ascii_case(first))
+            }).map_or(sentence, |(_, sentence)| sentence.trim());
+            let tokens = words(sentence).collect::<Vec<_>>();
+            let direct = match tokens.as_slice() {
+                [modal, you, rest @ ..] if matches!(modal.as_str(), "can" | "could" | "will" | "would")
+                    && you == "you" => rest,
+                _ if clause.ends_with('?') => return None,
+                _ => &tokens,
+            };
+            let direct = direct.strip_prefix(&["please".into()]).unwrap_or(direct);
+            let rest = match direct {
+                [command, rest @ ..] if matches!(command.as_str(), "wait" | "pause") => Some(rest),
+                [hold, off, rest @ ..] if hold == "hold" && off == "off" => Some(rest),
+                [not, yet] if not == "not" && yet == "yet" => Some(&[][..]),
+                [give, me, a, moment] if give == "give" && me == "me" && a == "a" && moment == "moment" =>
+                    Some(&[][..]),
+                _ => None,
+            };
+            if let Some(rest) = rest {
+                let named_duty = |candidate: &[String]| {
+                    let terms = work_terms(&candidate.join(" "));
+                    !terms.is_empty()
+                        && (terms[0] == *verb || terms[0].strip_suffix("ing") == Some(verb.as_str()))
+                        && (terms.len() == 1 || terms.iter().skip(1).any(|word| task.contains(word))
+                            || terms[1..] == ["it"])
+                };
+                let scoped = match rest {
+                    [] => true,
+                    [preposition, you, duty @ ..] if preposition == "before" && you == "you" => named_duty(duty),
+                    [preposition, duty @ ..] if matches!(preposition.as_str(), "before" | "on" | "to") =>
+                        named_duty(duty),
+                    [until, i, give, you, ..] if until == "until" && i == "i" && give == "give" && you == "you" =>
+                        rest.iter().any(|term| matches!(term.as_str(), "cue" | "signal")),
+                    [until, i, tell, you, ..] if until == "until" && i == "i" && tell == "tell" && you == "you" =>
+                        true,
+                    [until, event @ ..] if until == "until" && recipe.conditioned_duty_deferral() => {
+                        let (event, addressed_duty) = event.iter().position(|word| word == "before")
+                            .map_or((event, None), |at| (&event[..at], Some(&event[at + 1..])));
+                        if event.len() < 2 || event.len() > 14
+                            || event.iter().any(|word| matches!(word.as_str(), "and" | "then" | "or" | "if" | "unless"))
+                            || addressed_duty.is_some_and(|duty| !named_duty(duty.strip_prefix(&["you".into()]).unwrap_or(duty)))
+                        {
+                            return None;
+                        }
+                        condition = Some(event.join(" "));
+                        true
+                    },
+                    [prep, ..] if prep == "for" =>
+                        rest.iter().any(|term| matches!(term.as_str(), "cue" | "signal" | "moment")),
+                    _ => false,
+                };
+                if !scoped { return None; }
+                pauses += 1;
+            } else if Self::agreed_attempt_clause(clause, &role.player_task).is_none() {
+                return None;
+            }
+        }
+        if pauses != 1 { return None; }
+        let lines = if let Some(event) = &condition {
+            let event = address_scene_condition(event);
+            vec![format!("I’ll wait until {event}. My part is still to {action}."),
+                format!("I won’t start until {event}. Tell me when you want me to begin after that.")]
+        } else {
+            vec![format!("I’ll wait for your cue. My part is still to {action}."),
+                format!("I’ll hold off until you tell me to go ahead. We’re still set for me to {action}.")]
+        };
+        Some((role.source, condition, lines))
+    }
+
+    fn work_cue(draft: &str, task: &str, shortened: bool, explicit: bool, omit_brief: bool) -> bool {
+        if draft.contains(['"', '“', '”']) {
+            return false;
+        }
+        let task = Self::agreed_work_action(task);
+        let subject = work_terms(task);
+        if subject.is_empty() {
+            return false;
+        }
+        let brief_core = if omit_brief {
+            let Some(core) = without_brief_duration(&subject) else { return false; };
+            Some(core)
+        } else {
+            None
+        };
+        draft.split(['.', '!', '?', ';', ',', '\n']).any(|clause| {
+            let normalized = normalized(clause);
+            let clause = normalized.trim();
+            if clause.starts_with("don't ") || words(clause).any(|word|
+                matches!(word.as_str(), "not" | "if" | "unless" | "stop" | "cancel" | "instead" | "later"))
+            {
+                return false;
+            }
+            let instruction = ["go ahead", "your turn", "over to you", "take it from here", "the floor is yours"]
+                .iter().find_map(|cue| clause.strip_prefix(cue).filter(|tail|
+                    tail.is_empty() || tail.starts_with(char::is_whitespace)));
+            let instruction = match instruction {
+                Some(_) if !explicit => return true,
+                Some(tail) => match tail.trim() {
+                    "" | "with your part" | "with the agreed task" => return !omit_brief,
+                    tail => match tail.strip_prefix("and ").or_else(|| tail.strip_prefix("to ")) {
+                        Some(action) => action,
+                        None => return false,
+                    },
+                },
+                None => clause,
+            };
+            let input = work_terms(instruction);
+            let mut action = input.as_slice();
+            if let [modal, actor, rest @ ..] = action {
+                if matches!(modal.as_str(), "could" | "would" | "can" | "will") && actor == "you" {
+                    if !rest.iter().any(|word| word == "now") {
+                        return false;
+                    }
+                    action = rest;
+                }
+            }
+            if action.first().is_some_and(|word| word == "please" || word == "now") {
+                action = &action[1..];
+            }
+            if !shortened {
+                return action.starts_with(&subject);
+            }
+            let end = action.iter().position(|word| word == "now" || word == "please")
+                .unwrap_or(action.len());
+            let (action, remainder) = action.split_at(end);
+            if let Some(core) = brief_core {
+                // A new duration or position needs a distinct agreement.
+                return action == core && remainder.iter().all(|word| matches!(word.as_str(), "now" | "please"));
+            }
+            if action.len() < 2 || action.len() >= subject.len()
+                || action.first() != subject.first() || action.last() != subject.last()
+            {
+                return false;
+            }
+            let mut known = subject.iter();
+            action.iter().all(|word| known.by_ref().any(|part| part == word))
+        })
+    }
+
+    fn matches_work_cue(
+        &self,
+        original: &str,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        role: &WorkDivisionView,
+        recipe: CreatorRecipe,
+        omit_brief: bool,
+    ) -> bool {
+        let action = |entry: &WorkDivisionView| {
+            if recipe.vocative_work_tasks() {
+                Self::work_action_for_helper(&entry.helper_task, &entry.helper).to_owned()
+            } else {
+                entry.helper_task.clone()
+            }
+        };
+        let cue = |task: &str, shortened| if recipe.explicit_duty_cue() {
+            (!recipe.honors_duty_delay() || !Self::asks_to_delay_duty(original, recipe.requires_direct_delay()))
+                && (Self::work_cue(original, task, shortened, true, false)
+                    || (omit_brief && shortened && Self::explicit_brief_work_cue(original, task)))
+        } else if shortened {
+            Self::shortened_work_cue(original, task)
+        } else {
+            Self::signed_work_cue(original, task)
+        };
+        let task = action(role);
+        if omit_brief && !Self::explicit_brief_work_cue(original, &task) {
+            return false;
+        }
+        if !omit_brief && cue(&task, false) {
+            return true;
+        }
+        if !recipe.abbreviated_work_cues() || !cue(&task, true) {
+            return false;
+        }
+        let mut seen = BTreeSet::new();
+        // Consult only witnessed agreements. The newest stage of each
+        // agreement supersedes its old offer, including completed work.
+        self.division_history()
+            .filter(|(entry, _)| seen.insert(entry.origin))
+            .filter(|(entry, witnesses)| {
+                witnesses.contains(speaker)
+                    && audience.is_subset(witnesses)
+                    && entry.helper == role.helper
+                    && (entry.step == "accept" && entry.recipient.is_none()
+                        || entry.step == "choose" && entry.choice.as_deref() == Some("accept"))
+            })
+            .filter(|(entry, _)| {
+                let task = action(entry);
+                cue(&task, false) || cue(&task, true)
+            })
+            .all(|(entry, _)| entry.origin == role.origin)
+    }
+
+    /// Validate that the helper's own reply claims the *agreed* work. A
+    /// plausible first-person sentence about a different job cannot fulfill it.
+    fn completed_agreed_work(line: &str, task: &str) -> bool {
+        let task = Self::agreed_work_action(task);
+        if Self::nominal_task_performed(line, task) {
+            return true;
+        }
+        let task = work_terms(task);
+        let input = work_terms(line);
+        let Some(("i", reply)) = input.split_first().map(|(first, rest)| (first.as_str(), rest))
+            else { return false };
+        let reply = reply.iter().skip_while(|word|
+            matches!(word.as_str(), "have" | "just" | "already")).collect::<Vec<_>>();
+        let matches_part = |reported: &[&String], expected: &[String]| {
+            let Some((verb, parts)) = expected.split_first() else { return false };
+            let Some((completed, objects)) = reported.split_first() else { return false };
+            let same_verb = *completed == verb
+                || completed.strip_suffix("ed").is_some_and(|stem| stem == verb || stem == verb.trim_end_matches('e'))
+                || matches!((completed.as_str(), verb.as_str()),
+                    ("held", "hold") | ("kept", "keep") | ("went", "go") | ("gone", "go")
+                        | ("made", "make") | ("took", "take") | ("taken", "take")
+                        | ("left", "leave") | ("wrote", "write") | ("written", "write")
+                        | ("spoke", "speak") | ("spoken", "speak") | ("brought", "bring")
+                        | ("said", "say") | ("told", "tell") | ("gave", "give") | ("given", "give")
+                        | ("chose", "choose") | ("chosen", "choose") | ("drew", "draw"));
+            same_verb && objects.iter().copied().take(parts.len()).eq(parts.iter())
+        };
+        if matches_part(&reply, &task) { return true; }
+        // An accepted two-part act still needs both predicates in the reply.
+        // Matching the first verb can never certify the second one by itself.
+        let expected = task.split(|word| word == "and").collect::<Vec<_>>();
+        let reported = reply.split(|word| word.as_str() == "and").collect::<Vec<_>>();
+        expected.len() > 1 && expected.len() == reported.len()
+            && reported.iter().zip(expected).all(|(report, task)| matches_part(report, task))
+    }
+
     fn division_recipient(
         &self,
         candidate: &str,
@@ -371,6 +1082,1417 @@ impl Engine {
         shift::enrich(self, speaker, audience, &mut view);
         Some(view)
     }
+    /// Resolve a question about the addressee's part of the *next* check.
+    /// A completed trial, privately accepted role, or other person's job
+    /// cannot supply the terms of an answer to this audience.
+    pub(in crate::engine) fn pending_work_choice(
+        &self, speaker: &str, audience: &BTreeSet<String>, question: &[String],
+    ) -> Option<(Option<u64>, Vec<String>)> {
+        let question = question.strip_prefix(&["from".into()]).unwrap_or(question);
+        let subject = question.strip_prefix(&["which".into()])?;
+        let (target, asked_action) = (1..=5).filter_map(|index| {
+            let (target, tail) = subject.split_at_checked(index)?;
+            let action = [
+                &["will", "you"][..], &["are", "you", "going", "to"],
+                &["are", "you", "planning", "to"], &["do", "you", "plan", "to"],
+                &["do", "you", "want", "to"],
+            ].into_iter().find_map(|frame| {
+                let prefix = tail.get(..frame.len())?;
+                prefix.iter().zip(frame).all(|(word, expected)| word == expected)
+                    .then_some(&tail[frame.len()..])
+            })?;
+            if action.iter().any(|word| matches!(word.as_str(), "then" | "afterward" | "also")) {
+                return None;
+            }
+            Some((target, action.first()?.as_str()))
+        }).next()?;
+        let handling = |word| matches!(word, "hold" | "steady" | "keep" | "support" | "brace");
+        if !(handling(asked_action) || matches!(asked_action, "check" | "inspect" | "watch" | "read")) {
+            return None;
+        }
+        let unknown = || (None, vec![
+            "Which check are we talking about? Tell me what you want me to do on this try.".into(),
+            "Let's go over the setup first. Which part are you asking me about?".into(),
+        ]);
+        let actor = self.state.actors.get(speaker)?;
+        let player = self.state.actors.get(&self.seed.player)?;
+        if !player.alive || !actor.alive || player.location != actor.location {
+            return None;
+        }
+        let Some((role, witnesses)) = self.division_history().find(|(entry, witnesses)| {
+            entry.helper == actor.name && entry.step != "checkpoint" && witnesses.contains(speaker)
+        }) else { return Some(unknown()); };
+        if role.step != "accept" || role.recipient.is_some() || role.condition.is_some()
+            || !audience.is_subset(witnesses)
+            || self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+                .take_while(|event| event.sequence() > role.source)
+                .any(|event| matches!(event.outcome(), Effect::Moved { actor, .. }
+                    if actor == speaker || actor == &self.seed.player))
+        {
+            return Some(unknown());
+        }
+        let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let terms = words(task).collect::<Vec<_>>();
+        let task_matches = terms.iter().any(|word| word == asked_action
+            || handling(asked_action) && handling(word));
+        if !task_matches { return Some(unknown()); }
+        use crate::story_authoring::creator_noun_key as noun;
+        let unresolved = terms.windows(2).any(|span| span == ["choose", "which"] || span == ["one", "of"]);
+        let other = terms.iter().any(|word| word == "other");
+        let recorded_object = terms.windows(2).find(|span| span[0] == "which").map(|span| span[1].as_str());
+        let requested_object = target.last().filter(|word| !matches!(word.as_str(), "one" | "ones"));
+        let fixture = requested_object.map(String::as_str).or(recorded_object);
+        let in_scene = |name: &str| {
+            let singular = [noun(name).to_owned()];
+            let plural = [format!("{}s", singular[0])];
+            self.fixture_in_current_scene(speaker, &singular) || self.fixture_in_current_scene(speaker, &plural)
+        };
+        if let Some(name) = fixture {
+            if !terms.iter().any(|word| noun(word) == noun(name)) {
+                return Some(unknown());
+            }
+            if handling(asked_action) && (unresolved || other) && in_scene(name) {
+                let object = noun(name);
+                let lines = if other {
+                    vec![
+                        format!("I’ll steady the other {object}. Point out the one you’re going to test."),
+                        format!("Show me which {object} you plan to test and I’ll keep the other still."),
+                    ]
+                } else {
+                    vec![
+                        format!("I haven’t picked a {object} yet. Point out the one you want to test and I’ll steady the other."),
+                        format!("Let’s pick which {object} you want to test first. I can steady the other."),
+                    ]
+                };
+                return Some((Some(role.source), lines));
+            }
+        } else if unresolved || other {
+            return Some(unknown());
+        }
+        if task.len() > 165 || task.chars().any(char::is_control)
+            || terms.iter().any(|word| matches!(word.as_str(), "my" | "our" | "your" | "me" | "us"))
+        {
+            return Some(unknown());
+        }
+        let task = task.trim_end_matches(['.', '!', '?']);
+        Some((Some(role.source), vec![
+            format!("I’ll {task}, as we agreed."),
+            format!("My part is to {task}. That's still the plan."),
+        ]))
+    }
+
+    fn inspection_support(task: &str) -> Option<Vec<String>> {
+        let terms = work_terms(Self::agreed_work_action(task));
+        let [verb, object @ .., stability] = terms.as_slice() else { return None };
+        (matches!(verb.as_str(), "hold" | "keep")
+            && matches!(stability.as_str(), "still" | "steady") && !object.is_empty()
+            && !object.iter().any(|word| matches!(word.as_str(), "it" | "them" | "and" | "or" | "your" | "my")))
+            .then(|| object.to_vec())
+    }
+
+    fn describes_inspection_support(terms: &[String], target: &[String]) -> bool {
+        let [who, action, rest @ ..] = terms else { return false };
+        who == "i" && matches!(action.as_str(), "hold" | "keep")
+            && rest.strip_prefix(target).and_then(|rest| rest.first())
+                .is_some_and(|word| matches!(word.as_str(), "still" | "steady"))
+            && !rest.iter().any(|word| matches!(word.as_str(),
+                "not" | "never" | "if" | "would" | "almost" | "pretend" | "release" | "drop" | "let"))
+    }
+
+    fn inspection_setup_line(target: &[String]) -> String {
+        format!("I want us both ready before I start. Hold the {} steady and tell me when you're set.", target.join(" "))
+    }
+
+    /// A helper can ask the player to prepare their own agreed part. This
+    /// names the setup without asserting an unseen obstacle or a result.
+    pub fn inspection_setup_request(task: &str, draft: &str) -> Option<String> {
+        let target = Self::inspection_support(task)?;
+        let describes_ready = draft.split_inclusive(['.', '!', ';', '?', '\n']).any(|clause| {
+            let clause = clause.trim().to_ascii_lowercase().replace('’', "'");
+            if clause.ends_with('?') { return false; }
+            let present = clause.strip_prefix("i'm holding ").or_else(|| clause.strip_prefix("i am holding "))
+                .map(|tail| format!("i hold {tail}"))
+                .or_else(|| clause.strip_prefix("i'm keeping ").or_else(|| clause.strip_prefix("i am keeping "))
+                    .map(|tail| format!("i keep {tail}")));
+            Self::describes_inspection_support(&work_terms(present.as_deref().unwrap_or(&clause)), &target)
+        });
+        (!describes_ready).then(|| Self::inspection_setup_line(&target))
+    }
+
+    fn inspection_setup_subject(terms: &[String]) -> Option<(&str, &[String])> {
+        let setup_question = terms.first().is_some_and(|word| matches!(word.as_str(), "what" | "how"))
+            && terms.iter().take(6).any(|word| matches!(word.as_str(), "need" | "needs" | "ready" | "waiting"));
+        if !setup_question { return None; }
+        let before = terms.iter().position(|word| word == "before")?;
+        let tail = terms[before + 1..].strip_prefix(&["you".into()])?;
+        let [verb, topic @ ..] = tail.strip_prefix(&["can".into()]).unwrap_or(tail) else { return None };
+        (!topic.is_empty() && matches!(verb.as_str(), "read" | "check" | "inspect"))
+            .then_some((verb.as_str(), topic))
+    }
+
+    /// When the speaker has no matching, shared task, ask for the aim of
+    /// the check. The question itself is not evidence of a prior inspection.
+    pub(in crate::engine) fn inspection_setup_question(
+        &self, speaker: &str, audience: &BTreeSet<String>, question: &[String],
+    ) -> Option<(Option<u64>, Vec<String>)> {
+        let (verb, requested) = Self::inspection_setup_subject(question)?;
+        let helper = &self.state.actors.get(speaker)?.name;
+        if let Some(role) = self.division_for(speaker, audience, true, true)
+            .filter(|role| role.helper == *helper && role.recipient.is_none()
+                && self.division_history().find(|(entry, _)| entry.origin == role.origin)
+                    .is_some_and(|(entry, _)| entry.source == role.source))
+        {
+            let agreement = work_terms(Self::work_action_for_helper(&role.helper_task, helper));
+            let held = Self::inspection_support(&role.player_task);
+            if let [action, object @ ..] = agreement.as_slice() {
+                let object = if object == ["it"] { held.as_deref().unwrap_or(object) } else { object };
+                let named = requested.iter().skip_while(|word| matches!(word.as_str(), "a" | "an" | "the"))
+                    .take_while(|word| !matches!(word.as_str(), "again" | "now" | "today" | "next"))
+                    .cloned().collect::<Vec<_>>();
+                if action == verb && !named.is_empty() && (named == ["it"] || object.ends_with(&named)) {
+                    match role.step.as_str() {
+                        "accept" => return Some((Some(role.source), vec![
+                            "My part is still open. What would count as a useful check for you?".into(),
+                        ])),
+                        "perform" => return Some((Some(role.source), vec![
+                            "I did the agreed check. What would you like me to look for this time?".into(),
+                        ])),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some((None, vec![
+            "What are you trying to find out? Point me to the part you want me to look at.".into(),
+            "Show me which part you want checked and tell me what would count as a useful reading.".into(),
+        ]))
+    }
+
+    /// A player can get the setup ready without cueing an inspection. Ground
+    /// the reply in the agreed roles and their current stage.
+    pub(in crate::engine) fn coordinated_inspection_status(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, recipe: CreatorRecipe,
+    ) -> Option<(u64, Vec<String>)> {
+        let actor = self.state.actors.get(speaker)?;
+        let player = self.state.actors.get(&self.seed.player)?;
+        if !player.alive || actor.location != player.location || draft.contains(['“', '”', '"']) {
+            return None;
+        }
+        let role = self.division_for(speaker, audience, true, true)?;
+        if !matches!(role.step.as_str(), "accept" | "perform") || role.helper != actor.name
+            || role.recipient.is_some() || role.condition.is_some()
+            || self.duty_event_gate(role.source, speaker).is_some()
+            || self.division_history().find(|(view, _)| view.origin == role.origin)?.0.source != role.source
+            || self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+                .take_while(|event| event.sequence() > role.source)
+                .any(|event| matches!(event.outcome(), Effect::Moved { actor, .. }
+                    if actor == speaker || actor == &self.seed.player))
+        {
+            return None;
+        }
+
+        let object = Self::inspection_support(&role.player_task)?;
+        let helper = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let helper_terms = work_terms(helper);
+        let (inspection, topic) = helper_terms.split_first()?;
+        let topic = if topic == ["it"] { object.as_slice() } else { topic };
+        if topic.is_empty() || topic.iter().any(|word| matches!(word.as_str(), "and" | "or" | "before" | "after" | "while" | "then")) {
+            return None;
+        }
+        let stem = |word: &str| word.trim_end_matches("ing").trim_end_matches("ed").to_owned();
+        let names_topic = |word: &str| topic.iter().any(|name| stem(name) == stem(word));
+        let status_prefix = ["did".into(), "you".into(), inspection.clone()];
+        let completed = match inspection.as_str() {
+            "read" => "read",
+            "inspect" => "inspected",
+            "check" => "checked",
+            _ => return None,
+        };
+
+        let mut holding = false;
+        let mut asks_status = false;
+        let mut asks_result = false;
+        let mut asks_setup = false;
+        for clause in draft.split_inclusive(['.', '!', ';', '?', '\n']).map(str::trim) {
+            let terms = work_terms(clause);
+            if clause.ends_with('?') {
+                asks_status |= terms.strip_prefix(&status_prefix).is_some_and(|tail|
+                    tail.first().is_some_and(|word| word == "it" || names_topic(word)));
+                asks_result |= terms.starts_with(&["what".into(), "do".into(), "you".into()])
+                    && matches!(terms.get(3).map(String::as_str), Some("see" | "notice" | "read" | "make"))
+                    || terms.starts_with(&["what".into(), "can".into(), "you".into(), "see".into()]);
+                if recipe.guided_inspection_setup() {
+                    asks_setup |= Self::inspection_setup_subject(&terms).is_some_and(|(verb, topic)|
+                        verb == inspection.as_str()
+                        && topic.first().is_some_and(|word| word == "it" || names_topic(word)));
+                }
+                continue;
+            }
+            holding |= Self::describes_inspection_support(&terms, &object);
+        }
+        if role.step == "perform" && asks_status {
+            return Some((role.source, vec![
+                format!("I {completed} it. We can go over what I noted before drawing a conclusion."),
+            ]));
+        }
+        if role.step == "accept" && asks_setup {
+            return Some((role.source, vec![Self::inspection_setup_line(&object)]));
+        }
+        if role.step != "accept" || !(asks_status || holding && asks_result) {
+            return None;
+        }
+        Some((role.source, vec![
+            format!("I haven’t {completed} it yet. Keep it steady and wait for my cue."),
+            format!("Hold it there. I haven’t {completed} it yet. I’ll tell you when I’m ready."),
+        ]))
+    }
+
+    /// If the player does their part of a live observation task, the
+    /// witness can complete the report immediately. This does not verify a
+    /// physical effect outside the scene or perform the player's action for them.
+    pub fn agreed_observation_attempt(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(u64, String)> {
+        let role = self.division_for(speaker, audience, true, true)?;
+        if role.step != "accept" || role.recipient.is_some()
+            || role.helper != self.state.actors.get(speaker)?.name
+            || self.division_history().find(|(v, _)| v.origin == role.origin)?.0.source != role.source
+        {
+            return None;
+        }
+        let helper = words(&role.helper_task).collect::<Vec<_>>();
+        if !helper.iter().any(|term| matches!(term.as_str(),
+            "tell" | "watch" | "see" | "describe" | "report" | "notice" | "observe" | "check"))
+        {
+            return None;
+        }
+        let motion = self.observation_motion(speaker, draft)?;
+        let action = words(&motion).nth(1)?;
+        let verb = match action.as_str() {
+            "held" => "hold", "raised" => "raise", "lowered" => "lower",
+            "brought" => "bring", "pinched" => "pinch", "tapped" => "tap",
+            "knocked" => "knock", other => other,
+        };
+        let player = words(&role.player_task).collect::<Vec<_>>();
+        if !player.iter().any(|task| task == verb || task == &action) {
+            return None;
+        }
+        let question = draft.split_inclusive('?').find(|part| {
+            part.ends_with('?') && words(part).any(|word| matches!(word.as_str(),
+                "what" | "which" | "whether" | "how" | "could" | "did" | "does" | "see"))
+        })?;
+        let q = words(question.rsplit(['.', ';', '!', '\n']).next()?).collect::<Vec<_>>();
+        let on_topic = helper.iter().any(|term| {
+            term.len() >= 4 && !matches!(term.as_str(),
+                "could" | "would" | "should" | "that" | "this" | "what" |
+                "when" | "while" | "tell" | "watch" | "notice" | "about" | "just")
+                && q.iter().any(|word| word.trim_end_matches('s') == term.trim_end_matches('s'))
+        });
+        let has_motion_term = |term: &str| words(&motion).any(|word| word == term);
+        let changed_pose = ["apart", "together", "left", "right"].iter()
+            .any(|term| player.iter().any(|word| word == term) && !has_motion_term(term));
+        let changed_fixture = player.iter().position(|term| matches!(term.as_str(), "above" | "over" | "beside" | "near"))
+            .and_then(|at| player[at + 1..].last())
+            .is_some_and(|fixture| !has_motion_term(fixture));
+        (on_topic && !changed_pose && !changed_fixture).then_some((role.source, motion))
+    }
+
+    /// Recognize the player’s part without treating their words as proof that
+    /// the physical attempt succeeded. The witness still owes their part.
+    pub fn attempting_agreed_part(&self, speaker: &str, audience: &BTreeSet<String>, draft: &str) -> bool {
+        let Some(role) = self.division_for(speaker, audience, true, true) else { return false };
+        if role.step != "accept" || role.recipient.is_some()
+            || !self.state.actors.get(speaker).is_some_and(|actor| actor.name == role.helper)
+            || draft.contains(['“', '”', '"'])
+        {
+            return false;
+        }
+        Self::agreed_attempt_clause(draft, &role.player_task).is_some()
+    }
+
+    fn agreed_attempt_clause<'a>(draft: &'a str, task: &str) -> Option<&'a str> {
+        draft.split_inclusive(['.', '!', ';', '?', '\n']).map(str::trim).find(|clause| {
+            !clause.ends_with('?')
+                && !words(clause).any(|word| matches!(word.as_str(), "not" | "never" | "if" | "would" | "almost" | "pretend"))
+                && Self::completed_agreed_work(clause, task)
+        })
+    }
+
+    /// A reversible comparison on an object the setting puts within reach.
+    /// The agreement can witness the attempted manipulation and the helper’s
+    /// support. It cannot supply an unmeasured effect, grant or resource change.
+    pub fn coordinated_comparison(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String, String, Option<String>)> {
+        if !self.attempting_agreed_part(speaker, audience, draft) { return None; }
+        let role = self.division_for(speaker, audience, true, true)?;
+        if self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|event| event.sequence() > role.source)
+            .any(|event| matches!(event.outcome(), Effect::Moved { actor, .. }
+                if actor == speaker || actor == &self.seed.player))
+        {
+            return None;
+        }
+        let (support, rest) = Self::work_action_for_helper(&role.helper_task, &role.helper).split_once(' ')?;
+        let past = match support.to_ascii_lowercase().as_str() {
+            "hold" => "held", "keep" => "kept", "steady" => "steadied",
+            _ => return None,
+        };
+        if role.condition.is_some() || words(rest).any(|word| matches!(word.as_str(),
+            "before" | "unless" | "until" | "then" | "while" | "you" | "your" | "and" | "or"))
+        {
+            return None;
+        }
+        let task = work_terms(Self::agreed_work_action(&role.player_task));
+        // A bench can identify the nearer ribbon without becoming the
+        // manipulated object for the fixture and custody checks.
+        let root = coordinated_fixture(&task, role.trial_reference.is_some())?;
+        let is_target = |name: &str| words(name).any(|word| word.trim_end_matches('s') == root);
+        // Declared practical tools have their own keeper and verification rules.
+        if self.seed.initial_world.as_ref().and_then(|world| world.creator_rules.as_ref())
+            .is_some_and(|rules| rules.practical_objects.iter().any(|tool| is_target(&tool.name)))
+            || self.state.creator.as_ref().is_some_and(|state| state.custody.iter().any(|item| is_target(&item.display_name)))
+            || self.state.items.keys().any(|item| is_target(item))
+        {
+            return None;
+        }
+        let test = Self::agreed_attempt_clause(draft, &role.player_task)?;
+        let motion = words(test).collect::<Vec<_>>();
+        if motion.iter().enumerate().any(|(index, word)| match word.as_str() {
+            "grab" | "break" | "cut" | "remove" | "away" => true,
+            // Taking up slack changes tension, not custody. Other uses of
+            // “take” still need a separately authorized inventory action.
+            "take" => match &motion[index + 1..] {
+                [up, slack, ..] if up == "up" && slack == "slack" => false,
+                [up, the, slack, ..] if up == "up" && the == "the" && slack == "slack" => false,
+                _ => true,
+            },
+            _ => false,
+        }) { return None; }
+        let singular = [root.to_owned()];
+        let plural = [format!("{root}s")];
+        if !self.fixture_in_current_scene(speaker, &singular) && !self.fixture_in_current_scene(speaker, &plural) {
+            return None;
+        }
+        let reference = role.trial_reference.as_ref().filter(|reference|
+            reference.target == root && !sets_aside_reference(&motion)
+                && self.fixture_in_current_scene(speaker, std::slice::from_ref(&reference.surface)))
+            .map(|reference| reference.surface.clone());
+        let completion = format!("I {past} {} while you tried your part.", rest.trim_end_matches(['.','!','?']));
+        (test.len() <= 250 && completion.len() <= 180).then_some((role.source, test.to_owned(), completion, reference))
+    }
+
+    /// A past-tense request about a named coordinated attempt can reopen the
+    /// witness record. If the speaker or any listener missed it, the response
+    /// does not identify its participants or disclose what was observed.
+    pub fn coordinated_trial_account(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(Option<u64>, String)> {
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', ';', '!', '\n', '"', '“', '”']) { return None; }
+        let lower = question.to_lowercase();
+        let direct_account = [
+            "what did you see", "what did you hear", "what did you notice",
+            "what did you observe", "what do you remember", "what could you personally see",
+            "what you saw", "what you noticed", "what could you personally say",
+        ].iter().any(|q| lower.contains(q));
+        // The actor can answer what the latest named attempt established,
+        // even if the player asks for the change rather than a recollection.
+        let outcome_motion = ["what changed", "what moved", "what shifted"].iter()
+            .any(|phrase| lower.contains(phrase))
+            .then(|| [" when i ", " after i "].iter().find_map(|anchor| lower.split_once(anchor)))
+            .flatten()
+            .and_then(|(_, tail)| match words(tail).next()?.as_str() {
+                "drew" => Some("draw"),
+                "pulled" => Some("pull"),
+                "tugged" => Some("tug"),
+                "tilted" => Some("tilt"),
+                "pressed" => Some("press"),
+                "turned" => Some("turn"),
+                _ => None,
+            });
+        if !direct_account && outcome_motion.is_none()
+            || words(&lower).any(|word| matches!(word.as_str(), "if" | "suppose" | "pretend" | "instead" | "next"))
+        {
+            return None;
+        }
+        let input = words(&lower).collect::<Vec<_>>();
+        let mut trials = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .filter(|event| event.witnesses().contains(&self.seed.player))
+            .filter_map(|event| {
+                let Effect::CreatorDialogue(effect) = event.outcome() else { return None };
+                if !effect.gameplay.iter().any(|entry| entry.title == "Coordinated attempt") { return None; }
+                let role = effect.gameplay.iter().find_map(|entry| entry.division.as_ref())?;
+                let task = work_terms(Self::agreed_work_action(&role.player_task));
+                let root = coordinated_target(&task)?;
+                let relevant = if direct_account {
+                    input.iter().any(|word| word.trim_end_matches('s') == root)
+                } else {
+                    task.first().is_some_and(|word| Some(word.as_str()) == outcome_motion)
+                        && task.iter().skip(1).any(|term| term.len() >= 4
+                            && !matches!(term.as_str(), "nearest" | "first" | "toward" | "slightly" | "little")
+                            && input.iter().any(|word| word.trim_end_matches('s') == term.trim_end_matches('s')))
+                };
+                (role.step == "perform" && relevant).then_some((event, role))
+            });
+        let (event, role) = trials.next()?;
+        if direct_account && trials.any(|(_, prior)| prior.player_task != role.player_task) { return None; }
+        if !direct_account && self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|later| later.sequence() > event.sequence())
+            .any(|later| matches!(later.outcome(), Effect::Moved { actor, .. }
+                if actor == speaker || actor == &self.seed.player))
+        {
+            return None;
+        }
+        if !event.witnesses().contains(speaker) {
+            return Some((None, "I didn’t witness that attempt. Ask someone who was there.".into()));
+        }
+        if !audience.is_subset(event.witnesses()) {
+            return Some((None, "I can’t give that account to this group. Some of us weren’t there.".into()));
+        }
+        let actor = self.state.actors.get(speaker)?;
+        let account = if role.helper == actor.name {
+            if direct_account {
+                role.answer.clone()
+            } else {
+                let performed = role.answer.split_inclusive('.').next()?.trim_end();
+                format!("{performed} I don’t have a verified reading of what changed.")
+            }
+        } else {
+            "I was there for the attempt. I can't vouch for what moved first.".into()
+        };
+        Some((Some(event.sequence()), account))
+    }
+
+    /// The agreed action records that someone listened. Only a validated
+    /// observation can supply an answer about what reached them.
+    pub fn listening_duty_account(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(Option<u64>, String)> {
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', ';', '!', '\n', '"', '“', '”']) {
+            return None;
+        }
+        let query = work_terms(question);
+        let mentions_sound = query.iter().any(|word| matches!(word.as_str(),
+            "hear" | "heard" | "audible" | "sound" | "sounds"));
+        let past_check = query.iter().any(|word| matches!(word.as_str(),
+            "did" | "heard" | "listened" | "listening"));
+        if !mentions_sound || !past_check || query.iter().any(|word| matches!(word.as_str(),
+            "if" | "would" | "suppose" | "pretend" | "next" | "opening" | "start" | "arrived"))
+        {
+            return None;
+        }
+        let (event, role, validated) = self.receipts().iter().rev()
+            .flat_map(|receipt| receipt.events().iter().rev())
+            .filter(|event| event.witnesses().contains(&self.seed.player))
+            .find_map(|event| {
+                let Effect::CreatorDialogue(effect) = event.outcome() else { return None; };
+                let role = effect.gameplay.iter().find_map(|entry| entry.division.as_ref())?;
+                let task = work_terms(Self::work_action_for_helper(&role.helper_task, &role.helper));
+                let (action, target) = task.split_first()?;
+                let refers_to_check = target.iter().any(|term| term.len() >= 4
+                    && !matches!(term.as_str(), "sound" | "hear" | "when" | "another" | "there"
+                        | "while" | "whether" | "anything" | "something")
+                    && query.iter().any(|word| word.trim_end_matches('s') == term.trim_end_matches('s')));
+                if role.step != "perform" || action != "listen" || !refers_to_check {
+                    return None;
+                }
+                let validated = effect.gameplay.iter().any(|entry| entry.title == "Surface contact");
+                Some((event, role, validated))
+            })?;
+        if !event.witnesses().contains(speaker) {
+            return Some((None, "I didn’t witness that check. Ask someone who was there.".into()));
+        }
+        if !audience.is_subset(event.witnesses()) {
+            return Some((None, "I can’t give that account to this group. Some of us weren’t there.".into()));
+        }
+        let actor = self.state.actors.get(speaker)?;
+        let answer = if actor.name != role.helper {
+            "I was there for the check. Ask the person who listened what reached them.".into()
+        } else if validated {
+            role.answer.clone()
+        } else {
+            "I listened, but I can’t confirm what sound reached me during that check.".into()
+        };
+        Some((Some(event.sequence()), answer))
+    }
+
+    /// Resolve a past observation question by its named action and full setup,
+    /// before a tool name alone can lead to an unrelated trial.
+    pub(in crate::engine) fn named_duty_observation(
+        &self, speaker: &str, audience: &BTreeSet<String>, input: &[String],
+    ) -> Option<(Option<u64>, Vec<String>)> {
+        let timing = input.iter().position(|word| matches!(word.as_str(), "while" | "when" | "as" | "after"))?;
+        let question = &input[..timing];
+        let asks_for_result = match question {
+            [what, did, you, rest @ ..] if what == "what" && did == "did" && you == "you" =>
+                rest.iter().any(|word| matches!(word.as_str(), "notice" | "see" | "observe" | "find" | "learn")),
+            [did, you, rest @ ..] if did == "did" && you == "you" =>
+                rest.iter().any(|word| matches!(word.as_str(), "notice" | "see" | "observe" | "find" | "learn")),
+            [what, change, ..] => what == "what" && matches!(change.as_str(), "changed" | "shifted" | "moved"),
+            _ => false,
+        };
+        if !asks_for_result || input.iter().any(|word| matches!(word.as_str(), "if" | "would" | "suppose" | "next"))
+            || question.iter().any(|word| matches!(word.as_str(), "earlier" | "previous" | "first"))
+        {
+            return None;
+        }
+        let clause = &input[timing + 1..];
+        let action = match clause {
+            [you, were, action @ ..] if you == "you" && were == "were" => action,
+            [you, action @ ..] if you == "you" => action,
+            [first, ..] if first.ends_with("ing") => clause,
+            _ => return None,
+        };
+        let (verb, setup) = action.split_first()?;
+        let setup = setup.iter().filter(|word| !matches!(word.as_str(), "a" | "an" | "the"))
+            .map(String::as_str).collect::<Vec<_>>();
+        if setup.is_empty() {
+            return None;
+        }
+        let actor = self.state.actors.get(speaker)?;
+        let position = |word: &str| matches!(word, "against" | "at" | "by" | "near"
+            | "on" | "under" | "over" | "from" | "beside");
+        let mut mismatched_setup = false;
+        let matched = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .filter(|event| event.witnesses().contains(&self.seed.player))
+            .find_map(|event| {
+                let Effect::CreatorDialogue(effects) = event.outcome() else { return None; };
+                let role = effects.gameplay.iter().find_map(|entry| entry.division.as_ref())?;
+                if role.recipient.is_some() || role.relay.is_some()
+                    || !matches!(role.step.as_str(), "accept" | "counter" | "decline" | "perform")
+                {
+                    return None;
+                }
+                let terms = work_terms(Self::work_action_for_helper(&role.helper_task, &role.helper));
+                let (task_verb, rest) = terms.split_first()?;
+                if !mentions_duty_action(verb, task_verb) {
+                    return None;
+                }
+                let exact_setup = rest.iter().map(String::as_str).eq(setup.iter().copied())
+                    || without_brief_duration(&terms).is_some_and(|core| {
+                        core[1..].iter().map(String::as_str).eq(setup.iter().copied())
+                    });
+                if !exact_setup {
+                    // A question naming the same object at a different point
+                    // does not inherit an observation from this setup.
+                    if let Some(index) = setup.iter().position(|word| position(word)) {
+                        mismatched_setup |= index > 0 && rest.iter().position(|word| position(word)) == Some(index)
+                            && rest[..index].iter().map(String::as_str).eq(setup[..index].iter().copied());
+                    }
+                    return None;
+                }
+                let observed = effects.gameplay.iter().any(|entry| entry.practical.is_some()
+                    || entry.demonstration.is_some()
+                    || matches!(entry.title.as_str(), "Coordinated attempt" | "Comparison awaiting observation"));
+                Some((event, role, observed))
+            });
+        let Some((event, role, observed)) = matched else {
+            return mismatched_setup.then(|| (None, vec![
+                "I don’t have a firsthand observation from that setup.".into(),
+                "I can’t tell you what happened at that position.".into(),
+            ]));
+        };
+        // A specific observation belongs to its own checked readback.
+        if observed { return None; }
+        if !event.witnesses().contains(speaker) || !audience.is_subset(event.witnesses()) {
+            return Some((None, vec![
+                "I can’t give a firsthand account of that work here.".into(),
+                "I don’t have a shared observation from that check.".into(),
+            ]));
+        }
+        let lines = if role.step != "perform" {
+            vec![
+                "That part hasn’t been carried out. I don’t have an observation to report from it.".into(),
+                "We discussed the setup. There’s no completed check for me to report yet.".into(),
+            ]
+        } else if role.helper == actor.name {
+            let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+            vec![
+                format!("I did {task}. I don’t have a separate result from that work."),
+                format!("I did {task}. That’s the part I can confirm. It only tells us about the setup."),
+            ]
+        } else {
+            vec![
+                "I was there for that part. I wasn’t the one doing it, and I don’t have my own reading.".into(),
+                "I witnessed the work. I can’t speak for what the person doing it could observe.".into(),
+            ]
+        };
+        Some((Some(event.sequence()), lines))
+    }
+
+    /// A question about the check just performed refers to its recent role
+    /// receipt, even when an older trial used the same object. The receipt
+    /// establishes the action alone; it cannot establish what moved first.
+    pub fn recent_duty_account(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(Option<u64>, String)> {
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', ';', '!', '\n', '"', '“', '”']) { return None; }
+        let lower = question.to_lowercase();
+        if !["just tried", "just did", "just checked", "last trial", "last test", "last comparison"]
+            .iter().any(|phrase| lower.contains(phrase))
+            || !["what could you", "what did you", "what did we", "what can you"]
+                .iter().any(|phrase| lower.contains(phrase))
+            || !words(question).any(|word| matches!(word.as_str(), "test" | "trial" | "comparison" | "experiment"))
+        {
+            return None;
+        }
+        let query = words(question).collect::<Vec<_>>();
+        let (event, role) = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .filter(|event| event.witnesses().contains(&self.seed.player))
+            .find_map(|event| {
+                let Effect::CreatorDialogue(effect) = event.outcome() else { return None };
+                let role = effect.gameplay.iter().find_map(|entry| entry.division.as_ref())?;
+                let task = work_terms(&role.helper_task);
+                (role.step == "perform" && task.iter().any(|word| matches!(word.as_str(),
+                    "choose" | "draw" | "pull" | "tilt" | "press" | "turn" | "hold" | "steady" | "tap" | "knock"))
+                    && task.iter().any(|word| word.len() >= 4 && !matches!(word.as_str(),
+                        "choose" | "that" | "little" | "just" | "have" | "test" | "trial" | "while")
+                        && query.iter().any(|q| q.trim_end_matches('s') == word.trim_end_matches('s'))))
+                    .then_some((event, role))
+            })?;
+        if !event.witnesses().contains(speaker) {
+            return Some((None, "I didn’t witness that attempt. Ask someone who was there.".into()));
+        }
+        if !audience.is_subset(event.witnesses()) {
+            return Some((None, "I can’t give that account to this group. Some of us weren’t there.".into()));
+        }
+        let actor = self.state.actors.get(speaker)?;
+        let account = if role.helper == actor.name {
+            format!("{} I can vouch for my part, but I don’t have a verified result.", role.answer)
+        } else {
+            "I was there when the agreed part was carried out. I can’t vouch for what the comparison showed.".into()
+        };
+        Some((Some(event.sequence()), account))
+    }
+
+    pub fn recent_comparison_account(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(Option<u64>, String)> {
+        let recent = self.recent_duty_account(speaker, audience, draft);
+        if matches!(recent, Some((None, _))) {
+            return None;
+        }
+        let comparison = recent.is_none();
+        let trial = if let Some((Some(trial), _)) = recent {
+            trial
+        } else {
+            let text = draft.trim().strip_suffix('?')?;
+            let question = text.rsplit(['.', '!', ';', '\n']).next()?.trim();
+            if !Self::asks_for_comparison_account(question) {
+                return None;
+            }
+            // The preceding account may name the thing the final question
+            // refers to. It does not make that account this witness's own.
+            let query = work_terms(text);
+            let mut trials = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+                .filter(|event| event.witnesses().contains(&self.seed.player))
+                .filter_map(|event| {
+                    let Effect::CreatorDialogue(effect) = event.outcome() else { return None };
+                    if !effect.gameplay.iter().any(|entry| entry.title == "Comparison awaiting observation") {
+                        return None;
+                    }
+                    let role = effect.gameplay.iter().find_map(|entry| entry.division.as_ref())?;
+                    let (target, reference) = Self::observer_target(&role.player_task, true)?;
+                    let subject = words(target).last()?;
+                    if !query.contains(&subject) {
+                        return None;
+                    }
+                    let named = work_terms(target).into_iter().chain(work_terms(reference))
+                        .filter(|word| query.contains(word)).count();
+                    Some((event, (target, reference), named))
+                });
+            let (mut trial, mut setup, mut named) = trials.next()?;
+            let mut ambiguous = false;
+            for (candidate, candidate_setup, candidate_named) in trials {
+                if candidate_named > named {
+                    (trial, setup, named) = (candidate, candidate_setup, candidate_named);
+                    ambiguous = false;
+                } else if candidate_named == named && setup != candidate_setup {
+                    ambiguous = true;
+                }
+            }
+            if ambiguous {
+                return Some((None, "Which comparison do you mean? Tell me what you watched or what you used as the mark.".into()));
+            }
+            if !trial.witnesses().contains(speaker) {
+                return Some((None, "I didn’t witness that attempt. Ask someone who was there.".into()));
+            }
+            if !audience.is_subset(trial.witnesses()) {
+                return Some((None, "I can’t give that account to this group. Some of us weren’t there.".into()));
+            }
+            trial.sequence()
+        };
+        let report = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|event| event.sequence() > trial)
+            .filter(|event| event.witnesses().contains(&self.seed.player)
+                && event.witnesses().contains(speaker) && audience.is_subset(event.witnesses()))
+            .find_map(|event| {
+                let Effect::CreatorDialogue(effect) = event.outcome() else { return None };
+                let report = effect.gameplay.iter().find(|entry| entry.title == "Player reports comparison"
+                    && entry.agreement == Some(trial))?;
+                Some((event.sequence(), report))
+            });
+        if comparison {
+            let (role, _) = self.division_history().find(|(entry, _)| entry.source == trial)?;
+            let part = if self.state.actors.get(speaker)?.name == role.helper {
+                Self::work_completion_line(&role.helper_task, &role.helper)
+            } else {
+                "I was there for the trial.".into()
+            };
+            return Some(match report {
+                Some((source, report)) => (Some(source),
+                    format!("{part} The view against the mark is what you described: “{}.”", report.detail)),
+                None => (Some(trial), format!("{part} I don’t have a view against the mark to report.")),
+            });
+        }
+        let (source, report) = report?;
+        let reply = format!("You described your view as “{}.” We still need a separate view to tell what moved first.", report.detail);
+        Some((Some(source), reply))
+    }
+
+    fn asks_for_comparison_account(question: &str) -> bool {
+        let lower = question.to_lowercase();
+        !question.contains(['?', '.', ';', '!', '\n', '"', '“', '”'])
+            && !words(question).any(|word| matches!(word.as_str(), "if" | "would" | "suppose" | "pretend" | "next"))
+            && ["what can you personally", "what did you personally", "what could you see",
+                "what did you see", "what did you hear", "what did you actually see",
+                "what did you actually do"].iter().any(|phrase| lower.contains(phrase))
+    }
+
+    pub(super) fn observer_target(task: &str, details: bool) -> Option<(&str, &str)> {
+        let task = Self::agreed_work_action(task);
+        let (verb, target) = task.split_once(' ')?;
+        if !matches!(verb.to_ascii_lowercase().as_str(), "watch" | "compare" | "observe" | "check") {
+            return None;
+        }
+        let alignment = details.then(|| target.strip_prefix("whether ")).flatten().and_then(|test| {
+            [" stays aligned with ", " stayed aligned with ", " lines up with ", " moves against ",
+                " shifts relative to "].iter().find_map(|relation| test.split_once(relation))
+        });
+        let (target, reference) = alignment.or_else(|| target.split_once(" against "))
+            .or_else(|| target.split_once(" relative to "))?;
+        let target = target.trim();
+        let reference = reference.trim().trim_end_matches(['.','?','!']);
+        (target.len() <= 85 && reference.len() <= 85 && words(target).any(|word| word.len() > 3))
+            .then_some((target, reference))
+    }
+
+    fn observer_focus(&self, speaker: &str, task: &str, details: bool) -> Option<(String, String, String)> {
+        let (target, reference) = Self::observer_target(task, details)?;
+        let surface = self.proposed_fixed_reference(speaker, reference)?;
+        Some((target.into(), reference.into(), surface))
+    }
+
+    /// Join the two accepted parts of the check without turning the observer's
+    /// action into a claim that the scene changed.
+    fn helper_view_line(target: &str, reference: &str) -> String {
+        format!("I watched {target} against {reference}. That gives us another view, but I don’t have a result I can vouch for yet.")
+    }
+
+    /// The witness's newest own view takes precedence over an older test
+    /// on the same fixture by other people.
+    pub(in crate::engine) fn helper_view_account(
+        &self, speaker: &str, audience: &BTreeSet<String>, question: &[String],
+    ) -> Option<(Option<u64>, Vec<String>)> {
+        if question.first().is_none_or(|word| word != "what")
+            || !question.iter().any(|word| word == "you")
+            || !question.iter().any(|word| matches!(word.as_str(), "see" | "notice" | "observe"))
+            || question.iter().any(|word| matches!(word.as_str(),
+                "earlier" | "before" | "first" | "if" | "suppose" | "think" | "means"))
+        {
+            return None;
+        }
+        let actor = self.state.actors.get(speaker)?;
+        let named = |label: &str| {
+            let terms = work_terms(label);
+            !terms.is_empty() && question.windows(terms.len()).any(|part| part == terms)
+        };
+        let (source, optics, witnesses) = self.division_history().find_map(|(role, witnesses)| {
+            if role.step != "perform" || role.helper != actor.name || !witnesses.contains(speaker)
+                || !witnesses.contains(&self.seed.player)
+            {
+                return None;
+            }
+            let (target, reference) = Self::observer_target(&role.helper_task, true)?;
+            if !named(target) && !named(reference) { return None; }
+            (role.answer == Self::helper_view_line(target, reference))
+                .then_some((role.source, (target, reference), witnesses))
+        })?;
+        if !audience.is_subset(witnesses) {
+            return Some((None, vec![
+                "I can’t recount that check to everyone here.".into(),
+                "Some of us weren’t there. I’d discuss my view separately.".into(),
+            ]));
+        }
+        let (target, reference) = optics;
+        Some((Some(source), vec![
+            format!("I watched {target} against {reference} as we agreed. I don’t have a clear reading to report."),
+            format!("My part was watching {target} against {reference}. That check leaves the result open."),
+        ]))
+    }
+
+    fn compound_inspection(task: &str) -> Option<(&str, &str)> {
+        let (look, report) = task.split_once(" and ")?;
+        let object = look.strip_prefix("look at ").or_else(|| look.strip_prefix("watch "))?;
+        let result = report.strip_prefix("tell me ")?;
+        let result = result.trim_end_matches(['.', '?', '!']);
+        let (kind, _) = result.split_once(' ')?;
+        (!object.is_empty() && matches!(kind, "where" | "what" | "which")
+            && !words(object).chain(words(result)).any(|word| matches!(word.as_str(),
+                "and" | "or" | "if" | "before" | "after" | "unless" | "you" | "your" | "my")))
+            .then_some((object, result))
+    }
+
+    /// A request to look and report can be answered with an inconclusive
+    /// observation. It cannot supply an unknown position or reading.
+    pub fn unmeasured_compound_report(task: &str) -> Option<String> {
+        let (object, result) = Self::compound_inspection(task)?;
+        Some(format!("I looked for {object}. I couldn't tell {result} from that check."))
+    }
+
+    pub(in crate::engine) fn compound_check_account(
+        &self, speaker: &str, audience: &BTreeSet<String>, question: &[String],
+    ) -> Option<(u64, String)> {
+        let start = match question {
+            [did, you, action, ..] if did == "did" && you == "you" => action,
+            [what, did, you, action, ..] if what == "what" && did == "did" && you == "you" => action,
+            _ => return None,
+        };
+        if !matches!(start.as_str(), "see" | "notice" | "find" | "look" | "watch")
+            || question.iter().any(|word| matches!(word.as_str(), "if" | "would" | "next" | "earlier"))
+        {
+            return None;
+        }
+        let role = self.division_for(speaker, audience, true, true)?;
+        if role.helper != self.state.actors.get(speaker)?.name
+            || !matches!(role.step.as_str(), "perform" | "accept")
+        {
+            return None;
+        }
+        let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let (object, _) = Self::compound_inspection(task)?;
+        let target = work_terms(object);
+        if target.is_empty() || !question.windows(target.len()).any(|word| word == target) {
+            return None;
+        }
+        if role.step == "accept" {
+            return Some((role.source, "I haven't made that check yet. Tell me when you want me to look.".into()));
+        }
+        let expected = Self::unmeasured_compound_report(task)?;
+        (role.answer == expected).then_some((role.source, expected))
+    }
+
+    pub fn active_helper_observation(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<String> {
+        self.checked_helper_observation(speaker, audience, draft, CreatorRecipe::for_seed(&self.seed))
+    }
+
+    fn checked_helper_observation(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, recipe: CreatorRecipe,
+    ) -> Option<String> {
+        if !self.attempting_agreed_part(speaker, audience, draft)
+            || words(draft).any(|word| matches!(word.as_str(),
+                "not" | "never" | "if" | "unless" | "instead" | "stop" | "cancel" | "wait"))
+        {
+            return None;
+        }
+        let role = self.division_for(speaker, audience, true, true)?;
+        if role.condition.is_some()
+            || !self.observer_work_cue(draft, speaker, audience, &role, CreatorRecipe::for_seed(&self.seed))
+            || self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+                .take_while(|event| event.sequence() > role.source)
+                .any(|event| matches!(event.outcome(), Effect::Moved { actor, .. }
+                    if actor == speaker || actor == &self.seed.player))
+        {
+            return None;
+        }
+        if recipe.bounded_compound_inspections()
+            && !draft.trim_end().ends_with('?')
+            && self.division_history().find(|(entry, _)| entry.origin == role.origin)
+                .is_some_and(|(entry, _)| entry.source == role.source)
+            && self.duty_event_gate(role.source, speaker).is_none()
+        {
+            let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+            if let Some(report) = Self::unmeasured_compound_report(task) {
+                return Some(report);
+            }
+        }
+        let (target, reference, _) = self.observer_focus(speaker, &role.helper_task, true)?;
+        Some(Self::helper_view_line(&target, &reference))
+    }
+
+    pub fn active_observation_prompt(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<String> {
+        self.checked_observation_prompt(speaker, audience, draft, CreatorRecipe::for_seed(&self.seed), true)
+    }
+
+    fn checked_observation_prompt(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, recipe: CreatorRecipe, details: bool,
+    ) -> Option<String> {
+        let role = self.division_for(speaker, audience, true, true)?;
+        if role.step != "accept" || role.helper != self.state.actors.get(speaker)?.name
+            || role.recipient.is_some() || draft.contains(['"', '“', '”'])
+        {
+            return None;
+        }
+        let (target, reference, _) = self.observer_focus(speaker, &role.player_task, details)?;
+        let target_terms = work_terms(&target);
+        let reference_terms = work_terms(&reference);
+        let observes = Self::agreed_attempt_clause(draft, &role.player_task).is_some()
+            || details && draft.split_inclusive(['.', '!', ';', '?', '\n']).map(str::trim).any(|clause| {
+                if clause.ends_with('?') { return false; }
+                let terms = work_terms(clause);
+                matches!(terms.as_slice(), [actor, verb, ..] if actor == "i" && verb == "watch")
+                    && target_terms.iter().chain(&reference_terms).all(|word| terms.contains(word))
+                    && !terms.iter().any(|word| matches!(word.as_str(), "not" | "never" | "if" | "would" | "pretend"))
+            });
+        let has_cue = if details {
+            self.observer_work_cue(draft, speaker, audience, &role, recipe)
+        } else {
+            self.matches_work_cue(draft, speaker, audience, &role, recipe, false)
+        };
+        if !observes || !has_cue || !details && !draft.trim_end().ends_with('?') {
+            return None;
+        }
+        if let Some(question) = draft.trim_end().strip_suffix('?') {
+            let question = normalized(question.rsplit(['.', '!', ';', '\n']).next()?.trim());
+            if !["what changed", "what moved", "what difference", "did "].iter().any(|prefix| question.starts_with(prefix))
+                || words(&question).any(|word| matches!(word.as_str(), "if" | "suppose" | "would"))
+            {
+                return None;
+            }
+        }
+        Some(format!("{} What did you see {target} do against {reference}?",
+            Self::work_completion_line(&role.helper_task, &role.helper)))
+    }
+
+    fn observer_work_cue(
+        &self, draft: &str, speaker: &str, audience: &BTreeSet<String>, role: &WorkDivisionView,
+        recipe: CreatorRecipe,
+    ) -> bool {
+        if self.matches_work_cue(draft, speaker, audience, role, recipe, false) {
+            return true;
+        }
+        let refers_to_one = |role: &WorkDivisionView| {
+            let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+            task.contains(" one ") && !draft.trim_end().ends_with('?')
+                && Self::explicit_work_cue(draft, &task.replace(" one ", " that "), false)
+        };
+        let mut seen = BTreeSet::new();
+        refers_to_one(role) && self.division_history()
+            .filter(|(entry, _)| seen.insert(entry.origin))
+            .filter(|(entry, witnesses)| entry.helper == role.helper && entry.step == "accept"
+                && entry.recipient.is_none() && audience.is_subset(witnesses))
+            .filter(|(entry, _)| refers_to_one(entry))
+            .all(|(entry, _)| entry.origin == role.origin)
+    }
+
+    fn comparison_report_question(draft: &str) -> bool {
+        draft.trim().split_once('.')
+            .and_then(|(_, question)| question.trim().strip_suffix('?'))
+            .is_some_and(Self::asks_for_comparison_account)
+    }
+
+    pub fn player_comparison_report(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String)> {
+        self.checked_player_comparison_report(speaker, audience, draft, true)
+    }
+
+    fn checked_player_comparison_report(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str, details: bool,
+    ) -> Option<(u64, String)> {
+        let role = self.division_for(speaker, audience, true, true)?;
+        if role.step != "perform" || role.helper != self.state.actors.get(speaker)?.name
+            || draft.contains(['"', '“', '”'])
+        {
+            return None;
+        }
+        let (target, _, surface) = self.observer_focus(speaker, &role.player_task, details)?;
+        let subject = words(&target).last()?;
+        let event = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .find(|event| event.sequence() == role.source && event.witnesses().contains(speaker)
+                && audience.is_subset(event.witnesses())
+                && matches!(event.outcome(), Effect::CreatorDialogue(effect) if effect.gameplay.iter().any(|entry| entry.title == "Comparison awaiting observation")))?;
+        let closed = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|new| new.sequence() > role.source)
+            .any(|new| match new.outcome() {
+                Effect::CreatorDialogue(effect) => effect.gameplay.iter().any(|entry|
+                    entry.title == "Player reports comparison" && entry.agreement == Some(role.source)),
+                Effect::Moved { actor, .. } => actor == speaker || actor == &self.seed.player,
+                _ => false,
+            });
+        if closed { return None; }
+        let first = if details && Self::comparison_report_question(draft) {
+            draft.trim().split_once('.')?.0
+        } else {
+            draft.trim().trim_end_matches('.')
+        };
+        if first.contains(['.', '?', '!', ';', '\n']) { return None; }
+        let lower = first.to_ascii_lowercase();
+        let prefix = ["i saw ", "i noticed ", "i could see ", "i observed ", "from my angle", "from where i stood"]
+            .into_iter().find(|prefix| lower.strip_prefix(prefix).is_some_and(|rest|
+                prefix.ends_with(' ') || details && rest.starts_with([' ', ','])))?;
+        let report = first.get(prefix.len()..)?.trim_start_matches(',').trim_start().trim_start_matches("that ");
+        let relevant = |needle| words(report).any(|word| word == needle);
+        if report.len() > 165 || !relevant(subject.as_str()) || !relevant(surface.as_str())
+            || words(report).any(|word| matches!(word.as_str(), "if" | "would" | "might" | "pretend" | "suppose"))
+            || !words(report).any(|word| matches!(word.as_str(),
+                "move" | "moved" | "shift" | "shifted" | "stay" | "stayed" | "align" | "aligned" |
+                "pass" | "passed" | "drift" | "drifted" | "cross" | "crossed" | "rise" | "rose" | "fall" | "fell"))
+        {
+            return None;
+        }
+        Some((event.sequence(), report.into()))
+    }
+
+    pub fn player_comparison_line(choice: &str, draft: &str) -> Option<String> {
+        let next = match choice {
+            "keep_account" => "I’ll keep what you saw against the mark as your account. We still need to check what moved first.",
+            "check_again" => "Let’s keep your view and ask for another before we decide what moved first.",
+            _ => return None,
+        };
+        let account = if Self::comparison_report_question(draft) {
+            "I can vouch for doing my part. The view against the mark comes from you. "
+        } else {
+            ""
+        };
+        Some(format!("{account}{next}"))
+    }
+
+    pub fn comparison_reference(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String)> {
+        let (ask, after) = draft.split_once('?')?;
+        let after = normalized(after.trim());
+        if !after.is_empty() && !(after.starts_with("i want to ")
+            && !after.trim_end_matches('.').contains(['.', '?', '!', ';', '\n']))
+        {
+            return None;
+        }
+        let ask = normalized(ask);
+        if !["can we ", "could we ", "can i ", "could i ", "shall we ", "should we ", "what if we "]
+            .iter().any(|prefix| ask.starts_with(prefix))
+            || !words(&ask).any(|word| word == "use")
+            || !["reference", "fixed mark", "fixed point"].iter().any(|phrase| ask.contains(phrase))
+        {
+            return None;
+        }
+        let role = self.division_for(speaker, audience, true, true)?;
+        if role.step != "perform" || role.helper != self.state.actors.get(speaker)?.name {
+            return None;
+        }
+        let trial = self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .find(|event| event.sequence() == role.source && event.witnesses().contains(speaker)
+                && audience.is_subset(event.witnesses())
+                && matches!(event.outcome(), Effect::CreatorDialogue(effect) if effect.gameplay.iter().any(|entry| entry.title == "Coordinated attempt")
+                    || self.observer_focus(speaker, &role.player_task, true).is_some()))?;
+        if self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|event| event.sequence() > trial.sequence())
+            .any(|event| matches!(event.outcome(), Effect::Moved { actor, .. } if actor == speaker || actor == &self.seed.player))
+        {
+            return None;
+        }
+        Some((trial.sequence(), self.proposed_fixed_reference(speaker, &ask)?))
+    }
+
+    /// Resolve the first question without treating the proposed division of
+    /// work that follows it as an observed movement or an agreed arrangement.
+    pub fn comparison_reference_with_roles(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String)> {
+        let (question, terms) = draft.split_once('?')?;
+        let terms = normalized(terms.trim().trim_end_matches('.'));
+        if !["i can ", "i could ", "i will ", "i'll ", "i want to "]
+            .iter().any(|lead| terms.starts_with(lead))
+            || terms.contains(['.', '?', '!', ';', '\n', '"', '“', '”'])
+            || !terms.contains(" while you ")
+        {
+            return None;
+        }
+        self.comparison_reference(speaker, audience, &format!("{question}?"))
+    }
+
+    /// Carry a candidate only along the latest local agreement, from the
+    /// actual suggestion or the later receipt that retained it.
+    pub fn trial_reference_to_keep(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<TrialReference> {
+        let actor = self.state.actors.get(speaker)?;
+        let player = self.state.actors.get(&self.seed.player)?;
+        if !actor.alive || !player.alive || actor.location != player.location { return None; }
+        let (role, witnesses) = self.division_history().find(|(role, seen)|
+            role.helper == actor.name && seen.contains(speaker) && role.step != "checkpoint")?;
+        if !audience.is_subset(witnesses) || role.recipient.is_some()
+            || !matches!(role.step.as_str(), "accept" | "counter" | "perform")
+        {
+            return None;
+        }
+        let terms = work_terms(draft);
+        if sets_aside_reference(&terms) { return None; }
+        let settles_counter = role.step == "counter" && role.condition.as_deref()
+            .is_some_and(|condition| Self::accepts_mutual_work_condition(draft, condition));
+        let named_surface = self.proposed_fixed_reference(speaker, draft);
+        if !settles_counter && named_surface.is_none() { return None; }
+        // Older saves store the proposed reference in a lead. Recover it
+        // from that exact utterance and its linked physical attempt.
+        let proposal = self.receipts().iter().rev().find_map(|receipt| {
+                let (draft, addressed, _) = receipt.request().intent.addressed_dialogue()?;
+                if addressed != speaker { return None; }
+                receipt.events().iter().find_map(|event| {
+                    if event.sequence() < role.source || !event.witnesses().contains(speaker) { return None; }
+                    let Effect::CreatorDialogue(effect) = event.outcome() else { return None; };
+                    let trial = effect.gameplay.iter().find(|step| step.title == "Possible fixed reference")?.agreement?;
+                    Some((event, receipt.request().intent.original_input().unwrap_or(draft), trial))
+                })
+            });
+        let reference = if let Some((event, source_draft, earlier_trial)) = proposal {
+            if !audience.is_subset(event.witnesses()) { return None; }
+            let (question, _) = source_draft.split_once('?')?;
+            let surface = self.proposed_fixed_reference(speaker, question)?;
+            let trial_role = self.receipts().iter().flat_map(|receipt| receipt.events()).find_map(|trial| {
+                if trial.sequence() != earlier_trial || !audience.is_subset(trial.witnesses()) { return None; }
+                let Effect::CreatorDialogue(effect) = trial.outcome() else { return None; };
+                if !effect.gameplay.iter().any(|step| step.title == "Coordinated attempt") { return None; }
+                effect.gameplay.iter().find_map(|step| step.division.as_ref())
+            })?;
+            if trial_role.helper != actor.name { return None; }
+            let movement = work_terms(Self::agreed_work_action(&trial_role.player_task));
+            let target = coordinated_fixture(&movement, true)?.to_owned();
+            TrialReference { proposed_at: event.sequence(), earlier_trial, surface, target }
+        } else {
+            role.trial_reference.clone()?
+        };
+        if !self.fixture_in_current_scene(speaker, std::slice::from_ref(&reference.surface))
+            || self.receipts().iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+                .take_while(|event| event.sequence() > reference.earlier_trial)
+                .any(|event| matches!(event.outcome(), Effect::Moved { actor, .. }
+                    if actor == speaker || actor == &self.seed.player))
+        {
+            return None;
+        }
+        // A new division has to name both the original subject and the same
+        // surface. Explicit replacements go through the normal proposal path.
+        let same_reference = named_surface.as_deref() == Some(reference.surface.as_str());
+        let reuses_setup = same_reference
+            && terms.iter().any(|word| word.trim_end_matches('s') == reference.target);
+        (reuses_setup || settles_counter && (named_surface.is_none() || same_reference))
+            .then_some(reference)
+    }
+
+    pub fn kept_reference_line(surface: &str) -> String {
+        format!("We can still try the {surface} as our fixed reference.")
+    }
+
+    pub fn reference_for_agreement(surface: &str) -> String {
+        format!("The {surface} could give us a fixed point if it stays still.")
+    }
+
+    pub fn comparison_reference_line(surface: &str, choice: &str) -> Option<String> {
+        match choice {
+            "fixed_point" => Some(format!("The {surface} could give us a fixed point. Choose one part of the moving object to watch against it.")),
+            "same_setup" => Some(format!("We could compare against the {surface}. What part will we watch before and after the same move?")),
+            _ => None,
+        }
+    }
+
+    pub fn coordinated_comparison_reply(
+        completion: &str, choice: &str, reference: Option<&str>,
+    ) -> Option<String> {
+        let next = match (choice, reference) {
+            ("coord_observe", Some(surface)) =>
+                format!("The {surface} is still our reference to try. This pull didn't tell me what moved first."),
+            ("coord_reference", Some(surface)) =>
+                format!("Let’s check the movement against the {surface} before we call a result."),
+            ("coord_observe", None) => "I still can’t tell what moved first.".into(),
+            ("coord_reference", None) => "We need a still reference to tell what moved first.".into(),
+            _ => return None,
+        };
+        Some(format!("{completion} {next}"))
+    }
+
+    /// Continue a listening agreement when the player explicitly touches its
+    /// agreed fixture. The contact is authoritative. The sound is uncertain.
+    pub fn agreed_listening_attempt(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String)> {
+        let role = self.division_for(speaker, audience, true, true)?;
+        if role.step != "accept" || role.recipient.is_some()
+            || role.helper != self.state.actors.get(speaker)?.name
+            || self.division_history().find(|(v, _)| v.origin == role.origin)?.0.source != role.source
+            || !words(&role.helper_task).any(|term| matches!(term.as_str(), "listen" | "hear"))
+        {
+            return None;
+        }
+        let question = draft.split_inclusive('?').find(|part| part.ends_with('?'))?;
+        let question = question.rsplit(['.', ';', '!', '\n']).next()?;
+        if !words(question).any(|word| matches!(word.as_str(), "hear" | "heard" | "audible" | "sound"))
+            || words(question).any(|word| matches!(word.as_str(), "if" | "would" | "another" | "elsewhere"))
+        {
+            return None;
+        }
+        let motion = self.creator_surface_contact(speaker, draft)?;
+        let action = match words(&motion).nth(1)?.as_str() {
+            "tapped" => "tap",
+            "knocked" => "knock",
+            _ => return None,
+        };
+        (words(&role.player_task).any(|term| term == action)
+            && Self::contact_uses_agreed_surface(&motion, &role.player_task))
+            .then_some((role.source, motion))
+    }
+
+    /// Pair a new, performed change of pose with the last agreed observation
+    /// in this scene. A witness needs access to both views; an interruption
+    /// in dialogue does not invalidate the earlier view.
+    pub fn compare_observed_views(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(u64, String, String)> {
+        let actor = self.state.actors.get(speaker)?;
+        let player = self.state.actors.get(&self.seed.player)?;
+        if !actor.alive || !player.alive || actor.location != player.location {
+            return None;
+        }
+        let question = draft.rsplit_once('?')?.0.rsplit(['.', '!', ';', '\n']).next()?;
+        let question = words(question).collect::<Vec<_>>();
+        let asks_change = question.iter().any(|word| matches!(word.as_str(),
+            "now" | "still" | "changed" | "change" | "different" | "difference"));
+        if !asks_change || question.iter().any(|word| matches!(word.as_str(), "if" | "would" | "suppose")) {
+            return None;
+        }
+        let after = self.observation_motion(speaker, draft)?;
+        let motion_kind = |motion: &str| {
+            words(motion).any(|word| matches!(word.trim_end_matches('s'),
+                "hand" | "finger" | "thumb" | "palm" | "wrist" | "knuckle"))
+        };
+        for receipt in self.receipts().iter().rev() {
+            for event in receipt.events().iter().rev() {
+                if matches!(event.outcome(), Effect::Moved { actor, .. }
+                    if actor == &self.seed.player || actor == speaker)
+                {
+                    return None;
+                }
+                if !event.witnesses().contains(speaker) || !audience.is_subset(event.witnesses()) {
+                    continue;
+                }
+                let Effect::CreatorDialogue(effects) = event.outcome() else { continue };
+                let Some(before) = effects.gameplay.iter().find_map(|effect| effect.demonstration.as_ref())
+                else { continue };
+                let role = effects.gameplay.iter().find_map(|effect| effect.division.as_ref())?;
+                if role.step != "perform" || role.helper != actor.name || before == &after {
+                    return None;
+                }
+                if !open_episode::has_recorded_motion(receipt.request().intent.addressed_dialogue()?.0) {
+                    return None;
+                }
+                let same_subject = words(&role.helper_task).any(|term| term.len() >= 4
+                    && !matches!(term.as_str(), "could" | "would" | "tell" | "what" | "that" | "about" | "this" | "which" | "still")
+                    && question.iter().any(|word| word.trim_end_matches('s') == term.trim_end_matches('s')));
+                // The next pose must be another sample of the same kind of
+                // movement, rather than a new act that happens to ask a question.
+                return (same_subject && motion_kind(before) && motion_kind(&after))
+                    .then(|| (event.sequence(), before.clone(), after));
+            }
+        }
+        None
+    }
+
+    /// A question about what could be reported may retrieve the paired
+    /// observations. Retelling the evidence to the current audience does
+    /// not submit a report to an absent person or authorize a new promise.
+    pub fn observed_views_account(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(u64, String, String)> {
+        if self.observation_motion(speaker, draft).is_some() {
+            return None;
+        }
+        let q = draft.to_lowercase();
+        let asks_for_account = ["what can ", "what could ", "what would ", "what did ", "what do "]
+            .iter().any(|prefix| q.contains(prefix));
+        let names_pair = ["both views", "two views", "both positions", "two positions",
+            "comparison", "before and after", "the two checks"]
+            .iter().any(|part| q.contains(part));
+        if !q.contains('?') || !asks_for_account || !names_pair {
+            return None;
+        }
+        let mut known_motions = BTreeMap::new();
+        let mut latest = None;
+        for receipt in self.receipts() {
+            for event in receipt.events() {
+                if !event.witnesses().contains(speaker) || !audience.is_subset(event.witnesses()) {
+                    continue;
+                }
+                let Effect::CreatorDialogue(effects) = event.outcome() else { continue };
+                let Some(motion) = effects.gameplay.iter().find_map(|effect| effect.demonstration.as_deref())
+                else { continue };
+                known_motions.insert(event.sequence(), motion);
+                if let Some(prior) = effects.gameplay.iter().find(|effect| effect.title == "Views compared")
+                    .and_then(|effect| effect.agreement)
+                    .and_then(|prior| known_motions.get(&prior))
+                {
+                    latest = Some((event.sequence(), (*prior).to_owned(), motion.to_owned()));
+                }
+            }
+        }
+        latest
+    }
+
+    pub fn observation_account_reply(before: &str, after: &str, choice: &str) -> Option<String> {
+        let lead = match choice {
+            "report" => "I'd tell them what I saw.",
+            "limit" => "Here's all I can vouch for.",
+            _ => return None,
+        };
+        Some(format!("{lead} First, {before}. Then, {after}. I can't say what another person could see."))
+    }
+
+    pub fn observation_comparison_reply(after: &str, choice: &str) -> Option<String> {
+        let check = match choice {
+            "compare" => "That changes your hand position. It doesn't tell me which part was hidden.",
+            "reference" => "We've got both hand positions. I'd still need to compare what the other person can actually see.",
+            "second_view" => "I can compare the poses. I'd ask someone at the other viewpoint before promising them what they can see.",
+            _ => return None,
+        };
+        Some(format!("I saw that {after}. {check}"))
+    }
+
+    pub fn agreed_observation_reply(motion: &str, choice: &str) -> Option<String> {
+        let audio = match choice {
+            "listen_limit" | "listen_answer" => Some("I can’t confirm how many contacts reached me by sound."),
+            "listen_spacing" | "listen_retry" => Some("I can’t confirm a count by sound. Try leaving a longer gap between contacts."),
+            _ => None,
+        };
+        if let Some(audio) = audio {
+            let motion = if matches!(choice, "listen_answer" | "listen_retry") {
+                motion.replace(" with my ", " with your ")
+            } else {
+                motion.to_owned()
+            };
+            return Some(format!("I listened when {motion}. {audio}"));
+        }
+        let advice = match choice {
+            "reference" => "I need a view before and after to tell what changed.",
+            "position" => "From here I can see the move. We'd need another viewpoint to check its effect there.",
+            "limit" => "That's the part I can confirm. I can't tell what it changed beyond that.",
+            _ => return None,
+        };
+        Some(format!("I saw that {motion}. {advice}"))
+    }
+
     fn division_for(
         &self,
         speaker: &str,
@@ -412,6 +2534,7 @@ impl Engine {
         }
         if !audience.is_subset(witnesses) {
             view.player_task.clear();
+            view.trial_reference = None;
             view.answer.clear();
             view.condition = None;
         }
@@ -487,8 +2610,34 @@ fn refuses(l: &str) -> bool {
     .any(|s| l.contains(s))
         || l.trim_matches(['.', '!', ' ']) == "no"
 }
+fn mutual_condition(reply: &str) -> bool {
+    let text = normalized(reply);
+    let Some((_, condition)) = [" as long as ", " only if ", " provided that "].into_iter()
+        .find_map(|start| text.rsplit_once(start)) else { return false };
+    matches!(condition.trim_end_matches(['.', '?', '!', ' ']),
+        "we're both okay" | "we are both okay" | "we both agree" |
+        "you're okay with it" | "you are okay with it" | "you agree")
+}
+
+impl Engine {
+    pub fn mutual_work_condition(reply: &str) -> bool {
+        mutual_condition(reply)
+    }
+
+    pub fn accepts_mutual_work_condition(draft: &str, condition: &str) -> bool {
+        if !mutual_condition(condition) || draft.contains(['"', '“', '”']) { return false; }
+        let text = normalized(draft);
+        let Some(assent) = text.split(['.', '!', ';', '\n']).next() else { return false };
+        let assent = assent.trim();
+        !assent.contains('?')
+            && ![" not ", " if ", " unless ", " but "].iter().any(|word| assent.contains(word))
+            && (matches!(assent, "yes" | "agreed" | "i agree" | "that works for me" | "i'm okay with that")
+                || ["i'm okay with ", "i am okay with ", "i agree to "].iter().any(|start| assent.starts_with(start)))
+    }
+}
+
 fn challenge(l: &str) -> bool {
-    l.ends_with('?')
+    mutual_condition(l) || l.ends_with('?')
         || [
             " if ",
             "unless ",
@@ -872,6 +3021,18 @@ pub(in crate::engine) fn raw_recall(
         }
     }
     let actor = engine.state.actors.get(speaker)?;
+    if recipe.honors_duty_delay() && Engine::asks_to_delay_duty(original, recipe.requires_direct_delay()) {
+        if let Some(role) = engine.witnessed_division(speaker, audience)
+            .filter(|role| role.helper == actor.name && role.step == "accept" && role.recipient.is_none())
+        {
+            let answer = "I'll wait before I do my part.";
+            let mut turn = GameplayTurn::recall(original, recipe);
+            turn.social_reply = true;
+            turn.reply = Some(answer.into());
+            turn.record(CreatorGameplayKind::Lead, "Duty on hold", answer, source, Some(role.source));
+            return Some(turn);
+        }
+    }
     let text = normalized(original);
     let question = text
         .split_once(',')
@@ -915,6 +3076,42 @@ pub(in crate::engine) fn raw_recall(
         Some("did" | "has" | "have" | "had" | "was" | "were" | "who" | "what")
     );
     let known = engine.witnessed_division(speaker, audience);
+    if recipe.separates_past_work_questions()
+        && (!recipe.narrows_unwitnessed_work()
+            || [" while i ", " while we ", " during our "].iter().any(|clause| question.contains(clause)))
+    {
+        if let Some(asked) = question.strip_prefix("did ") {
+            let queried_actor = engine.state.actors.iter().filter(|(id, _)| *id != &engine.seed.player)
+                .map(|(_, actor)| actor.name.as_str())
+                .find(|name| name.split_whitespace().next().is_some_and(|first|
+                    asked.strip_prefix(&first.to_lowercase()).is_some_and(|part|
+                        part.starts_with(char::is_whitespace))));
+            if let Some(name) = queried_actor {
+                if known.as_ref().is_none_or(|role| role.helper != name) {
+                    let answer = "I don't have a firsthand account of that work.";
+                    let mut turn = GameplayTurn::recall(original, recipe);
+                    turn.social_reply = true;
+                    turn.reply = Some(answer.into());
+                    turn.record(CreatorGameplayKind::Lead, "Work account", answer, source, None);
+                    return Some(turn);
+                }
+            }
+        }
+    }
+    let completed_duty = recipe.completed_duty_readback() && known.as_ref().is_some_and(|role| {
+        if role.step != "perform" {
+            return false;
+        }
+        let task = work_terms(Engine::work_action_for_helper(&role.helper_task, &role.helper));
+        let first_question = work_terms(question.split('?').next().unwrap_or(question));
+        let ["did", "you", verb, object, ..] =
+            first_question.iter().map(String::as_str).collect::<Vec<_>>()[..]
+        else {
+            return false;
+        };
+        task.first().is_some_and(|action| action == verb)
+            && (object == "it" || task.iter().skip(1).any(|name| first_question[3..].contains(name)))
+    });
     let named_outcome = recipe.addressed_work_recall()
         && terms
         && known
@@ -931,7 +3128,8 @@ pub(in crate::engine) fn raw_recall(
         || !(heard && (asks || terms)
             || asks && (has("yet") || has("already") || has("actually"))
             || terms && (has("terms") || has("job") || has("roles"))
-            || named_outcome)
+            || named_outcome
+            || completed_duty)
     {
         return None;
     }
@@ -952,15 +3150,28 @@ pub(in crate::engine) fn raw_recall(
             let mut account = format!("{author}, “{}”", record.answer);
             if matches!(record.step.as_str(), "accept" | "carry" | "counter") {
                 account.push_str(" I haven't heard their answer.");
+            } else if record.step == "perform" && recipe.preserves_work_followup()
+                && Engine::asks_about_other_observations(original)
+            {
+                account.push_str(" I can't tell you more from that check.");
             }
             account
         },
     );
     let r = Reading {
         honor_visit_terms: false,
+        confirm_mutual_condition: false,
+        observation_prompt: false,
+        helper_observation: false,
+        comparison_details: false,
+        omits_brief_duration: false,
         step: "recall".into(),
         source: known.map(|k| k.source),
         choice: None,
+        observation: None,
+        reference_trial: None,
+        reference_from: None,
+        records_player_motion: false,
         helper_task: None,
         player_task: None,
         recipient: None,
@@ -1167,6 +3378,19 @@ pub(super) fn accept(
     recipe: CreatorRecipe,
 ) -> Result<GameplayTurn, Error> {
     let actor = engine.state.actors.get(speaker).ok_or(Error::Rule)?;
+    if r.omits_brief_duration && (!recipe.explicit_duty_cue() || r.step != "perform"
+        || r.source.is_none() || r.observation.is_some() || r.observation_prompt || r.helper_observation)
+    {
+        return Err(Error::Rule);
+    }
+    if r.observation.is_some() && (r.step != "perform" || r.source.is_none())
+        || r.records_player_motion && !r.records_player_motion()
+        || r.observation_prompt && (r.step != "perform" || r.observation.is_some())
+        || r.helper_observation && (r.step != "perform" || r.observation_prompt || r.observation.is_some())
+        || r.comparison_details && !r.observation_prompt && r.step != "observer_report"
+    {
+        return Err(Error::Rule);
+    }
     if engine
         .state
         .actors
@@ -1175,6 +3399,40 @@ pub(super) fn accept(
     {
         return Err(Error::Rule);
     }
+    let full_reply = line;
+    let kept_reference = if let Some(source) = r.reference_from {
+        if r.step != "accept" || r.reference_trial.is_some() || r.recipient.is_some()
+            || !audience.contains(speaker)
+        {
+            return Err(Error::Rule);
+        }
+        let reference = engine.trial_reference_to_keep(speaker, audience, original).ok_or(Error::Rule)?;
+        if reference.proposed_at != source { return Err(Error::Rule); }
+        Some((Engine::kept_reference_line(&reference.surface), reference))
+    } else {
+        None
+    };
+    let reference = if let Some(trial) = r.reference_trial {
+        if r.source.is_some() || !matches!(r.step.as_str(), "accept" | "counter" | "decline")
+            || r.recipient.is_some() || !audience.contains(speaker)
+        {
+            return Err(Error::Rule);
+        }
+        let (basis, surface) = engine.comparison_reference_with_roles(speaker, audience, original)
+            .ok_or(Error::Rule)?;
+        if trial != basis { return Err(Error::Rule); }
+        let answer = Engine::reference_for_agreement(&surface);
+        Some((trial, surface, answer))
+    } else {
+        None
+    };
+    let reference_reply = reference.as_ref().map(|(_, _, answer)| answer)
+        .or_else(|| kept_reference.as_ref().map(|(answer, _)| answer));
+    let line = if let Some(answer) = reference_reply {
+        full_reply.strip_suffix(answer).ok_or(Error::Rule)?.trim_end()
+    } else {
+        full_reply
+    };
     if recipe.report_relay() {
         if let Some(result) =
             relay::checked(engine, speaker, audience, r, original, line, source, recipe)
@@ -1195,7 +3453,59 @@ pub(super) fn accept(
     if r.step == "recall" {
         return recall(engine, speaker, audience, r, original, line, source, recipe);
     }
+    if matches!(r.step.as_str(), "trial_sighting" | "trial_sighting_grounded" | "trial_sighting_current") {
+        let read = engine.checked_trial_sighting(
+            speaker, audience, original, r.step != "trial_sighting", r.step == "trial_sighting_current",
+        ).ok_or(Error::Rule)?;
+        let answer = match r.choice.as_deref() {
+            Some("first") => &read.answers[0],
+            Some("second") => &read.answers[1],
+            _ => return Err(Error::Rule),
+        };
+        if r.source != read.source || answer != line || r.helper_task.is_some() || r.player_task.is_some()
+            || r.recipient.is_some() || r.confirm_mutual_condition || r.honor_visit_terms
+        {
+            return Err(Error::Rule);
+        }
+        return Ok(read.record(original, line, source, recipe));
+    }
+    if r.step == "observer_report" {
+        let (trial, report) = engine.checked_player_comparison_report(speaker, audience, original, r.comparison_details)
+            .or_else(|| (!r.comparison_details).then(|| engine.checked_player_comparison_report(speaker, audience, original, true)).flatten())
+            .ok_or(Error::Rule)?;
+        if r.source != Some(trial) || r.helper_task.is_some() || r.player_task.is_some()
+            || r.recipient.is_some() || r.confirm_mutual_condition || r.honor_visit_terms
+            || r.choice.as_deref().and_then(|choice| Engine::player_comparison_line(choice, original)).as_deref() != Some(line)
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Shared, "Player reports comparison", &report, source, Some(trial));
+        turn.reply = Some(line.into());
+        return Ok(turn);
+    }
+    if r.step == "reference" {
+        let (trial, surface) = engine.comparison_reference(speaker, audience, original).ok_or(Error::Rule)?;
+        if r.source != Some(trial) || r.helper_task.is_some() || r.player_task.is_some()
+            || r.recipient.is_some() || r.observation.is_some() || r.honor_visit_terms
+            || r.choice.as_deref().and_then(|choice| Engine::comparison_reference_line(&surface, choice)).as_deref() != Some(line)
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Lead, "Possible fixed reference", line, source, Some(trial));
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
     let separate_roles = recipe.separate_work_roles();
+    if recipe.player_wait_questions() && original.trim_end().ends_with('?')
+        && matches!(r.step.as_str(), "accept" | "counter" | "decline")
+        && asks_waiting_hypothetical(original, &actor.name, recipe)
+    {
+        return Err(Error::Rule);
+    }
     let (kind, title) = stage_meta(&r.step).ok_or(Error::Rule)?;
     let lower = normalized(line);
     let mut rec = if let Some(id) = r.source {
@@ -1216,6 +3526,16 @@ pub(super) fn accept(
             return Err(Error::Rule);
         }
         let is_helper = visible.helper == actor.name;
+        if r.step == "perform" && engine.duty_event_gate(visible.source, speaker)
+            .is_some_and(|(gate, _)| engine.duty_event_proof(gate, speaker, audience, recipe).is_none())
+        {
+            return Err(Error::Rule);
+        }
+        if r.confirm_mutual_condition && (r.step != "accept" || visible.step != "counter"
+            || !visible.condition.as_deref().is_some_and(|terms| Engine::accepts_mutual_work_condition(original, terms)))
+        {
+            return Err(Error::Rule);
+        }
         match (r.step.as_str(), visible.step.as_str()) {
             ("accept" | "counter" | "decline", "counter") if is_helper => {}
             ("carry", "accept") if is_helper && visible.recipient_here => {}
@@ -1226,7 +3546,10 @@ pub(super) fn accept(
         }
         visible
     } else {
-        if !matches!(r.step.as_str(), "accept" | "counter" | "decline") {
+        if r.confirm_mutual_condition || !matches!(r.step.as_str(), "accept" | "counter" | "decline")
+            || recipe.separates_past_work_questions()
+                && Engine::asks_about_past_work(original, &actor.name)
+        {
             return Err(Error::Rule);
         }
         let job = |proposed: Option<&str>, player| {
@@ -1236,6 +3559,17 @@ pub(super) fn accept(
                 quoted_part(original, proposed)
             }
         };
+        let named_work = if recipe.named_work_actor() {
+            let names = engine.state.actors.iter()
+                .filter(|(id, actor)| *id != &engine.seed.player && actor.alive)
+                .map(|(_, actor)| actor.name.as_str());
+            Engine::named_work_actor(original, names)
+        } else {
+            None
+        };
+        if named_work.is_some_and(|(name, _)| name != actor.name) {
+            return Err(Error::Rule);
+        }
         let helper = job(r.helper_task.as_deref(), false)?;
         let player = job(r.player_task.as_deref(), true)?;
         if helper.to_lowercase().contains(&player.to_lowercase())
@@ -1248,7 +3582,10 @@ pub(super) fn accept(
                 let found = engine
                     .division_recipient(name, audience)
                     .ok_or(Error::Rule)?;
-                if found.id.as_deref() == Some(speaker) {
+                if found.id.as_deref() == Some(speaker)
+                    || recipe.named_work_recipient() && named_work.is_some()
+                        && !Engine::named_work_recipient(&helper, &found.name)
+                {
                     return Err(Error::Rule);
                 }
                 let first = found.name.split_whitespace().next().ok_or(Error::Rule)?;
@@ -1290,9 +3627,73 @@ pub(super) fn accept(
             recipient_here: recipient.is_some_and(|r| r.place == actor.location),
             choice: None,
             condition: None,
+            trial_reference: None,
         }
     };
+    if let Some((_, reference)) = &kept_reference {
+        let helper_names_target = words(&rec.helper_task).any(|word| word.trim_end_matches('s') == reference.target);
+        let player_names_target = words(&rec.player_task).any(|word| word.trim_end_matches('s') == reference.target);
+        if rec.recipient.is_some() || !(helper_names_target || player_names_target) {
+            return Err(Error::Rule);
+        }
+        rec.trial_reference = Some(reference.clone());
+    }
+    let observation_motion = if let Some(choice) = r.observation.as_deref() {
+        let (basis, motion) = if choice.starts_with("coord_") {
+            let (basis, action, completion, reference) = engine.coordinated_comparison(speaker, audience, original)
+                .ok_or(Error::Rule)?;
+            if Some(basis) != r.source
+                || Engine::coordinated_comparison_reply(&completion, choice, reference.as_deref()).as_deref() != Some(line)
+            {
+                return Err(Error::Rule);
+            }
+            (basis, action)
+        } else if choice.starts_with("listen_") {
+            engine.agreed_listening_attempt(speaker, audience, original).ok_or(Error::Rule)?
+        } else {
+            engine.agreed_observation_attempt(speaker, audience, original).ok_or(Error::Rule)?
+        };
+        if !choice.starts_with("coord_") && (Some(basis) != r.source || Engine::agreed_observation_reply(&motion, choice).as_deref() != Some(line)) {
+            return Err(Error::Rule);
+        }
+        let motion = if matches!(choice, "listen_answer" | "listen_retry") {
+            motion.replace(" with my ", " with your ")
+        } else {
+            motion
+        };
+        Some(motion)
+    } else {
+        None
+    };
+    if recipe.checked_work_execution() && r.step == "perform" && observation_motion.is_none() {
+        let task = if recipe.vocative_work_tasks() {
+            Engine::work_action_for_helper(&rec.helper_task, &rec.helper)
+        } else {
+            &rec.helper_task
+        };
+        let exact_account = recipe.vocative_work_tasks()
+            && !task.is_empty()
+            && line == Engine::work_completion_line(&rec.helper_task, &rec.helper);
+        let checked_reply = if r.helper_observation {
+            engine.checked_helper_observation(speaker, audience, original, recipe).as_deref() == Some(line)
+        } else if r.observation_prompt {
+            engine.checked_observation_prompt(speaker, audience, original, recipe, r.comparison_details).as_deref() == Some(line)
+                || !r.comparison_details
+                    && engine.checked_observation_prompt(speaker, audience, original, recipe, true).as_deref() == Some(line)
+        } else {
+            exact_account || Engine::completed_agreed_work(line, task)
+        };
+        if !checked_reply || !r.observation_prompt && !r.helper_observation
+            && !engine.matches_work_cue(original, speaker, audience, &rec, recipe, r.omits_brief_duration) {
+            return Err(Error::Rule);
+        }
+    }
+    // A validated observation line explicitly reports the player’s motion
+    // in second person. Free-form agreement replies still need role checks.
     if separate_roles
+        && observation_motion.is_none()
+        && !r.observation_prompt
+        && !r.helper_observation
         && matches!(r.step.as_str(), "accept" | "perform")
         && takes_players_part(line, &rec.player_task, &rec.helper_task)
     {
@@ -1324,6 +3725,7 @@ pub(super) fn accept(
                 }
                 delivered_to = Some(id.clone());
                 rec.player_task.clear();
+                rec.trial_reference = None;
                 rec.condition = None;
                 rec.helper_task = line.to_owned();
             }
@@ -1360,10 +3762,10 @@ pub(super) fn accept(
             }
         }
         "perform"
-            if line.ends_with('?')
+            if !r.observation_prompt && (line.ends_with('?')
                 || ["i'll ", "i will ", "i might ", "would ", "if "]
                     .iter()
-                    .any(|w| lower.contains(w)) =>
+                    .any(|w| lower.contains(w))) =>
         {
             return Err(Error::Rule)
         }
@@ -1371,20 +3773,55 @@ pub(super) fn accept(
     }
     if r.step == "counter" {
         rec.condition = Some(line.into());
+    } else if r.confirm_mutual_condition {
+        rec.condition = None;
     }
     if r.step != "choose" {
         rec.speaker = actor.name.clone();
     }
     rec.source = source;
     rec.step = r.step.clone();
-    rec.answer = line.into();
-    let description = format!("{}: “{}”", rec.speaker, line);
+    rec.answer = full_reply.into();
+    let description = format!("{}: “{}”", rec.speaker, full_reply);
     let mut turn = GameplayTurn::recall(original, recipe);
     turn.delivered_to = delivered_to;
     turn.social_reply = true;
+    if let Some(motion) = observation_motion {
+        turn.input_kind = CreatorInputKind::Mixed;
+        let choice = r.observation.as_deref().unwrap_or_default();
+        let title = if choice.starts_with("listen_") {
+            "Surface contact"
+        } else if choice.starts_with("coord_") {
+            "Coordinated attempt"
+        } else {
+            "Visible demonstration"
+        };
+        turn.record(CreatorGameplayKind::Performed, title, &motion, source, r.source.filter(|_| choice.starts_with("coord_")));
+        if !choice.starts_with("coord_") {
+            turn.effects.last_mut().ok_or(Error::Rule)?.demonstration = Some(motion);
+        }
+    }
+    if let Some((trial, surface, answer)) = reference {
+        if rec.step == "accept" {
+            if let Some(action) = rec.player_task.strip_suffix(" against it") {
+                rec.player_task = format!("{action} against the {surface}");
+            }
+        }
+        turn.record(CreatorGameplayKind::Lead, "Possible fixed reference", &answer, source, Some(trial));
+    }
+    if let Some((answer, reference)) = kept_reference {
+        if let Some(action) = rec.player_task.strip_suffix(" against it") {
+            rec.player_task = format!("{action} against the {}", reference.surface);
+        }
+        turn.record(CreatorGameplayKind::Lead, "Fixed reference carried forward", &answer,
+            source, Some(reference.proposed_at));
+    }
     turn.record(kind, title, &description, source, r.source);
     turn.effects.last_mut().ok_or(Error::Rule)?.division = Some(rec.clone());
-    turn.reply = Some(line.into());
+    if r.observation_prompt {
+        turn.record(CreatorGameplayKind::Lead, "Comparison awaiting observation", line, source, r.source);
+    }
+    turn.reply = Some(full_reply.into());
     let direction = state.direction.get_or_insert_with(Default::default);
     if r.honor_visit_terms && rec.step == "accept" && rec.recipient.is_none()
         && rec.condition.is_none() && shift::staying_at_current_place(engine, &actor.location, &rec.helper_task)

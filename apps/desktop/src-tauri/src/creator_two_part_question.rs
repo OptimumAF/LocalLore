@@ -147,7 +147,17 @@ pub(super) fn answer(
     let wants_question =
         proposed_question.is_some() || paired.is_some() || lower.contains("would you like") && lower.contains("show");
     let inquiry = paired.map_or_else(|| proposed_question.map_or(draft, |(_, topic)| topic), |(first, _)| first);
-    let topic: Vec<_> = observation_topic(inquiry)
+    // A timing preface tells us when the visitor asks. It is not the
+    // object they want the speaker to describe.
+    let subject = if contextual {
+        inquiry.split_once(',').filter(|(frame, _)| {
+            let frame = frame.trim().to_ascii_lowercase();
+            frame.starts_with("before ") || frame.starts_with("while ")
+        }).map_or(inquiry, |(_, question)| question.trim_start())
+    } else {
+        inquiry
+    };
+    let topic: Vec<_> = observation_topic(subject)
         .into_iter()
         .filter(|term| !scene.speaker.to_lowercase().split_whitespace().any(|name| name == term))
         .collect();
@@ -165,10 +175,28 @@ pub(super) fn answer(
             })
             .count()
     };
-    let best = facts.iter().map(|s| score(s)).max()?;
+    let best = facts.iter().map(|fact| score(fact)).max()?;
     if best == 0 && proposed_question.is_some() { return None; }
-    if best > 0 {
-        facts.retain(|s| score(s) == best)
+    let asks_for_detail = contextual && topic.iter().any(|term| {
+        matches!(term.as_str(), "part" | "side" | "detail" | "mark" | "read")
+    });
+    let descriptive_detail = asks_for_detail.then(|| {
+        facts.windows(2).find_map(|pair| {
+            let [object, detail] = pair else { return None };
+            // In "A ticket ... . On the back ...", the second sentence
+            // describes the visible part of the object in the first.
+            let adjacent = place.find(object).and_then(|offset| {
+                place.get(offset + object.len()..)
+            }).is_some_and(|rest| rest.trim_start().starts_with(detail));
+            let surface = ["on the back ", "on the front ", "on its surface "]
+                .iter().any(|prefix| detail.to_ascii_lowercase().starts_with(prefix));
+            (adjacent && surface && best > 0 && score(object) == best).then_some(*detail)
+        })
+    }).flatten();
+    if let Some(detail) = descriptive_detail {
+        facts = vec![detail];
+    } else if best > 0 {
+        facts.retain(|s| score(s) == best);
     }
     facts.truncate(7);
     let fact = if let [one] = facts.as_slice() {

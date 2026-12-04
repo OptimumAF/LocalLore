@@ -53,11 +53,19 @@ struct Proposed {
     performed_clause: Option<String>,
     division: Option<work_division::Reading>,
     personal_words: Option<PersonalWords>,
+    #[serde(default)]
+    own_suggestion: Option<u64>,
     report_source: Option<u64>,
     relayed_source: Option<u64>,
     original: String,
     #[serde(default)]
     shown_pose: Option<String>,
+    surface_contact: Option<String>,
+    contact_count: Option<u8>,
+    contact_report: Option<u64>,
+    observation_comparison: Option<ObservationComparison>,
+    observation_account: Option<ObservationComparison>,
+    practical_account: Option<PracticalAccount>,
     undertaking: Option<Undertaking>,
     #[serde(default)]
     followup_to: Option<u64>,
@@ -67,6 +75,32 @@ struct Proposed {
     basis: String,
     detail: Option<String>,
     purpose: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObservationComparison {
+    source: u64,
+    next: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PracticalAccount {
+    source: Option<u64>,
+    emphasize_limit: bool,
+    #[serde(default)]
+    coordinated: bool,
+    #[serde(default)]
+    recent_duty: bool,
+    #[serde(default)]
+    listening_duty: bool,
+    #[serde(default)]
+    comparison_report: bool,
+    #[serde(default)]
+    handoff_question: bool,
+    #[serde(default)]
+    strict_handoff: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -270,6 +304,105 @@ impl Engine {
         None
     }
 
+    /// "The pendulum" can refer to the brass pendulum when the title has
+    /// only one object with that noun. Reject ambiguous object descriptions.
+    pub(in crate::engine) fn refers_to_trial_object(&self, input: &[String], name: &str) -> bool {
+        let Some(noun) = words(name).last().filter(|noun| noun.len() >= 3) else { return false };
+        if !input.windows(2).any(|pair| pair[0] == "the" && pair[1] == noun) {
+            return false;
+        }
+        self.seed.initial_world.as_ref().and_then(|world| world.creator_rules.as_ref())
+            .is_some_and(|rules| {
+                let mut names = rules.practical_objects.iter().map(|object| object.name.as_str())
+                    .chain(rules.field_equipment.iter().map(|instrument| instrument.name.as_str()));
+                names.clone().any(|other| other == name)
+                    && names.all(|other| other == name || words(other).last().as_ref() != Some(&noun))
+            })
+    }
+
+    /// Resolve a player-disclosed report against a performed trial the
+    /// player actually witnessed. Only the player's uttered claim is passed
+    /// on: the recipient never gains witness access to the source event.
+    fn trial_report(&self, speaker: &str, draft: &str, recipe: CreatorRecipe) -> Option<(u64, String, bool)> {
+        let receiver = &self.state.actors.get(speaker)?.name;
+        let player = &self.seed.player;
+        let clauses: Vec<_> = draft.split_inclusive(['.', '!', '?', ';', '\n'])
+            .map(str::trim)
+            .filter_map(|text| if text.ends_with('?') {
+                crate::play::report_and_question(text).map(|(claim, _)| claim)
+            } else {
+                Some(text.trim_end_matches(['.', '!', ';']))
+            })
+            .collect();
+        for receipt in self.receipts().iter().rev() {
+            let Some((_, actor, _)) = receipt.request().intent.addressed_dialogue() else { continue };
+            if actor == speaker || actor == player { continue; }
+            let Some(origin) = self.state.actors.get(actor) else { continue };
+            let Some(first_name) = origin.name.split_whitespace().next() else { continue };
+            for event in receipt.events() {
+                if !event.witnesses().contains(player) || !event.witnesses().contains(actor)
+                    || event.witnesses().contains(speaker) { continue; }
+                let Effect::CreatorDialogue(fx) = event.outcome() else { continue; };
+                for effect in &fx.gameplay {
+                    let Some(work) = effect.practical.as_ref() else { continue };
+                    if effect.kind != CreatorGameplayKind::Performed { continue; }
+                    let tool = work.tool.to_lowercase();
+                    for clause in &clauses {
+                        let claim = clause.split_once(',').filter(|(name, _)| {
+                            receiver.eq_ignore_ascii_case(name.trim())
+                                || receiver.split_whitespace().next()
+                                    .is_some_and(|name_part| name_part.eq_ignore_ascii_case(name.trim()))
+                        }).map_or(*clause, |(_, content)| content.trim());
+                        let lower = claim.to_lowercase();
+                        let author = [&origin.name[..], first_name].into_iter().find_map(|name| {
+                            lower.strip_prefix(&format!("{} ", name.to_lowercase()))
+                        });
+                        let trial_object = lower.contains(&tool) || recipe.accepts_trial_object_alias()
+                            && self.refers_to_trial_object(&words(claim).collect::<Vec<_>>(), &work.tool);
+                        if claim.len() <= 155 && trial_object && author.is_some_and(|rest| {
+                            ["said ", "told me ", "reported ", "explained "]
+                                .iter().any(|predicate| rest.starts_with(predicate))
+                        }) {
+                            return Some((effect.source, claim.to_owned(), false));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub(in crate::engine) fn literal_trial_report(
+        &self,
+        speaker: &str,
+        draft: &str,
+        source: u64,
+        recipe: CreatorRecipe,
+    ) -> Option<GameplayTurn> {
+        if !recipe.accepts_literal_trial_report() {
+            return None;
+        }
+        let (basis, claim, _) = self.trial_report(speaker, draft, recipe)?;
+        let mut turn = GameplayTurn::recall(draft, recipe);
+        turn.social_reply = true;
+        let follow_up = if draft.trim_end().ends_with('?') {
+            " We still need to decide what to do about your question."
+        } else {
+            ""
+        };
+        turn.reply = Some(format!("You told me, “{claim}.”{follow_up}"));
+        turn.record(CreatorGameplayKind::Shared, "Heard the player's account", &claim, source, Some(basis));
+        Some(turn)
+    }
+
+    pub(crate) fn current_trial_report(&self, speaker: &str, draft: &str) -> Option<(u64, String, bool)> {
+        let recipe = CreatorRecipe::for_seed(self.seed());
+        if !recipe.reported_trial_accounts() {
+            return None;
+        }
+        self.trial_report(speaker, draft, recipe)
+    }
+
     /// Resolve a short scope change against the most recent offer from this
     /// conversation. The source is an actual heard exchange, including for
     /// saves which predate explicit references to offers.
@@ -325,6 +458,101 @@ impl Engine {
 
 fn parse(text: &str) -> Result<Proposed, Error> {
     serde_json::from_str(text.strip_prefix(PREFIX).ok_or(Error::Rule)?).map_err(|_| Error::Rule)
+}
+
+pub(super) fn has_recorded_motion(wire: &str) -> bool {
+    parse(wire).is_ok_and(|proposal| proposal.observation_comparison.is_some() ||
+        proposal.division.is_some_and(|division| division.records_player_motion()))
+}
+
+const OWN_SUGGESTION: &str = "Own suggestion recalled";
+
+impl Engine {
+    pub(crate) fn own_suggestion_followup(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String, [String; 2])> {
+        let person = self.state.actors.get(speaker)?;
+        let text = draft.trim().strip_suffix('?')?;
+        let text = text.split_once(',').filter(|(address, _)| {
+            address.trim().eq_ignore_ascii_case(&person.name)
+                || person.name.split_whitespace().next().is_some_and(|name| address.trim().eq_ignore_ascii_case(name))
+        }).map_or(text, |(_, tail)| tail.trim());
+        let (reference, question) = text.split_once(['.', '!', ';', '\n'])?;
+        let reference = reference.trim().to_lowercase();
+        let reference = ["you said to ", "you suggested ", "you recommended ",
+            "you advised ", "you told me to ", "you said we should "]
+            .iter().find_map(|lead| reference.strip_prefix(lead))?;
+        let question = question.trim().to_lowercase();
+        if !["what would tell ", "what would show ", "what should i watch ",
+            "what should we watch ", "what can i look for", "how would we know ",
+            "how can we tell ", "how do we know ", "what would count "]
+            .iter().any(|lead| question.starts_with(lead))
+        {
+            return None;
+        }
+        let terms = |text: &str| words(text)
+            .filter(|word| word.len() >= 3 && !matches!(word.as_str(),
+                "the" | "one" | "and" | "then" | "time" | "with" | "that"
+                | "this" | "them" | "first" | "just" | "each" | "before"))
+            .map(|word| crate::story_authoring::creator_noun_key(&word).to_owned()).collect::<BTreeSet<_>>();
+        let reference = terms(reference);
+        if reference.is_empty() { return None; }
+        for receipt in self.receipts().iter().rev() {
+            let Some((stored, addressed, _)) = receipt.request().intent.addressed_dialogue() else { continue };
+            if addressed != speaker { continue; }
+            let Some(reply) = receipt.events().iter().find_map(|event| {
+                let Effect::Said(reply) = event.outcome() else { return None };
+                (reply.speaker == speaker && audience.is_subset(event.witnesses())).then_some(reply)
+            }) else { continue };
+            let lower = reply.text.to_lowercase();
+            if !["i’d ", "i'd ", "i would ", "let’s ", "let's ", "i suggest ",
+                "we could ", "we can "].iter().any(|lead| lower.starts_with(lead))
+                || reply.text.len() > 180
+            {
+                continue;
+            }
+            let spoken = terms(&reply.text);
+            let asked = terms(receipt.request().intent.original_input().unwrap_or(stored));
+            if reference.is_disjoint(&spoken)
+                || !reference.iter().all(|term| spoken.contains(term) || asked.contains(term))
+            {
+                continue;
+            }
+            let direction = reply.text.split_once("which way each one ").and_then(|(_, rest)|
+                rest.split_inclusive('.').next()).filter(|line| line.len() <= 90);
+            let lines = if let Some(direction) = direction {
+                let observation = direction.trim_end_matches('.');
+                [
+                    format!("I suggested watching which way each one {observation}. Match what you see against the direction you want before you pick one."),
+                    format!("Yes. Watch which way each one {observation}. That shows what it does. We still need to compare it with the direction you mean."),
+                ]
+            } else {
+                [
+                    format!("That was my suggestion: “{}” I’d check what changes against the result you want.", reply.text),
+                    format!("I did suggest that. “{}” Let's agree first on what result would count.", reply.text),
+                ]
+            };
+            return Some((reply.source, reply.text.clone(), lines));
+        }
+        None
+    }
+}
+
+pub(super) fn recall_own_suggestion(
+    text: &str, source: u64, prior: u64, line: &str, recipe: CreatorRecipe,
+) -> GameplayTurn {
+    let mut turn = GameplayTurn::recall(text, recipe);
+    turn.social_reply = true;
+    turn.record(CreatorGameplayKind::Lead, OWN_SUGGESTION, line, source, Some(prior));
+    turn.reply = Some(line.to_owned());
+    turn
+}
+
+pub(super) fn surface_contact(wire: &str, original: &str) -> Option<String> {
+    let proposal = parse(wire).ok()?;
+    (proposal.original == original && proposal.act == Act::Respond)
+        .then_some(proposal.surface_contact)
+        .flatten()
 }
 
 pub(in crate::engine) fn shown_pose(wire:&str, original:&str, recipe:CreatorRecipe)->Option<String> {
@@ -383,10 +611,194 @@ pub(in crate::engine) fn accept(
         .get(speaker)
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
+
+    if let Some(original_source) = p.own_suggestion {
+        if !recipe.own_suggestion_recall() || !audience.contains(speaker)
+            || p.act != Act::Respond || p.performed_clause.is_some() || p.division.is_some()
+            || p.personal_words.is_some() || p.report_source.is_some() || p.relayed_source.is_some()
+            || p.shown_pose.is_some() || p.surface_contact.is_some() || p.contact_count.is_some()
+            || p.contact_report.is_some() || p.observation_comparison.is_some() || p.observation_account.is_some()
+            || p.practical_account.is_some() || p.undertaking.is_some() || p.followup_to.is_some()
+            || p.undertaking_basis.is_some() || p.detail.is_some() || p.purpose.is_some()
+            || !p.basis.is_empty()
+        {
+            return Err(Error::Rule);
+        }
+        let (prior, _, lines) = engine.own_suggestion_followup(speaker, audience, &p.original)
+            .ok_or(Error::Rule)?;
+        if prior != original_source || !lines.iter().any(|candidate| candidate == line) {
+            return Err(Error::Rule);
+        }
+        return Ok(recall_own_suggestion(&p.original, source, prior, line, recipe));
+    }
+    if let Some(choice) = engine.local_position_choice(speaker, audience, &p.original, recipe) {
+        let index = choice.options.iter().position(|(answer, _)| answer == line).ok_or(Error::Rule)?;
+        if p.act != Act::Respond { return Err(Error::Rule); }
+        return Ok(choice.record(engine, state, &p.original, index, source, recipe));
+    }
+    if recipe.scoped_inquiries() {
+        if let Some(inquiry) = engine.scoped_inquiry(speaker, audience, &p.original, recipe) {
+            if p.act != Act::Respond || !inquiry.lines.iter().any(|answer| answer == line) {
+                return Err(Error::Rule);
+            }
+            return Ok(inquiry.record(&p.original, line, source, recipe));
+        }
+    }
+    if let Some(account) = &p.practical_account {
+        if account.strict_handoff && !account.handoff_question {
+            return Err(Error::Rule);
+        }
+        let (basis, answer) = if account.listening_duty {
+            if account.handoff_question || account.comparison_report || account.recent_duty || account.coordinated {
+                return Err(Error::Rule);
+            }
+            engine.listening_duty_account(speaker, audience, &p.original)
+        } else if account.handoff_question {
+            if account.comparison_report || account.recent_duty || account.coordinated {
+                return Err(Error::Rule);
+            }
+            engine.bounded_handoff_question(speaker, audience, &p.original)
+        } else if account.comparison_report {
+            engine.recent_comparison_account(speaker, audience, &p.original)
+        } else if account.recent_duty {
+            engine.recent_duty_account(speaker, audience, &p.original)
+        } else if account.coordinated {
+            engine.coordinated_trial_account(speaker, audience, &p.original)
+        } else {
+            engine.firsthand_trial_account(speaker, audience, &p.original)
+        }.ok_or(Error::Rule)?;
+        if account.source != basis
+            || line != Engine::practical_account_line(&answer, account.emphasize_limit)
+            || p.act != Act::Respond
+            || !recipe.reported_trial_accounts() || p.performed_clause.is_some()
+            || p.division.is_some() || p.personal_words.is_some() || p.report_source.is_some()
+            || p.relayed_source.is_some() || p.shown_pose.is_some() || p.surface_contact.is_some()
+            || p.contact_count.is_some() || p.contact_report.is_some() || p.observation_comparison.is_some()
+            || p.observation_account.is_some() || p.undertaking.is_some() || p.followup_to.is_some()
+            || p.undertaking_basis.is_some() || !p.basis.is_empty() || p.detail.is_some() || p.purpose.is_some()
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.social_reply = true;
+        let title = match (basis, account.handoff_question) {
+            (Some(_), true) => "Handoff scope confirmed",
+            (Some(_), false) => "Witness recalls trial",
+            (None, _) => "Firsthand account unavailable",
+        };
+        // The bound offer is recorded separately so earlier checked receipts
+        // continue to replay with the consent rule they originally carried.
+        let agreement = if account.strict_handoff { basis } else { None };
+        turn.record(CreatorGameplayKind::Lead, title, line, source, agreement);
+        if let Some(basis) = basis {
+            turn.effects.last_mut().ok_or(Error::Rule)?.conduct = Some(conduct::Conduct {
+                observer: speaker.into(), kind: conduct::ConductKind::AccountRecalled,
+                basis, account: None, goal: None,
+            });
+        }
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
+    if let Some(account) = &p.observation_account {
+        let (basis, before, after) = engine.observed_views_account(speaker, audience, &p.original)
+            .ok_or(Error::Rule)?;
+        if account.source != basis || p.act != Act::Respond || !recipe.observed_action()
+            || p.performed_clause.is_some() || p.division.is_some() || p.personal_words.is_some()
+            || p.report_source.is_some() || p.relayed_source.is_some() || p.shown_pose.is_some()
+            || p.surface_contact.is_some() || p.contact_count.is_some() || p.contact_report.is_some()
+            || p.observation_comparison.is_some() || p.undertaking.is_some() || p.followup_to.is_some()
+            || p.undertaking_basis.is_some() || !p.basis.is_empty() || p.detail.is_some()
+            || p.purpose.is_some()
+            || Engine::observation_account_reply(&before, &after, &account.next).as_deref() != Some(line)
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.record(CreatorGameplayKind::Lead, "Comparison recalled", line, source, Some(basis));
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
+    if let Some(comparison) = &p.observation_comparison {
+        let (basis, before, after) = engine.compare_observed_views(speaker, audience, &p.original)
+            .ok_or(Error::Rule)?;
+        if comparison.source != basis || p.act != Act::Respond || !recipe.observed_action()
+            || p.performed_clause.is_some() || p.division.is_some() || p.personal_words.is_some()
+            || p.report_source.is_some() || p.relayed_source.is_some() || p.shown_pose.is_some()
+            || p.surface_contact.is_some() || p.contact_count.is_some() || p.contact_report.is_some()
+            || p.undertaking.is_some() || p.followup_to.is_some() || p.undertaking_basis.is_some()
+            || !p.basis.is_empty() || p.detail.is_some() || p.purpose.is_some()
+            || Engine::observation_comparison_reply(&after, &comparison.next).as_deref() != Some(line)
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.record_observation_comparison(&before, after, source, basis);
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
+    if p.contact_count.is_some() && p.surface_contact.is_none() {
+        return Err(Error::Rule);
+    }
+    if let Some(basis) = p.contact_report {
+        let (found, count) = engine.creator_contact_report(speaker, &p.original).ok_or(Error::Rule)?;
+        if basis != found || p.act != Act::Respond || !recipe.observed_action()
+            || p.surface_contact.is_some() || p.performed_clause.is_some()
+            || p.division.is_some() || p.personal_words.is_some() || p.report_source.is_some()
+            || p.relayed_source.is_some() || p.shown_pose.is_some() || p.undertaking.is_some()
+            || p.followup_to.is_some() || p.undertaking_basis.is_some()
+            || p.detail.is_some() || p.purpose.is_some()
+            || !line.starts_with(&format!("I counted {count} by watching."))
+            || line.chars().count() > 165
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.recall_visual_count(count, source, basis);
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
+    if let Some(contact) = &p.surface_contact {
+        // This opt-in wire cannot affect any older receipt. Replay rechecks
+        // the same authored location and the same literal player clause.
+        if !recipe.observed_action() || p.act != Act::Respond
+            || p.performed_clause.is_some() || p.division.is_some()
+            || p.personal_words.is_some() || p.report_source.is_some()
+            || p.relayed_source.is_some() || p.shown_pose.is_some()
+            || p.undertaking.is_some() || p.followup_to.is_some()
+            || p.undertaking_basis.is_some() || p.detail.is_some() || p.purpose.is_some()
+            || line.is_empty() || line.chars().count() > 165
+            || !engine.creator_surface_contact(speaker, &p.original).is_some_and(|action| {
+                // Also replay the literal wording in the first contact receipts.
+                action == *contact || action.replace(" with my ", " with your ") == *contact
+            })
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        if let Some(count) = p.contact_count {
+            if Engine::creator_contact_count(&p.original, contact) != Some(count)
+                || !line.starts_with(&format!("I counted {count} by watching."))
+            {
+                return Err(Error::Rule);
+            }
+            turn.record_visual_count(count, source);
+        }
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
     if recipe.named_signals() && p.act == Act::Respond && !line.is_empty() {
         let tokenize = |s: &str| s.split(|c:char| !c.is_alphanumeric()).filter(|w|!w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
         let request = tokenize(&p.original);
-        let response = tokenize(line);
+        // A source-checked report quotes what the player said on purpose.
+        // The branch below still verifies the source and the exact quote.
+        let reaction = if p.report_source.is_some() && recipe.verified_trial_witness_limits() {
+            line.strip_prefix("You told me, “")
+                .and_then(|quote| quote.split_once(".” "))
+                .map_or(line, |(_, response)| response)
+        } else {
+            line
+        };
+        let response = tokenize(reaction);
         if request.len() >= 4 && response.windows(request.len()).any(|span| span == request)
             || actor.name.split_whitespace().next().is_some_and(|name|
                 line.starts_with(&format!("{name},")) || line.starts_with(&format!("{name} "))) {
@@ -408,17 +820,33 @@ pub(in crate::engine) fn accept(
             p.followup_to.is_some() || p.detail.is_some() || p.purpose.is_some() || !p.basis.is_empty() {
             return Err(Error::Rule);
         }
-        let report = engine.report_reply(speaker, audience, &p.original).filter(|r| r.source == prior).ok_or(Error::Rule)?;
+        use crate::engine::creator_personal_choice::{HEARD, PENDING, PRIVATE, UNKNOWN};
+        let matches_receipt = |report: &crate::engine::ReportReply| report.source == prior
+            && report.options.iter().any(|(_, answer)| answer == line);
+        let report = engine.report_reply(speaker, audience, &p.original).filter(matches_receipt)
+            .or_else(|| engine.unsigned_handoff_reply(speaker, audience, &p.original).filter(matches_receipt))
+            .or_else(|| engine.personal_choice_reply(speaker, audience, &p.original).filter(matches_receipt))
+            .ok_or(Error::Rule)?;
         let (label, _) = report.options.iter().find(|(_, phrase)| phrase == line).ok_or(Error::Rule)?;
         let mut turn = GameplayTurn::recall(&p.original, recipe);
         turn.social_reply = true;
-        if *label == "Kept the account private" {
+        if matches!(*label, "Kept the account private" | PRIVATE) {
             turn.record(CreatorGameplayKind::Declined, label, line, source, None);
         } else if *label == "Agreed to wait before sharing" {
             turn.record(CreatorGameplayKind::Agreed, label, line, source, Some(prior));
+        } else if matches!(*label, "Unsigned account awaiting recipient" | "Unsigned delivery awaits recipient" | PENDING | UNKNOWN) {
+            turn.record(CreatorGameplayKind::Lead, label, line, source, (prior != 0).then_some(prior));
         } else {
-            let kind = if *label == "Source of the relayed account" { CreatorGameplayKind::Lead } else { CreatorGameplayKind::Shared };
+            let kind = if matches!(*label, "Source of the relayed account" | "Source of the unsigned account" | HEARD) { CreatorGameplayKind::Lead } else { CreatorGameplayKind::Shared };
             turn.record(kind, label, &report.claim, source, Some(prior));
+            if let Some(testimony) = report.testimony {
+                let effect = turn.effects.last_mut().ok_or(Error::Rule)?;
+                effect.conduct = Some(conduct::Conduct {
+                    kind: conduct::ConductKind::AccountRecalled, observer: speaker.into(),
+                    basis: prior, account: None, goal: None,
+                });
+                effect.testimony = Some(testimony);
+            }
         }
         turn.reply = Some(line.to_owned());
         return Ok(turn);
@@ -456,7 +884,11 @@ pub(in crate::engine) fn accept(
     if let Some(basis) = p.report_source {
         if p.act!=Act::Respond || p.division.is_some() || p.personal_words.is_some() || p.purpose.is_some()
             || p.undertaking.is_some() || p.detail.is_some() || !p.basis.is_empty() {return Err(Error::Rule);}
-        let (prior,claim,recall)=engine.reported_preference(speaker,audience,&p.original).ok_or(Error::Rule)?;
+        let (prior, claim, recall) = engine.reported_preference(speaker, audience, &p.original)
+            .or_else(|| {
+                recipe.reported_trial_accounts().then(|| engine.trial_report(speaker, &p.original, recipe)).flatten()
+            })
+            .ok_or(Error::Rule)?;
         if basis!=prior || !line.starts_with(&format!("You told me, “{claim}.”")) {return Err(Error::Rule);}
         let mut turn=GameplayTurn::recall(&p.original,recipe);
         turn.social_reply=true;

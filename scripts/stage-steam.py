@@ -52,7 +52,7 @@ def safe_members(archive):
     return entries
 
 
-def copy_content(archive, content):
+def copy_content(archive, content, verified_extraction=None):
     entries = safe_members(archive)
     build = read_json(archive, "build-manifest.json")
     edition = read_json(archive, EDITION_MANIFEST)
@@ -86,9 +86,19 @@ def copy_content(archive, content):
             raise ValueError(f"unexpected depot content: {name}")
         destination = content / name
         destination.parent.mkdir(exist_ok=True, parents=True)
-        with archive.open(e) as reader, destination.open("xb") as writer:
-            shutil.copyfileobj(reader, writer, 1024 * 1024)
-        actual = {"bytes": e.file_size, "sha256": digest(destination)}
+        with archive.open(e) as reader:
+            if verified_extraction is None:
+                with destination.open("xb") as writer:
+                    shutil.copyfileobj(reader, writer, 1024 * 1024)
+            else:
+                source = verified_extraction / name
+                if source.resolve(strict=True) != source or not source.is_file():
+                    raise ValueError(f"expected regular file in frozen extraction: {name}")
+                archived_hash = hashlib.file_digest(reader, "sha256").hexdigest()
+                if archived_hash != inventory[name]["sha256"]:
+                    raise ValueError(f"frozen ZIP manifest mismatch: {name}")
+                destination.hardlink_to(source)
+        actual = {"bytes": destination.stat().st_size, "sha256": digest(destination)}
         if actual != inventory[name] or (name in base and actual != base[name]):
             raise ValueError(f"program manifest mismatch: {name}")
         if name == MODEL and (actual["bytes"] != model["model_bytes"] or actual["sha256"] != model["model_sha256"]):
@@ -148,6 +158,11 @@ def stage(args):
         raise ValueError("IDs must be positive uint32 values")
     if bool(args.webview_installer) != bool(args.webview_sha256):
         raise ValueError("supply the approved WebView2 x64 offline installer and digest together")
+    extraction = args.verified_extraction
+    if extraction is not None:
+        extraction = extraction.resolve(strict=True)
+        if not extraction.is_dir():
+            raise ValueError("expected a frozen standalone extraction directory")
     with args.package.open("rb") as source, tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         sha = hashlib.file_digest(source, "sha256").hexdigest()
         if sha != args.sha256.lower():
@@ -156,7 +171,7 @@ def stage(args):
         pending = Path(scratch) / "stage"
         pending.mkdir()
         with zipfile.ZipFile(source) as archive:
-            commit, files = copy_content(archive, pending / "content")
+            commit, files = copy_content(archive, pending / "content", extraction)
         if args.webview_installer:
             files.update(webview_prerequisite(pending / "content", args.webview_installer, args.webview_sha256))
         edition_file = pending / "content" / EDITION_MANIFEST
@@ -183,6 +198,8 @@ if __name__ == "__main__":
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--app-id", type=int)
     parser.add_argument("--depot-id", type=int)
+    parser.add_argument("--verified-extraction", type=Path,
+                        help="hard-link verified files from a frozen same-volume extraction; keep both trees read-only")
     parser.add_argument("--webview-installer", type=Path)
     parser.add_argument("--webview-sha256")
     try:

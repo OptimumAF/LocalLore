@@ -486,6 +486,54 @@ for (const field of [
     check(c.get().input === null, "dispose clears private fullinput");
 }
 {
+    const { c, port, opened } = fixture();
+    c.contextChanged({ ...context(), head: 5, selectionEpoch: 2 });
+    c.setDraft(draft());
+    await c.lookupDraft(3);
+    check(
+        c.get().error === "AuthorConsentRequired" && port.calls.length === 0,
+        "fresh saved correction lookup requires author consent",
+    );
+    c.setAuthorConsent(true);
+    await c.lookupDraft(6);
+    check(
+        c.get().error === "Stale" && port.calls.length === 0,
+        "fresh lookup refuses a parent revision beyond its current head",
+    );
+    await c.lookupDraft(3);
+    assert.deepEqual(port.calls, [
+        {
+            kind: "lookup",
+            request: { version: 1, input: input(), author_consent: true },
+            raw: port.calls[0].raw,
+        },
+    ]);
+    check(
+        c.get().outcome?.created === false &&
+            c.get().preview === null &&
+            opened.length === 0,
+        "fresh lookup uses original full input and performs no preview, write or navigation",
+    );
+    c.setDraft({ ...draft(), reason: "Changed reason" });
+    c.setAuthorConsent(true);
+    port.starts.push((request) => {
+        assert.equal(request.input.reason, "Changed reason");
+        return {
+            ...complete(12, null),
+            phase: "error",
+            error: "RetryMismatch",
+        };
+    });
+    await c.lookupDraft(3);
+    check(
+        c.get().error === "RetryMismatch" &&
+            c.get().outcome === null &&
+            port.calls.every((call) => call.kind === "lookup"),
+        "changed full input cannot confirm the previous result",
+    );
+    c.dispose();
+}
+{
     const { c, port } = fixture();
     c.setAuthorConsent(true);
     await c.prepare();

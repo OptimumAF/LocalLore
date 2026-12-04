@@ -310,11 +310,15 @@ export function authorAvailable(c: AuthorContext | null): boolean {
         !c.brokerUncertain
     );
 }
-export function authorRequest(c: AuthorContext, d: AuthorDraft): AuthorInput {
+export function authorRequest(
+    c: AuthorContext,
+    d: AuthorDraft,
+    originalParentRevision = c.head,
+): AuthorInput {
     return checkedAuthorInput({
         version: 1,
         parent: c.scope,
-        expected_parent_revision: c.head,
+        expected_parent_revision: originalParentRevision,
         fork_revision: d.fork_revision,
         child_branch: d.child_branch,
         operation: {

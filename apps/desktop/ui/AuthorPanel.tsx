@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AuthorController } from "./author-controller";
 import {
     authorAvailable,
@@ -59,8 +59,7 @@ function AuthorRecovery({
                             {state.input.parent.story} /{" "}
                             {state.input.child_branch}
                         </code>
-                        . Exact input remains only in this window's memory;
-                        restart recovery is unavailable.
+                        . This window retains the exact input until it closes.
                     </p>
                     <button
                         type="button"
@@ -133,9 +132,14 @@ export function AuthorPanel({
         author.get,
         author.get,
     );
+    const [lookupRevision, setLookupRevision] = useState("");
     useEffect(() => {
         author.contextChanged(context);
     }, [author, context]);
+    useEffect(
+        () => setLookupRevision(""),
+        [context?.rootIncarnation, context?.session],
+    );
     if (
         !context ||
         !author.matchesContext(context) ||
@@ -170,9 +174,9 @@ export function AuthorPanel({
                 learning new information.
             </p>
             <p className="muted">
-                Unresolved author requests remain in this window's memory only.
-                Author-operation recovery after restart is unavailable. Saved
-                timelines can still be reopened from the story library.
+                This window keeps unresolved author requests until it closes.
+                After a restart, check a saved correction by entering the exact
+                request and its original parent revision.
             </p>
             <dl className="author-context">
                 <dt>Selected story / timeline</dt>
@@ -285,9 +289,8 @@ export function AuthorPanel({
                             author.setAuthorConsent(event.currentTarget.checked)
                         }
                     />
-                    I understand this opens private author information and
-                    prepares an alternate timeline. Preparing does not apply the
-                    correction.
+                    I understand this opens private author information.
+                    Preparing a correction shows its impact before applying it.
                 </label>
                 <button
                     type="button"
@@ -296,6 +299,37 @@ export function AuthorPanel({
                 >
                     Prepare private impact preview
                 </button>
+                <details>
+                    <summary>Check a previously submitted correction</summary>
+                    <p>
+                        Select the original parent timeline and enter the exact
+                        correction in the fields above. Enter the parent
+                        revision shown in the original impact preview.
+                    </p>
+                    <label>
+                        Original parent revision{" "}
+                        <input
+                            inputMode="numeric"
+                            maxLength={16}
+                            value={lookupRevision}
+                            onChange={(event) =>
+                                setLookupRevision(event.currentTarget.value)
+                            }
+                        />
+                    </label>
+                    <button
+                        type="button"
+                        disabled={
+                            !state.authorConsent ||
+                            !/^\d+$/.test(lookupRevision)
+                        }
+                        onClick={() =>
+                            void author.lookupDraft(Number(lookupRevision))
+                        }
+                    >
+                        Check saved correction
+                    </button>
+                </details>
             </fieldset>
             {preview && state.preview && (
                 <section

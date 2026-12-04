@@ -518,6 +518,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(&owner);
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // Give a decision question priority over a keyword's evidence
+            // excerpt. The checked response only contributes speech.
+            if scene.inquiry.is_none() && scene.position_question.is_none() && scene.report_reply.is_none()
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.witnessed_reply)
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+            {
+                let checked = |text: &str, label: &str| host.creator_checked_dialogue_record(
+                    &session, &scope, revision, &speaker, &listeners, text,
+                    Some(locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    }),
+                ).map(|effect| effect.title);
+                if let Some(answer) = scoped_question::decision_answer(
+                    &scene, &draft, &profile, |request| run_generation(&owner, current, request), checked,
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // Keep the original receipt (including any keyword note). Let the
             // voice pass answer this verified opening question once, directly.
             if original.as_ref().is_some_and(|preview| preview.opening_voice_eligible)

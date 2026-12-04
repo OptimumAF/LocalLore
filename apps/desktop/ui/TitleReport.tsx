@@ -2,17 +2,19 @@ import { useState } from "react";
 
 type ReportTarget = {
     title: string;
-    edition: string;
+    localReference: string;
+    publicEdition?: number | null;
     item?: string;
     problem?: never;
 } | {
     item: string;
     problem: string;
     title?: never;
-    edition?: never;
+    localReference?: never;
+    publicEdition?: never;
 };
 
-export function TitleReport({ title, edition, item, problem }: ReportTarget) {
+export function TitleReport({ title, localReference, publicEdition, item, problem }: ReportTarget) {
     const [category, setCategory] = useState("Broken or incompatible title");
     const [description, setDescription] = useState("");
     return (
@@ -37,7 +39,8 @@ export function TitleReport({ title, edition, item, problem }: ReportTarget) {
                 Report preview
                 <textarea readOnly rows={5} value={[
                     title && `Title: ${title}`,
-                    edition && `Local edition: ${edition}`,
+                    publicEdition != null && `Public edition: ${publicEdition}`,
+                    localReference && `Local title reference: ${localReference}`,
                     item && `Workshop item: ${item}`,
                     problem && `Import message: ${problem}`,
                     `Reason: ${category}`,

@@ -4,7 +4,7 @@
 
 ## Reporting a listing
 
-Open **Prepare a title report** on a title’s detail page. For a download, open **Library → Downloaded Workshop titles → Check downloads** and expand the report on its row. The preview identifies the edition or download, the category, your description and any displayed import error. Review the text and decide where to share it. A local preview creates no support ticket.
+Open **Prepare a title report** on a title’s detail page. For a download, open **Library → Downloaded Workshop titles → Check downloads** and expand the report on its row. The preview includes the public edition when supplied, the local title reference, the Workshop item number when applicable, the category, your description and any displayed import error. Review the text and decide where to share it. A local preview creates no support ticket.
 
 For a broken listing you can describe publicly, open the broken-listing form. Give the public title and edition or a fictional reproduction, the screen where it happened, and what you saw. GitHub makes the report public when you submit it. Keep your local report preview private if it contains anything you would not put in a public issue. [Report a broken listing](https://github.com/OptimumAF/LocalLore/issues/new?template=broken_listing.yml)
 

@@ -2013,7 +2013,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                         | "Helper’s next choice" | "Recalls the player’s trial sighting" | "Sighting account unavailable"
                         | "What the trial can show" | "Observer recalls their own check" | "What to share about the comparison"
                         | "Duty pause recalled" | "Duty timing discussed" | "Duty condition recalled"
-                        | "Pending sightline discussed")
+                        | "Pending sightline discussed" | "Witness recalls duty")
                         && effect.detail == reply.text)
                 .map(|effect| effect.agreement));
             if let Some(source) = effects.gameplay.iter()

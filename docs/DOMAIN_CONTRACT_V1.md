@@ -151,6 +151,13 @@ and rebuild persisted branched histories. Canonical projection bytes use JSON
 struct field order plus sorted maps/sets, exact integers and no diagnostics; they
 are compared byte-for-byte, not presented as a cryptographic archive checksum.
 
+A question about completed assigned work can cite the accepted fulfillment
+only when the player and every listener witnessed it. The spoken account
+credits the helper and distinguishes another participant's agreed role from
+an observed result. It records a linked recollection without performing either
+role or deciding what the other participant saw. Older account selectors and
+receipts retain their existing meaning.
+
 ## Inference boundary and bounds
 
 `GenerationRequest` supplies immutable scope/turn/revision, profile/schema IDs,

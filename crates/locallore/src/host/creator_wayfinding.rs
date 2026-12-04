@@ -65,6 +65,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub recent_duty_account: Option<(Option<u64>, String)>,
     #[serde(skip)]
+    pub completed_duty_account: Option<(Option<u64>, String)>,
+    #[serde(skip)]
     pub listening_duty_account: Option<(Option<u64>, String)>,
     #[serde(skip)]
     pub recent_comparison_account: Option<(Option<u64>, String)>,
@@ -516,6 +518,7 @@ impl Host {
             handoff_question: engine.bounded_handoff_question(speaker, &audience, draft),
             coordinated_account: engine.coordinated_trial_account(speaker, &audience, draft),
             recent_duty_account: engine.recent_duty_account(speaker, &audience, draft),
+            completed_duty_account: engine.completed_duty_account(speaker, &audience, draft),
             listening_duty_account: engine.listening_duty_account(speaker, &audience, draft),
             recent_comparison_account: engine.recent_comparison_account(speaker, &audience, draft),
             hypothetical_contact: draft.trim().to_lowercase().strip_suffix('?')

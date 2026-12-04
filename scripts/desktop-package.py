@@ -403,6 +403,21 @@ def validate_scope_audit(files: dict[str, bytes], manifest: dict, *, required: b
     return "catalog_materials_verified_review_pending"
 
 
+def require_gui_executable(data: bytes) -> None:
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise ValueError("Invalid native executable")
+    header = int.from_bytes(data[60:64], "little")
+    optional = header + 24
+    if header < 64 or optional > len(data) or data[header:header + 4] != b"PE\0\0":
+        raise ValueError("Invalid native executable")
+    optional_size = int.from_bytes(data[header + 20:header + 22], "little")
+    if (optional_size < 70 or optional + optional_size > len(data)
+            or data[optional:optional + 2] not in {b"\x0b\x01", b"\x0b\x02"}):
+        raise ValueError("Invalid native executable")
+    if int.from_bytes(data[optional + 68:optional + 70], "little") != 2:
+        raise ValueError("LocalLore Desktop.exe must use the Windows GUI subsystem")
+
+
 def validate_files(files: dict[str, bytes], *, require_license_audit: bool = False) -> None:
     fixed = {"LocalLore Desktop.exe", "runtime/locallore-llama-worker.exe",
              "runtime/profile-v1.json", "LICENSE", "README.txt", "build-manifest.json"}
@@ -444,8 +459,7 @@ def validate_files(files: dict[str, bytes], *, require_license_audit: bool = Fal
             raise ValueError("Metadata budget")
     if sha(files["runtime/locallore-llama-worker.exe"]) != WORKER_SHA:
         raise ValueError("UnapprovedWorker")
-    if not files["LocalLore Desktop.exe"].startswith(b"MZ"):
-        raise ValueError("Invalid native executable")
+    require_gui_executable(files["LocalLore Desktop.exe"])
     profile = json.loads(files["runtime/profile-v1.json"])
     if profile.get("runtime_commit") != RUNTIME_COMMIT or profile.get("downloads") is not False:
         raise ValueError("Unexpected runtime profile")

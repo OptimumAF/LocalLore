@@ -281,6 +281,49 @@ impl CreatorVoiceContext {
             .collect()
     }
 
+    /// A fresh question about a known subject can use a complete short retry
+    /// that keeps the model from following the opening's stage direction.
+    pub fn opening_retry_voice_prompt(&self, direction: Option<&str>) -> Option<String> {
+        if !self.opening_voice_eligible
+            || self.protected
+            || direction.is_some()
+            || self.example_style.is_some()
+            || !self.player_words.trim_end().ends_with('?')
+        {
+            return None;
+        }
+        let question: Vec<_> = words(&self.player_words).collect();
+        let subject = self.named_reply_topics(&question).into_iter()
+            .find(|subject| !words(self.speaker()).any(|name| name == *subject))?;
+        let excerpt = |text: &str| text.chars().take(480).collect::<String>();
+        #[derive(Serialize)]
+        struct OpeningSources {
+            personality: Option<String>,
+            facts: Vec<String>,
+            heard: Vec<serde_json::Value>,
+            scene: Option<String>,
+        }
+        let evidence = OpeningSources {
+            personality: self.character.persona.as_deref().map(excerpt),
+            facts: self.character.shared_facts.iter().take(4).map(|fact| excerpt(fact)).collect(),
+            heard: self.character.witnessed_dialogue.iter().rev().take(2)
+                .map(|line| serde_json::json!({"speaker":line.speaker,"words":excerpt(&line.text)})).collect(),
+            scene: self.character.scene.as_deref().map(excerpt),
+        };
+        let data = serde_json::to_string(&evidence).ok()?;
+        Some(format!(
+            concat!(
+                "Speak directly to the player as {speaker}. Story data: {data}. ",
+                "The player asks you: {question}. Answer that question aloud in one sentence and name {subject}. ",
+                "Do not describe any speech, action or promise. Return JSON containing only text."
+            ),
+            speaker = self.speaker(),
+            data = data,
+            question = serde_json::json!(self.player_words),
+            subject = serde_json::json!(subject),
+        ))
+    }
+
     /// A second attempt uses this speaker's sources even when the entire conversation
     /// would exceed the narrator's prompt budget. Reports stay attributed to their source.
     pub fn retry_voice_prompt(&self, direction: Option<&str>) -> String {
@@ -288,46 +331,6 @@ impl CreatorVoiceContext {
         let facts: Vec<_> = self.character.shared_facts.iter().take(4).map(|fact| excerpt(fact)).collect();
         let heard: Vec<_> = self.character.witnessed_dialogue.iter().rev().take(2)
             .map(|line| serde_json::json!({"speaker":line.speaker,"words":excerpt(&line.text)})).collect();
-        // A fresh question about something visible may just need the model
-        // to stop following the stage direction and answer that subject aloud.
-        if self.opening_voice_eligible
-            && !self.protected
-            && direction.is_none()
-            && self.example_style.is_none()
-            && self.player_words.trim_end().ends_with('?')
-        {
-            let question: Vec<_> = words(&self.player_words).collect();
-            let subject = self.named_reply_topics(&question).into_iter()
-                .find(|subject| !words(self.speaker()).any(|name| name == *subject));
-            if let Some(subject) = subject {
-                #[derive(Serialize)]
-                struct OpeningSources<'a> {
-                    personality: Option<String>,
-                    facts: &'a [String],
-                    heard: &'a [serde_json::Value],
-                    scene: Option<String>,
-                }
-                let evidence = OpeningSources {
-                    personality: self.character.persona.as_deref().map(excerpt),
-                    facts: &facts,
-                    heard: &heard,
-                    scene: self.character.scene.as_deref().map(excerpt),
-                };
-                if let Ok(data) = serde_json::to_string(&evidence) {
-                    return format!(
-                        concat!(
-                            "Speak directly to the player as {speaker}. Story data: {data}. ",
-                            "The player asks you: {question}. Answer that question aloud in one sentence and name {subject}. ",
-                            "Do not describe any speech, action or promise. Return JSON containing only text."
-                        ),
-                        speaker = self.speaker(),
-                        data = data,
-                        question = serde_json::json!(self.player_words),
-                        subject = serde_json::json!(subject),
-                    );
-                }
-            }
-        }
         let source = serde_json::json!({
             "name": self.speaker(), "player_asks": self.player_words,
             "place": self.character.location_name, "scene": self.character.scene.as_deref().map(excerpt),

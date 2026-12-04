@@ -4,8 +4,10 @@ use super::*;
 
 pub(crate) const PROMPT_VERSION: &str = "locallore-scoped-dialogue-v2";
 pub(crate) const LEGACY_PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
+pub(crate) const REPORTED_PROMPT_VERSION: &str = "locallore-scoped-reported-account-v1";
 pub(crate) const POLICY: &str = "scoped-authored-dialogue-v1";
 const GIFT_REPLY_POLICY: &str = "scoped-authored-action-reply-v1";
+const REPORTED_ACCOUNT_POLICY: &str = "scoped-reported-account-v1";
 #[cfg(feature = "host")]
 pub(crate) const SCHEMA_ID: &str = "locallore-scoped-reply-choice-v1";
 
@@ -45,6 +47,7 @@ type ReplySet = [&'static str; 2];
 enum ReplyKind {
     Dialogue,
     PotionGift,
+    ReportedAccount,
 }
 
 impl ReplyKind {
@@ -52,6 +55,7 @@ impl ReplyKind {
         match self {
             Self::Dialogue => POLICY,
             Self::PotionGift => GIFT_REPLY_POLICY,
+            Self::ReportedAccount => REPORTED_ACCOUNT_POLICY,
         }
     }
 }
@@ -61,7 +65,7 @@ struct Question<'a> {
     speaker: &'a str,
     #[cfg(feature = "host")]
     words: &'a str,
-    lines: ReplySet,
+    lines: [String; 2],
 }
 
 fn addressed_body<'a>(text: &'a str, speaker: &str) -> Option<&'a str> {
@@ -153,6 +157,7 @@ enum QuestionWording {
     AddressedFollowup,
     WholeTurn,
     BeforeConditionalAnswers,
+    ReportedAccount,
 }
 
 fn addressed_speech(intent: &Intent) -> Option<(&str, &str, ReplyKind)> {
@@ -178,11 +183,101 @@ fn addressed_speech(intent: &Intent) -> Option<(&str, &str, ReplyKind)> {
     Some((text, speaker, kind))
 }
 
+fn observation_word(word: &str) -> bool {
+    matches!(word, "saw" | "found" | "counted" | "noticed" | "heard" | "read" | "felt" | "checked")
+}
+
+fn account_topic(question: &str, speaker: &str) -> Option<Vec<String>> {
+    let question = question.trim().strip_suffix('?')?;
+    let question = question.rsplit_once(',').filter(|(_, name)| {
+        name.trim().eq_ignore_ascii_case(speaker)
+    }).map_or(question, |(question, _)| question);
+    if question.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) {
+        return None;
+    }
+    let terms = prose_words(question);
+    if !matches!(terms.first().map(String::as_str), Some("what" | "where" | "when" | "how" | "which" | "did")) {
+        return None;
+    }
+    let recalled: &[&[&str]] = &[
+        &["did", "i", "tell", "you"], &["did", "i", "say"], &["have", "i", "told", "you"],
+    ];
+    let tail = recalled.iter().find_map(|cue| {
+        terms.windows(cue.len()).position(|span| span == *cue)
+            .map(|start| &terms[start + cue.len()..])
+    })?;
+    if !tail.iter().any(|word| word == "about" || observation_word(word)) {
+        return None;
+    }
+    let topic = tail.iter().filter(|word| {
+        word.len() >= 4 && !observation_word(word)
+            && !matches!(word.as_str(), "about" | "where" | "when" | "what" | "which"
+                | "there" | "that" | "this" | "then" | "told" | "said")
+    }).cloned().collect::<Vec<_>>();
+    (!topic.is_empty()).then_some(topic)
+}
+
+/// Report the player's own stated observation to a listener who heard it.
+/// It is a quotation, leaving facts and witness observations untouched.
+fn reported_account<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
+    let (text, speaker, kind) = addressed_speech(&request.intent)?;
+    if kind != ReplyKind::Dialogue {
+        return None;
+    }
+    let name = &engine.state().actors.get(speaker)?.name;
+    let asked = addressed_body(text, name).unwrap_or(text);
+    let topic = account_topic(asked, name)?;
+    let prior = engine.receipts().iter().rev().flat_map(|turn| turn.events().iter().rev())
+        .filter(|event| event.witnesses().contains(speaker))
+        .find_map(|event| {
+            let Effect::Said(claim) = event.outcome() else { return None };
+            if claim.speaker != engine.seed().player || !claim.audience.contains(speaker) {
+                return None;
+            }
+            let quote = addressed_body(&claim.text, name).unwrap_or(&claim.text).trim();
+            let statement = quote.strip_suffix('.').unwrap_or(quote);
+            if quote.len() > 200 || statement.contains('.') || quote.contains(['?', '!', ';', '\n', '"', '“', '”']) {
+                return None;
+            }
+            let words = prose_words(quote);
+            (words.first().is_some_and(|word| word == "i")
+                && words.get(1).is_some_and(|word| observation_word(word))
+                && topic.iter().all(|term| words.iter().any(|word| {
+                    word.trim_end_matches('s') == term.trim_end_matches('s')
+                }))).then_some(quote)
+        });
+    let lines = match prior {
+        Some(quote) => [
+            format!("You told me, “{quote}”"),
+            format!("Your account was, “{quote}”"),
+        ],
+        None => [
+            "I haven’t heard your account of that.".to_owned(),
+            "I don’t remember you telling me about that. What did you see?".to_owned(),
+        ],
+    };
+    Some(Question {
+        kind: ReplyKind::ReportedAccount,
+        speaker,
+        #[cfg(feature = "host")]
+        words: text,
+        lines,
+    })
+}
+
+#[cfg(feature = "host")]
+fn current_question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
+    reported_account(engine, request).or_else(|| question(engine, request, QuestionWording::AddressedFollowup))
+}
+
 fn question<'a>(
     engine: &Engine,
     request: &'a Request,
     wording: QuestionWording,
 ) -> Option<Question<'a>> {
+    if wording == QuestionWording::ReportedAccount {
+        return reported_account(engine, request);
+    }
     if engine.seed().id != crate::lantern_adventure::SEED_ID {
         return None;
     }
@@ -259,16 +354,16 @@ fn question<'a>(
             topic,
             &asked_words,
             conditional.as_deref(),
-        )?,
+        )?.map(str::to_owned),
     })
 }
 
 #[cfg(feature = "host")]
 pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
-    let Some(question) = question(engine, request, QuestionWording::AddressedFollowup) else {
+    let Some(question) = current_question(engine, request) else {
         return false;
     };
-    if question.kind == ReplyKind::Dialogue {
+    if question.kind != ReplyKind::PotionGift {
         return true;
     }
     // A different outcome stays on its regular mechanical path. The
@@ -299,8 +394,7 @@ pub(crate) fn execute(
     }
     let proposal = Engine::proposal(request)?;
     let approved = engine.preview(request, &proposal)?;
-    let question = question(engine, request, QuestionWording::AddressedFollowup)
-        .ok_or(Error::Agency)?;
+    let question = current_question(engine, request).ok_or(Error::Agency)?;
     let event_ids = reply_events(engine, &approved, &question)?;
     profile.validate()?;
     let mut trace = Trace {
@@ -332,8 +426,8 @@ pub(crate) fn execute(
         Ok(generation)
     }).and_then(|(bytes, _)| crate::engine::parse_unique::<ReplyChoice>(&bytes));
     let reply = match selection {
-        Ok(ReplyChoice { reply: 1 }) => Some(question.lines[0]),
-        Ok(ReplyChoice { reply: 2 }) => Some(question.lines[1]),
+        Ok(ReplyChoice { reply: 1 }) => Some(question.lines[0].as_str()),
+        Ok(ReplyChoice { reply: 2 }) => Some(question.lines[1].as_str()),
         Ok(_) | Err(Error::Provider | Error::Malformed | Error::TooLarge | Error::Timeout) => None,
         Err(error) => return Err(error),
     };
@@ -344,7 +438,11 @@ pub(crate) fn execute(
     let record = PlayRecord {
         version: PLAY_VERSION,
         policy: question.kind.policy().into(),
-        prompt_version: PROMPT_VERSION.into(),
+        prompt_version: if question.kind == ReplyKind::ReportedAccount {
+            REPORTED_PROMPT_VERSION.into()
+        } else {
+            PROMPT_VERSION.into()
+        },
         profile: profile.clone(),
         repairs: 0,
         fallback: reply.is_none(),
@@ -354,7 +452,7 @@ pub(crate) fn execute(
             PlayInterpretation::GroundedFallback
         }),
         narration: NarrationDocument {
-            text: reply.unwrap_or(question.lines[0]).to_owned(),
+            text: reply.unwrap_or(question.lines[0].as_str()).to_owned(),
             event_ids,
             speaker: question.speaker.to_owned(),
         },
@@ -376,7 +474,7 @@ fn reply_events(engine: &Engine, approved: &Receipt, question: &Question<'_>) ->
     let player = &engine.seed().player;
     let speaker = question.speaker;
     let event = match (question.kind, approved.events()) {
-        (ReplyKind::Dialogue, [say]) => say,
+        (ReplyKind::Dialogue | ReplyKind::ReportedAccount, [say]) => say,
         (ReplyKind::PotionGift, [gift, say]) => {
             let Effect::Given { item, from, to, quantity } = gift.outcome() else {
                 return Err(Error::Agency);
@@ -406,7 +504,7 @@ fn reply_events(engine: &Engine, approved: &Receipt, question: &Question<'_>) ->
 fn reply_matches(record: &PlayRecord, question: &Question<'_>) -> bool {
     match (record.fallback, record.interpretation) {
         (false, Some(PlayInterpretation::ModelSelected)) => {
-            question.lines.contains(&record.narration.text.as_str())
+            question.lines.contains(&record.narration.text)
         }
         (true, Some(PlayInterpretation::GroundedFallback)) => {
             question.lines[0] == record.narration.text
@@ -423,6 +521,7 @@ pub(crate) fn validate(
     let wording = match record.prompt_version.as_str() {
         PROMPT_VERSION => QuestionWording::AddressedFollowup,
         LEGACY_PROMPT_VERSION => QuestionWording::WholeTurn,
+        REPORTED_PROMPT_VERSION => QuestionWording::ReportedAccount,
         _ => return Err(Error::Narration),
     };
     let current = question(engine, approved.request(), wording).ok_or(Error::Agency)?;

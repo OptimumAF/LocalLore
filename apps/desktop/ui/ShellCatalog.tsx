@@ -23,6 +23,7 @@ import {
 } from "./shell-catalog";
 
 export type CatalogFilter = "all" | "stories" | "characters";
+type CatalogSource = "all" | "included" | "local";
 type LibraryFilter = "all" | "stories" | "conversations";
 
 function FilterTabs<T extends string>({
@@ -540,14 +541,20 @@ export function Discover({
     opening: boolean;
 }) {
     const [playStyle, setPlayStyle] = useState("");
+    const [source, setSource] = useState<CatalogSource>("all");
+    const includeBundled = source !== "local";
+    const includeLocal = source !== "included";
     const activeStyle = filter === "characters" ? "" : playStyle;
     const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const searching = words.length > 0;
-    const browsingResults = searching || !!activeStyle;
+    const browsingResults = searching || !!activeStyle || source !== "all";
+    const sourceLabel =
+        source === "included" ? "Included with LocalLore" : "Added to My Titles";
     const matches = (...parts: string[]) => matchesSearch(words, ...parts);
     const matchesStyle = (title: CreatorTitle | CreatorDraft) =>
         !activeStyle || storyFocus(title).includes(activeStyle);
     const showFeatured =
+        includeBundled &&
         filter !== "characters" &&
         (!activeStyle || activeStyle === "Narrative") &&
         matches(
@@ -556,12 +563,14 @@ export function Discover({
             "interactive story fantasy harbor",
         );
     const members =
-        filter !== "stories" && !activeStyle
+        includeBundled && filter !== "stories" && !activeStyle
             ? cast.filter(({ name, role, description }) =>
                   matches(name, role, description, "Lantern Quay cast"),
               )
             : [];
     const authored = titles.filter((entry) =>
+        includeLocal &&
+        entry.id !== featuredStory.id &&
         !entry.id.startsWith("cast-") &&
         !shelfTitles.some((bundled) => bundled.id === entry.id) &&
         (filter === "all" ||
@@ -570,27 +579,29 @@ export function Discover({
         matchesStyle(entry) &&
         matchesTitle(words, entry)
     );
-    const showStory =
-        filter !== "characters" &&
-        !titles.some(({ id }) => id === featuredStory.id) &&
-        matchesStyle(featuredStory) &&
-        matchesTitle(words, featuredStory);
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
     const feature = installedFeature ?? featuredStory;
     const openFeature = () =>
         installedFeature ? onTitle(installedFeature) : onFeaturedStory();
+    const showStory =
+        includeBundled &&
+        filter !== "characters" &&
+        !shelfTitles.some(({ id }) => id === feature.id) &&
+        matchesStyle(feature) &&
+        matchesTitle(words, feature);
     const sampleCard = showStory && (
         <CatalogCard
-            title={featuredStory.title}
+            title={feature.title}
             category="Featured in this edition"
-            description={featuredStory.description}
-            image={titleCover(featuredStory)}
-            onClick={() => onFeaturedStory()}
+            description={feature.description}
+            image={titleCover(feature)}
+            onClick={openFeature}
         />
     );
     const shelfCards = shelfTitles
         .filter(
             (entry) =>
+                includeBundled &&
                 (filter === "all" ||
                     (filter === "stories") === (entry.kind === "story")) &&
                 matchesStyle(entry) &&
@@ -621,21 +632,18 @@ export function Discover({
         shelfCards.length +
         authored.length +
         members.length;
-    const titleCards = authored
-        .filter((title) => browsingResults || title.id !== featuredStory.id)
-        .map((title) => (
-            <TitleCard
-                key={title.id}
-                title={title}
-                distinguishEdition={hasOtherEdition(title, titles)}
-                savedEdition={[featuredStory, ...shelfTitles].some(
-                    (bundled) =>
-                        bundled.id !== title.id &&
-                        bundled.title === title.title,
-                )}
-                onClick={() => onTitle(title)}
-            />
-        ));
+    const titleCards = authored.map((title) => (
+        <TitleCard
+            key={title.id}
+            title={title}
+            distinguishEdition={hasOtherEdition(title, titles)}
+            savedEdition={[featuredStory, ...shelfTitles].some(
+                (bundled) =>
+                    bundled.id !== title.id && bundled.title === title.title,
+            )}
+            onClick={() => onTitle(title)}
+        />
+    ));
     const castCards = members.map((member) => (
         <CatalogCard
             key={member.id}
@@ -690,6 +698,19 @@ export function Discover({
                         </select>
                     </label>
                 )}
+                <label>
+                    Title source{" "}
+                    <select
+                        value={source}
+                        onChange={(event) =>
+                            setSource(event.target.value as CatalogSource)
+                        }
+                    >
+                        <option value="all">All sources</option>
+                        <option value="included">Included with LocalLore</option>
+                        <option value="local">Added to My Titles</option>
+                    </select>
+                </label>
             </div>
             <div className="sr-only" role="status">
                 {browsingResults &&
@@ -726,7 +747,12 @@ export function Discover({
                 </section>
             )}
             {browsingResults && resultCount > 0 && (
-                <Gallery heading={searching ? "Search results" : activeStyle} covers>
+                <Gallery
+                    heading={
+                        searching ? "Search results" : activeStyle || sourceLabel
+                    }
+                    covers
+                >
                     {showFeatured && (
                         <CatalogCard
                             title={lantern.title}
@@ -778,9 +804,19 @@ export function Discover({
                     <p>
                         {activeStyle
                             ? `No ${activeStyle.toLowerCase()} stories match these filters.`
-                            : "No stories or characters match your search."}
+                            : source !== "all"
+                              ? "No stories or characters match these filters."
+                              : "No stories or characters match your search."}
                     </p>
-                    {activeStyle ? (
+                    {source !== "all" ? (
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            onClick={() => setSource("all")}
+                        >
+                            Show all sources
+                        </button>
+                    ) : activeStyle ? (
                         <button
                             type="button"
                             className="shell-secondary"

@@ -127,14 +127,16 @@ pub(super) fn practical_account(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let (source, evidence) = scene.listening_duty_account.as_ref().or(scene.handoff_question.as_ref())
+    let (source, evidence) = scene.completed_duty_account.as_ref()
+        .or(scene.listening_duty_account.as_ref()).or(scene.handoff_question.as_ref())
         .or(scene.recent_comparison_account.as_ref()).or(scene.recent_duty_account.as_ref())
         .or(scene.practical_account.as_ref()).or(scene.coordinated_account.as_ref())?;
-    let listening_duty = scene.listening_duty_account.is_some();
-    let handoff_question = !listening_duty && scene.handoff_question.is_some();
-    let comparison_report = !listening_duty && !handoff_question && scene.recent_comparison_account.is_some();
-    let recent_duty = !listening_duty && !handoff_question && !comparison_report && scene.recent_duty_account.is_some();
-    let coordinated = !listening_duty && !handoff_question && !comparison_report && !recent_duty && scene.practical_account.is_none();
+    let completed_duty = scene.completed_duty_account.is_some();
+    let listening_duty = !completed_duty && scene.listening_duty_account.is_some();
+    let handoff_question = !completed_duty && !listening_duty && scene.handoff_question.is_some();
+    let comparison_report = !completed_duty && !listening_duty && !handoff_question && scene.recent_comparison_account.is_some();
+    let recent_duty = !completed_duty && !listening_duty && !handoff_question && !comparison_report && scene.recent_duty_account.is_some();
+    let coordinated = !completed_duty && !listening_duty && !handoff_question && !comparison_report && !recent_duty && scene.practical_account.is_none();
     let raw = generate(Generation {
         role: Role::Narrator,
         prompt: format!(
@@ -152,14 +154,18 @@ pub(super) fn practical_account(
         _ => return None,
     };
     let line = locallore::engine::Engine::practical_account_line(evidence, emphasize_limit);
-    let wire = json!({"act":"respond","original":draft,"line":line,
+    let mut wire = json!({"act":"respond","original":draft,"line":line,
         "practical_account":{"source":source,"emphasize_limit":emphasize_limit,
             "coordinated":coordinated,"recent_duty":recent_duty,"comparison_report":comparison_report,
             "listening_duty":listening_duty,"handoff_question":handoff_question,"strict_handoff":handoff_question}});
+    if completed_duty {
+        wire["practical_account"]["completed_duty"] = json!(true);
+    }
     let text = format!("Open scene: {wire}");
     let label = "Ask what the witness can vouch for";
     let expected = match (source, handoff_question) {
         (Some(_), true) => "Handoff scope confirmed",
+        (Some(_), false) if completed_duty => "Witness recalls duty",
         (Some(_), false) => "Witness recalls trial",
         (None, _) => "Firsthand account unavailable",
     };

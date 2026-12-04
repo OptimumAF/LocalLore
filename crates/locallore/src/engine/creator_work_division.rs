@@ -1761,6 +1761,80 @@ impl Engine {
         Some((Some(event.sequence()), lines))
     }
 
+    /// Read back the addressee's own completed task under the original
+    /// witness scope. The other person's task remains an agreement.
+    pub fn completed_duty_account(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(Option<u64>, String)> {
+        let text = draft.trim().strip_suffix('?')?;
+        if text.contains(['.', ';', '!', '\n', '"', '“', '”']) {
+            return None;
+        }
+        let first = text.split_once('?').map_or(text, |(first, _)| first);
+        let first = first.to_lowercase();
+        let speaker_name = &self.state.actors.get(speaker)?.name;
+        let first = first.split_once(',').filter(|(name, _)| {
+            name.trim().eq_ignore_ascii_case(speaker_name) || speaker_name
+                .split_whitespace().next().is_some_and(|part| name.trim().eq_ignore_ascii_case(part))
+        }).map_or(first.as_str(), |(_, question)| question.trim());
+        let (question, next) = first.split_once(" and what ")
+            .map_or((first, None), |(q, next)| (q, Some(next)));
+        let next = text.split_once('?').map(|(_, rest)| rest).or(next);
+        if next.is_some_and(|q| q.contains('?') || !words(q).any(|w| matches!(w.as_str(), "my" | "me" | "i"))) {
+            return None;
+        }
+        let query = work_terms(question);
+        if query.iter().any(|w| matches!(w.as_str(), "if" | "instead"))
+            || !query.first().is_some_and(|w| matches!(w.as_str(), "what" | "can" | "could" | "would"))
+        {
+            return None;
+        }
+        let deed = query.windows(3).position(|clause| {
+            clause.iter().map(String::as_str).eq(["what", "did", "you"])
+                || clause.iter().map(String::as_str).eq(["what", "you", "did"])
+        })?;
+        let reply_verb = query.iter().skip(deed + 3)
+            .find(|word| !matches!(word.as_str(), "just" | "really" | "actually"))?;
+        let (event, role, same_speaker) = self.receipts().iter().rev().find_map(|receipt| {
+            receipt.events().iter().rev().filter(|event| event.witnesses().contains(&self.seed.player))
+                .find_map(|event| {
+                    let Effect::CreatorDialogue(effect) = event.outcome() else { return None };
+                    let role = effect.gameplay.iter()
+                        .filter(|entry| entry.kind == CreatorGameplayKind::Fulfilled)
+                        .filter_map(|entry| entry.division.as_ref())
+                        .find(|role| {
+                            let task = work_terms(Self::work_action_for_helper(&role.helper_task, &role.helper));
+                            role.step == "perform"
+                                && (reply_verb == "do" || reply_verb == "with" || task.first() == Some(reply_verb))
+                                && task.iter().skip(1).any(|word| word.len() >= 4
+                                    && !matches!(word.as_str(), "this" | "that" | "with" | "your" | "there" | "from")
+                                    && query.iter().any(|term| term.trim_end_matches('s') == word.trim_end_matches('s')))
+                        })?;
+                    let same_speaker = receipt.events().iter().any(|speech| {
+                        speech.sequence() > event.sequence()
+                            && matches!(speech.outcome(), Effect::Said(claim)
+                                if claim.speaker == speaker && claim.text == role.answer)
+                    });
+                    Some((event, role, same_speaker))
+                })
+        })?;
+        if !event.witnesses().contains(speaker) {
+            return Some((None, "I didn’t see that work. Ask the person who did it.".into()));
+        }
+        if !audience.is_subset(event.witnesses()) {
+            return Some((None, "I’d rather discuss that work with the people who were there.".into()));
+        }
+        if !same_speaker {
+            return Some((None, "I was there for the work. I can’t speak in the other person’s place.".into()));
+        }
+        let mut account = role.answer.clone();
+        if next.is_some() && !role.player_task.is_empty() {
+            let task = Self::agreed_work_action(&role.player_task).trim_end_matches('.');
+            account.push_str(&format!(" Your part was to {task}. I can only vouch for my part."));
+        }
+        Some((Some(event.sequence()), account))
+    }
+
     /// A question about the check just performed refers to its recent role
     /// receipt, even when an older trial used the same object. The receipt
     /// establishes the action alone; it cannot establish what moved first.

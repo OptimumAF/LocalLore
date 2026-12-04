@@ -720,7 +720,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         && effect.kind == locallore::engine::CreatorGameplayKind::Performed
                     || effect.conduct.is_some()
                         && matches!(title,
-                            "Witness recalls trial" | "Firsthand trial account" | "Witness offers a handoff")
+                            "Witness recalls trial" | "Firsthand trial account" | "Witness offers a handoff" | "Witness recalls duty")
             }) {
                 return fallback(Fallback::Grounded);
             }
@@ -772,7 +772,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 };
             }
             if scene.practical_account.is_some() || scene.coordinated_account.is_some()
-                || scene.recent_duty_account.is_some() || scene.listening_duty_account.is_some() {
+                || scene.recent_duty_account.is_some() || scene.listening_duty_account.is_some()
+                || scene.completed_duty_account.is_some() {
                 if let Some(report) = scoped_question::practical_account(
                     &scene, &draft, &profile, |request| run_generation(&owner,current,request), checked_work,
                 ) {

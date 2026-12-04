@@ -94,6 +94,8 @@ struct PracticalAccount {
     #[serde(default)]
     recent_duty: bool,
     #[serde(default)]
+    completed_duty: bool,
+    #[serde(default)]
     listening_duty: bool,
     #[serde(default)]
     comparison_report: bool,
@@ -648,7 +650,14 @@ pub(in crate::engine) fn accept(
         if account.strict_handoff && !account.handoff_question {
             return Err(Error::Rule);
         }
-        let (basis, answer) = if account.listening_duty {
+        let (basis, answer) = if account.completed_duty {
+            if account.listening_duty || account.handoff_question || account.comparison_report
+                || account.recent_duty || account.coordinated
+            {
+                return Err(Error::Rule);
+            }
+            engine.completed_duty_account(speaker, audience, &p.original)
+        } else if account.listening_duty {
             if account.handoff_question || account.comparison_report || account.recent_duty || account.coordinated {
                 return Err(Error::Rule);
             }
@@ -683,12 +692,13 @@ pub(in crate::engine) fn accept(
         turn.social_reply = true;
         let title = match (basis, account.handoff_question) {
             (Some(_), true) => "Handoff scope confirmed",
+            (Some(_), false) if account.completed_duty => "Witness recalls duty",
             (Some(_), false) => "Witness recalls trial",
             (None, _) => "Firsthand account unavailable",
         };
         // The bound offer is recorded separately so earlier checked receipts
         // continue to replay with the consent rule they originally carried.
-        let agreement = if account.strict_handoff { basis } else { None };
+        let agreement = if account.strict_handoff || account.completed_duty { basis } else { None };
         turn.record(CreatorGameplayKind::Lead, title, line, source, agreement);
         if let Some(basis) = basis {
             turn.effects.last_mut().ok_or(Error::Rule)?.conduct = Some(conduct::Conduct {

@@ -53,7 +53,7 @@ node apps/desktop/player.mjs evening send '{"choice":"Retry local reply"}'
 
 ### Lantern Quay
 
-Some private questions use a scoped authored reply. The accepted turn retains the player’s words and audience while allowing Qwen to select one of the listener’s safe answers. The **Turn options** record distinguishes a local-model selection from an authored fallback. The chosen dialogue stays on that turn after more messages or a cold resume. A clue about where to look is not an inventory change or a discovery of the hidden object.
+Some private questions use a scoped authored reply. The accepted turn retains the player’s words and audience while allowing Qwen to select one of the listener’s safe answers. The **Turn options** record distinguishes a local-model selection from an authored fallback. The chosen dialogue stays on that turn after more messages or a cold resume. An explicit conditional question such as “If you borrowed it, what would that tell us?” uses ordinary dialogue. It leaves custody and goal progress unchanged. A clue about where to look is not an inventory change or a discovery of the hidden object.
 
 Use `begin`, `resume`, `draft`, `view`, and `send` in Lantern Quay. `send` activates the ordinary **Send** button and returns the saved turn ID, visible response, addressed characters, witnesses and accepted changes. A scoped reply reports `model_selected` or `grounded_fallback`. Other native narration identifies its profile and fallback flag when available. Use the returned `end` as `after` before sending the next turn. A clarification retains the draft and returns a pending result. Studio-style voice recovery has its own displayed options.
 

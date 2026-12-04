@@ -45,13 +45,44 @@ struct Question<'a> {
     lines: ReplySet,
 }
 
+// Read the question after the condition so a verb in the imagined setup
+// does not turn the answer into a response to a borrowing request.
+fn conditional_consequence(text: &str, speaker: &str) -> Option<Vec<String>> {
+    let text = text.trim().trim_start_matches(['"', '“']);
+    let text = text
+        .split_once([',', ':', '!', '—'])
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(speaker))
+        .map_or(text, |(_, utterance)| utterance.trim_start());
+    let (setup, consequence) = text.split_once(',')?;
+    let setup = prose_words(setup);
+    setup
+        .first()
+        .is_some_and(|word| word == "if")
+        .then(|| prose_words(consequence))
+}
+
 fn lines_for(
     engine: &Engine,
     speaker: &str,
     subject: Subject,
     words: &[String],
+    conditional: Option<&[String]>,
 ) -> Option<ReplySet> {
+    let asks_if_mark_matters = conditional.is_some_and(|question| {
+        question.iter().any(|word| matches!(word.as_str(), "mark" | "marks"))
+            && question.iter().any(|word| {
+                matches!(word.as_str(), "matter" | "help" | "useful" | "worth" | "relevant")
+            })
+    });
     Some(match (speaker, subject) {
+        ("mira", Subject::Tideglass) if asks_if_mark_matters => [
+            "Yes. I'd still copy the cuts inside the dry well. Whoever holds the glass, that doesn't tell us what the keepers meant.",
+            "I'd still follow the keeper's mark in the dry well. Knowing who's carrying the tideglass wouldn't tell me how to read those cuts.",
+        ],
+        ("sable", Subject::Tideglass) if asks_if_mark_matters => [
+            "Yes. I'd look at a copy of the cuts before calling them a keeper's mark. Having the glass in hand wouldn't settle that.",
+            "The mark would still be worth checking. Bring me a copy so I can tell whether those cuts look like a keeper's work.",
+        ],
         ("mira" | "sable", Subject::Tideglass) if engine.state().items.get("tideglass").is_some_and(|item| item.owner == speaker && item.quantity > 0) => [
             "I have the tideglass with me. We can talk about what you need it for before I hand it over.",
             "The tideglass is in my keeping now. Let’s be clear what you’re asking before anything changes hands.",
@@ -137,7 +168,13 @@ fn question<'a>(engine: &Engine, request: &'a Request) -> Option<Question<'a>> {
         speaker,
         #[cfg(feature = "host")]
         words: text,
-        lines: lines_for(engine, speaker, topic, &words)?,
+        lines: lines_for(
+            engine,
+            speaker,
+            topic,
+            &words,
+            conditional_consequence(text, speaker).as_deref(),
+        )?,
     })
 }
 

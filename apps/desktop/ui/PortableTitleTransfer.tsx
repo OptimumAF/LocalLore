@@ -3,6 +3,7 @@ import { ListingMetadata } from "./ListingMetadata";
 import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import {
     creatorLibrary,
+    CreatorCatalogWriteError,
     currentCreatorDraft,
     newCreatorDraft,
     saveCreatorDraft,
@@ -28,6 +29,9 @@ const portraitPrefix = "data:image/webp;base64,";
 const bundledPortrait = /^\/?media\/[a-z0-9_-]+\.webp$/;
 
 function presentFailure(failure: unknown, action: "import" | "export") {
+    if (failure instanceof CreatorCatalogWriteError && action === "import") {
+        return "LocalLore couldn't save changes to My Titles. Check available disk space and retry. If it still fails, restart LocalLore.";
+    }
     const code = failure instanceof Error ? failure.message : failure;
     if (typeof code === "string" && code.startsWith("TitleField: ")) {
         return code.slice("TitleField: ".length);

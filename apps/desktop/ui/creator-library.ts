@@ -403,6 +403,12 @@ export function initializeCreatorLibrary() {
     catalog = load();
 }
 
+export class CreatorCatalogWriteError extends Error {
+    constructor(cause: unknown) {
+        super("The draft or portrait could not be saved on this device.", { cause });
+    }
+}
+
 function save(change: (current: CreatorCatalog) => CreatorCatalog) {
     const operation = catalogWrites.then(async () => {
         const next = change(catalog);
@@ -415,10 +421,8 @@ function save(change: (current: CreatorCatalog) => CreatorCatalog) {
                     titles: next.titles.map(catalogEntry),
                 }),
             );
-        } catch {
-            throw new Error(
-                "The draft or portrait could not be saved on this device.",
-            );
+        } catch (error) {
+            throw new CreatorCatalogWriteError(error);
         }
         catalog = next;
         listeners.forEach((listener) => listener());

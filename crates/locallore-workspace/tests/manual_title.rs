@@ -57,6 +57,128 @@ fn garden_fixture() -> (Value, Value) {
 }
 
 #[test]
+fn introduced_detail_answer_uses_the_speakers_witnessed_source() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-detail-memory-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let (mut input, mut proposal) = garden_fixture();
+    input["cast"].as_array_mut().unwrap().push(json!({
+        "name":"Lenn","description":"A gardener mending a door."
+    }));
+    proposal["characters"].as_array_mut().unwrap().push(json!({
+        "name":"Lenn","description":"A gardener mending a door.","location":0,"known_by":[0,2]
+    }));
+    let review = call(
+        &host,
+        json!({
+            "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden",
+            "creator_kind":"story","creator_rules":{"keyword_book":[],"stats":[],"endings":[]}
+        }),
+    );
+    let opened = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"8088e7dda68240858ba675c4d893225e"
+        }),
+    );
+    let rhea = review["cast"][0]["id"].as_str().unwrap();
+    let lenn = review["cast"][1]["id"].as_str().unwrap();
+    let scope = &opened["scope"];
+    let session = &opened["session"];
+    let original = "There is a rail by the gate.";
+    let reply = "The rail is by the gate.";
+    let proposal = format!(
+        "Open scene: {}",
+        json!({
+            "act":"observe","detail":"rail","line":reply,"original":original
+        })
+    );
+    call(
+        &host,
+        json!({"op":"submit","mode":"accepted","session":session,"request":{
+            "version":1,"scope":scope,"turn":"introduced-rail","expected_revision":0,
+            "intent":{"kind":"dialogue","value":{"text":proposal,"audience":[rhea],
+                "interpretation":{"original":original,"label":"Try this observation","model_profile":"fixture-model"}}}
+        }}),
+    );
+    call(
+        &host,
+        json!({"op":"prepare","session":session,"scope":scope,"turn":"introduced-rail"}),
+    );
+    let committed = call(
+        &host,
+        json!({"op":"commit","session":session,"scope":scope,"turn":"introduced-rail"}),
+    );
+    assert_eq!(committed["phase"], "committed");
+    let source = committed["receipt"]["events"][1]["sequence"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(committed["receipt"]["events"][2]["outcome"]["text"], reply);
+
+    let scope = serde_json::from_value(scope.clone()).unwrap();
+    let followup = "Would the rail keep people on the trail or pinch the gate?";
+    let scene = |host: &Host, opened: &Value, revision, speaker, draft, listeners: &[String]| {
+        host.creator_wayfinding_scene(
+            opened["session"].as_str().unwrap(),
+            &serde_json::from_value(opened["scope"].clone()).unwrap(),
+            revision,
+            speaker,
+            draft,
+            listeners,
+        )
+        .ok()
+        .expect("reviewed native scene")
+    };
+    let evidence = Some((source, "rail".to_owned(), reply.to_owned()));
+    let recalled = scene(&host, &opened, 3, rhea, followup, &[]);
+    assert_eq!(recalled.own_detail_acknowledgment, evidence);
+    assert!(serde_json::to_value(recalled)
+        .unwrap()
+        .get("own_detail_acknowledgment")
+        .is_none());
+    assert!(scene(&host, &opened, 3, lenn, followup, &[])
+        .own_detail_acknowledgment
+        .is_none());
+    assert!(scene(&host, &opened, 3, rhea, followup, &[lenn.to_owned()])
+        .own_detail_acknowledgment
+        .is_none());
+    assert!(
+        scene(&host, &opened, 3, rhea, "Would the trail be firm?", &[])
+            .own_detail_acknowledgment
+            .is_none()
+    );
+
+    let child = host
+        .fork_branch(
+            session.as_str().unwrap(),
+            &WorkspaceForkRequest {
+                parent: scope,
+                child_branch: "before-rail".into(),
+                expected_parent_revision: 3,
+                at_revision: 0,
+            },
+            &|| false,
+        )
+        .unwrap();
+    let sibling = call(&host, json!({"op":"resume","scope":child.scope}));
+    assert!(scene(&host, &sibling, 0, rhea, followup, &[])
+        .own_detail_acknowledgment
+        .is_none());
+    drop(host);
+
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let opened = call(&host, json!({"op":"resume","scope":opened["scope"]}));
+    assert_eq!(
+        scene(&host, &opened, 3, rhea, followup, &[]).own_detail_acknowledgment,
+        evidence
+    );
+}
+
+#[test]
 fn detail_candidates_match_words_from_one_shared_evidence_row() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -901,19 +901,32 @@ pub(super) fn propose(
         .filter(|s| s.len() > 3)
         .map(str::to_lowercase)
         .collect::<std::collections::BTreeSet<_>>();
-    let chosen = shared
-        .iter()
-        .map(|s| {
-            let lower = s.to_lowercase();
-            let hits = terms
-                .iter()
-                .filter(|word| lower.contains(word.as_str()))
-                .count();
-            (s.as_str(), hits)
-        })
-        .filter(|(_, hits)| *hits > 0)
-        .max_by_key(|(_, hits)| *hits)
-        .map_or("", |(s, _)| s);
+    let acknowledgment = scene
+        .own_detail_acknowledgment
+        .as_ref()
+        .map(|(_, detail, line)| {
+            format!("The player introduced “{detail}” here. You replied “{line}”.")
+        });
+    let chosen = acknowledgment.as_deref().unwrap_or_else(|| {
+        shared
+            .iter()
+            .map(|s| {
+                let lower = s.to_lowercase();
+                let hits = terms
+                    .iter()
+                    .filter(|word| lower.contains(word.as_str()))
+                    .count();
+                (s.as_str(), hits)
+            })
+            .filter(|(_, hits)| *hits > 0)
+            .max_by_key(|(_, hits)| *hits)
+            .map_or("", |(s, _)| s)
+    });
+    let recall = if acknowledgment.is_some() {
+        " Remember your earlier acknowledgment. Say what you can check about the player's question. The earlier words alone establish no practical result."
+    } else {
+        ""
+    };
     let subject = if !detail.is_empty() {
         detail
     } else if !purpose.is_empty() {
@@ -935,13 +948,16 @@ pub(super) fn propose(
         _ => "Answer the particular question or observation from your own perspective.",
     };
     let schema = json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":185}},"required":["reply"]});
-    let prompt=format!("Roleplay as {} at {}. Your motive: {}. Earlier shared observation: {}. The player writes {}. Reply to the player about {}. {} Give one or two short first-person spoken sentences. Guess honestly instead of claiming what an absent person sees. Do not restate the player's line or write stage directions. Write only your reply, like a text message.",json!(scene.speaker),json!(scene.here),json!(scene.disposition),json!(chosen),json!(draft),json!(subject),task);
+    let prompt=format!("Roleplay as {} at {}. Your motive: {}. Earlier shared observation: {}.{recall} The player writes {}. Reply to the player about {}. {} Give one or two short first-person spoken sentences. Guess honestly instead of claiming what an absent person sees. Do not restate the player's line or write stage directions. Write only your reply, like a text message.",json!(scene.speaker),json!(scene.here),json!(scene.disposition),json!(chosen),json!(draft),json!(subject),task);
     let mut line = None;
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
         } else {
-            format!("Write the first-person dialogue of {} alone. Player says {}. Subject: {}. {} Answer with your own view, a counteroffer, or an honest uncertainty. Include what YOU are willing to do. No repetition or narration. Respond in the reply field.",json!(scene.speaker),json!(draft),json!(subject),task)
+            let prior = acknowledgment.as_ref().map_or_else(String::new, |line| {
+                format!(" Earlier shared exchange: {}.{recall}", json!(line))
+            });
+            format!("Write the first-person dialogue of {} alone.{prior} Player says {}. Subject: {}. {} Answer with your own view, a counteroffer, or an honest uncertainty. Include what YOU are willing to do. No repetition or narration. Respond in the reply field.",json!(scene.speaker),json!(draft),json!(subject),task)
         };
         let result = generate(Generation {
             role: Role::Narrator,

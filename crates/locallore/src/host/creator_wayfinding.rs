@@ -100,6 +100,9 @@ pub struct WayfindingScene {
     pub own_scene_statements: Vec<String>,
     pub recent: Vec<String>,
     pub open_threads: Vec<String>,
+    /// An earlier acknowledgment by this speaker, shared with this audience.
+    #[serde(skip)]
+    pub own_detail_acknowledgment: Option<(u64, String, String)>,
     /// Only actions the player names or the present audience has heard about.
     #[serde(skip)]
     pub mentioned_tasks: Vec<String>,
@@ -169,6 +172,57 @@ fn quote<'a>(draft: &'a str, phrase: &str) -> Option<&'a str> {
         .to_ascii_lowercase()
         .find(&phrase.to_ascii_lowercase())?;
     draft.get(start..start + phrase.len())
+}
+
+fn own_detail_acknowledgment(
+    engine: &Engine,
+    speaker: &str,
+    here: &str,
+    audience: &BTreeSet<String>,
+    draft: &str,
+) -> Option<(u64, String, String)> {
+    if !draft.trim_end().ends_with('?') {
+        return None;
+    }
+    let draft = words(draft).collect::<Vec<_>>();
+    let (beat, detail) = engine
+        .state()
+        .creator
+        .as_ref()?
+        .open_scenes
+        .iter()
+        .rev()
+        .find_map(|beat| {
+            if beat.speaker != speaker
+                || beat.location != here
+                || !audience.is_subset(&beat.audience)
+            {
+                return None;
+            }
+            let detail = beat.detail.as_ref()?;
+            let name = words(detail).collect::<Vec<_>>();
+            let names_detail = !name.is_empty()
+                && draft.windows(name.len() + 1).any(|reference| {
+                    matches!(reference[0].as_str(), "the" | "this" | "that")
+                        && reference[1..] == name
+                });
+            names_detail.then_some((beat, detail))
+        })?;
+    let witnessed = engine
+        .receipts()
+        .iter()
+        .rev()
+        .flat_map(|receipt| receipt.events())
+        .any(|event| {
+            event.sequence() == beat.source
+                && event.witnesses().contains(&engine.seed().player)
+                && audience.is_subset(event.witnesses())
+                && matches!(
+                    event.outcome(),
+                    crate::contracts::Effect::CreatorDialogue(_)
+                )
+        });
+    witnessed.then(|| (beat.source, detail.clone(), bounded(&beat.line, 160)))
 }
 
 impl Host {
@@ -416,6 +470,7 @@ impl Host {
                 .as_ref()
                 .map(|s| s.open_threads_for(speaker, &audience))
                 .unwrap_or_default(),
+            own_detail_acknowledgment: own_detail_acknowledgment(engine, speaker, here, &audience, draft),
             active_player_goal: engine
                 .state()
                 .creator

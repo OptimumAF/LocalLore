@@ -54,10 +54,14 @@ export function MemoryMaintenancePanel({
                 </dd>
                 <dt>Accepted revision</dt>
                 <dd>{context.expected_head}</dd>
-                <dt>Player</dt>
-                <dd>
-                    <code>{context.player}</code>
-                </dd>
+                {!context.actorRoot && (
+                    <>
+                        <dt>Player</dt>
+                        <dd>
+                            <code>{context.player}</code>
+                        </dd>
+                    </>
+                )}
                 <dt>Inspection observer</dt>
                 <dd>
                     <code>{context.observer}</code> ({context.view})
@@ -100,8 +104,44 @@ export function MemoryMaintenancePanel({
                     accepted revision {receipt.revision}.
                 </p>
             )}
+            {context.actorRoot && !statusOnly && (
+                <div
+                    style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}
+                >
+                    <button
+                        disabled={!maintenance.canChooseActor()}
+                        onClick={() => void maintenance.readActors()}
+                    >
+                        Read available actors
+                    </button>
+                    {s.actors && (
+                        <label>
+                            Memory to maintain
+                            <select
+                                value={s.actorSlot ?? ""}
+                                disabled={!maintenance.canChooseActor()}
+                                onChange={(event) =>
+                                    maintenance.selectActor(
+                                        event.target.value === ""
+                                            ? null
+                                            : Number(event.target.value),
+                                    )
+                                }
+                            >
+                                <option value="">Choose a character</option>
+                                {s.actors.choices.map((actor, slot) => (
+                                    <option value={slot} key={actor.observer}>
+                                        {actor.label || actor.observer}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
+                </div>
+            )}
             {(!context.persistent ||
-                (context.view !== "play" &&
+                (!context.actorRoot &&
+                    context.view !== "play" &&
                     context.observer !== context.player)) && (
                 <p>
                     Open a saved story in the player view to use these controls.
@@ -159,7 +199,10 @@ export function MemoryMaintenancePanel({
                             type="checkbox"
                             checked={s.consent}
                             disabled={
-                                s.busy || !!s.operation?.running || s.uncertain
+                                s.busy ||
+                                !!s.operation?.running ||
+                                s.uncertain ||
+                                (!!context.actorRoot && s.actorSlot === null)
                             }
                             onChange={(e) =>
                                 maintenance.consent(e.target.checked)

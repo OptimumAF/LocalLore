@@ -855,7 +855,7 @@ export function App({
                                 context={memoryInspectionContext()}
                             />
                         )}
-                    {!s.playV2 &&
+                    {(!s.playV2 || maintenanceContext?.()?.actorRoot) &&
                         maintenance &&
                         maintenanceContext &&
                         selected && (
@@ -1008,10 +1008,10 @@ export function App({
                             />
                             <p className="muted">
                                 This timeline uses scoped native views. Legacy
-                                receipt inspection, inspection exports and
-                                derived-memory maintenance remain unavailable
-                                for this domain version until their shared
-                                adapters support it.
+                                receipt inspection and inspection exports remain
+                                unavailable for this domain version.
+                                {!maintenanceContext?.()?.actorRoot &&
+                                    " Character memory maintenance is available to a granted Story Lab session."}
                             </p>
                             <button
                                 disabled={!selected}

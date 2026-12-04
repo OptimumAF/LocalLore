@@ -10,6 +10,19 @@ export interface MemoryContext {
     view: "play" | "lab";
     epoch: number;
     persistent: boolean;
+    actorRoot?: string;
+}
+interface ActorSelection {
+    binding: string;
+    slot: number;
+}
+interface ActorChoice {
+    observer: string;
+    label: string;
+}
+interface ActorMenu {
+    binding: string;
+    choices: ActorChoice[];
 }
 export interface MemoryJob {
     status: "ready" | "complete" | "cancelled" | "stale" | "blocked";
@@ -20,7 +33,7 @@ export interface MemoryJob {
 }
 export interface MemoryReply {
     version: 1;
-    kind: "memory_maintenance";
+    kind: "memory_maintenance" | "actor_memory_maintenance";
     session: string;
     scope: Scope;
     expected_head: number;
@@ -92,6 +105,84 @@ function scope(v: unknown): Scope {
 }
 const same = (a: Scope, b: Scope) =>
     a.story === b.story && a.branch === b.branch;
+function checkedActorSelection(value: unknown): ActorSelection {
+    keys(value, ["binding", "slot"]);
+    if (
+        typeof value.binding !== "string" ||
+        !/^[a-f0-9]{64}$/.test(value.binding) ||
+        !integer(value.slot) ||
+        Number(value.slot) >= 24
+    )
+        wire();
+    return { binding: value.binding, slot: Number(value.slot) };
+}
+
+export function memoryActorToken(value: unknown): string {
+    const selection = checkedActorSelection(value);
+    return selection.binding + "-" + selection.slot;
+}
+
+export function actorSelectionFromToken(
+    token?: string,
+): ActorSelection | undefined {
+    if (token === undefined) return;
+    const parts = /^([a-f0-9]{64})-(0|[1-9][0-9]?)$/.exec(token);
+    if (!parts) wire();
+    return checkedActorSelection({ binding: parts[1], slot: Number(parts[2]) });
+}
+
+function actorMenu(value: unknown, context: MemoryContext): ActorMenu {
+    if (new TextEncoder().encode(JSON.stringify(value)).length > 4096) wire();
+    keys(value, [
+        "version",
+        "kind",
+        "root",
+        "session",
+        "scope",
+        "expected_head",
+        "summary_version",
+        "menu",
+    ]);
+    if (
+        value.version !== 1 ||
+        value.kind !== "memory_actors" ||
+        value.root !== context.actorRoot ||
+        value.session !== context.session ||
+        !same(scope(value.scope), context.scope) ||
+        value.expected_head !== context.expected_head ||
+        value.summary_version !== 3
+    )
+        wire();
+    const menu = value.menu;
+    keys(menu, ["binding", "choices"]);
+    const { binding } = checkedActorSelection({
+        binding: menu.binding,
+        slot: 0,
+    });
+    if (
+        !Array.isArray(menu.choices) ||
+        menu.choices.length < 1 ||
+        menu.choices.length > 24
+    )
+        wire();
+    const choices = menu.choices.map((choice: unknown): ActorChoice => {
+        keys(choice, ["observer", "label"]);
+        if (
+            !id(choice.observer) ||
+            typeof choice.label !== "string" ||
+            [...choice.label].length > 32
+        )
+            wire();
+        return { observer: choice.observer, label: choice.label };
+    });
+    if (
+        new Set(choices.map((choice) => choice.observer)).size !==
+        choices.length
+    )
+        wire();
+    return { binding, choices };
+}
+
 export function memoryContextIdentity(v: MemoryContext | null): string {
     if (v === null) return "none";
     keys(v, [
@@ -103,6 +194,7 @@ export function memoryContextIdentity(v: MemoryContext | null): string {
         "view",
         "epoch",
         "persistent",
+        ...(Object.hasOwn(v, "actorRoot") ? ["actorRoot"] : []),
     ]);
     const s = scope(v.scope);
     if (
@@ -112,7 +204,9 @@ export function memoryContextIdentity(v: MemoryContext | null): string {
         !id(v.observer) ||
         !["play", "lab"].includes(String(v.view)) ||
         !integer(v.epoch) ||
-        typeof v.persistent !== "boolean"
+        typeof v.persistent !== "boolean" ||
+        (Object.hasOwn(v, "actorRoot") &&
+            (v.view !== "lab" || !id(v.actorRoot, 128)))
     )
         wire();
     return JSON.stringify([
@@ -125,6 +219,7 @@ export function memoryContextIdentity(v: MemoryContext | null): string {
         v.view,
         v.epoch,
         v.persistent,
+        v.actorRoot ?? null,
     ]);
 }
 export function decodeMemoryOperation(
@@ -132,6 +227,8 @@ export function decodeMemoryOperation(
     context: Pick<MemoryContext, "session" | "scope" | "expected_head">,
     action: MemoryAction,
     operation?: number,
+    actorSelection?: ActorSelection,
+    observer?: string,
 ): MemoryOperation {
     // Detached, bounded JSON data only; no foreign surface/permission fields.
     try {
@@ -174,11 +271,31 @@ export function decodeMemoryOperation(
             "expected_head",
             "action",
             "maintenance",
+            ...(actorSelection ? ["actor", "actor_selection"] : []),
         ]);
+        if (actorSelection) {
+            const selection = checkedActorSelection(r.actor_selection);
+            if (
+                selection.binding !== actorSelection.binding ||
+                selection.slot !== actorSelection.slot
+            )
+                wire();
+            const actor = r.actor;
+            keys(actor, ["observer", "summary_version"]);
+            if (
+                !id(actor.observer) ||
+                (observer !== undefined && actor.observer !== observer) ||
+                actor.summary_version !== 3
+            )
+                wire();
+        }
+        const kind = actorSelection
+            ? "actor_memory_maintenance"
+            : "memory_maintenance";
         const s = scope(r.scope);
         if (
             r.version !== 1 ||
-            r.kind !== "memory_maintenance" ||
+            r.kind !== kind ||
             r.session !== context.session ||
             !same(s, context.scope) ||
             r.expected_head !== context.expected_head ||
@@ -243,7 +360,7 @@ export function decodeMemoryOperation(
         }
         result = {
             version: 1,
-            kind: "memory_maintenance",
+            kind,
             session: context.session,
             scope: s,
             expected_head: context.expected_head,
@@ -287,6 +404,8 @@ type Invoke = (
 export class MemoryMaintenanceController {
     private state = {
         context: null as MemoryContext | null,
+        actors: null as ActorMenu | null,
+        actorSlot: null as number | null,
         busy: false,
         consent: false,
         operation: null as MemoryOperation | null,
@@ -338,6 +457,8 @@ export class MemoryMaintenanceController {
             context: context
                 ? { ...context, scope: { ...context.scope } }
                 : null,
+            actors: null,
+            actorSlot: null,
             busy: false,
             consent: false,
             operation: null,
@@ -356,12 +477,86 @@ export class MemoryMaintenanceController {
     consent(value: boolean) {
         this.patch({ consent: value === true });
     }
+    canChooseActor() {
+        const state = this.state;
+        return (
+            !!state.context?.actorRoot &&
+            state.context.persistent &&
+            !this.disposed &&
+            !state.busy &&
+            !state.operation?.running &&
+            !state.uncertain
+        );
+    }
+    async readActors() {
+        if (!this.canChooseActor()) return;
+        const context = this.state.context!;
+        const epoch = ++this.epoch;
+        this.patch({ busy: true, error: null });
+        try {
+            if (epoch !== this.epoch || this.disposed) return;
+            const raw = await this.invoke("memory_maintenance_start", {
+                request: {
+                    session: context.session,
+                    scope: { ...context.scope },
+                    expected_head: context.expected_head,
+                    action: "actors",
+                },
+            });
+            const actors = actorMenu(raw, context);
+            if (epoch !== this.epoch || this.disposed) return;
+            this.patch({
+                actors,
+                actorSlot: null,
+                busy: false,
+                operation: null,
+                action: null,
+                reply: null,
+                consent: false,
+                notice: "",
+            });
+        } catch (error) {
+            if (epoch !== this.epoch || this.disposed) return;
+            const name = error instanceof Error ? error.message : String(error);
+            this.patch({
+                busy: false,
+                error: errors.has(name) ? name : "Wire",
+            });
+        }
+    }
+    selectActor(slot: number | null) {
+        if (
+            !this.canChooseActor() ||
+            !this.state.actors ||
+            (slot !== null &&
+                (!integer(slot) || slot >= this.state.actors.choices.length))
+        )
+            return;
+        if (slot === this.state.actorSlot) return;
+        this.epoch++;
+        this.patch({
+            actorSlot: slot,
+            operation: null,
+            action: null,
+            reply: null,
+            consent: false,
+            error: null,
+            notice: "",
+        });
+    }
+    private actorSelection() {
+        const { actors, actorSlot } = this.state;
+        if (actors === null || actorSlot === null) return;
+        return { binding: actors.binding, slot: actorSlot };
+    }
     private eligible() {
         const c = this.state.context;
         return (
             !!c &&
             c.persistent &&
-            (c.view === "play" || c.observer === c.player)
+            (c.actorRoot
+                ? !!this.actorSelection()
+                : c.view === "play" || c.observer === c.player)
         );
     }
     can(action: MemoryAction) {
@@ -429,6 +624,10 @@ export class MemoryMaintenanceController {
         const context = this.state.context!,
             epoch = ++this.epoch;
         const prior = this.state.operation;
+        const selection = this.actorSelection();
+        const observer = selection
+            ? this.state.actors?.choices[selection.slot]?.observer
+            : undefined;
         // Known pending operations are observed, never restarted or resubmitted.
         const observing =
             action === "status" &&
@@ -455,6 +654,9 @@ export class MemoryMaintenanceController {
                               scope: { ...context.scope },
                               expected_head: context.expected_head,
                               action,
+                              ...(selection
+                                  ? { actor_selection: selection }
+                                  : {}),
                           },
                       },
             );
@@ -463,6 +665,8 @@ export class MemoryMaintenanceController {
                 context,
                 expected,
                 observing ? prior!.operation_id : undefined,
+                selection,
+                observer,
             );
             if (epoch !== this.epoch || this.disposed) {
                 this.stopKnown(result);
@@ -486,6 +690,10 @@ export class MemoryMaintenanceController {
         )
             return;
         const epoch = ++this.epoch;
+        const selection = this.actorSelection();
+        const observer = selection
+            ? this.state.actors?.choices[selection.slot]?.observer
+            : undefined;
         this.patch({ busy: true, error: null });
         try {
             if (epoch !== this.epoch || this.disposed) return;
@@ -496,6 +704,8 @@ export class MemoryMaintenanceController {
                 context,
                 action,
                 operation.operation_id,
+                selection,
+                observer,
             );
             if (epoch !== this.epoch || this.disposed) return;
             this.accept(result);

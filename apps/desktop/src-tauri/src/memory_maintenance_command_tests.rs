@@ -4,8 +4,8 @@ use super::*;
 use locallore::{
     author_correction::{AuthorCorrectionInputV1, AuthorCorrectionOperationV1},
     contracts::{Command, Intent, Seed},
-    memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION,
     engine::Engine,
+    memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION,
 };
 use locallore_storage::Store;
 use std::{
@@ -75,8 +75,13 @@ impl Fixture {
                 },
                 reason: "Synthetic private correction".into(),
             };
-            let prepared = store.prepare_author_correction(&correction, &|| false).unwrap();
-            store.apply_author_correction(&prepared, &|| false).unwrap().scope
+            let prepared = store
+                .prepare_author_correction(&correction, &|| false)
+                .unwrap();
+            store
+                .apply_author_correction(&prepared, &|| false)
+                .unwrap()
+                .scope
         } else {
             scope
         };
@@ -108,8 +113,13 @@ impl Fixture {
     }
     fn start_request(&self, request: StartRequest) -> Value {
         start_owned(
-            self.host.clone(), self.lease.clone(), self.broker.clone(), self.epoch, request,
-        ).unwrap()
+            self.host.clone(),
+            self.lease.clone(),
+            self.broker.clone(),
+            self.epoch,
+            request,
+        )
+        .unwrap()
     }
     fn wait(&self, started: Value) -> Value {
         let id = started["operation_id"].as_u64().unwrap();
@@ -163,7 +173,16 @@ impl Drop for Fixture {
 fn closed_input_rejects_actor_grants_paths_unknown_actions_and_bounds() {
     let good = json!({"session":"session-1","scope":{"story":"synthetic","branch":"main"},"expected_head":1,"action":"status"});
     assert!(StartRequest::parse(good.clone()).is_ok());
-    for field in ["actor", "observer", "summary_version", "player", "grant", "path", "sql", "job_id"] {
+    for field in [
+        "actor",
+        "observer",
+        "summary_version",
+        "player",
+        "grant",
+        "path",
+        "sql",
+        "job_id",
+    ] {
         let mut bad = good.clone();
         bad[field] = json!("forbidden");
         assert!(matches!(StartRequest::parse(bad), Err(e) if e=="InvalidInput"));
@@ -320,22 +339,86 @@ fn owned_story_lab_dispatch_bounds_actor_and_preserves_canon() {
 
     let admitted = run(request(&f, "sable", "admit"));
     assert_eq!(admitted["result"]["kind"], "actor_memory_maintenance");
-    assert_eq!(admitted["result"]["actor"], json!({
-        "observer":"sable", "summary_version": ACTOR_OBSERVATION_SUMMARY_VERSION,
-    }));
+    assert_eq!(
+        admitted["result"]["actor"],
+        json!({
+            "observer":"sable", "summary_version": ACTOR_OBSERVATION_SUMMARY_VERSION,
+        })
+    );
     assert_eq!(admitted["result"]["scope"], json!(f.engine.scope()));
     assert_eq!(admitted["result"]["expected_head"], f.engine.revision());
     assert_eq!(admitted["result"]["maintenance"]["job"]["status"], "ready");
 
     let complete = run(request(&f, "sable", "step"));
-    assert_eq!(complete["result"]["maintenance"]["job"]["status"], "complete");
-    assert_eq!(complete["result"]["maintenance"]["job"]["next_from"], f.engine.revision());
+    assert_eq!(
+        complete["result"]["maintenance"]["job"]["status"],
+        "complete"
+    );
+    assert_eq!(
+        complete["result"]["maintenance"]["job"]["next_from"],
+        f.engine.revision()
+    );
     assert!(run(request(&f, "player", "status"))["result"]["maintenance"]["job"].is_null());
-    assert_eq!(run(request(&f, "player", "admit"))["result"]["maintenance"]["job"]["status"], "ready");
-    assert_eq!(run(request(&f, "player", "cancel"))["result"]["maintenance"]["job"]["status"], "cancelled");
+    assert_eq!(
+        run(request(&f, "player", "admit"))["result"]["maintenance"]["job"]["status"],
+        "ready"
+    );
+    assert_eq!(
+        run(request(&f, "player", "cancel"))["result"]["maintenance"]["job"]["status"],
+        "cancelled"
+    );
     assert_eq!(
         run(request(&f, "sable", "status"))["result"]["maintenance"]["job"],
         complete["result"]["maintenance"]["job"]
     );
+    f.canon();
+}
+
+#[test]
+fn owned_actor_menu_binding_rejects_crossed_window_and_renderer_authority() {
+    let f = Fixture::with_history(true, true);
+    let input = f.input("admit");
+    let request = StartRequest::parse(input.clone()).unwrap();
+    let root = "native-owner_1";
+    let menu = actor_menu(&f.host, root, &request).unwrap();
+    assert!(!menu.choices.is_empty());
+    assert!(menu.choices.len() <= MAX_ACTOR_MEMORY_CHOICES);
+    let slot = menu
+        .choices
+        .iter()
+        .position(|choice| choice.observer == "sable")
+        .unwrap();
+
+    let mut selected = input;
+    selected["actor_selection"] = json!({"binding":menu.binding, "slot":slot});
+    let mut injected = selected.clone();
+    injected["actor_selection"]["observer"] = json!("player");
+    assert!(StartRequest::parse(injected).is_err());
+
+    let mut crossed = StartRequest::parse(selected.clone()).unwrap();
+    crossed.expected_head += 1;
+    assert_eq!(
+        resolve_actor(&f.host, root, &mut crossed),
+        Err("Stale".into())
+    );
+    let mut crossed = StartRequest::parse(selected.clone()).unwrap();
+    assert_eq!(
+        resolve_actor(&f.host, "native-owner_2", &mut crossed),
+        Err("Stale".into())
+    );
+    let mut admitted = StartRequest::parse(selected.clone()).unwrap();
+    assert!(matches!(start_owned(
+        f.host.clone(), f.lease.clone(), f.broker.clone(), f.epoch,
+        StartRequest::parse(selected.clone()).unwrap()
+    ), Err(e) if e == "Stale"));
+    assert!(resolve_actor(&f.host, root, &mut admitted).is_ok());
+    let result = f.wait(f.start_request(admitted));
+    assert_eq!(
+        result["result"]["actor_selection"],
+        selected["actor_selection"]
+    );
+    assert_eq!(result["result"]["actor"]["observer"], "sable");
+    assert_eq!(result["result"]["scope"], json!(f.engine.scope()));
+    assert_eq!(result["result"]["maintenance"]["job"]["status"], "ready");
     f.canon();
 }

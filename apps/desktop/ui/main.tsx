@@ -13,7 +13,10 @@ import {
     bindCreatorSessionFork,
     creatorSessionForkRunning,
 } from "./authored-sessions";
-import { MemoryMaintenanceController } from "./memory-maintenance-controller";
+import {
+    MemoryMaintenanceController,
+    memoryActorToken,
+} from "./memory-maintenance-controller";
 import { MemoryInspectionController } from "./memory-inspection-controller";
 import { memoryInspectionContext } from "./memory-inspection-context";
 import { memoryContext } from "./memory-context";
@@ -252,7 +255,9 @@ const invoke = (command: string, args: Record<string, unknown> = {}) => {
             scope: { story: string; branch: string };
             expected_head: number;
             action: string;
+            actor_selection?: unknown;
         };
+        if (request.action === "actors") return native();
         if (
             request.action !== "status" &&
             (controller.get().pending || v2.get().pending || v2.get().uncertain)
@@ -265,6 +270,11 @@ const invoke = (command: string, args: Record<string, unknown> = {}) => {
             branch: request.scope.branch,
             head: request.expected_head,
             action: request.action,
+            ...(request.actor_selection === undefined
+                ? {}
+                : {
+                      token: memoryActorToken(request.actor_selection),
+                  }),
         };
         const retained = brokerRetention.get();
         if (
@@ -609,7 +619,13 @@ const syncEvaluationContext = () => {
     syncForkAdmission();
     syncTraceGameplayFence();
     author.contextChanged(authorContext());
-    maintenance.contextChanged(memoryContext(controller, memorySelectionEpoch));
+    maintenance.contextChanged(
+        memoryContext(
+            controller,
+            memorySelectionEpoch,
+            authorNativeContext?.granted ? authorNativeContext.root : undefined,
+        ),
+    );
     memoryInspection.contextChanged(
         memoryInspectionContext(
             controller,
@@ -768,7 +784,12 @@ const workspaceProps: WorkspaceProps = {
             memorySelectionEpoch,
             authorNativeContext?.granted === true,
         ),
-    maintenanceContext: () => memoryContext(controller, memorySelectionEpoch),
+    maintenanceContext: () =>
+        memoryContext(
+            controller,
+            memorySelectionEpoch,
+            authorNativeContext?.granted ? authorNativeContext.root : undefined,
+        ),
     brokerRetention,
     author,
     authorContext,
@@ -788,7 +809,9 @@ if (!driver) {
     await controller.refreshModel();
     const { model } = controller.get();
     if (
-        model?.imported && !model.loaded && !model.resident &&
+        model?.imported &&
+        !model.loaded &&
+        !model.resident &&
         loadOnLaunch(model, getPlayerPreference(modelOnLaunchKey))
     ) {
         void controller.modelAction("model_load");

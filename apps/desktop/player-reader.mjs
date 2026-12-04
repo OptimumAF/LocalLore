@@ -328,7 +328,10 @@ export async function createPlayer(paths, options) {
                                 ? JSON.parse(args.input)
                                 : args.input;
                         const body = wire?.command;
-                        if (body?.op === "submit" && body.request?.turn)
+                        if (
+                            (body?.op === "submit" || body?.op === "free_text") &&
+                            body.request?.turn
+                        )
                             submissions.push({
                                 turn: body.request.turn,
                                 scope: body.request.scope,

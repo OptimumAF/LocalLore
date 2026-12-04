@@ -30,6 +30,7 @@ fn main() {
                 "capture_revoke",
                 "harness_capture_case",
                 "archive_catalog",
+                "branch_retirement",
                 "fork_start",
                 "fork_lookup",
                 "fork_boundaries",

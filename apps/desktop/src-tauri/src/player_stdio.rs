@@ -297,6 +297,10 @@ impl Session {
                 fork_commands::fork_boundaries_for_player(l, w, arg!("input")).await
             }
             "fork_lookup" => fork_commands::fork_lookup_for_player(l, w, arg!("input")).await,
+            "branch_retirement" => {
+                crate::timeline_retirement::branch_retirement_for_player(l, w, arg!("request"))
+                    .await
+            }
             "fork_start" => {
                 fork_commands::fork_start_for_player(
                     l,
@@ -349,6 +353,7 @@ impl Session {
         self.archive.retire(self.epoch);
         self.archive.drain(self.epoch);
         self.workspace.retire_author(self.epoch);
+        self.workspace.timeline_retirement.revoke(self.epoch);
         let host = self.workspace.ready();
         self.model.close(host.as_deref(), retired);
         if let Some(host) = host {

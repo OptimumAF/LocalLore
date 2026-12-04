@@ -93,7 +93,7 @@ fn continue_close(app: &tauri::AppHandle, ticket: CloseTicket) {
 fn finish_lease(state: &WorkspaceState, gate: &crate::close_gate::CloseGate, epoch: u64) {
     if gate.can_finish_close(epoch) {
         if let Some(closed) = epoch.checked_add(1) {
-            state.lease.finish_close(closed, || {});
+            state.lease.finish_close(closed, || state.timeline_retirement.revoke(epoch));
             #[cfg(feature = "dev-harness")]
             crate::shutdown_harness::phase("lease_closed", epoch);
         }

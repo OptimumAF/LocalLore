@@ -2,7 +2,24 @@ import { category, sameScope } from "./model";
 import type { Gateway, Scope } from "./model";
 import type { Controller } from "./controller";
 import { contextIdentity, decodeBranchCatalog } from "./timeline-model";
-import type { TimelineCatalog, TimelineContext } from "./timeline-model";
+import type {
+    TimelineBranch,
+    TimelineCatalog,
+    TimelineContext,
+} from "./timeline-model";
+import { decodeRetirementPreview } from "./timeline-retirement-model";
+import type { RetirementPreview } from "./timeline-retirement-model";
+
+function retirementAnchor(context: TimelineContext) {
+    return {
+        session: context.session,
+        scope: context.scope,
+        revision: context.revision,
+    };
+}
+function message(error: unknown) {
+    return error instanceof Error ? error.message : String(error);
+}
 
 export interface TimelineState {
     shown: boolean;
@@ -19,6 +36,8 @@ export interface TimelineState {
     catalog: TimelineCatalog | null;
     error: string | null;
     notice: string;
+    retirement: RetirementPreview | null;
+    retirementConsent: boolean;
 }
 export function timelineContext(
     c: Pick<Controller, "selected" | "get">,
@@ -77,6 +96,8 @@ export class TimelineController {
         catalog: null,
         error: null,
         notice: "",
+        retirement: null,
+        retirementConsent: false,
     };
     private context: TimelineContext | null = null;
     private key = "none";
@@ -86,6 +107,8 @@ export class TimelineController {
     constructor(
         private gateway: Gateway,
         private selectScope: (scope: Scope) => Promise<void>,
+        private retire?: (request: Record<string, unknown>) => Promise<unknown>,
+        private refreshLibrary?: () => Promise<unknown>,
     ) {}
     get = () => this.state;
     subscribe = (listener: () => void) => {
@@ -113,6 +136,7 @@ export class TimelineController {
         } catch {
             this.epoch++;
             this.context = null;
+            this.cancelRetirement();
             this.key = "invalid";
             this.patch({
                 shown: false,
@@ -125,6 +149,7 @@ export class TimelineController {
             return;
         }
         if (key === this.key) return;
+        this.cancelRetirement();
         this.key = key;
         this.context = context
             ? Object.freeze({
@@ -149,6 +174,7 @@ export class TimelineController {
     }
     hide() {
         this.epoch++;
+        this.cancelRetirement();
         this.patch({
             shown: false,
             busy: false,
@@ -170,6 +196,7 @@ export class TimelineController {
             return;
         const epoch = ++this.epoch,
             context = this.context;
+        this.cancelRetirement();
         this.patch({ catalog: null, error: null, notice: "", busy: false });
         if (!context) {
             this.patch({
@@ -234,6 +261,7 @@ export class TimelineController {
             return;
         }
         if (sameScope(row.scope, this.context.scope)) return;
+        this.cancelRetirement();
         const epoch = ++this.epoch;
         this.patch({
             busy: true,
@@ -259,7 +287,171 @@ export class TimelineController {
                 });
         }
     }
+    canRetire(row: TimelineBranch) {
+        return (
+            this.retire !== undefined &&
+            this.context?.view === "lab" &&
+            this.context.persistent &&
+            this.state.catalog !== null &&
+            !row.retired &&
+            row.scope.branch !== this.state.catalog.root_branch &&
+            !sameScope(row.scope, this.context.scope)
+        );
+    }
+    private discardToken(token: string) {
+        void this.retire?.({ op: "discard", token }).catch(() => {});
+    }
+    cancelRetirement() {
+        const preview = this.state.retirement;
+        if (!preview) return;
+        this.discardToken(preview.token);
+        this.patch({ retirement: null, retirementConsent: false });
+    }
+    setRetirementConsent(preview: RetirementPreview, consent: boolean) {
+        if (preview === this.state.retirement && !this.state.busy)
+            this.patch({ retirementConsent: consent });
+    }
+    async previewRetirement(branch: string) {
+        const context = this.context,
+            catalog = this.state.catalog,
+            retire = this.retire;
+        const row = catalog?.branches.find(
+            (entry) => entry.scope.branch === branch,
+        );
+        if (
+            !retire ||
+            !context ||
+            !catalog ||
+            !row ||
+            !this.canRetire(row) ||
+            !this.state.shown ||
+            this.state.busy ||
+            this.state.retirement
+        )
+            return;
+        const epoch = ++this.epoch;
+        const target = {
+            scope: { ...row.scope },
+            expected_revision: row.revision,
+        };
+        this.patch({
+            busy: true,
+            error: null,
+            notice: "Reviewing what this removal would change…",
+        });
+        try {
+            const preview = decodeRetirementPreview(
+                await retire({
+                    op: "preview",
+                    anchor: retirementAnchor(context),
+                    target,
+                }),
+                target,
+                catalog.root_branch,
+            );
+            if (!this.live(epoch)) {
+                this.discardToken(preview.token);
+                return;
+            }
+            this.patch({
+                retirement: preview,
+                retirementConsent: false,
+                notice: "",
+            });
+        } catch (error) {
+            if (this.live(epoch)) {
+                const active = message(error) === "BranchActive";
+                this.patch({
+                    error: active ? "BranchActive" : category(error),
+                    notice: active
+                        ? "Close the target’s open session and keep its save, then review removal from another timeline."
+                        : "No timeline was removed. Refresh its saved revision before requesting another preview.",
+                });
+            }
+        } finally {
+            if (this.live(epoch)) this.patch({ busy: false });
+        }
+    }
+    async confirmRetirement(preview: RetirementPreview) {
+        const context = this.context,
+            retire = this.retire;
+        if (
+            !context ||
+            !retire ||
+            context.view !== "lab" ||
+            !this.state.shown ||
+            this.state.busy ||
+            preview !== this.state.retirement ||
+            !this.state.retirementConsent
+        )
+            return;
+        const epoch = ++this.epoch;
+        this.patch({
+            retirement: null,
+            retirementConsent: false,
+            busy: true,
+            error: null,
+            notice: "Saving the reviewed timeline removal…",
+        });
+        let confirmationError: string | null = null;
+        try {
+            await retire({
+                op: "confirm",
+                anchor: retirementAnchor(context),
+                target: preview.target,
+                token: preview.token,
+                consent: true,
+            });
+        } catch (error) {
+            confirmationError = message(error);
+        }
+        // An error can arrive after the transaction. Read the authoritative
+        // catalog once and never reissue this destructive confirmation.
+        if (!this.live(epoch)) return;
+        try {
+            const value = await this.gateway.call({
+                op: "branches",
+                story: context.scope.story,
+            });
+            if (!this.live(epoch)) return;
+            const catalog = decodeBranchCatalog(value, context.scope.story);
+            if (
+                !catalog.branches.some(
+                    (row) =>
+                        row.scope.branch === catalog.root_branch &&
+                        !row.retired,
+                )
+            )
+                throw Error("NotFound");
+            const target = catalog.branches.find((row) =>
+                sameScope(row.scope, preview.target.scope),
+            );
+            const retired = !target || target.retired;
+            this.patch({
+                catalog,
+                busy: false,
+                status: "ready",
+                error: retired ? null : "Retirement unconfirmed",
+                notice: retired
+                    ? "The refreshed catalog confirms this timeline is retired. Remaining timelines keep their retained history."
+                    : confirmationError === "BranchActive"
+                      ? "The timeline is still saved. Close its open session before reviewing a new removal."
+                      : "The timeline is still saved. Review a fresh preview before attempting removal again.",
+            });
+            if (retired) void this.refreshLibrary?.().catch(() => {});
+        } catch {
+            if (this.live(epoch))
+                this.patch({
+                    catalog: null,
+                    busy: false,
+                    status: "error",
+                    error: "Retirement unconfirmed",
+                    notice: "The saved catalog could not be read. Refresh it to check the outcome. Removal was not retried.",
+                });
+        }
+    }
     dispose() {
+        this.cancelRetirement();
         this.disposed = true;
         this.epoch++;
         this.context = null;

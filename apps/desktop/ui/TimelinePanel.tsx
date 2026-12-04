@@ -144,11 +144,117 @@ export function TimelinePanel({
                                               ? `Selected timeline ${row.scope.branch}`
                                               : `Resume timeline ${row.scope.branch}`}
                                     </button>
+                                    {timeline.canRetire(row) && (
+                                        <button
+                                            disabled={
+                                                s.busy || s.retirement !== null
+                                            }
+                                            onClick={() => {
+                                                if (
+                                                    timeline.matchesContext(
+                                                        context,
+                                                    )
+                                                )
+                                                    void timeline.previewRetirement(
+                                                        row.scope.branch,
+                                                    );
+                                            }}
+                                        >
+                                            Review removal of {row.scope.branch}
+                                        </button>
+                                    )}
                                 </li>
                             );
                         })}
                     </ul>
                 </>
+            )}
+            {s.retirement && (
+                <section aria-labelledby="timeline-retirement-title">
+                    <h3 id="timeline-retirement-title">
+                        Review saved timeline removal
+                    </h3>
+                    <p>
+                        <code>{s.retirement.target.scope.branch}</code> at saved
+                        revision {s.retirement.target.expected_revision}
+                    </p>
+                    <p>
+                        Removes {s.retirement.removedCommitted} saved turns and{" "}
+                        {s.retirement.removedDrafts} uncommitted requests.
+                    </p>
+                    {Object.entries(s.retirement.retainedDescendants).length >
+                        0 && (
+                        <>
+                            <p>
+                                These other playable timelines keep their
+                                history.
+                            </p>
+                            <ul>
+                                {Object.entries(
+                                    s.retirement.retainedDescendants,
+                                ).map(([branch, revision]) => (
+                                    <li key={branch}>
+                                        <code>{branch}</code> at revision{" "}
+                                        {revision}
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+                    {Object.entries(s.retirement.retainedHeads).length > 0 && (
+                        <>
+                            <p>These prefixes remain as ancestry.</p>
+                            <ul>
+                                {Object.entries(s.retirement.retainedHeads).map(
+                                    ([branch, revision]) => (
+                                        <li key={branch}>
+                                            <code>{branch}</code> through
+                                            revision {revision}
+                                        </li>
+                                    ),
+                                )}
+                            </ul>
+                        </>
+                    )}
+                    {s.retirement.removedBranches.length > 0 && (
+                        <>
+                            <p>These timeline records are no longer needed.</p>
+                            <ul>
+                                {s.retirement.removedBranches.map((branch) => (
+                                    <li key={branch}>
+                                        <code>{branch}</code>
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+                    <p>{s.retirement.warning}</p>
+                    <label>
+                        <input
+                            type="checkbox"
+                            checked={s.retirementConsent}
+                            onChange={(event) =>
+                                timeline.setRetirementConsent(
+                                    s.retirement!,
+                                    event.target.checked,
+                                )
+                            }
+                        />
+                        I reviewed which history will be removed and which
+                        timelines will stay.
+                    </label>
+                    <button
+                        disabled={s.busy || !s.retirementConsent}
+                        onClick={() =>
+                            void timeline.confirmRetirement(s.retirement!)
+                        }
+                    >
+                        Remove reviewed timeline
+                    </button>
+                    <button onClick={() => timeline.cancelRetirement()}>
+                        Cancel removal
+                    </button>
+                </section>
             )}
         </section>
     );

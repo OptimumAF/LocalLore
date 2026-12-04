@@ -264,6 +264,10 @@
     margin: 0 0 1.5rem;
 }
 
+.shell-library > .shell-page-header:has(.portable-title-preview) {
+    flex-wrap: wrap;
+}
+
 .shell-page-header h1,
 .shell-feature-copy h2,
 .shell-detail-intro h1 {

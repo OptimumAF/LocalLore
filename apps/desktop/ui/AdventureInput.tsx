@@ -22,6 +22,7 @@ interface AdventureInputProps {
     controller: Controller;
     disabled: boolean;
     modelLoaded: boolean;
+    waitingForModel: boolean;
     tools: ReactNode;
     toolsOpen: boolean;
     setToolsOpen: (open: boolean) => void;
@@ -98,6 +99,7 @@ export function AdventureInput({
     play,
     disabled,
     modelLoaded,
+    waitingForModel,
     tools,
     toolsOpen,
     setToolsOpen,
@@ -132,6 +134,7 @@ export function AdventureInput({
         setFeedback(null);
     };
     const submit = async (intent: Intent, confirmation?: AdventureChoice[]) => {
+        if (waitingForModel) return;
         const accepted = await submitReaderTurn(controller, play, intent, {
             kind: mode,
             text: draft,
@@ -159,7 +162,7 @@ export function AdventureInput({
         }
     };
     const send = (answer?: string) => {
-        if (disabled || !draft.trim() || tooLong) return;
+        if (disabled || waitingForModel || !draft.trim() || tooLong) return;
         const skillAnswers =
             review?.skillQuestion && answer
                 ? {
@@ -220,6 +223,7 @@ export function AdventureInput({
             onDraftSelection={recordDraftSelection}
             onSend={() => send()}
             disabled={disabled}
+            sendDisabled={waitingForModel}
             invalid={tooLong}
             status={status}
             toolsOpen={toolsOpen}
@@ -238,14 +242,14 @@ export function AdventureInput({
                                 <SkillTurnAnswer
                                     key={review.skillQuestion.slot}
                                     question={review.skillQuestion}
-                                    disabled={disabled}
+                                    disabled={disabled || waitingForModel}
                                     onAnswer={send}
                                 />
                             )}
                             {review.choices && (
                                 <SceneChoices
                                     choices={review.choices}
-                                    disabled={disabled}
+                                    disabled={disabled || waitingForModel}
                                     onChoice={(choice) =>
                                         void submit(choice.intent)
                                     }

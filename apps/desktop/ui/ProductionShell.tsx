@@ -1411,6 +1411,7 @@ export function ProductionShell({
                             controller={c}
                             play={adventure}
                             onOpenTimeline={openTimelines}
+                            onModelSettings={openSettings}
                             onNewStory={() => {
                                 const back = route.back;
                                 navigate(

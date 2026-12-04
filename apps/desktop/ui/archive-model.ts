@@ -8,6 +8,7 @@ export const archiveErrors = new Set([
     "TooLarge",
     "Conflict",
     "NativeTemplateRetirement",
+    "StoryActive",
     "Cancelled",
     "Busy",
     "Full",
@@ -54,10 +55,12 @@ export interface PreviewToken {
     kind: "export" | "import";
     preview: ArchivePreview;
     warning: string;
+    restore_file_sha256?: string;
 }
 export interface ArchiveResult {
     version: 1;
-    status?: "cancelled" | "exported" | "imported" | "failed";
+    status?: "cancelled" | "exported" | "imported" | "restored" | "failed";
+    restore_file_sha256?: string;
     token?: string;
     kind?: "export" | "import";
     preview?: ArchivePreview;
@@ -106,11 +109,15 @@ export interface ArchiveBinding {
     story: string;
     branch: string;
     payload_sha256: string;
+    restore_file_sha256?: string;
 }
 export function decodeArchiveBinding(value: unknown): ArchiveBinding {
     if (
         !object(value) ||
-        Object.keys(value).length !== 5 ||
+        Object.keys(value).length !==
+            (Object.hasOwn(value, "restore_file_sha256") ? 6 : 5) ||
+        (Object.hasOwn(value, "restore_file_sha256") &&
+            (value.kind !== "import" || !hash(value.restore_file_sha256))) ||
         !uuid(value.token) ||
         typeof value.kind !== "string" ||
         !["export", "import"].includes(String(value.kind)) ||
@@ -129,6 +136,9 @@ export function archiveBinding(preview: PreviewToken): ArchiveBinding {
         story: p.preview.story_id,
         branch: p.preview.root_branch,
         payload_sha256: p.preview.payload_sha256,
+        ...(p.restore_file_sha256
+            ? { restore_file_sha256: p.restore_file_sha256 }
+            : {}),
     });
 }
 // Shared by the visible controller and retained broker outcome validation.
@@ -160,7 +170,11 @@ export function decodeArchiveCompletion(
                 ? result.cleanup_complete
                 : result.staging_cleanup_complete;
         if (isPreview || typeof cleanup !== "boolean") wire();
-    } else if (result.status === "exported" || result.status === "imported") {
+    } else if (
+        result.status === "exported" ||
+        result.status === "imported" ||
+        result.status === "restored"
+    ) {
         if (isPreview || !binding || binding.kind !== kind) wire();
         if (result.status === "exported") {
             if (
@@ -171,7 +185,11 @@ export function decodeArchiveCompletion(
         } else if (
             kind !== "import" ||
             result.root?.story !== binding.story ||
-            result.root.branch !== binding.branch
+            result.root.branch !== binding.branch ||
+            (result.status === "restored"
+                ? !binding.restore_file_sha256 ||
+                  result.restore_file_sha256 !== binding.restore_file_sha256
+                : binding.restore_file_sha256 !== undefined)
         )
             wire();
     }
@@ -194,7 +212,10 @@ function wire(): never {
 export function decodePreview(v: unknown): PreviewToken {
     if (
         !object(v) ||
-        Object.keys(v).length !== 5 ||
+        Object.keys(v).length !==
+            (Object.hasOwn(v, "restore_file_sha256") ? 6 : 5) ||
+        (Object.hasOwn(v, "restore_file_sha256") &&
+            (v.kind !== "import" || !hash(v.restore_file_sha256))) ||
         ["version", "token", "kind", "preview", "warning"].some(
             (key) => !Object.hasOwn(v, key),
         ) ||
@@ -312,9 +333,13 @@ export function decodeStatus(v: unknown): ArchiveStatus {
         if (Object.hasOwn(r, "token")) decodePreview(r);
         else if (
             typeof r.status !== "string" ||
-            !["cancelled", "exported", "imported", "failed"].includes(
-                String(r.status),
-            )
+            ![
+                "cancelled",
+                "exported",
+                "imported",
+                "restored",
+                "failed",
+            ].includes(String(r.status))
         )
             wire();
         if (r.status === "cancelled" && Object.keys(r).length !== 2) wire();
@@ -338,6 +363,18 @@ export function decodeStatus(v: unknown): ArchiveStatus {
                 r.staging_cleanup_complete !== true ||
                 r.pending_workflow_resumed !== false ||
                 r.model_loaded !== false)
+        )
+            wire();
+        if (
+            r.status === "restored" &&
+            (Object.keys(r).length !== 6 ||
+                !object(r.root) ||
+                Object.keys(r.root).length !== 2 ||
+                !id(r.root.story) ||
+                !id(r.root.branch) ||
+                !integer(r.branches, 32) ||
+                !integer(r.committed_turns, 4096) ||
+                !hash(r.restore_file_sha256))
         )
             wire();
         if (

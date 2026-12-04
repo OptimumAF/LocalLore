@@ -1,4 +1,7 @@
-import { refreshImportedResponses } from "./desktop-preferences";
+import {
+    refreshImportedResponses,
+    refreshRestoredReaderPreferences,
+} from "./desktop-preferences";
 import {
     archiveErrors,
     archiveBinding,
@@ -28,6 +31,7 @@ export class ArchiveController {
         result: null as ArchiveResult | null,
         error: null as string | null,
         notice: "",
+        restoreNeedsReopen: false,
     };
     private listeners = new Set<() => void>();
     private epoch = 0;
@@ -68,6 +72,7 @@ export class ArchiveController {
             consent: false,
             error: null,
             notice: "",
+            restoreNeedsReopen: false,
         });
         if (preview) this.discard(preview.token);
         if (operation?.running)
@@ -104,7 +109,11 @@ export class ArchiveController {
         const n = e instanceof Error ? e.message : String(e);
         return archiveErrors.has(n) ? n : "Wire";
     }
-    private async action(command: ArchiveCommand, basis?: ExportBasis) {
+    private async action(
+        command: ArchiveCommand,
+        basis?: ExportBasis,
+        restoreRemoved = false,
+    ) {
         if (
             !this.allowed ||
             this.state.busy ||
@@ -121,6 +130,7 @@ export class ArchiveController {
             error: null,
             status: null,
             result: null,
+            restoreNeedsReopen: false,
             notice: isPreview
                 ? "Reading one private archive snapshot..."
                 : "Explicit private transfer in progress. Native dialog cancellation uses its Cancel button.",
@@ -151,8 +161,19 @@ export class ArchiveController {
                 await this.invoke(
                     command,
                     isPreview
-                        ? (basis ?? {})
-                        : { token: preview!.token, consent: true },
+                        ? restoreRemoved
+                            ? { restoreRemoved }
+                            : (basis ?? {})
+                        : {
+                              token: preview!.token,
+                              consent: true,
+                              ...(preview!.restore_file_sha256
+                                  ? {
+                                        restoreFileSha256:
+                                            preview!.restore_file_sha256,
+                                    }
+                                  : {}),
+                          },
                 ),
             );
             const operation = status.operation_id;
@@ -186,10 +207,19 @@ export class ArchiveController {
                 throw Error(status.error);
             }
             const result = completion(status);
+            if (result.token && !!result.restore_file_sha256 !== restoreRemoved)
+                throw Error("Wire");
             let wordingLoaded = true;
             if (result.status === "imported" && result.root) {
                 try {
                     await refreshImportedResponses(result.root.story);
+                } catch {
+                    wordingLoaded = false;
+                }
+                if (epoch !== this.epoch) return;
+            } else if (result.status === "restored") {
+                try {
+                    await refreshRestoredReaderPreferences();
                 } catch {
                     wordingLoaded = false;
                 }
@@ -211,6 +241,8 @@ export class ArchiveController {
                     preview: null,
                     consent: false,
                     result,
+                    restoreNeedsReopen:
+                        result.status === "restored" && !wordingLoaded,
                     error:
                         result.status === "failed"
                             ? (result.error ?? "Wire")
@@ -220,13 +252,21 @@ export class ArchiveController {
                             ? wordingLoaded
                                 ? "Imported as a saved story. Open it to continue."
                                 : "Adventure imported. Restart LocalLore to read its saved dialogue."
-                            : result.status === "exported"
-                              ? "Private playable archive published. This file preserves the captured history; later play does not update it."
-                              : result.status === "cancelled"
-                                ? "Native file selection cancelled. No transfer occurred."
-                                : "Transfer failed. Check cleanup status; no automatic retry.",
+                            : result.status === "restored"
+                              ? wordingLoaded
+                                  ? "Original adventure restored. Open it from Library."
+                                  : "Adventure restored. Close and reopen LocalLore to load its saved dialogue."
+                              : result.status === "exported"
+                                ? "Private playable archive published. This file preserves the captured history; later play does not update it."
+                                : result.status === "cancelled"
+                                  ? "Native file selection cancelled. No transfer occurred."
+                                  : "Transfer failed. Check cleanup status; no automatic retry.",
                 });
-                if (result.status === "imported" && epoch === this.epoch)
+                if (
+                    (result.status === "imported" ||
+                        (result.status === "restored" && wordingLoaded)) &&
+                    epoch === this.epoch
+                )
                     await this.refreshLibrary();
             }
         } catch (e) {
@@ -247,8 +287,8 @@ export class ArchiveController {
             expectedRevision,
         });
     }
-    previewImport() {
-        return this.action("archive_import_preview");
+    previewImport(restoreRemoved = false) {
+        return this.action("archive_import_preview", undefined, restoreRemoved);
     }
     confirm() {
         return this.action(

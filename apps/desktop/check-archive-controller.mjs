@@ -14,7 +14,7 @@ const file = path.join(output, `archive-${randomUUID()}.cjs`),
     result = await build({
         stdin: {
             contents:
-                'export {ArchiveController} from "./ui/archive-controller";export {ArchivePanel} from "./ui/ArchivePanel";export {decodePreview,decodeStatus,decodeArchiveCompletion} from "./ui/archive-model";export {BrokerRetention} from "./ui/broker-retention";export {createElement} from "react";export {renderToStaticMarkup} from "react-dom/server";',
+                'export {ArchiveController} from "./ui/archive-controller";export {ArchivePanel} from "./ui/ArchivePanel";export {decodePreview,decodeStatus,decodeArchiveCompletion} from "./ui/archive-model";export {BrokerRetention} from "./ui/broker-retention";export {initializePlayerPreferences,getPlayerPreferenceGeneration,getPlayerPreference,writePlayerPreference} from "./ui/desktop-preferences";export {createElement} from "react";export {renderToStaticMarkup} from "react-dom/server";',
             resolveDir: root,
             loader: "tsx",
         },
@@ -31,6 +31,10 @@ const {
     decodeStatus,
     decodeArchiveCompletion,
     BrokerRetention,
+    initializePlayerPreferences,
+    getPlayerPreferenceGeneration,
+    getPlayerPreference,
+    writePlayerPreference,
     createElement,
     renderToStaticMarkup,
 } = (await import(pathToFileURL(file).href)).default;
@@ -626,6 +630,127 @@ assert.deepEqual(playerCalls[1], {
 });
 assert.equal(playerArchive.get().result.status, "imported");
 assert.equal(refreshed, 1);
+
+const exactFile = "b".repeat(64);
+const restorePreview = {
+    ...preview,
+    preview: { ...preview.preview, title: "Lantern Quay backup" },
+    restore_file_sha256: exactFile,
+};
+const oldKey = "locallore.reader-notes.v1.story:synthetic";
+const draftKey = 'locallore.reader.draft.v1:["synthetic","main","player"]';
+let generation = 3;
+let values = { [oldKey]: "stale local value" };
+const restoreCalls = [];
+let restoreRefreshed = 0;
+const restoreInvoke = async (command, args) => {
+    restoreCalls.push({ command, args });
+    if (command === "player_preferences") {
+        if (args.changes) {
+            assert.equal(args.generation, 4);
+            Object.assign(values, args.changes);
+            return values;
+        }
+        assert.equal(args.seed, null);
+        return { generation, values };
+    }
+    if (command === "archive_import_preview") {
+        assert.deepEqual(args, { restoreRemoved: true });
+        return {
+            version: 1,
+            operation_id: 9,
+            running: false,
+            phase: "completed",
+            error: null,
+            result: restorePreview,
+        };
+    }
+    if (command === "archive_import") {
+        assert.deepEqual(args, {
+            token,
+            consent: true,
+            restoreFileSha256: exactFile,
+        });
+        generation = 4;
+        values = {};
+        return {
+            version: 1,
+            operation_id: 10,
+            running: false,
+            phase: "completed",
+            error: null,
+            result: {
+                version: 1,
+                status: "restored",
+                root: scope,
+                branches: 1,
+                committed_turns: 1,
+                restore_file_sha256: exactFile,
+            },
+        };
+    }
+    throw Error(command);
+};
+await initializePlayerPreferences(restoreInvoke);
+assert.equal(getPlayerPreferenceGeneration(), 3);
+assert.equal(getPlayerPreference(oldKey), "stale local value");
+const restoreArchive = new ArchiveController(restoreInvoke, async () => {
+    restoreRefreshed++;
+});
+restoreArchive.contextChanged("restore|library", true, false);
+restoreArchive.show();
+await restoreArchive.previewImport(true);
+const restoreHtml = renderToStaticMarkup(
+    createElement(ArchivePanel, {
+        archive: restoreArchive,
+        controller: { get: () => ({}), selected: () => null },
+        context: "restore|library",
+        allowed: true,
+        onOpenImportedStory: () => {},
+    }),
+);
+assert.match(restoreHtml, /disabled="">Restore original adventure<\/button>/);
+await restoreArchive.confirm();
+assert.equal(
+    restoreCalls.filter((x) => x.command === "archive_import").length,
+    0,
+);
+restoreArchive.consent(true);
+await restoreArchive.confirm();
+assert.equal(restoreArchive.get().result.status, "restored");
+assert.equal(restoreArchive.get().restoreNeedsReopen, false);
+assert.equal(restoreRefreshed, 1);
+assert.equal(getPlayerPreferenceGeneration(), 4);
+assert.equal(getPlayerPreference(oldKey), undefined);
+await writePlayerPreference(draftKey, "New first line.\nNew second line.");
+assert.equal(values[draftKey], "New first line.\nNew second line.");
+const incorrect = decodeStatus({
+    version: 1,
+    operation_id: 11,
+    running: false,
+    phase: "completed",
+    error: null,
+    result: {
+        version: 1,
+        status: "restored",
+        root: scope,
+        branches: 1,
+        committed_turns: 1,
+        restore_file_sha256: "c".repeat(64),
+    },
+});
+assert.throws(
+    () =>
+        decodeArchiveCompletion(incorrect, "archive_import", {
+            token,
+            kind: "import",
+            story: scope.story,
+            branch: scope.branch,
+            payload_sha256: preview.preview.payload_sha256,
+            restore_file_sha256: exactFile,
+        }),
+    /Wire/,
+);
 
 console.log(
     "PASS: actual archive controller stale-context/consent and strict private metadata fences; inert React previews, including import-only Play with explicit consent (native doubles).",

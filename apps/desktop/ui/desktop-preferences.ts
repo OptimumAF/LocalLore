@@ -173,6 +173,35 @@ export async function refreshImportedResponses(story: string) {
     for (const listener of listeners) listener();
 }
 
+export async function refreshRestoredReaderPreferences() {
+    const previous = store;
+    if (!previous) throw Error("Reopen LocalLore to load the restored story.");
+    await Promise.allSettled([...writes.values()]);
+    const current = versionedSnapshot(
+        await previous.invoke("player_preferences", {
+            changes: null,
+            seed: null,
+            versioned: true,
+        }),
+    );
+    if (
+        store !== previous ||
+        writes.size ||
+        current.generation !== previous.generation + 1
+    )
+        throw Error("Reopen LocalLore to load the restored story.");
+    store = { invoke: previous.invoke, generation: current.generation };
+    saved.clear();
+    for (const [key, edit] of edits) {
+        if (edit.status !== "error") edits.delete(key);
+    }
+    for (const [key, value] of Object.entries(current.values)) {
+        saved.set(key, value);
+        if (!edits.has(key)) edits.set(key, { value, status: "saved" });
+    }
+    for (const listener of listeners) listener();
+}
+
 export function getPlayerPreference(key: string) {
     return saved.get(key);
 }

@@ -86,6 +86,10 @@ pub(crate) fn recover_cold_story_cleanup(canon: &Path) -> Result<(), &'static st
     )
 }
 
+pub(crate) fn native_archive_file_identity(path: &Path) -> Result<[u64; 2], String> {
+    cleanup::catalog_identity(path).map_err(str::to_owned)
+}
+
 pub(crate) fn native_template_resources(
     canon: &Path,
     story: &str,

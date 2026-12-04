@@ -5,7 +5,7 @@ mod archive_v3_tests;
 
 use crate::{exports, lease::WindowLease};
 use locallore_storage::{
-    playable_archive::{ARCHIVE_VERSION, SUPPORTED_ARCHIVE_VERSIONS},
+    playable_archive::{NativeTemplateRestorePlan, ARCHIVE_VERSION, SUPPORTED_ARCHIVE_VERSIONS},
     validate_archive, ArchivePreview, Store, ValidatedArchive,
 };
 use serde_json::{json, Value};
@@ -142,6 +142,12 @@ enum Data {
         bytes: Vec<u8>,
         validated: Box<ValidatedArchive>,
     },
+    Restore(Box<PreparedRestore>),
+}
+struct PreparedRestore {
+    store: Store,
+    plan: NativeTemplateRestorePlan,
+    files: [[u64; 2]; 2],
 }
 struct Preview {
     epoch: u64,
@@ -242,7 +248,10 @@ impl Work {
             self.check()?;let mut s=self.broker.state.lock().map_err(|_|"ArchiveInternal")?;
             s.tokens.retain(|_,p|p.epoch==self.epoch&&p.created.elapsed()<TTL);
             if s.tokens.len()>=2{return Err("ArchivePreviewLimit".into())}
-            let token=id()?;let value=json!({"version":1,"token":token,"kind":if matches!(data,Data::Export(_)){"export"}else{"import"},"preview":preview,"warning":PRIVATE});
+            let token=id()?;let mut value=json!({"version":1,"token":token,"kind":if matches!(data,Data::Export(_)){"export"}else{"import"},"preview":preview,"warning":PRIVATE});
+            if let Data::Restore(restore) = &data {
+                value["restore_file_sha256"] = json!(restore.plan.archive_sha256());
+            }
             s.tokens.insert(token,Preview{epoch:self.epoch,created:Instant::now(),preview,data});Ok(value)
         })
     }
@@ -253,10 +262,8 @@ impl Work {
         self.lease.dispatch(self.epoch, || {
             self.check()?;
             let mut s = self.broker.state.lock().map_err(|_| "ArchiveInternal")?;
-            let p = s.tokens.get(token).ok_or("UnknownArchivePreview")?;
-            if p.epoch != self.epoch || p.created.elapsed() >= TTL {
-                return Err("UnknownArchivePreview".into());
-            }
+            s.tokens
+                .retain(|_, p| p.epoch == self.epoch && p.created.elapsed() < TTL);
             s.tokens
                 .remove(token)
                 .ok_or_else(|| "UnknownArchivePreview".into())
@@ -533,6 +540,100 @@ pub fn preview_input(w: &Work, path: Option<PathBuf>) -> Result<Value> {
         },
     )
 }
+pub fn validate_restore_sha256(value: Option<&str>) -> Result<()> {
+    if value.is_some_and(|hash| {
+        hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }) {
+        return Err("InvalidArchiveInput".into());
+    }
+    Ok(())
+}
+
+fn restore_identities(catalog: &Path, preferences: &Path) -> Result<[[u64; 2]; 2]> {
+    let identity = |path| {
+        crate::player_preferences::native_archive_file_identity(path)
+            .map_err(|_| "NativeTemplateRetirement".to_owned())
+    };
+    let files = [identity(catalog)?, identity(preferences)?];
+    if files[0] == files[1] {
+        return Err("NativeTemplateRetirement".into());
+    }
+    Ok(files)
+}
+
+pub fn preview_restore_input(
+    w: &Work,
+    path: Option<PathBuf>,
+    destination: &Path,
+    host: &locallore::host::Host,
+) -> Result<Value> {
+    let Some(path) = path else {
+        return Ok(json!({"version":1,"status":"cancelled"}));
+    };
+    w.phase("validating")?;
+    let bytes = read_input(&path)?;
+    let accepted = validate_archive(&bytes, &|| w.cancelled()).map_err(error)?;
+    let preview = accepted.preview().clone();
+    drop(accepted);
+    host.review_inactive_story(&preview.story_id, || Ok(()))?;
+    let preferences = destination.with_file_name(crate::selected_story_preference::FILE_NAME);
+    let _catalog = pin(destination)?;
+    let _sidecar = pin(&preferences)?;
+    let files = restore_identities(destination, &preferences)?;
+    let store = Store::open_application(destination).map_err(error)?;
+    let plan = store
+        .prepare_native_template_restore(&bytes, files[0], &|| w.cancelled())
+        .map_err(error)?;
+    w.preview(
+        preview,
+        Data::Restore(Box::new(PreparedRestore { store, plan, files })),
+    )
+}
+
+pub fn restore(
+    w: &Work,
+    token: &str,
+    confirmed_sha256: &str,
+    destination: &Path,
+    host: &locallore::host::Host,
+) -> Result<Value> {
+    validate_restore_sha256(Some(confirmed_sha256))?;
+    let captured = w.take(token)?;
+    let Data::Restore(prepared) = captured.data else {
+        return Err("InvalidArchiveInput".into());
+    };
+    w.phase("importing")?;
+    host.review_inactive_story(&captured.preview.story_id, || Ok(()))?;
+    let preferences = destination.with_file_name(crate::selected_story_preference::FILE_NAME);
+    let _catalog = pin(destination)?;
+    let _sidecar = pin(&preferences)?;
+    let files = restore_identities(destination, &preferences)?;
+    if files != prepared.files {
+        return Err("NativeTemplateRetirement".into());
+    }
+    space(
+        destination.parent().ok_or("UnsafeArchivePath")?,
+        96 * 1024 * 1024,
+    )?;
+    let PreparedRestore {
+        mut store, plan, ..
+    } = *prepared;
+    let restored = store
+        .commit_native_template_restore(plan, confirmed_sha256, files[0], &|| w.cancelled())
+        .map_err(error)?;
+    Ok(json!({
+        "version": 1,
+        "status": "restored",
+        "root": restored.root,
+        "branches": restored.branches,
+        "committed_turns": restored.committed_turns,
+        "restore_file_sha256": confirmed_sha256,
+    }))
+}
+
 fn writable_file(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);

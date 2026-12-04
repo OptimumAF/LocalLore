@@ -431,7 +431,7 @@ enum Disposition {
     Held,
 }
 
-fn catalog_identity(path: &Path) -> Result<[u64; 2], &'static str> {
+pub(super) fn catalog_identity(path: &Path) -> Result<[u64; 2], &'static str> {
     let metadata = std::fs::symlink_metadata(path).map_err(|_| "CatalogIdentity")?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err("CatalogIdentity");
@@ -1090,11 +1090,86 @@ mod native_cleanup_oracle {
             .unwrap();
         drop(sidecar);
 
-        let choice = prepare(&store);
-        let restored = store
-            .commit_native_template_restore(choice, &exact_digest, identity, &|| false)
-            .unwrap();
-        assert_eq!(restored.root, fixture.target);
+        drop(store);
+        #[cfg(windows)]
+        {
+            use crate::{archive, lease::WindowLease};
+            let selected = fixture.directory.join("chosen-backup.json");
+            std::fs::write(&selected, archive.bytes()).unwrap();
+            let host =
+                std::sync::Arc::new(locallore_workspace::open(&fixture.canon, true).unwrap());
+            let broker = std::sync::Arc::new(archive::ArchiveBroker::default());
+            let lease = std::sync::Arc::new(WindowLease::default());
+            let epoch = lease.begin().unwrap();
+            let done = |initial: Value| {
+                let id = initial["operation_id"].as_u64().unwrap();
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                loop {
+                    let state = broker.status(&lease, epoch, id).unwrap();
+                    if state["running"] == false {
+                        break state;
+                    }
+                    assert!(std::time::Instant::now() < end);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            let preview = || {
+                let host = host.clone();
+                let catalog = fixture.canon.clone();
+                let file = selected.clone();
+                done(
+                    broker
+                        .start(lease.clone(), epoch, move |w| {
+                            archive::preview_restore_input(w, Some(file), &catalog, &host)
+                        })
+                        .unwrap(),
+                )
+            };
+            let reviewed = preview();
+            assert!(reviewed["error"].is_null(), "{reviewed}");
+            assert_eq!(reviewed["result"]["restore_file_sha256"], exact_digest);
+            let token = reviewed["result"]["token"].as_str().unwrap().to_owned();
+            let catalog = fixture.canon.clone();
+            let ordinary = done(
+                broker
+                    .start(lease.clone(), epoch, move |w| {
+                        archive::import(w, &token, &catalog)
+                    })
+                    .unwrap(),
+            );
+            assert_eq!(ordinary["error"], "InvalidArchiveInput");
+
+            let reviewed = preview();
+            assert!(reviewed["error"].is_null(), "{reviewed}");
+            let token = reviewed["result"]["token"].as_str().unwrap().to_owned();
+            let catalog = fixture.canon.clone();
+            let hash = exact_digest.clone();
+            let restored = done(
+                broker
+                    .start(lease.clone(), epoch, move |w| {
+                        archive::restore(w, &token, &hash, &catalog, &host)
+                    })
+                    .unwrap(),
+            );
+            assert!(restored["error"].is_null(), "{restored}");
+            assert_eq!(restored["result"]["status"], "restored");
+            assert_eq!(
+                restored["result"]["root"],
+                serde_json::to_value(&fixture.target).unwrap()
+            );
+            assert_eq!(restored["result"]["restore_file_sha256"], exact_digest);
+            broker.drain(epoch);
+        }
+        #[cfg(not(windows))]
+        {
+            let mut store = Store::open(&fixture.canon, None).unwrap();
+            let choice = prepare(&store);
+            let restored = store
+                .commit_native_template_restore(choice, &exact_digest, identity, &|| false)
+                .unwrap();
+            assert_eq!(restored.root, fixture.target);
+        }
+        let store = Store::open(&fixture.canon, None).unwrap();
         assert!(matches!(
             store.prepare_native_template_restore(archive.bytes(), identity, &|| false),
             Err(ArchiveError::Conflict)

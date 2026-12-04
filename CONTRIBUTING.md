@@ -4,7 +4,11 @@ Thank you for helping build LocalLore. Check the [roadmap and status ticket #3](
 
 ## Pick a small, useful change
 
-Read the README, governance policy, agent instructions, [ticket workflow](docs/ISSUE_WORKFLOW.md), and relevant milestone/task ticket including recent claims. For substantial work, open a proposal before building a large implementation. Reference the ticket and stable Mxx.yy task ID, and describe scope, acceptance criteria, and affected interfaces. Claim task IDs, branch, and owned paths in a ticket comment before editing; avoid overlapping ownership. Community reviews and reproducible device measurements are useful even without code contributions.
+Browse the [good first issues](https://github.com/OptimumAF/LocalLore/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) for a bounded change. Look for a clear scope and a way to verify the result before claiming it. Use invented examples and public source when sharing evidence.
+
+Read the [README](README.md), [governance policy](GOVERNANCE.md), [agent instructions](AGENTS.md), and [ticket workflow](docs/ISSUE_WORKFLOW.md). Check the relevant milestone ticket and recent claims before editing. Reference the ticket and stable task ID in your claim, along with the branch and files you plan to change. For substantial work, open a proposal and use the [ADR template](docs/adr/0000-template.md) to describe options, risks, and verification. The [code of conduct](CODE_OF_CONDUCT.md) explains participation and how to raise concerns.
+
+Community reviews and reproducible device measurements are useful even without code contributions.
 
 Use a fork and a feature branch. Do not request administrator access to make a normal contribution. No contributor gets merge or release rights automatically. The owner makes final upstream decisions.
 

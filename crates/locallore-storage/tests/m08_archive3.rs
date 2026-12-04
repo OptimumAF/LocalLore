@@ -11,6 +11,7 @@ use locallore_storage::{
     derived_memory::MemoryError,
     memory_jobs::{
         Domain2MemoryChunkClaim, Domain2MemoryClosure, Domain2MemoryPrefixClaim, MemoryJobRequest,
+        MemoryJobStatus,
     },
     validate_archive, ArchiveError, ForkRequest, StorageError, Store, TurnError,
 };
@@ -548,6 +549,156 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         Err(MemoryError::Stale)
     );
     equal_engine(&reopened.resume(&control).unwrap().engine, &kept);
+}
+
+#[test]
+fn corrected_actor_job_reopens_without_crossing_observers_or_touching_legacy_work() {
+    let temp = Temp::new();
+    let mut store = temp.open("jobs.sqlite");
+    let root = create(&mut store, "quay-jobs");
+    wait(&mut store, &root, "before-correction");
+    let legacy = MemoryJobRequest {
+        scope: root.clone(),
+        observer: "player".into(),
+        expected_head: 1,
+    };
+    let legacy_job = store.ensure_memory_job(&legacy, &|| false).unwrap();
+    let legacy_step = store
+        .prepare_memory_job_step(&legacy_job.handle, &|| false)
+        .unwrap();
+    let legacy_job = store
+        .publish_memory_job_step(legacy_step, &|| false)
+        .unwrap();
+    assert_eq!(legacy_job.status, MemoryJobStatus::Complete);
+
+    let (child, _) = author(
+        &mut store,
+        &root,
+        "amended",
+        "OBSERVED_A",
+        "CORRECTED_PRIVATE_FACT",
+    );
+    let before = store.resume(&child).unwrap().engine;
+    let mut use_player = MemoryJobRequest {
+        scope: child.clone(),
+        observer: "player".into(),
+        expected_head: before.revision(),
+    };
+    let job = store
+        .ensure_selected_domain2_memory_job(&use_player, &before, &|| false)
+        .unwrap();
+    let stale_step = store
+        .prepare_memory_job_step(&job.handle, &|| false)
+        .unwrap();
+    apply(
+        &mut store,
+        &child,
+        "discover-correction",
+        vec![Command::Discover {
+            fact: "relic-location".into(),
+        }],
+    );
+    assert_eq!(
+        store.publish_memory_job_step(stale_step, &|| false),
+        Err(MemoryError::Stale)
+    );
+
+    let selected = store.resume(&child).unwrap().engine;
+    use_player.expected_head = selected.revision();
+    let retargeted = store
+        .ensure_selected_domain2_memory_job(&use_player, &selected, &|| false)
+        .unwrap();
+    assert_eq!(retargeted.handle.id(), job.handle.id());
+    assert_eq!(retargeted.next_from, 0);
+    assert!(retargeted.generation > job.generation);
+    let use_sable = MemoryJobRequest {
+        observer: "sable".into(),
+        ..use_player.clone()
+    };
+    let sable_job = store
+        .ensure_selected_domain2_memory_job(&use_sable, &selected, &|| false)
+        .unwrap();
+    assert_ne!(sable_job.handle.id(), job.handle.id());
+    for handle in [&retargeted.handle, &sable_job.handle] {
+        let step = store.prepare_memory_job_step(handle, &|| false).unwrap();
+        let completed = store.publish_memory_job_step(step, &|| false).unwrap();
+        assert_eq!(completed.status, MemoryJobStatus::Complete);
+        assert_eq!(completed.next_from, selected.revision());
+    }
+    let use_mira = MemoryJobRequest {
+        observer: "mira".into(),
+        ..use_player.clone()
+    };
+    let mira_job = store
+        .ensure_selected_domain2_memory_job(&use_mira, &selected, &|| false)
+        .unwrap();
+    let cancelled_step = store
+        .prepare_memory_job_step(&mira_job.handle, &|| false)
+        .unwrap();
+    assert_eq!(
+        store
+            .cancel_memory_job(&mira_job.handle, &|| false)
+            .unwrap()
+            .status,
+        MemoryJobStatus::Cancelled
+    );
+    assert_eq!(
+        store.publish_memory_job_step(cancelled_step, &|| false),
+        Err(MemoryError::Stale)
+    );
+    assert_eq!(
+        store
+            .memory_job_status(&legacy_job.handle, &|| false)
+            .unwrap(),
+        legacy_job
+    );
+    equal_engine(&store.resume(&child).unwrap().engine, &selected);
+    drop(store);
+
+    let mut reopened = temp.open("jobs.sqlite");
+    equal_engine(&reopened.resume(&child).unwrap().engine, &selected);
+    assert_eq!(
+        reopened
+            .lookup_domain2_memory_job(&use_mira, &selected, &|| false)
+            .unwrap()
+            .unwrap()
+            .status,
+        MemoryJobStatus::Cancelled
+    );
+    assert_eq!(
+        reopened.memory_job_status(&job.handle, &|| false),
+        Err(MemoryError::NotFound)
+    );
+    let audit = rusqlite::Connection::open_with_flags(
+        temp.0.join("jobs.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    for (request, handle, observes) in [
+        (&use_player, &retargeted.handle, true),
+        (&use_sable, &sable_job.handle, false),
+    ] {
+        let looked_up = reopened
+            .lookup_domain2_memory_job(request, &selected, &|| false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(looked_up.handle.id(), handle.id());
+        assert_eq!(looked_up.status, MemoryJobStatus::Complete);
+        let planned = reopened
+            .plan_next_domain2_memory_packet(request, &selected, 0, &|| false)
+            .unwrap()
+            .unwrap();
+        let (method, version, packet): (String, u16, String) = audit.query_row(
+            "SELECT j.method,j.summary_version,p.packet_json FROM memory_jobs j INNER JOIN memory_job_packets p ON j.job_id=p.job_id WHERE j.job_id=?1",
+            [i64::try_from(handle.id()).unwrap()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(method, "deterministic-actor-observation-extractive-v3");
+        assert_eq!(version, 3);
+        assert_eq!(packet.as_bytes(), planned.packet().bytes());
+        assert_eq!(packet.contains("CORRECTED_PRIVATE_FACT"), observes);
+        assert!(!packet.contains("PRIVATE_AUTHOR_REASON"));
+    }
 }
 
 #[test]

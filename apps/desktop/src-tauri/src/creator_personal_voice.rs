@@ -13,7 +13,9 @@ pub(super) fn interpret(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    if let Some(line) = describe_current_place(scene, draft, &mut generate) {
+    if let Some(line) = describe_tool_use(scene, draft, &mut generate)
+        .or_else(|| describe_current_place(scene, draft, &mut generate))
+    {
         return accepted_words(draft, line, None, profile, &checked);
     }
     let tokens: Vec<_> = draft.split(|c: char| !c.is_alphanumeric())
@@ -121,6 +123,75 @@ fn accepted_words(
 }
 
 
+fn describe_tool_use(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?.to_lowercase();
+    let text = question
+        .split_once(',')
+        .filter(|(name, _)| {
+            *name == scene.speaker.to_lowercase()
+                || scene.speaker.split_whitespace().next().is_some_and(|first| {
+                    *name == first.to_lowercase()
+                })
+        })
+        .map_or(question.as_str(), |(_, text)| text)
+        .trim();
+    if text.contains(['?', '!', '.', '\n', ';']) {
+        return None;
+    }
+    let terms: Vec<_> = text
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|term| !term.is_empty())
+        .collect();
+    if !matches!(
+        terms.as_slice(),
+        ["how" | "what", "can" | "could" | "would", "i" | "we" | "you", "use", ..]
+            | ["what", "can" | "could", "i" | "we", "do", "with", ..]
+    ) {
+        return None;
+    }
+
+    let mut facts = Vec::new();
+    for (name, uses) in &scene.props {
+        let name_words: Vec<_> = name
+            .split(|ch: char| !ch.is_alphanumeric())
+            .filter(|term| !term.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        if !name_words.is_empty() && terms.windows(name_words.len()).any(|words| {
+            words.iter().copied().eq(name_words.iter().map(String::as_str))
+        }) {
+            facts.extend(tool_facts(name, uses));
+        }
+    }
+    facts.truncate(6);
+    select_scene_fact(
+        &facts,
+        format!(
+            "You are {} in {}. The visitor asks: {}. Choose a use of the named tool that answers the question. No test has happened. Choose the number from these shared facts:",
+            scene.speaker, scene.here, json!(draft),
+        ),
+        generate,
+    )
+    .cloned()
+}
+
+fn tool_facts<'a>(name: &'a str, uses: &'a [String]) -> impl Iterator<Item = String> + 'a {
+    uses.iter()
+        .take(2)
+        .filter(|action| !action.contains(['?', '!', '“', '”', '"']))
+        .map(|action| {
+            format!(
+                "The {} can {}.",
+                name.to_lowercase(),
+                action.trim_end_matches('.').to_lowercase()
+            )
+        })
+}
+
 // A rehearsal of an explanation is speech about what this person can see.
 // A selected authored detail cannot establish that a visitor was told or moved.
 fn describe_current_place(
@@ -159,17 +230,7 @@ fn describe_current_place(
     // Practical objects are already approved for the speaker's current place.
     // The listed affordance is possible here. The reply does not perform it.
     for (name, uses) in scene.props.iter().take(2) {
-        for action in uses
-            .iter()
-            .take(2)
-            .filter(|action| !action.contains(['?', '!', '“', '”', '"']))
-        {
-            facts.push(format!(
-                "The {} can {}.",
-                name.to_lowercase(),
-                action.trim_end_matches('.').to_lowercase()
-            ));
-        }
+        facts.extend(tool_facts(name, uses));
     }
     let useful_affordances = facts.len();
     for line in scene
@@ -208,6 +269,27 @@ fn describe_current_place(
             }
         }
     }
+    let fact = select_scene_fact(
+        &facts,
+        format!(
+            "You are {} in {}. The visitor asks for your example of how to introduce this place: {}. Select the most useful thing in the current scene to point out. Choose a detail that helps explain what the place does. Choose the number from these shared facts:",
+            scene.speaker, scene.here, json!(draft),
+        ),
+        generate,
+    )?;
+    let introduction = if explaining {
+        "I’d show them how we use what’s here."
+    } else {
+        "I’d point this out."
+    };
+    Some(format!("{introduction} {fact}"))
+}
+
+fn select_scene_fact<'a>(
+    facts: &'a [String],
+    prompt: String,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<&'a String> {
     if facts.is_empty() {
         return None;
     }
@@ -218,10 +300,7 @@ fn describe_current_place(
         .collect::<Vec<_>>();
     let generated = generate(Generation {
         role: Role::Narrator,
-        prompt: format!(
-            "You are {} in {}. The visitor asks for your example of how to introduce this place: {}.              Select the most useful thing in the current scene to point out. Choose a detail that helps              explain what the place does. Choose the number from these shared facts: {}.              Return only a choice number in JSON.",
-            scene.speaker, scene.here, json!(draft), json!(choices),
-        ),
+        prompt: format!("{prompt} {}. Return only a choice number in JSON.", json!(choices)),
         max_tokens: 24,
         schema: Some(json!({
             "type": "object", "additionalProperties": false,
@@ -230,11 +309,5 @@ fn describe_current_place(
         })),
     }).ok()?;
     let chosen = serde_json::from_str::<Value>(&generated).ok()?["choice"].as_u64()?;
-    let fact = facts.get(usize::try_from(chosen).ok()?)?;
-    let introduction = if explaining {
-        "I’d show them how we use what’s here."
-    } else {
-        "I’d point this out."
-    };
-    Some(format!("{introduction} {fact}"))
+    facts.get(usize::try_from(chosen).ok()?)
 }

@@ -6,7 +6,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub(super) const RECEIPT_PREFIX: &str = "locallore.native-template-cleanup.v1:";
+pub(super) use locallore_storage::{
+    NATIVE_TEMPLATE_CLEANUP_PREFIX as RECEIPT_PREFIX,
+    NATIVE_TEMPLATE_PENDING_PREFIX as PENDING_PREFIX,
+};
 const RETIRED_LANTERN: &str = "retired:lantern-quay-adventure-v1";
 const RECENT: &str = "locallore.recent-sessions.v1";
 const PREVIEWS: &str = "locallore.session-previews.v1";
@@ -143,8 +146,6 @@ fn retired_stories(connection: &Connection) -> rusqlite::Result<BTreeSet<String>
     }
     Ok(retired)
 }
-
-pub(super) const PENDING_PREFIX: &str = "locallore.native-template-pending.v1:";
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]

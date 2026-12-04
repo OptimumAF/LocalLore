@@ -599,6 +599,7 @@ fn archive_error(error: ArchiveError) -> &'static str {
         ArchiveError::Integrity => "Integrity",
         ArchiveError::TooLarge => "TooLarge",
         ArchiveError::Conflict => "Conflict",
+        ArchiveError::NativeTemplateRetirement => "NativeTemplateRetirement",
         ArchiveError::Cancelled => "Cancelled",
         ArchiveError::Busy => "Busy",
         ArchiveError::Full => "Full",

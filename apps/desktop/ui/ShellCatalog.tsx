@@ -1342,6 +1342,13 @@ export function AuthoredDetails({
     const [selectedOpening, setSelectedOpening] = useState("");
     const alternatives = creatorOpenings(title);
     const stats = title.creator_rules?.stats ?? [];
+    const byline = [
+        titleSource(title),
+        title.publication && `Edition ${title.publication.edition}`,
+        title.publication?.creator,
+    ]
+        .filter(Boolean)
+        .join(" · ");
     const defaultStarted = items.some(
         (item) => item.title && item.branch === title.scope.branch,
     );
@@ -1359,7 +1366,7 @@ export function AuthoredDetails({
                     <small>{titleCategory(title)}</small>
                     <h1 id="shell-title-heading">{title.title}</h1>
                     <p>{title.description}</p>
-                    <p>{titleSource(title)}</p>
+                    <p>{byline}</p>
                     <ListingMetadata title={title} />
                     <DetailSessions
                         resume={resume}

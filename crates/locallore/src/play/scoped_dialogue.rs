@@ -265,7 +265,17 @@ fn question<'a>(
 
 #[cfg(feature = "host")]
 pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
-    question(engine, request, QuestionWording::AddressedFollowup).is_some()
+    let Some(question) = question(engine, request, QuestionWording::AddressedFollowup) else {
+        return false;
+    };
+    if question.kind == ReplyKind::Dialogue {
+        return true;
+    }
+    // A different outcome stays on its regular mechanical path. The
+    // optional reply should never keep the accepted action from committing.
+    Engine::proposal(request)
+        .and_then(|proposal| engine.preview(request, &proposal))
+        .is_ok_and(|approved| reply_events(engine, &approved, &question).is_ok())
 }
 
 #[cfg(feature = "host")]

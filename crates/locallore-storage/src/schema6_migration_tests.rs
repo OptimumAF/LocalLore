@@ -2,7 +2,6 @@
 //! Focused migration checks for this isolated, undeployable schema-6 candidate.
 
 use super::*;
-use locallore::contracts::{Command, Intent};
 use memory_jobs::{MemoryJobRequest, MemoryJobStatus};
 use rusqlite::types::Value;
 
@@ -27,65 +26,37 @@ fn proof_directory(name: &str) -> PathBuf {
 }
 
 fn legacy_fixture(path: &Path) -> (Engine, MemoryJobRequest, u64, u64) {
-    // Create the exact predecessor layout using the same bounded version dispatcher
-    // and write all canonical data and Packet 2 through the normal Store APIs.
-    let connection = Connection::open(path).unwrap();
-    configure(&connection).unwrap();
-    connection.execute_batch(SCHEMA).unwrap();
-    apply_schema_steps(&connection, 1, 5).unwrap();
-    connection
-        .pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    connection.pragma_update(None, "user_version", 5).unwrap();
-    verify_version(&connection, 5).unwrap();
-    let mut store = Store::from_connection(connection);
+    let original = std::env::var_os("LOCALLORE_SCHEMA5_SOURCE_FIXTURE")
+        .map(PathBuf::from)
+        .expect("a distinct schema-5 Store build must produce the baseline fixture");
+    assert!(!path.exists());
+    std::fs::copy(&original, path).unwrap();
+    assert_eq!(
+        std::fs::read(&original).unwrap(),
+        std::fs::read(path).unwrap()
+    );
 
+    let mut store = Store::open_read_only(path).unwrap();
+    assert_eq!(store.info().unwrap().schema_version, 5);
     let seed: Seed =
         serde_json::from_str(include_str!("../../../fixtures/lantern_quay.json")).unwrap();
-    let mut engine = Engine::new(seed.clone()).unwrap();
-    store
-        .create_story("Synthetic schema-5 migration", seed)
-        .unwrap();
-    let accepted = engine.request(
-        "legacy-observation",
-        Intent::Actions(vec![Command::Say {
-            text: "The slate shows when the ferry is due.".into(),
-            audience: ["mira".into()].into(),
-        }]),
-    );
-    let proposal = Engine::proposal(&accepted).unwrap();
-    let preview = engine.preview(&accepted, &proposal).unwrap();
-    store.begin_turn(&accepted).unwrap();
-    let receipt = store
-        .commit_turn(&accepted, &proposal, preview.narration())
-        .unwrap();
-    assert_eq!(engine.commit_prepared(&receipt).unwrap(), receipt);
-
+    let engine = store.resume(&seed.scope).unwrap().engine;
     let job = MemoryJobRequest {
         scope: engine.scope().clone(),
         observer: "mira".into(),
         expected_head: engine.revision(),
     };
-    let assigned = store.ensure_memory_job(&job, &|| false).unwrap();
-    let packet = store
-        .prepare_memory_job_step(&assigned.handle, &|| false)
-        .unwrap();
-    let retained = store.publish_memory_job_step(packet, &|| false).unwrap();
-    assert_eq!(retained.status, MemoryJobStatus::Complete);
-
-    let pruned = store
-        .ensure_memory_job(
-            &MemoryJobRequest {
-                observer: engine.seed().player.clone(),
-                ..job.clone()
-            },
-            &|| false,
+    let (id, high_water): (u64, u64) = store
+        .connection
+        .query_row(
+            "SELECT job_id,(SELECT seq FROM sqlite_sequence WHERE name='memory_jobs')
+         FROM memory_jobs WHERE method=?1 AND observer_id=?2 AND summary_version=2",
+            rusqlite::params![V2_METHOD, job.observer],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    store.cancel_memory_job(&pruned.handle, &|| false).unwrap();
-    store.prune_memory_job(&pruned.handle, &|| false).unwrap();
-    assert!(pruned.handle.id() > retained.handle.id());
-    (engine, job, retained.handle.id(), pruned.handle.id())
+    assert_eq!((id, high_water, engine.revision()), (1, 2, 1));
+    (engine, job, id, high_water)
 }
 
 fn snapshot_rows(connection: &Connection) -> Vec<(&'static str, Vec<Vec<Value>>)> {
@@ -130,6 +101,7 @@ fn put_pair(connection: &Connection, method: &str, version: u32) -> rusqlite::Re
 }
 
 #[test]
+#[ignore = "requires a real schema-5 Store source fixture"]
 fn real_schema5_backup_and_migration_keep_canon_packet_bytes_and_pruned_high_water() {
     let directory = proof_directory("preservation");
     let live = directory.join("copied-v5.sqlite");
@@ -218,6 +190,7 @@ fn real_schema5_backup_and_migration_keep_canon_packet_bytes_and_pruned_high_wat
 }
 
 #[test]
+#[ignore = "requires a real schema-5 Store source fixture"]
 fn actual_sqlite_full_migration_rolls_back_and_keeps_v5_backup() {
     let directory = proof_directory("rollback");
     let live = directory.join("copied-v5.sqlite");

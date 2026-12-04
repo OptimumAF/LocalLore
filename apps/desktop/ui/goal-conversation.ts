@@ -214,6 +214,31 @@ function contextualTopic(
     return undefined;
 }
 
+// The native scoped answer already attaches its words to a private listener.
+// Keep a follow-up with an explicit reference to that answer on this route.
+function followsScopedReply(
+    play: PlayView,
+    listener: QuayPerson,
+    question: string,
+): boolean {
+    const last = play.receipts.at(-1);
+    if (
+        !last ||
+        last.play?.policy !== "scoped-authored-dialogue-v1" ||
+        last.play.narration?.speaker !== listener ||
+        last.events.at(-1)?.sequence !== play.revision ||
+        !/\b(?:there|where|look|check)\b/.test(question)
+    ) {
+        return false;
+    }
+
+    const earlier = new Set(words(last.narration).split(" "));
+    return Array.from(
+        question.matchAll(/\b(?:the|that|this) ([a-z][a-z-]{2,})\b/g),
+        ([, subject]) => subject,
+    ).some((subject) => earlier.has(subject));
+}
+
 export function resolveGoalConversation(
     text: string,
     play: PlayView,
@@ -318,6 +343,7 @@ export function resolveGoalConversation(
             present.length === 1 &&
             goal?.status !== "active" &&
             !topic &&
+            !followsScopedReply(play, listener, direct) &&
             !scriptedAdventureDialogue(text),
     };
 }

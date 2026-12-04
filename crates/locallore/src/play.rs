@@ -1796,7 +1796,7 @@ pub fn execute_traced_with_memory(
         profile,
         sink,
         DirectorInput::Memory(MemoryInput {
-            proof: coverage,
+            proof: coverage.map(crate::context_compiler::DirectorMemoryProof::Events),
             source_fallback_reason: None,
             policy: PlayContextPolicy::StateRelevantMemoryV1,
         }),
@@ -1844,18 +1844,7 @@ pub fn execute_traced_with_policy(
     sink: Option<&mut dyn TraceSink>,
     input: PlayConstructionInput<'_>,
 ) -> Result<Receipt, Error> {
-    let context = match input.coverage {
-        crate::memory_coverage::CoverageRead::Verified(proof) => MemoryInput {
-            proof: Some(proof),
-            source_fallback_reason: None,
-            policy: input.policy,
-        },
-        crate::memory_coverage::CoverageRead::RawFallback(reason) => MemoryInput {
-            proof: None,
-            source_fallback_reason: Some((*reason).into()),
-            policy: input.policy,
-        },
-    };
+    let context = MemoryInput::for_policy(Some(input.coverage), input.policy);
     execute_with_context_input(
         engine,
         request,
@@ -1914,9 +1903,27 @@ pub fn execute_traced_with_literal_director_presentation_v1(
     )
 }
 struct MemoryInput<'a> {
-    proof: Option<&'a crate::memory_coverage::VerifiedCoverage>,
+    proof: Option<crate::context_compiler::DirectorMemoryProof<'a>>,
     source_fallback_reason: Option<PlayMemoryFallback>,
     policy: PlayContextPolicy,
+}
+
+impl<'a> MemoryInput<'a> {
+    fn for_policy(
+        coverage: Option<&'a crate::memory_coverage::CoverageRead>,
+        policy: PlayContextPolicy,
+    ) -> Self {
+        use crate::context_compiler::DirectorMemoryProof as Proof;
+        use crate::memory_coverage::CoverageRead;
+
+        let (proof, source_fallback_reason) = match coverage {
+            Some(CoverageRead::Verified(events)) => (Some(Proof::Events(events)), None),
+            Some(CoverageRead::VerifiedActor(actor)) => (Some(Proof::Actor(actor)), None),
+            Some(CoverageRead::RawFallback(reason)) => (None, Some((*reason).into())),
+            None => (None, None),
+        };
+        Self { proof, source_fallback_reason, policy }
+    }
 }
 
 /// Explicit trusted-native scene selection. Existing entry points retain their
@@ -1941,18 +1948,7 @@ pub fn execute_traced_with_scene_recipe_v1(
             DirectorInput::LiteralV1
         }
         scene_narration::SceneRecipeV1::Memory(policy) => {
-            let (proof, source_fallback_reason) = match input.coverage {
-                Some(crate::memory_coverage::CoverageRead::Verified(proof)) => (Some(proof), None),
-                Some(crate::memory_coverage::CoverageRead::RawFallback(reason)) => {
-                    (None, Some((*reason).into()))
-                }
-                None => (None, None),
-            };
-            DirectorInput::Memory(MemoryInput {
-                proof,
-                source_fallback_reason,
-                policy,
-            })
+            DirectorInput::Memory(MemoryInput::for_policy(input.coverage, policy))
         }
     };
     execute_with_presentation_input(
@@ -1992,18 +1988,7 @@ pub fn execute_traced_with_authored_scene_recipe_v2(
             DirectorInput::LiteralV1
         }
         authored_scene_narration::AuthoredSceneRecipeV2::Memory(policy) => {
-            let (proof, source_fallback_reason) = match input.coverage {
-                Some(crate::memory_coverage::CoverageRead::Verified(proof)) => (Some(proof), None),
-                Some(crate::memory_coverage::CoverageRead::RawFallback(reason)) => {
-                    (None, Some((*reason).into()))
-                }
-                None => (None, None),
-            };
-            DirectorInput::Memory(MemoryInput {
-                proof,
-                source_fallback_reason,
-                policy,
-            })
+            DirectorInput::Memory(MemoryInput::for_policy(input.coverage, policy))
         }
     };
     execute_with_presentation_input(

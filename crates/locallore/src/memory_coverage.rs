@@ -7,6 +7,8 @@ use std::io::{self, Write};
 
 pub const PACKET_VERSION: u16 = 2;
 pub const ACTOR_OBSERVATION_SUMMARY_VERSION: u16 = 3;
+mod actor;
+pub use actor::{encode_actor_observation_packet, verify_player_actor_coverage, VerifiedActorCoverage, ACTOR_METHOD};
 pub const METHOD: &str = "deterministic-event-extractive-v2";
 pub const MAX_RECEIPTS: usize = 128;
 pub const MAX_EVENTS: usize = 256;
@@ -186,6 +188,7 @@ impl VerifiedCoverage {
 }
 pub enum CoverageRead {
     Verified(VerifiedCoverage),
+    VerifiedActor(VerifiedActorCoverage),
     /// Reject the entire supplied cache set; use exact raw observations from zero.
     RawFallback(FallbackReason),
 }

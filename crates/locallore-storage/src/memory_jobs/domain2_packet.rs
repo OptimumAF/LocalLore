@@ -3,29 +3,13 @@
 use super::{check, Domain2MemorySource, MemoryError, MemoryJobRequest, Result};
 use crate::Store;
 use locallore::{
-    author_correction::ActorEventV2,
-    contracts::Scope,
     engine::Engine,
-    memory_coverage::{encode_memory_packet, CoverageError, MAX_PACKET_BYTES},
+    memory_coverage::{encode_actor_observation_packet, CoverageError, MAX_PACKET_BYTES},
 };
-use serde::Serialize;
 
 pub(super) const VERSION: u16 =
     locallore::memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION;
-pub(super) const METHOD: &str = "deterministic-actor-observation-extractive-v3";
-
-#[derive(Serialize)]
-struct PacketEnvelope<'a> {
-    version: u16,
-    method: &'static str,
-    scope: &'a Scope,
-    observer: &'a str,
-    from_exclusive: u64,
-    through_revision: u64,
-    record_count: usize,
-    prefix_sha256: String,
-    observations: &'a [ActorEventV2],
-}
+pub(super) const METHOD: &str = locallore::memory_coverage::ACTOR_METHOD;
 
 /// One bounded packet rebuilt from the accepted SQLite history. Bytes and their
 /// native prefix binding are for maintenance. Only the actor-scoped observations
@@ -53,17 +37,14 @@ impl Domain2MemoryPacket {
         cancel: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let source = Domain2MemorySource::from_engine(engine, request, after, through, cancel)?;
-        let bytes = encode_memory_packet(&PacketEnvelope {
-            version: VERSION,
-            method: METHOD,
-            scope: &request.scope,
-            observer: source.observer(),
-            from_exclusive: after,
-            through_revision: through,
-            record_count: source.record_count(),
-            prefix_sha256: source.basis().domain2_memory_packet_binding(),
-            observations: source.observations(),
-        })
+        let bytes = encode_actor_observation_packet(
+            &request.scope,
+            source.observer(),
+            (after, through),
+            source.record_count(),
+            &source.basis().domain2_memory_packet_binding(),
+            source.observations(),
+        )
         .map_err(|error| match error {
             CoverageError::Budget => MemoryError::TooLarge,
             _ => MemoryError::Integrity,

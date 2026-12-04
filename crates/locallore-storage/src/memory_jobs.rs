@@ -571,7 +571,7 @@ impl Store {
                         ))
                     })
                     .collect::<Result<Vec<_>>>()?,
-                CoverageRead::RawFallback(_) => vec![],
+                CoverageRead::RawFallback(_) | CoverageRead::VerifiedActor(_) => vec![],
             }
         };
         let cursor = retained.last().map_or(0, |p| p.1);
@@ -841,12 +841,22 @@ impl Store {
         let engine = Self::memory_engine(&tx, &request.scope, cancel)?;
         validate_selection(&engine, request, cancel)?;
         if engine.domain_version() != 1 {
+            // Use only the selected player's completed job. A newer head can
+            // reuse its independently verified prefix with an exact raw tail.
+            let coverage = match find_job(&tx, request, &self.memory_job_owner, JobMethod::ActorObservations) {
+                Ok(Some(job)) if job.info.status == MemoryJobStatus::Complete => {
+                    let encoded = packets(&tx, &job.info.handle)?;
+                    coverage::verify_player_actor_coverage(
+                        &engine, &request.coverage(), job.info.basis_revision, &encoded, cancel,
+                    ).map_err(core_error)?
+                }
+                Ok(_) => CoverageRead::RawFallback(coverage::FallbackReason::Unsupported),
+                Err(MemoryError::Integrity) => CoverageRead::RawFallback(coverage::FallbackReason::Malformed),
+                Err(error) => return Err(error),
+            };
             check(cancel)?;
             tx.commit()?;
-            return Ok(ContextSnapshot {
-                engine,
-                coverage: CoverageRead::RawFallback(coverage::FallbackReason::Unsupported),
-            });
+            return Ok(ContextSnapshot { engine, coverage });
         }
         // No writes, admission, cursor repair, or canonical mutation on a read.
         let coverage = match find_job(&tx, request, &self.memory_job_owner, JobMethod::Events) {

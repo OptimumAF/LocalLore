@@ -80,3 +80,5 @@ Keep bundled Qwen3-0.6B as the only distributed model for now. All larger files 
 The evaluator and evidence are ready for review. Qualification still needs the candidate in normal packaged story play, successful durable witnessed/late-follow-up journeys, the Library UI resume, and real 8/16 GiB CPU and sustained play checks. Fallback is evidence that the engine can retain safe state; it is not credited to a candidate.
 
 Verification: 11 model-free protocol checks per native worker, 65 local runtime tests (one symlink-privilege case ignored), 13 targeted Host evaluation tests, the release evaluation CLI build, and the normal desktop build and binary check. All four candidate downloads passed complete size/SHA-256 verification before use; no weights are included in this branch.
+
+The full default-feature evaluation suite did not pass: 141 library tests passed and one cancellation test failed to observe its provider poll within five seconds. The same test passed in isolation and in the targeted feature run. See the [test failure and rerun](https://github.com/OptimumAF/LocalLore/issues/665#issuecomment-7429385190).

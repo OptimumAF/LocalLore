@@ -42,6 +42,7 @@ mod lease;
 mod memory_inspection_commands;
 mod memory_maintenance_commands;
 mod model_acceleration;
+mod model_acquisition;
 mod model_commands;
 mod models;
 mod player_preferences;
@@ -654,6 +655,12 @@ fn main() {
             model_commands::set_hardware_acceleration,
             model_commands::retry_hardware_acceleration,
             model_commands::use_bundled_model,
+            model_commands::dialogue_model_catalog,
+            model_commands::install_dialogue_model,
+            model_commands::import_dialogue_model,
+            model_commands::select_dialogue_model,
+            model_commands::remove_dialogue_model,
+            model_commands::set_context_window,
             model_commands::model_unload,
             model_commands::model_cancel,
             export_commands::inspection_preview,
@@ -731,6 +738,12 @@ fn main() {
         model_commands::set_hardware_acceleration,
         model_commands::retry_hardware_acceleration,
         model_commands::use_bundled_model,
+        model_commands::dialogue_model_catalog,
+        model_commands::install_dialogue_model,
+        model_commands::import_dialogue_model,
+        model_commands::select_dialogue_model,
+        model_commands::remove_dialogue_model,
+        model_commands::set_context_window,
         model_commands::model_unload,
         model_commands::model_cancel,
         export_commands::inspection_preview,

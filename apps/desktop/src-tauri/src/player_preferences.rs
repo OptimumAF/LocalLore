@@ -7,13 +7,14 @@ const MAX_STORE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ENTRIES: usize = 32_768;
 const ACCELERATION_KEY: &str = "locallore.native.hardware-acceleration.v1";
 const BUNDLED_MODEL_KEY: &str = "locallore.native.prefer-bundled-model.v1";
+const DIALOGUE_SETUP_KEY: &str = "locallore.native.dialogue-setup.v1";
 
 type Snapshot = BTreeMap<String, String>;
 type Changes = BTreeMap<String, Option<String>>;
 
 fn allowed_key(key: &str) -> bool {
     key.len() <= MAX_KEY_BYTES
-        && (matches!(key, ACCELERATION_KEY | BUNDLED_MODEL_KEY)
+        && (matches!(key, ACCELERATION_KEY | BUNDLED_MODEL_KEY | DIALOGUE_SETUP_KEY)
             || matches!(
                 key,
                 "locallore.creator.v1"
@@ -97,6 +98,21 @@ pub(crate) fn set_hardware_acceleration(path: &Path, cpu_only: bool) -> Result<(
 
 pub(crate) fn prefer_bundled_model(path: &Path) -> Result<(), String> {
     set_local_model_preference(path, BUNDLED_MODEL_KEY, "true")
+}
+
+pub(crate) fn dialogue_setup(path: &Path) -> Option<String> {
+    archive_snapshot(path).ok()?.remove(DIALOGUE_SETUP_KEY)
+}
+
+pub(crate) fn set_dialogue_setup(path: &Path, setup: &str, cpu_only: bool) -> Result<(), String> {
+    let mode = if cpu_only { "cpu_only" } else { "auto" };
+    exchange(
+        path, Snapshot::new(),
+        Changes::from([
+            (DIALOGUE_SETUP_KEY.into(), Some(setup.into())),
+            (ACCELERATION_KEY.into(), Some(mode.into())),
+        ]),
+    ).map(|_| ()).map_err(str::to_owned)
 }
 
 fn set_local_model_preference(path: &Path, key: &str, value: &str) -> Result<(), String> {
@@ -209,7 +225,7 @@ pub(crate) async fn player_preferences_for_player(
     changes: Option<Changes>,
     seed: Option<Snapshot>,
 ) -> Result<Snapshot, String> {
-    if [ACCELERATION_KEY, BUNDLED_MODEL_KEY].iter().any(|key| {
+    if [ACCELERATION_KEY, BUNDLED_MODEL_KEY, DIALOGUE_SETUP_KEY].iter().any(|key| {
         changes.as_ref().is_some_and(|m| m.contains_key(*key))
             || seed.as_ref().is_some_and(|m| m.contains_key(*key))
     }) {
@@ -227,6 +243,7 @@ pub(crate) async fn player_preferences_for_player(
                     .map_err(str::to_owned)?;
             snapshot.remove(ACCELERATION_KEY);
             snapshot.remove(BUNDLED_MODEL_KEY);
+            snapshot.remove(DIALOGUE_SETUP_KEY);
             Ok(snapshot)
         })
     })

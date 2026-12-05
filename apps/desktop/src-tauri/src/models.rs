@@ -18,6 +18,10 @@ use std::{
 };
 type SharedRuntime = Arc<Mutex<LocalRuntime>>;
 pub(crate) use crate::model_acceleration::Mode;
+#[path = "dialogue_setup.rs"]
+mod dialogue_setup;
+pub(crate) use dialogue_setup::{optional_model, ContextMode, SetupRequest};
+use dialogue_setup::{configured_provider, Setup, Target};
 use crate::model_acceleration::{probe, VULKAN_WORKER_SHA};
 #[derive(Clone, Copy)]
 pub(crate) enum ModelLoad {
@@ -216,6 +220,9 @@ struct Inner {
     skip_acceleration: bool,
     device: Option<VulkanDevice>,
     acceleration_status: Option<&'static str>,
+    setup: Setup,
+    verified_target: Option<Target>,
+    operation_detail: Option<&'static str>,
 }
 impl Inner {
     fn cleanup_complete(&self) -> bool {
@@ -484,6 +491,9 @@ impl ModelManager {
                 skip_acceleration: false,
                 device: None,
                 acceleration_status: None,
+                setup: Setup::default(),
+                verified_target: None,
+                operation_detail: None,
             }),
         }
     }
@@ -494,7 +504,9 @@ impl ModelManager {
         }
         let (cpu_only, prefer_bundled) =
             crate::player_preferences::local_model_preferences(&preferences);
-        manager.inner.get_mut().expect("new model manager").cpu_only = cpu_only;
+        let inner = manager.inner.get_mut().expect("new model manager");
+        inner.cpu_only = cpu_only;
+        inner.setup = Setup::read(&preferences);
         manager.prefer_bundled = AtomicBool::new(prefer_bundled);
         manager.preferences = Some(preferences);
         manager
@@ -528,8 +540,9 @@ impl ModelManager {
         // Status is polled during operations. Check the on-disk shape here;
         // load verifies the approved digest on the held file.
         let mut s = self.inner.lock().map_err(|_| "Internal")?;
-        let path = self.path();
-        let imported = approved_shape(&path);
+        let target = s.setup.target();
+        let path = self.target_path(target);
+        let imported = target.installed(self, &path);
         let failed = s.runtime.as_ref().is_some_and(|owner| {
             owner_failed(owner, |runtime| {
                 runtime.accelerator_failed()
@@ -558,6 +571,9 @@ impl ModelManager {
         };
         let mut status = json!({"operation_id":s.job,"resident":s.runtime.is_some(),"phase":phase,"percent":s.percent,"error":error,"loaded":s.runtime.is_some()&&s.profile.is_some()&&!failed&&!s.cleanup_uncertain&&!external,"imported":imported,"profile":s.profile,"available_profile":{"id":PROFILE,"model_bytes":MODEL_BYTES,"model_sha256":MODEL_SHA256,"runtime_revision":RUNTIME_COMMIT,"device":"CPU: experimental Windows x64","qualification":"Experimental. Narrative quality and offline qualification remain pending."}});
         status["bundled"] = json!(path == self.bundled_path());
+        if let Some(profile) = target.available_profile() {
+            status["available_profile"] = profile;
+        }
         if self.preferences.is_some() {
             status["hardware_acceleration"] = json!(if s.cpu_only { "cpu_only" } else { "auto" });
             status["bundled_available"] =
@@ -571,6 +587,8 @@ impl ModelManager {
                 status["device"] = Value::Null;
             }
             status["acceleration_status"] = json!(s.acceleration_status);
+            status["context_window"] = self.setup_status(&s);
+            status["operation_detail"] = json!(s.operation_detail);
         }
         if let Some(details) = s.import_failure.filter(|_| !external) {
             status["import_failure_stage"] = json!(details.stage);
@@ -805,6 +823,16 @@ impl ModelManager {
         epoch: u64,
         request: ModelLoad,
     ) -> Result<Value, String> {
+        let configured = self.inner.lock().map_err(|_| "Internal")?.setup.target().configured();
+        if configured {
+            let setup = match request {
+                ModelLoad::Current => SetupRequest::Current,
+                ModelLoad::SetAcceleration(mode) => SetupRequest::Acceleration(Some(mode)),
+                ModelLoad::RetryAcceleration => SetupRequest::Acceleration(None),
+                ModelLoad::Bundled => SetupRequest::Select { optional: false },
+            };
+            return self.configure_dialogue(host, lease, epoch, setup, None);
+        }
         let (job, cancel, previous) = lease.dispatch(epoch, || {
             if matches!(request, ModelLoad::Current) {
                 let (job, cancel) = self.begin("loading")?;
@@ -1047,6 +1075,16 @@ impl ModelManager {
                 cancel,
             )
         };
+        self.load_started(job, started, vulkan_hash.is_some(), cancel)
+    }
+
+    fn load_started(
+        &self,
+        job: u64,
+        started: Result<LocalRuntime, OwnedStartFailure>,
+        vulkan: bool,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<(SharedRuntime, Option<VulkanDevice>), String> {
         let (runtime, startup_error) = match started {
             Ok(runtime) => (runtime, None),
             Err(OwnedStartFailure::BeforeChild(cause)) => return Err(runtime_error(cause)),
@@ -1068,7 +1106,7 @@ impl ModelManager {
         }
         let device = {
             let mut runtime = shared.lock().map_err(|_| "Cleanup")?;
-            if vulkan_hash.is_some() {
+            if vulkan {
                 Some(runtime.load_vulkan(cancel).map_err(runtime_error)?)
             } else {
                 runtime.load(cancel).map_err(runtime_error)?;
@@ -1100,7 +1138,7 @@ impl ModelManager {
         path: &Path,
         turn_cancel: &AtomicBool,
     ) -> Result<(PlayProfile, SharedRuntime), String> {
-        let (job, operation_cancel, owner) = lease.dispatch(epoch, || {
+        let (job, operation_cancel, owner, target) = lease.dispatch(epoch, || {
             let mut s = self.inner.lock().map_err(|_| "Internal")?;
             let owner = s.runtime.clone().ok_or("Closed")?;
             if !Weak::ptr_eq(failed_owner, &Arc::downgrade(&owner))
@@ -1125,7 +1163,7 @@ impl ModelManager {
             s.profile = None;
             s.skip_acceleration = true;
             s.acceleration_status = Some("Vulkan stopped. Recovering on CPU.");
-            Ok((s.job, s.cancel.clone(), owner))
+            Ok((s.job, s.cancel.clone(), owner, s.verified_target))
         })?;
         let cancelled = || {
             turn_cancel.load(Ordering::SeqCst)
@@ -1134,10 +1172,14 @@ impl ModelManager {
         };
         let mut result: Result<_, String> = (|| {
             self.discard_startup(job, &owner, "Vulkan failure")?;
-            let (cpu, _) = self.start_runtime(job, path, None, &cancelled)?;
+            let (cpu, _) = if let Some(target) = target {
+                self.start_target(job, target, false, &cancelled)?
+            } else {
+                self.start_runtime(job, path, None, &cancelled)?
+            };
             let profile = {
                 let runtime = cpu.lock().map_err(|_| "Cleanup")?;
-                play_profile(&runtime, false)
+                target.map_or_else(|| play_profile(&runtime, false), |target| target.profile(&runtime, false))
             };
             lease.dispatch(epoch, || {
                 let mut s = self.inner.lock().map_err(|_| "Internal")?;
@@ -1145,6 +1187,7 @@ impl ModelManager {
                     return Err("Cancelled".into());
                 }
                 s.profile = Some(profile.clone());
+                s.verified_target = target;
                 s.acceleration_status = Some("Vulkan stopped. Using CPU.");
                 Ok(())
             })?;
@@ -1198,7 +1241,7 @@ impl ModelManager {
                 return Err("Closed".into());
             }
             drop(active);
-            host.configure_local_provider(profile, provider_factory(cpu))
+            host.configure_local_provider(profile.clone(), configured_provider(cpu, profile.id))
         })?;
         Ok(true)
     }
@@ -1215,6 +1258,7 @@ impl ModelManager {
         {
             s.profile = None;
             s.device = None;
+            s.verified_target = None;
             if outcome.confirmed {
                 s.runtime = None;
                 s.cleanup_uncertain = false;

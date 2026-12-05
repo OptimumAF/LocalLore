@@ -52,7 +52,7 @@ the requested window can no longer be verified, the
 same model can try 4K; the UI retains the requested value and reports the
 effective one. Saved history and drafts are independent of these settings.
 
-## Local verification
+## Local verification: original 8K model setup build
 
 Windows candidate source `b43f1304c02f3ce30de9f53b749bb38503a70066`.
 Standalone ZIP SHA-256

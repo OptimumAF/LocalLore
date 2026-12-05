@@ -128,3 +128,8 @@ player's draft and required evidence; if that evidence cannot fit, pause the
 turn with a recoverable explanation instead of silently truncating it. Changing
 the application ceiling also requires compatible prompt accounting, worker
 request/reply limits, memory fitting, and provenance; it is not a UI-only knob.
+
+The later [larger-context implementation](VERIFIED_DIALOGUE_SETUP.md) keeps
+Auto at 4K and allows Manual requests through 32K. Higher requests must
+pass a live, progressively longer inference probe before they can be saved;
+the 32K allocation shown above was not enough to qualify that size.

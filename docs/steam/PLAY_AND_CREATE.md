@@ -16,7 +16,7 @@ When someone offers to inspect something, you can name the part you care about a
 
 **Optional model testing (Windows).** Builds that include the approved configurable worker offer the **Gemma 3 4B Instruct** preview in **Settings → Local model → Dialogue models**. Choose **Get free model**, review the source, download size and Gemma terms, then choose **Agree and download**. An interrupted transfer can resume; **Import downloaded GGUF…** accepts the exact reviewed file. LocalLore checks its digest and runs local inference before switching. If verification fails, it keeps the previous selection. Installed dialogue uses local files. Select the included model before removing the preview. Steam and standalone candidates use the same consented publisher download while there is no separately provisioned Steam model depot.
 
-**Context window.** **Auto** uses 4K. Toggle **Manual**, use the slider, then choose **Apply and test**. Configurable workers can try 4K through 8K, including the intermediate values. Live model and context checks can refuse the change; Settings shows the requested and effective values separately. Increasing this window can use more memory and take longer. A short turn still uses only the context it needs.
+**Context window.** **Auto** uses 4K. Toggle **Manual**, use the slider, then choose **Apply and test**. The larger-context workers can try 4K through 32K in 1K steps. The selected model and current hardware must pass a live check; above 8K that check uses a progressively longer prompt. A refusal leaves the previous setting in place. Settings shows the requested and effective values separately. A short turn still uses only the context it needs.
 
 ## Create and share a story
 

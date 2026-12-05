@@ -32,18 +32,23 @@ Steam installation or disclosure requires the owner's normal release process.
 
 On selection, the app tries an isolated worker using the current hardware
 preference, verifies a structured result and visible dialogue, and also
-checks a longer prompt for the larger model or window. Actual tokenizer and
-configured-window limits are enforced by the worker. On failure the app still
+checks a longer prompt for the larger model or window. Above 8K, the gate
+exercises an increasingly large actual prompt within the playback deadline.
+The worker enforces the model's trained context and the configured token
+budget separately. On failure the app still
 keeps the previous preference and attempts to restore the previous working
 worker; the app never persists the unverified selection. Durable turn receipts
 carry the actual model, worker, runtime and context. The late-turn overflow
-investigation and rationale for 8K rather than 16K are in the
+investigation and qualification criteria for larger windows are in the
 [context study](CONTEXT_WINDOW_STUDY.md).
 
 The Auto/Manual setting is kept for each model. Auto is the conservative 4K
-preset. Manual lets the player apply and test 4K to 8K in 1K increments, up to
-the supported worker profile. It is a maximum window, not a request to fill the
-context. On restart, if the requested window can no longer be verified, the
+preset. Manual lets the player apply and test 4K to 32K in 1K increments with
+the larger-context companions. The slider ceiling is an application limit;
+the worker can refuse a size for the actual model, live memory or inference
+time. Rebuild and approve the companions from this source to use values
+above 8K; the older binaries still enforce their own limit. On restart, if
+the requested window can no longer be verified, the
 same model can try 4K; the UI retains the requested value and reports the
 effective one. Saved history and drafts are independent of these settings.
 

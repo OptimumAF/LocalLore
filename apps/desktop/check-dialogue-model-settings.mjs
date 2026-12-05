@@ -390,6 +390,32 @@ try {
         ["set_context_window", { mode: "manual", tokens: 8192 }],
         ["set_context_window", { mode: "auto" }],
     ]);
+    const wider = { ...auto, max_tokens: 32768 };
+    await publish({ context_window: wider });
+    await refresh.click();
+    await contextMode.check();
+    await page.getByText("32K", { exact: true }).waitFor();
+    assert.equal(await slider.getAttribute("max"), "32768");
+    await slider.press("End");
+    assert.equal(await slider.inputValue(), "32768");
+    await apply.click();
+    await complete({
+        context_window: {
+            ...wider,
+            mode: "manual",
+            requested_tokens: 32768,
+            effective_tokens: 32768,
+        },
+        operation_id: 14,
+    });
+    await page
+        .getByText("Requested: 32,768 tokens (Manual). In use: 32,768 tokens.")
+        .waitFor();
+    assert.deepEqual((await commands()).at(-1), [
+        "set_context_window",
+        { mode: "manual", tokens: 32768 },
+    ]);
+    await contextMode.uncheck();
     await page.evaluate(() => {
         window.__TAURI_INTERNALS__ = {};
     });

@@ -5,6 +5,7 @@ import type { ContextWindowSetting, ContextWindowStatus } from "./model";
 const minimum = 4096;
 const initial = 8192;
 const step = 1024;
+const contextMarks = [minimum, initial, 16384, 32768];
 const numbers = new Intl.NumberFormat();
 const refusalReasons: Record<string, string> = {
     Timeout: "The context check took too long.",
@@ -38,6 +39,7 @@ export function ContextWindowSettings({
     const guidance = useId();
     const maximum = Math.floor(status.max_tokens / step) * step;
     const manualAvailable = maximum >= minimum;
+    const marks = contextMarks.filter((mark) => mark <= maximum);
     const mode = draft?.mode ?? status.mode;
     const proposed =
         draft?.tokens ??
@@ -147,22 +149,26 @@ export function ContextWindowSettings({
                         }}
                     />
                     <datalist id={ticks}>
-                        <option value={minimum} label="4K" />
-                        {maximum >= initial && (
-                            <option value={initial} label="8K" />
-                        )}
+                        {marks.map((mark) => (
+                            <option
+                                key={mark}
+                                value={mark}
+                                label={`${mark / step}K`}
+                            />
+                        ))}
                     </datalist>
                     <div className="player-context-ticks" aria-hidden="true">
                         <span>4K</span>
-                        {maximum >= initial && (
+                        {marks.slice(1).map((mark) => (
                             <span
+                                key={mark}
                                 style={{
-                                    left: `${(100 * (initial - minimum)) / (maximum - minimum)}%`,
+                                    left: `${(100 * (mark - minimum)) / (maximum - minimum)}%`,
                                 }}
                             >
-                                8K
+                                {mark / step}K
                             </span>
-                        )}
+                        ))}
                     </div>
                 </div>
             )}

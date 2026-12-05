@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 const CPU_WORKER: Option<&str> = option_env!("LOCALLORE_CONFIGURABLE_CPU_SHA256");
 const VULKAN_WORKER: Option<&str> = option_env!("LOCALLORE_CONFIGURABLE_VULKAN_SHA256");
 const MIN_CONTEXT: u32 = 4096;
-const MAX_CONTEXT: u32 = 8192;
+const MAX_CONTEXT: u32 = locallore::play::MAX_PLAY_CONTEXT_TOKENS;
 const CONTEXT_STEP: u32 = 1024;
+const STANDARD_LONG_CONTEXT: u32 = 8192;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -265,10 +266,8 @@ impl ModelManager {
             let stop_probe = || cancel() || too_slow();
             let verification = (|| {
                 probe(&mut runtime, &stop_probe).map_err(runtime_error)?;
-                if target.context > MIN_CONTEXT {
-                    verify_longer_prompt(&mut runtime, 185, &stop_probe)?;
-                } else if target.optional {
-                    verify_longer_prompt(&mut runtime, 70, &stop_probe)?;
+                if let Some(workload) = verification_workload(target) {
+                    verify_longer_prompt(&mut runtime, workload, &stop_probe)?;
                 }
                 Ok::<(), String>(())
             })();
@@ -596,12 +595,41 @@ pub(super) fn configured_provider(
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct VerificationWorkload {
+    records: u32,
+    min_input_tokens: u32,
+}
+
+fn verification_workload(target: Target) -> Option<VerificationWorkload> {
+    if target.context > STANDARD_LONG_CONTEXT {
+        // This fixture uses roughly 22 tokens per record on the bundled
+        // tokenizer. Exercise about half of the proposed window and require
+        // a meaningful actual input size even on a more compact tokenizer.
+        Some(VerificationWorkload {
+            records: target.context.div_ceil(2 * 22),
+            min_input_tokens: target.context / 3,
+        })
+    } else if target.context > MIN_CONTEXT || target.optional {
+        Some(VerificationWorkload {
+            records: if target.context > MIN_CONTEXT {
+                185
+            } else {
+                70
+            },
+            min_input_tokens: 0,
+        })
+    } else {
+        None
+    }
+}
+
 fn verify_longer_prompt(
     runtime: &mut LocalRuntime,
-    records: usize,
+    workload: VerificationWorkload,
     cancel: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    let clues: String = (0..records)
+    let clues: String = (0..workload.records)
         .map(|row| format!("r{row}:a=Mira;v=bay;n=3;ok=0;phase=ebb.\n"))
         .collect();
     let response = runtime.generate(Generation {
@@ -613,8 +641,32 @@ fn verify_longer_prompt(
         })),
         max_tokens: 24,
     }, cancel).map_err(runtime_error)?;
-    if serde_json::from_str::<Value>(&response.text).ok() != Some(json!({"answer":"key"})) {
+    if response.metrics.input_tokens < workload.min_input_tokens
+        || serde_json::from_str::<Value>(&response.text).ok() != Some(json!({"answer":"key"}))
+    {
         return Err("ContextVerificationFailed".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn larger_windows_increase_the_verification_workload() {
+        let workload = |context| {
+            verification_workload(Target {
+                optional: false,
+                context,
+            })
+            .unwrap()
+        };
+        assert_eq!(workload(8192).records, 185);
+        assert!(valid_context(9216));
+        assert!(valid_context(32768));
+        assert!(!valid_context(33792));
+        assert!(workload(12288).records > workload(8192).records);
+        assert!(workload(32768).min_input_tokens > 8192);
+    }
 }

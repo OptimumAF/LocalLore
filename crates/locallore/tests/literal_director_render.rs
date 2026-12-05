@@ -453,7 +453,7 @@ fn packing_stops_at_first_nonfitting_older_whole_unit_without_backfill() {
 }
 
 #[test]
-fn eight_k_literal_history_keeps_a_larger_whole_suffix_for_both_passes() {
+fn wider_literal_history_keeps_a_larger_whole_suffix_for_both_passes() {
     let mut e = engine();
     for n in 0..11 {
         let text = format!("utterance-{n}: {}", "\"".repeat(1500));
@@ -479,6 +479,25 @@ fn eight_k_literal_history_keeps_a_larger_whole_suffix_for_both_passes() {
     assert!(director_repair_matches_v25(
         initial.prompt(),
         repair.prompt()
+    ));
+
+    wide.context_tokens = 16_384;
+    let wider_initial = render(&e, &q, &s, &wide, DirectorPassV25::Initial);
+    let wider_repair = render(&e, &q, &s, &wide, DirectorPassV25::Repair);
+    assert!(wider_initial.prompt().len() > 32_000);
+    assert_eq!(wider_initial.selected_units(), s.units().len());
+    assert!(wider_initial.selected_units() > initial.selected_units());
+    assert!(wider_initial
+        .selected_provenance()
+        .ends_with(initial.selected_provenance()));
+    assert_eq!(
+        wider_initial.selected_provenance(),
+        wider_repair.selected_provenance()
+    );
+    assert_eq!(wider_initial.schema(), wider_repair.schema());
+    assert!(director_repair_matches_v25(
+        wider_initial.prompt(),
+        wider_repair.prompt()
     ));
 }
 

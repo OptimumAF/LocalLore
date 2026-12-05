@@ -30,8 +30,11 @@ pub use verified::{
 pub const COMPILER_VERSION: u16 = 1;
 pub const MAX_CONTEXT_BYTES: usize = 24_576;
 // The internal package also carries provenance and diagnostics that the
-// Director projection does not forward. Give those fields room at 8K.
-const MAX_DIRECTOR_CONTEXT_BYTES: usize = 2 * MAX_CONTEXT_BYTES;
+// Director projection does not forward. Keep the existing 48 KiB tier through
+// 8K and scale its six bytes per token for larger validated Play profiles.
+const DIRECTOR_PACKAGE_BYTES_PER_TOKEN: usize = 6;
+const MAX_DIRECTOR_CONTEXT_BYTES: usize =
+    DIRECTOR_PACKAGE_BYTES_PER_TOKEN * crate::play::MAX_PLAY_CONTEXT_TOKENS as usize;
 const MAX_CANDIDATES: usize = 8192;
 const MAX_CANDIDATE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SELECTED: usize = 128;
@@ -66,7 +69,8 @@ impl Budget {
     pub(crate) fn for_director(context_tokens: u32) -> Self {
         Self {
             max_bytes: if context_tokens > crate::play::STANDARD_PLAY_CONTEXT_TOKENS {
-                MAX_DIRECTOR_CONTEXT_BYTES
+                DIRECTOR_PACKAGE_BYTES_PER_TOKEN
+                    * context_tokens.max(crate::play::LEGACY_WIDE_PLAY_CONTEXT_TOKENS) as usize
             } else {
                 MAX_CONTEXT_BYTES
             },

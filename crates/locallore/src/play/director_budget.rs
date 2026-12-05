@@ -4,13 +4,24 @@ use super::*;
 use crate::context_compiler::{ContextPackage, Kind, Payload, Role};
 
 const REPAIR_SUFFIX: &str = "\nPrevious output was malformed. Repair exactly once using the schema. Do not change the player's requested intent.";
-// Bound the forwarded prompt independently of schema and the byte/token estimate.
-// At 8K the estimate allows at most 30,720 combined bytes including repair.
-const MAX_DIRECTOR_PROMPT_BYTES: usize = 32_000;
+// Keep the existing independent scorer and through-8K prompt ceiling.
+const LEGACY_DIRECTOR_PROMPT_BYTES: usize = 32_000;
+const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
+
+// Only the source-bound renderers opt in to a larger byte ceiling. The
+// profile limits this to 128 KiB before JSON transport escaping, and the
+// separate prompt+schema+repair estimate still has to fit.
+fn configured_prompt_max_bytes(profile: &PlayProfile) -> usize {
+    if profile.context_tokens > LEGACY_WIDE_PLAY_CONTEXT_TOKENS {
+        ESTIMATED_BYTES_PER_TOKEN * profile.context_tokens as usize
+    } else {
+        LEGACY_DIRECTOR_PROMPT_BYTES
+    }
+}
 
 pub(super) fn director_frame_max_bytes(profile: &PlayProfile) -> usize {
     if profile.context_tokens > STANDARD_PLAY_CONTEXT_TOKENS {
-        MAX_DIRECTOR_PROMPT_BYTES
+        configured_prompt_max_bytes(profile)
     } else {
         MAX_ROLE_INPUT_BYTES
     }
@@ -65,6 +76,37 @@ pub fn director_forwarded_budget_v25(
     actual_prompt: &str,
     actual_schema: &Value,
 ) -> Result<ForwardedEstimateV1, Error> {
+    estimate_forwarded_budget(
+        profile,
+        pass,
+        actual_prompt,
+        actual_schema,
+        LEGACY_DIRECTOR_PROMPT_BYTES,
+    )
+}
+
+pub(super) fn configured_director_forwarded_budget(
+    profile: &PlayProfile,
+    pass: DirectorPassV25,
+    prompt: &str,
+    schema: &Value,
+) -> Result<ForwardedEstimateV1, Error> {
+    estimate_forwarded_budget(
+        profile,
+        pass,
+        prompt,
+        schema,
+        configured_prompt_max_bytes(profile),
+    )
+}
+
+fn estimate_forwarded_budget(
+    profile: &PlayProfile,
+    pass: DirectorPassV25,
+    actual_prompt: &str,
+    actual_schema: &Value,
+    max_prompt_bytes: usize,
+) -> Result<ForwardedEstimateV1, Error> {
     profile.validate()?;
     if pass == DirectorPassV25::Repair && profile.repair_limit == 0 {
         return Err(Error::Rule);
@@ -74,7 +116,7 @@ pub fn director_forwarded_budget_v25(
     } else {
         0
     };
-    if actual_prompt.len().saturating_add(repair_extra_bytes) > MAX_DIRECTOR_PROMPT_BYTES {
+    if actual_prompt.len().saturating_add(repair_extra_bytes) > max_prompt_bytes {
         return Err(Error::TooLarge);
     }
     crate::engine::check_json_budget(actual_schema, MAX_PROPOSAL_BYTES)?;
@@ -88,8 +130,10 @@ pub fn director_forwarded_budget_v25(
     let maximum_bytes = actual_bytes
         .checked_add(repair_extra_bytes)
         .ok_or(Error::TooLarge)?;
-    let actual_tokens = u32::try_from(actual_bytes.div_ceil(4)).map_err(|_| Error::TooLarge)?;
-    let admission_tokens = u32::try_from(maximum_bytes.div_ceil(4)).map_err(|_| Error::TooLarge)?;
+    let actual_tokens = u32::try_from(actual_bytes.div_ceil(ESTIMATED_BYTES_PER_TOKEN))
+        .map_err(|_| Error::TooLarge)?;
+    let admission_tokens = u32::try_from(maximum_bytes.div_ceil(ESTIMATED_BYTES_PER_TOKEN))
+        .map_err(|_| Error::TooLarge)?;
     // Preserve the total512 reserve (511 for the minimum valid context512).
     // At the pinned350-output profile,162 tokens are an explicitly unmeasured
     // template/envelope reserve, not a claim that a native template fits.
@@ -367,7 +411,7 @@ impl DirectorEnvelopeV25 {
         package: &ContextPackage,
     ) -> Result<ForwardedEstimateV1, Error> {
         let initial = self.render(package, DirectorPassV25::Initial)?;
-        director_forwarded_budget_v25(
+        configured_director_forwarded_budget(
             &self.profile,
             DirectorPassV25::Initial,
             &initial.prompt,
@@ -380,7 +424,12 @@ impl DirectorEnvelopeV25 {
         pass: DirectorPassV25,
     ) -> Result<RenderedDirectorV25, Error> {
         let rendered = self.render(package, pass)?;
-        director_forwarded_budget_v25(&self.profile, pass, &rendered.prompt, &rendered.schema)?;
+        configured_director_forwarded_budget(
+            &self.profile,
+            pass,
+            &rendered.prompt,
+            &rendered.schema,
+        )?;
         Ok(rendered)
     }
 }

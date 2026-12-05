@@ -1,4 +1,4 @@
-# LocalLore: 4K versus 8K working context
+# LocalLore: choosing a working context window
 
 Follow-up to [#665](https://github.com/OptimumAF/LocalLore/issues/665). This
 study uses local synthetic saves and diagnostic workers. The player profile
@@ -48,6 +48,35 @@ The Gemma 3 Vulkan short-prompt comparison refused to fit the model at both
 4K and 8K under the live memory budget. There is no GPU memory or latency
 comparison for those two Gemma runs.
 
+## Upper-ceiling probe
+
+A second diagnostic build tested the bundled Qwen on the same 63.5 GiB
+Windows workstation. Each row starts one worker and runs the same 522-token
+dialogue prompt with a 128-token output cap:
+
+| Configured window | Bundled CPU reply | Peak worker working set |
+| --- | ---: | ---: |
+| 8,192 | 2.95 s | 1.55 GiB |
+| 16,384 | 3.28 s | 2.43 GiB |
+| 32,768 | 3.99 s | 4.18 GiB |
+
+These are single, short-prompt samples and process working-set peaks, not
+worst-case memory or support recommendations. A separate dense synthetic
+prompt with 6,844 input tokens completed in 33.51 seconds at 8K on CPU;
+33.06 seconds went to prefill, and the reply recalled the exact passphrase.
+With 11,444 input tokens in a 16K window, the same model had no visible reply
+by the 60-second worker deadline. It was cancelled at 60.10 seconds and
+peaked at 2.44 GiB of worker working set. It had enough memory to open the
+window but did not meet the operation deadline.
+
+On the RTX 3080, the bundled model refused offload at both 8K and 16K in
+this run. The initial NVIDIA sample showed 827 MiB free on the 10 GiB card;
+the worker returned `offload_memory` before generating. This is a live-budget
+observation, not a claim that every RTX 3080 is limited to 4K.
+
+The synthetic recall probe measures the cost of sending more input; it is
+not a narrative quality evaluation.
+
 ## Recommended direction
 
 Keep 4K as the default for now. Count the **actual formatted prompt** with the
@@ -72,3 +101,30 @@ witnesses, an open thread, and a dense consequential choice. Record correct
 retrieval, correct use of evidence, time to the visible reply and memory on
 the CPU minimum and a qualified GPU. The window should grow only where it
 improves those results enough to pay for its cost.
+
+## Settings recommendation
+
+If larger windows qualify, expose **Maximum context** under advanced local
+model settings. Start with **Auto**, **4K** and **8K**. A choice is a ceiling,
+not a target prompt size or a command to preallocate that entire window. Auto
+should use the smallest qualified window that fits the required evidence.
+Treat **16K** as a separate experimental tier to qualify. Do not expose a
+free-form number or ship **32K** on the strength of an allocation test.
+
+Validate the choice for the exact model, worker, and backend. Check the
+model's supported window, live available RAM and commit, the GPU memory
+budget (including shared-memory pressure where applicable), and room for the
+weights, attention cache, and compute buffers. A successful allocation is
+insufficient: a representative long turn must also complete within the
+playback deadline. Warn if a usable setting is noticeably slower; refuse a
+setting that cannot reliably complete. Capacity differs between CPU and
+Vulkan and can change while another program uses the machine.
+
+Apply changes at an idle turn boundary. Keep the last working preference
+until the new configuration is verified. If it is refused, say why and keep
+the current setting. If a previously verified size later becomes unavailable,
+show the effective smaller ceiling for subsequent turns. Preserve the
+player's draft and required evidence; if that evidence cannot fit, pause the
+turn with a recoverable explanation instead of silently truncating it. Changing
+the application ceiling also requires compatible prompt accounting, worker
+request/reply limits, memory fitting, and provenance; it is not a UI-only knob.

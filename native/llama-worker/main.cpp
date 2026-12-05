@@ -69,7 +69,8 @@ static json parse(const std::string & raw) {
 #include "generate.inc"
 #ifdef LOCALLORE_CONFIGURED_WORKER
 #include "configured_memory.inc"
-static constexpr size_t request_frame_bytes = 65536;
+static constexpr size_t request_frame_bytes = 512 * 1024;
+static constexpr uint32_t max_context_tokens = 32768;
 #else
 static constexpr size_t request_frame_bytes = 32768;
 #endif
@@ -169,13 +170,13 @@ int wmain(int argc,wchar_t **argv) {
 #ifdef LOCALLORE_CONFIGURED_WORKER
     if (argc!=5 || std::wstring(argv[1])!=L"--model" || std::wstring(argv[3])!=L"--context") return 2;
     const std::wstring context_arg(argv[4]);
-    if (context_arg.size()!=4) return 2;
+    if (context_arg.size() < 4 || context_arg.size() > 5 || context_arg.front() == L'0') return 2;
     uint32_t context_tokens = 0;
     for (const wchar_t digit : context_arg) {
         if (digit < L'0' || digit > L'9') return 2;
         context_tokens = context_tokens * 10 + (digit - L'0');
     }
-    if (context_tokens < 4096 || context_tokens > 8192) return 2;
+    if (context_tokens < 4096 || context_tokens > max_context_tokens) return 2;
 #else
 #ifdef LOCALLORE_DIALOGUE_EVALUATION
     if (argc==4 && std::wstring(argv[3])==L"--thinking") { evaluation_thinking = true; --argc; }

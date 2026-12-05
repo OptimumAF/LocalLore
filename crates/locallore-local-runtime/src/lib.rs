@@ -37,7 +37,8 @@ pub const MODEL_BYTES: u64 = 639_446_688;
 pub const MODEL_SHA256: &str = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031";
 pub const RUNTIME_COMMIT: &str = "620d2225cc436ab0b001e3200e590e3b286ef9ab";
 const MAX_FRAME: usize = 32_768;
-const MAX_CONFIGURED_REQUEST_FRAME: usize = 65_536;
+const MAX_CONFIGURED_REQUEST_FRAME: usize = 512 * 1024;
+const MAX_CONFIGURED_CONTEXT_TOKENS: u32 = 32_768;
 const LEGACY_CONTEXT_TOKENS: u32 = 4096;
 const MAX_PIPE: usize = 65_536;
 
@@ -503,7 +504,7 @@ impl LocalRuntime {
         if !valid_digest(expected_worker_sha256)
             || !valid_digest(model_sha256)
             || !(1..=6 * 1024 * 1024 * 1024).contains(&model_bytes)
-            || !(LEGACY_CONTEXT_TOKENS..=8192).contains(&context_tokens)
+            || !(LEGACY_CONTEXT_TOKENS..=MAX_CONFIGURED_CONTEXT_TOKENS).contains(&context_tokens)
         {
             return Err(OwnedStartFailure::BeforeChild(Error::InvalidRequest));
         }
@@ -1709,6 +1710,64 @@ mod tests {
         }
     }
     #[test]
+    fn configured_request_frame_caps_escaped_forward_payload() {
+        let (mut owner, dir) = fixture("configured-reference");
+        owner.load(|| false).unwrap();
+        let schema = json!({"const": {"reference": "\"\\\n".repeat(4096)}});
+        let empty = json!({
+            "version": 1, "id": 2, "op": "generate",
+            "generation": {"role": "director", "prompt": "", "schema": schema, "max_tokens": 101}
+        });
+        let room = 524_288 - serde_json::to_vec(&empty).unwrap().len();
+        // Control characters cost six bytes each on the wire; count the encoded frame.
+        let mut generation = Generation {
+            role: Role::Director,
+            prompt: "\u{1}".repeat(room / 6) + &"x".repeat(room % 6),
+            schema: Some(schema),
+            max_tokens: 101,
+        };
+        assert_eq!(
+            owner.generate(generation.clone(), || false).err(),
+            Some(Error::InvalidRequest)
+        );
+        owner.configured_context = Some(32_768);
+        generation.prompt.push('x');
+        assert_eq!(
+            owner.generate(generation.clone(), || false).err(),
+            Some(Error::InvalidRequest)
+        );
+        generation.prompt.pop();
+        let reply = owner.generate(generation, || false).unwrap();
+        assert_eq!(reply.metrics.input_tokens, 32_667);
+        assert_eq!(reply.metrics.output_tokens, 1);
+        drop(owner);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cancellation_reaps_worker_with_blocked_configured_frame_write() {
+        let (mut owner, dir) = fixture("no-read");
+        owner.configured_context = Some(32_768);
+        owner.status = Status::Loaded;
+        let generation = Generation {
+            role: Role::Director,
+            prompt: "\u{1}".repeat(80_000),
+            schema: None,
+            max_tokens: 1,
+        };
+        let start = Instant::now();
+        assert_eq!(
+            owner
+                .generate(generation, || start.elapsed() > Duration::from_millis(20))
+                .err(),
+            Some(Error::Cleanup)
+        );
+        assert!(owner.child.try_wait().unwrap().is_some());
+        drop(owner);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn invalid_artifact_never_launches_worker() {
         let path = std::env::temp_dir().join(format!("locallore-model-{}", std::process::id()));
         std::fs::write(&path, b"not a model").unwrap();
@@ -1844,5 +1903,10 @@ mod tests {
         assert!(parse(5000, 101, Some(5100)).is_err());
         assert!(parse(5000, 102, Some(8192)).is_err());
         assert!(parse(0, 1, Some(8192)).is_err());
+        assert!(parse(8092, 1, Some(8193)).is_ok());
+        assert!(parse(8092, 1, Some(8192)).is_err());
+        assert!(parse(32_667, 1, Some(32_768)).is_ok());
+        assert!(parse(32_667, 1, Some(32_767)).is_err());
+        assert!(parse(32_668, 1, Some(32_768)).is_err());
     }
 }

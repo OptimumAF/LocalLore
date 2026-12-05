@@ -71,13 +71,15 @@ verifies and holds the files across worker startup. Call `load` for CPU or
 `load_vulkan` to obtain the validated adapter identity. Use `RuntimeProvider::new_profile`
 with the same profile ID used in engine requests.
 
-The companion accepts an exact ceiling of 4096–8192 tokens. Vulkan fitting and
-the pre-map RAM/commit check estimate weights, cache and compute at that window.
+The companion accepts an exact ceiling of 4096–32768 tokens, up to the model's
+trained context. Vulkan fitting and the pre-map RAM/commit check estimate
+weights, cache and compute at that window.
 Host or device availability can change after this check. The worker rejects the
 actual formatted prompt plus its reserved reply when it exceeds the ceiling,
 even if llama.cpp rounds the allocation up. `ContextLimit` maps to the engine's
 Rule result and remains visible through `last_failure()`. The configured request
-frame is capped at 64 KiB; reply frames and Play role/output limits are unchanged.
+frame is capped at 524,288 bytes (512 KiB) before its terminating LF; reply frames
+and Play role/output limits are unchanged.
 The companion accepts explicit non-thinking templates, including Gemma 3's,
 and runs with thinking disabled.
 

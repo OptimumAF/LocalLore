@@ -67,11 +67,27 @@ Castor v1a's first CPU thinking run decoded all 350 allowed tokens at **9.26 tok
 
 ## What the models wrote
 
+[Read all 35 replies side by side, plus the accepted story turns and fallbacks.](DIALOGUE_STORY_READOUT_665.md)
+
 In the short CPU probes, the bundled control's structured output was JSON but addressed the transfer to `miras`, an invalid actor. Its continuation also lit a lantern that was explicitly unlit and assigned a decision to the player. Qwen3.5-4B gave the exact potion command and grounded Neri's observation in the local waterline, but gave Sable an invented promise despite the out-of-earshot instruction. Castor v1a recalled the blanket, bench and tide bell after the scene gap and gave the exact potion command; it also invented a promise for Sable about keeping secrets. These are observed outputs on the fixed synthetic prompts, not claims about the model's general behavior.
 
 Castor v1c proposed using the scarf as a paperweight while leaving lasting effects for the system to confirm. It correctly distinguished Neri's gauge reading from the runner's guess, but invented a different promise for Sable. Gemma 3 gave Sable a deflection rather than the witnessed details, and both its raw potion command and Castor v1c's were correct. Gemma 3 then incorrectly said the unseen bridge was gone and described a flame in the explicitly unlit lantern. All five completed the seven CPU story prompts at the worker level. Those completions do not count as committed or accepted story turns.
 
 The local GGUF headers confirmed the manifest's architecture and template hashes. The tokenizer records were GPT-2/Qwen2 with 151,936 tokens for the control, GPT-2/Qwen3.5 with 248,320 for Qwen3.5-4B, Gemma 4 with 262,144 for both Castors, and `llama`/`default` with 262,144 for Gemma 3. These different tokenizers also mean that identical token rates need not render identical amounts of text.
+
+## Why decode speed and reply speed differ
+
+CPU decoded faster in three of the five warm samples, but the RTX delivered the whole response sooner in four. Larger-model prefill (processing the input prompt) was faster on the RTX in all four cases. All four larger-model comparisons produced the same output token count on both backends.
+
+| Model | Prefill s, CPU / RTX | Decode s, CPU / RTX | Warm reply s, CPU / RTX |
+| --- | ---: | ---: | ---: |
+| Qwen3-0.6B | 2.01 / 3.33 | 1.51 / 2.75 | 3.61 / 6.19 |
+| Qwen3.5-4B | 11.09 / 3.04 | 19.70 / 22.34 | 30.87 / 25.60 |
+| Castor v1a | 10.82 / 0.12 | 23.86 / 24.46 | 34.74 / 25.06 |
+| Castor v1c | 8.26 / 2.16 | 21.59 / 14.23 | 29.91 / 16.49 |
+| Gemma 3 | 7.38 / 0.95 | 17.36 / 11.52 | 24.85 / 12.68 |
+
+The Vulkan worker can split the model between CPU and GPU to fit the live memory budget. For four models (both Qwens, Castor v1c and Gemma 3), it saw about 1.61 GiB free at load. That budget alone was smaller than the weight files for Qwen3.5, Castor v1c and Gemma 3, even before allowing for context and compute buffers. We did not record the actual layer split or attribute time to transfers, paging, or dispatch. For the small bundled model, low per-token work makes GPU dispatch overhead a plausible factor, but it was not isolated. Castor v1a had about 7.11 GiB reported free and its warm decode difference was only 5.36 versus 5.23 tok/s. These two-sample Vulkan results do not establish a CUDA result or an idle-card peak.
 
 ## Recommendation
 

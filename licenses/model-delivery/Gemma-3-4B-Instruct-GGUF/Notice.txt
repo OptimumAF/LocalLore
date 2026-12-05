@@ -1,0 +1,18 @@
+Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
+
+This optional local preview uses Google Gemma 3 4B Instruct in the Q4_K_M
+GGUF conversion published by ggml-org on Hugging Face. LocalLore downloads
+that exact publisher file and does not modify the weights. LocalLore and
+Steam do not host or bundle these preview weights.
+
+Installing or using this model is subject to the Gemma Terms of Use:
+https://gemma.ai/resources/terms/
+
+Section 3.2 prohibits uses restricted by the Gemma Prohibited Use Policy
+and uses that violate applicable laws or regulations:
+https://gemma.ai/resources/prohibited-use/
+
+By choosing to install and use this preview, you agree to those terms
+and restrictions. Your stories, drafts, and prompts stay on this device
+during installation and inference. The model download connects to Hugging
+Face and its download infrastructure.

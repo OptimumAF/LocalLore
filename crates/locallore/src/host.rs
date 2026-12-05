@@ -22,8 +22,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex, TryLockError},
+    task::Poll,
+    time::Duration,
 };
 
 pub const HOST_VERSION: u16 = 1;
@@ -506,6 +509,11 @@ struct State {
 }
 
 pub type ProviderFactory = Arc<dyn Fn() -> Box<dyn InferenceProvider + Send> + Send + Sync>;
+pub type CpuRecovery = Arc<
+    dyn Fn(&AtomicBool) -> Result<(crate::play::PlayProfile, ProviderFactory), String>
+        + Send
+        + Sync,
+>;
 /// Trusted native selection only; neither JSON nor an inspection lens grants it.
 /// ```compile_fail,E0277
 /// use locallore::host::HostPlayConstructionV1;
@@ -588,6 +596,46 @@ struct LocalPlay {
     provider: ProviderFactory,
     real_model: bool,
     construction: HostPlayConstructionV1,
+    recovery: Option<Arc<AcceleratedPlay>>,
+}
+
+struct AcceleratedPlay {
+    recover: CpuRecovery,
+    // Excludes another turn using the GPU while the native owner tears it down.
+    cpu: Mutex<Option<LocalPlay>>,
+}
+
+impl AcceleratedPlay {
+    fn is_selected(self: &Arc<Self>, state: &State) -> bool {
+        state
+            .local_play
+            .as_ref()
+            .and_then(|local| local.recovery.as_ref())
+            .is_some_and(|selected| Arc::ptr_eq(selected, self))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum GenerationLane {
+    ScopedDialogue,
+    Lesson,
+    Standard,
+}
+
+struct AttemptProvider<'a>(Box<dyn InferenceProvider + Send>, &'a Cell<bool>);
+
+impl InferenceProvider for AttemptProvider<'_> {
+    fn poll(
+        &mut self,
+        request: &GenerationRequest,
+        cancel: &Cancellation,
+    ) -> Poll<Result<Vec<u8>, Error>> {
+        let result = self.0.poll(request, cancel);
+        if matches!(result, Poll::Ready(Err(Error::Provider))) && self.0.accelerator_failed() {
+            self.1.set(true);
+        }
+        result
+    }
 }
 
 /// Trusted native persistence boundary. Implemented by the one SQLite owner adapter,
@@ -860,6 +908,29 @@ impl Host {
             crate::play::PlayContextPolicy::StateRelevantMemoryV1,
         )
     }
+    /// Trusted native accelerator selection. A classified worker failure can
+    /// restart the still-pending turn once, using the validated CPU profile.
+    /// The callback runs after the failed inference session has been dropped,
+    /// outside the Host state lock. It must honor the same turn's cancel flag.
+    pub fn configure_local_provider_with_cpu_recovery(
+        &self,
+        profile: crate::play::PlayProfile,
+        provider: ProviderFactory,
+        recover: CpuRecovery,
+    ) -> Result<(), String> {
+        self.configure_provider(LocalPlay {
+            profile,
+            provider,
+            real_model: true,
+            construction: HostPlayConstructionV1::Memory(
+                crate::play::PlayContextPolicy::StateRelevantMemoryV1,
+            ),
+            recovery: Some(Arc::new(AcceleratedPlay {
+                recover,
+                cpu: Mutex::new(None),
+            })),
+        })
+    }
     /// Trusted native construction policy for future work only. No JSON capability.
     pub fn configure_local_provider_with_policy(
         &self,
@@ -880,7 +951,13 @@ impl Host {
         provider: ProviderFactory,
         construction: HostPlayConstructionV1,
     ) -> Result<(), String> {
-        self.configure_provider(profile, provider, true, construction)
+        self.configure_provider(LocalPlay {
+            profile,
+            provider,
+            real_model: true,
+            construction,
+            recovery: None,
+        })
     }
     /// Synthetic plumbing, configured by trusted native code only. Never claims a real model.
     pub fn configure_fixture_provider(
@@ -915,24 +992,19 @@ impl Host {
         provider: ProviderFactory,
         construction: HostPlayConstructionV1,
     ) -> Result<(), String> {
-        self.configure_provider(profile, provider, false, construction)
-    }
-    fn configure_provider(
-        &self,
-        profile: crate::play::PlayProfile,
-        provider: ProviderFactory,
-        real_model: bool,
-        construction: HostPlayConstructionV1,
-    ) -> Result<(), String> {
-        profile.validate().map_err(|e| e.to_string())?;
-        let mut state = self.state.lock().map_err(|_| "Internal".to_owned())?;
-        state.authoring.cancel_current();
-        state.local_play = Some(LocalPlay {
+        self.configure_provider(LocalPlay {
             profile,
             provider,
-            real_model,
+            real_model: false,
             construction,
-        });
+            recovery: None,
+        })
+    }
+    fn configure_provider(&self, local: LocalPlay) -> Result<(), String> {
+        local.profile.validate().map_err(|e| e.to_string())?;
+        let mut state = self.state.lock().map_err(|_| "Internal".to_owned())?;
+        state.authoring.cancel_current();
+        state.local_play = Some(local);
         Ok(())
     }
     pub fn disable_local_provider(&self) {
@@ -2790,55 +2862,25 @@ impl Host {
             Ok(work) => work,
             Err(value) => return value,
         };
-        if let Some(local) = work.local_play.as_ref().filter(|local| local.real_model) {
-            if crate::play::scoped_dialogue::applies(&work.engine, &work.request) {
-                let mut sink = work
-                    .trace
-                    .clone()
-                    .map(|handle| RingSink::new(Arc::clone(&self.trace), handle));
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::play::scoped_dialogue::execute(
-                        &work.engine,
-                        &work.request,
-                        &mut *(local.provider)(),
-                        &work.cancel,
-                        &local.profile,
-                        sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
-                    )
-                }))
-                .unwrap_or(Err(Error::Provider));
-                return self.finish_work(work, result);
-            }
-            if crate::play::lesson_action::applies(&work.engine, &work.request) {
-                let engine = match self.literal_generation_engine(
-                    session,
-                    scope,
-                    work.request.expected_revision,
-                    &|| work.cancel.is_cancelled(),
-                ) {
-                    Ok(engine) => engine,
-                    Err(error) => return self.generation_input_failure(work, error),
-                };
-                let mut sink = work
-                    .trace
-                    .clone()
-                    .map(|handle| RingSink::new(Arc::clone(&self.trace), handle));
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::play::lesson_action::execute(
-                        &engine,
-                        &work.request,
-                        &mut *(local.provider)(),
-                        &work.cancel,
-                        &local.profile,
-                        sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
-                    )
-                }))
-                .unwrap_or(Err(Error::Provider));
-                return self.finish_work(work, result);
-            }
-        }
-        if let (Intent::FreeText { .. }, Some(local)) =
-            (&work.request.intent, work.local_play.as_ref())
+        let real_model = work.local_play.as_ref().is_some_and(|local| local.real_model);
+        let scoped_dialogue = real_model
+            && crate::play::scoped_dialogue::applies(&work.engine, &work.request);
+        let lesson = !scoped_dialogue
+            && real_model
+            && crate::play::lesson_action::applies(&work.engine, &work.request);
+        let free_text = matches!(work.request.intent, Intent::FreeText { .. });
+        if lesson {
+            work.engine = match self.literal_generation_engine(
+                session,
+                scope,
+                work.request.expected_revision,
+                &|| work.cancel.is_cancelled(),
+            ) {
+                Ok(engine) => engine,
+                Err(error) => return self.generation_input_failure(work, error),
+            };
+        } else if let (true, Some(local)) =
+            (free_text && !scoped_dialogue, work.local_play.as_ref())
         {
             let construction = local.construction;
             let snapshot = match construction {
@@ -2880,15 +2922,152 @@ impl Host {
                 Err(error) => return self.generation_input_failure(work, error),
             }
         }
+        let lane = if scoped_dialogue {
+            GenerationLane::ScopedDialogue
+        } else if lesson {
+            GenerationLane::Lesson
+        } else {
+            GenerationLane::Standard
+        };
+        let recovery = work
+            .local_play
+            .as_ref()
+            .and_then(|local| local.recovery.clone())
+            .filter(|_| scoped_dialogue || lesson || free_text);
+        let result = if let Some(recovery) = recovery {
+            self.generate_with_cpu_recovery(&mut work, lane, &recovery)
+        } else {
+            self.generate_candidate(&work, lane, &Cell::new(false))
+        };
+        self.finish_work(work, result)
+    }
+    fn generate_with_cpu_recovery(
+        &self,
+        work: &mut Work,
+        lane: GenerationLane,
+        recovery: &Arc<AcceleratedPlay>,
+    ) -> Result<Receipt, Error> {
+        let mut recovered = loop {
+            if work.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            match recovery.cpu.try_lock() {
+                Ok(guard) => break guard,
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
+                Err(TryLockError::Poisoned(_)) => return Err(Error::Provider),
+            }
+        };
+        let already_recovered = recovered.is_some();
+        if !already_recovered {
+            let failed = Cell::new(false);
+            let result = self.generate_candidate(work, lane, &failed);
+            if work.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if !failed.get() {
+                return result;
+            }
+            if !recovery.is_selected(&self.state.lock().unwrap()) {
+                return Err(Error::Provider);
+            }
+            // No Host state lock, DB transaction, or live GPU inference session
+            // spans the callback. Native code owns model approval and teardown.
+            let (profile, provider) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    (recovery.recover)(work.cancel.flag())
+                }))
+                .map_err(|_| Error::Provider)?
+                .map_err(|_| Error::Provider)?;
+            profile.validate()?;
+            let cpu = LocalPlay {
+                profile,
+                provider,
+                real_model: true,
+                construction: work.local_play.as_ref().unwrap().construction,
+                recovery: None,
+            };
+            let mut state = self.state.lock().unwrap();
+            if !recovery.is_selected(&state) {
+                return Err(Error::Provider);
+            }
+            state.authoring.cancel_current();
+            state.local_play = Some(cpu.clone());
+            *recovered = Some(cpu);
+        }
+        let cpu = recovered.as_ref().unwrap().clone();
+        drop(recovered);
+        if work.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        self.trace_finish(
+            work.trace.as_ref(),
+            if already_recovered {
+                Outcome::NotRun
+            } else {
+                Outcome::Failed
+            },
+        );
+        // The request and coherent source remain the same, but the CPU
+        // attempt owns its stage/capture provenance and a fresh engine clone.
+        let mut state = self.state.lock().unwrap();
+        let session = state
+            .sessions
+            .get_mut(&work.session)
+            .filter(|session| Arc::ptr_eq(&session.work_owner, &work.owner))
+            .ok_or(Error::Cancelled)?;
+        if session.engine.revision() != work.request.expected_revision
+            || !session.engine.matches_accepted_history(&work.basis)?
+        {
+            return Err(Error::Stale);
+        }
+        let turn = session
+            .turns
+            .get_mut(&work.turn)
+            .filter(|turn| turn.phase == Phase::Running && !work.cancel.is_cancelled())
+            .ok_or(Error::Cancelled)?;
+        self.begin_work_trace(&session.trace_owner, &work.engine, turn, Some(&cpu));
+        work.trace = turn.trace.clone();
+        work.local_play = Some(cpu);
+        drop(state);
+        self.generate_candidate(work, lane, &Cell::new(false))
+    }
+    fn generate_candidate(
+        &self,
+        work: &Work,
+        lane: GenerationLane,
+        accelerator_failed: &Cell<bool>,
+    ) -> Result<Receipt, Error> {
         // A clone of a coherent revision; no canonical lock or transaction during generation.
         let mut engine = work.engine.clone();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if work.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let provider = |local: &LocalPlay| AttemptProvider((local.provider)(), accelerator_failed);
+            let mut ring_sink = work
+                .trace
+                .clone()
+                .map(|handle| RingSink::new(Arc::clone(&self.trace), handle));
+            let sink = ring_sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink);
+            if let Some(local) = &work.local_play {
+                match lane {
+                    GenerationLane::ScopedDialogue => {
+                        return crate::play::scoped_dialogue::execute(
+                            &engine, &work.request, &mut provider(local), &work.cancel,
+                            &local.profile, sink,
+                        );
+                    }
+                    GenerationLane::Lesson => {
+                        return crate::play::lesson_action::execute(
+                            &engine, &work.request, &mut provider(local), &work.cancel,
+                            &local.profile, sink,
+                        );
+                    }
+                    GenerationLane::Standard => {}
+                }
+            }
             if matches!(work.request.intent, Intent::FreeText { .. }) {
                 if let Some(local) = &work.local_play {
-                    let mut sink = work
-                        .trace
-                        .clone()
-                        .map(|handle| RingSink::new(Arc::clone(&self.trace), handle));
                     match local.construction.for_seed(engine.seed()) {
                         // Resolution is pure and must produce a fixed recipe. Refuse
                         // rather than add a fallback if that invariant ever changes.
@@ -2899,10 +3078,10 @@ impl Host {
                             crate::play::execute_traced_with_authored_scene_recipe_v2(
                                 &mut engine,
                                 &work.request,
-                                &mut *(local.provider)(),
+                                &mut provider(local),
                                 &work.cancel,
                                 &local.profile,
-                                sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
+                                sink,
                                 crate::play::authored_scene_narration::AuthoredScenePlayConstructionInput {
                                     recipe,
                                     coverage: Some(work.coverage.as_ref().expect("coherent free-text input")),
@@ -2915,10 +3094,10 @@ impl Host {
                             crate::play::execute_traced_with_authored_scene_recipe_v2(
                                 &mut engine,
                                 &work.request,
-                                &mut *(local.provider)(),
+                                &mut provider(local),
                                 &work.cancel,
                                 &local.profile,
-                                sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
+                                sink,
                                 crate::play::authored_scene_narration::AuthoredScenePlayConstructionInput {
                                     recipe,
                                     coverage: None,
@@ -2933,10 +3112,10 @@ impl Host {
                             crate::play::execute_traced_with_scene_recipe_v1(
                                 &mut engine,
                                 &work.request,
-                                &mut *(local.provider)(),
+                                &mut provider(local),
                                 &work.cancel,
                                 &local.profile,
-                                sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
+                                sink,
                                 crate::play::scene_narration::ScenePlayConstructionInput {
                                     recipe,
                                     coverage: Some(
@@ -2951,10 +3130,10 @@ impl Host {
                             crate::play::execute_traced_with_scene_recipe_v1(
                                 &mut engine,
                                 &work.request,
-                                &mut *(local.provider)(),
+                                &mut provider(local),
                                 &work.cancel,
                                 &local.profile,
-                                sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
+                                sink,
                                 crate::play::scene_narration::ScenePlayConstructionInput {
                                     recipe,
                                     coverage: None,
@@ -2965,11 +3144,10 @@ impl Host {
                             crate::play::execute_traced_with_policy(
                                 &mut engine,
                                 &work.request,
-                                &mut *(local.provider)(),
+                                &mut provider(local),
                                 &work.cancel,
                                 &local.profile,
-                                sink.as_mut()
-                                    .map(|sink| sink as &mut dyn turn_trace::TraceSink),
+                                sink,
                                 crate::play::PlayConstructionInput {
                                     coverage: work
                                         .coverage
@@ -2983,21 +3161,20 @@ impl Host {
                             crate::play::execute_traced_with_literal_director_v1(
                                 &mut engine,
                                 &work.request,
-                                &mut *(local.provider)(),
+                                &mut provider(local),
                                 &work.cancel,
                                 &local.profile,
-                                sink.as_mut()
-                                    .map(|sink| sink as &mut dyn turn_trace::TraceSink),
+                                sink,
                             )
                         }
                         HostPlayConstructionV1::PlayerLiteralPresentationV1 => {
                             crate::play::execute_traced_with_literal_director_presentation_v1(
                                 &mut engine,
                                 &work.request,
-                                &mut *(local.provider)(),
+                                &mut provider(local),
                                 &work.cancel,
                                 &local.profile,
-                                sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink),
+                                sink,
                             )
                         }
                     }
@@ -3043,8 +3220,7 @@ impl Host {
                 result
             }
         }))
-        .unwrap_or(Err(Error::Provider));
-        self.finish_work(work, result)
+        .unwrap_or(Err(Error::Provider))
     }
     fn generation_input_failure(&self, work: Work, error: String) -> Value {
         let terminal = match error.as_str() {
@@ -3091,7 +3267,6 @@ impl Host {
         }
         let local_play = state.local_play.clone();
         let s = get_session(&mut state, session, scope)?;
-        let trace_owner = s.trace_owner.clone();
         let Some(t) = s.turns.get_mut(turn) else {
             return Err(reject("UnknownTurn"));
         };
@@ -3109,31 +3284,7 @@ impl Host {
             return Err(reject("Stale"));
         }
         t.phase = Phase::Running;
-        t.trace = t.trace_attempt.checked_add(1).and_then(|attempt| {
-            t.trace_attempt = attempt;
-            let identity = AttemptIdentity {
-                scope: t.request.scope.clone(),
-                base_revision: t.request.expected_revision,
-                observer: s.engine.seed().player.clone(),
-                turn: t.request.turn.clone(),
-                attempt,
-            };
-            self.trace.try_lock().ok().and_then(|mut trace| {
-                trace
-                    .begin_for_owner(
-                        &trace_owner,
-                        identity,
-                        trace_provenance(
-                            local_play.as_ref(),
-                            matches!(t.request.intent, Intent::FreeText { .. }),
-                            s.engine.seed(),
-                            crate::play::lesson_action::applies(&s.engine, &t.request),
-                            crate::play::scoped_dialogue::applies(&s.engine, &t.request),
-                        ),
-                    )
-                    .handle
-            })
-        });
+        self.begin_work_trace(&s.trace_owner, &s.engine, t, local_play.as_ref());
         let work = Work {
             state: self.state.clone(),
             session: session.into(),
@@ -3150,6 +3301,39 @@ impl Host {
         };
         state.workers += 1;
         Ok(work)
+    }
+    fn begin_work_trace(
+        &self,
+        owner: &TraceOwner,
+        engine: &Engine,
+        turn: &mut Turn,
+        local: Option<&LocalPlay>,
+    ) {
+        turn.trace = turn.trace_attempt.checked_add(1).and_then(|attempt| {
+            turn.trace_attempt = attempt;
+            let identity = AttemptIdentity {
+                scope: turn.request.scope.clone(),
+                base_revision: turn.request.expected_revision,
+                observer: engine.seed().player.clone(),
+                turn: turn.request.turn.clone(),
+                attempt,
+            };
+            self.trace.try_lock().ok().and_then(|mut trace| {
+                trace
+                    .begin_for_owner(
+                        owner,
+                        identity,
+                        trace_provenance(
+                            local,
+                            matches!(turn.request.intent, Intent::FreeText { .. }),
+                            engine.seed(),
+                            crate::play::lesson_action::applies(engine, &turn.request),
+                            crate::play::scoped_dialogue::applies(engine, &turn.request),
+                        ),
+                    )
+                    .handle
+            })
+        });
     }
     fn finish_work(&self, work: Work, result: Result<Receipt, Error>) -> Value {
         let prepared = if work.trace.is_some() {
@@ -3754,7 +3938,7 @@ mod tests {
                 true
             );
             let local = h.state.lock().unwrap().local_play.clone();
-            let provenance = trace_provenance(local.as_ref(), true, &seed, false);
+            let provenance = trace_provenance(local.as_ref(), true, &seed, false, false);
             assert_eq!(provenance.model_sha256.is_some(), real);
             assert_eq!(provenance.worker_sha256.is_some(), real);
             assert_eq!(provenance.profile_sha256.is_some(), real);

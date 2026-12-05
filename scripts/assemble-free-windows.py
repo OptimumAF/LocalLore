@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_configurable_workers as configurable
 import desktop_vulkan_worker as vulkan
 
 
@@ -35,10 +36,11 @@ def member(target, name, stream, compress=ZIP_DEFLATED):
     return {"sha256": digest.hexdigest(), "bytes": size}
 
 
-def assemble(base, model, output, *, vulkan_worker_sha256=None):
+def assemble(base, model, output, *, vulkan_worker_sha256=None, configurable_workers=None):
     validation = runpy.run_path(str(ROOT / "scripts/desktop-package.py"))
     # Copy the verified snapshot instead of reopening a replaceable base path.
-    _, base_files = validation["read_archive"](base, vulkan_worker_sha256=vulkan_worker_sha256)
+    _, base_files = validation["read_archive"](base, vulkan_worker_sha256=vulkan_worker_sha256,
+                                                configurable_workers=configurable_workers)
     profile = runpy.run_path(str(ROOT / "scripts/stage-default-model.py"))
     title_files = {
         "Stories/The Last Seat Under Saturn.locallore-title": TITLE,
@@ -71,7 +73,8 @@ def assemble(base, model, output, *, vulkan_worker_sha256=None):
         if any(files[name]["sha256"] != expected for name, expected in title_hashes.items()):
             raise ValueError("A bundled title changed during packaging.")
         receipt = {"edition": "standalone", "source_commit": manifest["source_commit"],
-                   "model_weights_included": True, "files": files}
+                   "model_weights_included": True, "files": files,
+                   **configurable.manifest_fields(configurable_workers)}
         if vulkan_worker_sha256 is not None:
             receipt[vulkan.MANIFEST_KEY] = vulkan_worker_sha256
         reader = BytesIO(json.dumps(receipt, indent=2, sort_keys=True).encode("utf-8"))
@@ -83,6 +86,7 @@ def main():
     for name in ("base", "model", "output"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the packaged Vulkan worker")
+    configurable.add_arguments(p)
     args = p.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT) or output.exists():
@@ -91,7 +95,8 @@ def main():
     with tempfile.NamedTemporaryFile(dir=output.parent, suffix=".partial", delete=False) as f:
         temporary = Path(f.name)
     try:
-        assemble(args.base, args.model, temporary, vulkan_worker_sha256=args.vulkan_worker_sha256)
+        assemble(args.base, args.model, temporary, vulkan_worker_sha256=args.vulkan_worker_sha256,
+                 configurable_workers=configurable.approvals(args))
         with ZipFile(temporary) as archive:
             if archive.testzip() is not None:
                 raise ValueError("ZIP integrity check failed.")

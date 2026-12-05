@@ -19,10 +19,9 @@ if (!source)
     );
 const expected =
     "b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434";
-const vulkanSource = process.env.LOCALLORE_D04_VULKAN_WORKER_SOURCE;
-const vulkanSha = process.env.LOCALLORE_D04_VULKAN_WORKER_SHA256;
 const vulkanWorker = "locallore-llama-worker-vulkan.exe";
 const vulkanChecksum = "vulkan-worker.sha256";
+const vulkanSha = process.env.LOCALLORE_D04_VULKAN_WORKER_SHA256;
 const bytes = await readFile(source);
 if (
     bytes.length > 16 * 1024 * 1024 ||
@@ -30,39 +29,63 @@ if (
 )
     throw new Error("UnapprovedWorker");
 
-let vulkanBytes;
-if (vulkanSource !== undefined || vulkanSha !== undefined) {
-    if (
-        !vulkanSource ||
-        vulkanSha?.length !== 64 ||
-        !/^[0-9a-f]+$/.test(vulkanSha)
-    )
+async function approvedWorker(sourceKey, shaKey, approvalError) {
+    const source = process.env[sourceKey];
+    const sha = process.env[shaKey];
+    if (source === undefined && sha === undefined) return undefined;
+    if (!source || sha?.length !== 64 || !/^[0-9a-f]+$/.test(sha))
         throw new Error(
-            "Supply LOCALLORE_D04_VULKAN_WORKER_SOURCE and its independently reviewed lowercase LOCALLORE_D04_VULKAN_WORKER_SHA256 together.",
+            `Supply ${sourceKey} and its independently reviewed lowercase ${shaKey} together.`,
         );
-    const input = path.resolve(vulkanSource);
+    const input = path.resolve(source);
     const cap = 64 * 1024 * 1024;
     const info = await lstat(input);
-    if (!info.isFile() || info.size > cap)
-        throw new Error("UnapprovedVulkanWorker");
+    if (!info.isFile() || info.size > cap) throw new Error(approvalError);
     for (
         let ancestor = path.dirname(input);
         ;
         ancestor = path.dirname(ancestor)
     ) {
         if ((await lstat(ancestor)).isSymbolicLink())
-            throw new Error("UnapprovedVulkanWorker");
+            throw new Error(approvalError);
         if (ancestor === path.dirname(ancestor)) break;
     }
-    vulkanBytes = await readFile(input);
+    const artifact = await readFile(input);
     if (
-        vulkanBytes.length > cap ||
-        vulkanBytes[0] !== 0x4d ||
-        vulkanBytes[1] !== 0x5a ||
-        createHash("sha256").update(vulkanBytes).digest("hex") !== vulkanSha
+        artifact.length > cap ||
+        artifact[0] !== 0x4d ||
+        artifact[1] !== 0x5a ||
+        createHash("sha256").update(artifact).digest("hex") !== sha
     )
-        throw new Error("UnapprovedVulkanWorker");
+        throw new Error(approvalError);
+    return artifact;
 }
+
+const vulkanBytes = await approvedWorker(
+    "LOCALLORE_D04_VULKAN_WORKER_SOURCE",
+    "LOCALLORE_D04_VULKAN_WORKER_SHA256",
+    "UnapprovedVulkanWorker",
+);
+const configurableWorkers = new Map();
+for (const backend of ["cpu", "vulkan"]) {
+    const prefix = `LOCALLORE_D04_CONFIGURABLE_${backend.toUpperCase()}`;
+    const name = `locallore-model-worker-${backend}.exe`;
+    configurableWorkers.set(
+        name,
+        await approvedWorker(
+            `${prefix}_SOURCE`,
+            `${prefix}_SHA256`,
+            `Unapproved configurable worker: ${name}`,
+        ),
+    );
+}
+if (
+    configurableWorkers.get("locallore-model-worker-vulkan.exe") &&
+    !configurableWorkers.get("locallore-model-worker-cpu.exe")
+)
+    throw new Error(
+        "Configurable Vulkan requires an approved configurable CPU worker",
+    );
 
 async function removeIfPresent(file) {
     try {
@@ -98,6 +121,9 @@ for (const destination of [
                 `${vulkanSha}\n`,
             );
         }
+        for (const [name, artifact] of configurableWorkers) {
+            if (artifact) await writeFile(path.join(pending, name), artifact);
+        }
         // Invalidate the previous pair first and publish the checksum last.
         await removeIfPresent(checksum);
         if (vulkanBytes) {
@@ -106,9 +132,20 @@ for (const destination of [
         } else {
             await removeIfPresent(worker);
         }
+        for (const [name, artifact] of configurableWorkers) {
+            const target = path.join(destination, name);
+            if (artifact) {
+                await rename(path.join(pending, name), target);
+            } else {
+                await removeIfPresent(target);
+            }
+        }
     } finally {
         await removeIfPresent(path.join(pending, vulkanChecksum));
         await removeIfPresent(path.join(pending, vulkanWorker));
+        for (const name of configurableWorkers.keys()) {
+            await removeIfPresent(path.join(pending, name));
+        }
         await rmdir(pending);
     }
 }
@@ -117,3 +154,6 @@ console.log(
         ? `Staged reviewed CPU and Vulkan workers (${vulkanSha}); no model bytes copied.`
         : "Staged reviewed fixed CPU worker; no model bytes copied.",
 );
+for (const [name, artifact] of configurableWorkers) {
+    if (artifact) console.log(`Staged reviewed ${name}.`);
+}

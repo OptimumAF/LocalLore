@@ -44,7 +44,9 @@ class ReproTests(unittest.TestCase):
         if change:
             files.update(change)
         for filename, data in files.items():
-            (directory / filename).write_bytes(data)
+            destination = directory / filename
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
         entries = list(sorted(files.items()))
         if reverse:
             entries.reverse()
@@ -74,6 +76,15 @@ class ReproTests(unittest.TestCase):
         result = repro.compare_packages(self.package("first"), self.package("second", {"build-manifest.json": b'{"fixed":false}'}))
         self.assertFalse(result["equal"])
         self.assertIn("build-manifest.json", result["changed_zip_members_or_metadata"])
+        self.assertTrue(result["executable"]["equal"])
+
+    def test_configurable_worker_difference_cannot_be_excluded(self):
+        name = repro.configurable.WORKERS["cpu"]
+        left = self.package("first", {name: b"MZ first"})
+        right = self.package("second", {name: b"MZ second"})
+        result = repro.compare_packages(left, right, {name})
+        self.assertFalse(result["equal"])
+        self.assertEqual(result["changed_member_payloads"], [name])
         self.assertTrue(result["executable"]["equal"])
 
     def test_zip_timestamp_difference_fails_with_equal_payloads(self):

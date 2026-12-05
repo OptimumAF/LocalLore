@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import desktop_configurable_workers as configurable
 import desktop_vulkan_worker as vulkan
 
 
@@ -22,7 +23,10 @@ GUI = runpy.run_path(str(SCRIPTS / "desktop_package_fixture.py"))["gui_executabl
 CPU = b"MZ synthetic pinned CPU worker"
 GPU = b"MZ synthetic approved Vulkan worker"
 SHA = PACKAGE["sha"]
+LEGACY_CPU_PIN = PACKAGE["WORKER_SHA"]
 APPROVED = SHA(GPU)
+CONFIG_BYTES = {"cpu": b"MZ synthetic configurable CPU", "vulkan": b"MZ synthetic configurable Vulkan"}
+CONFIG_APPROVALS = {backend: SHA(data) for backend, data in CONFIG_BYTES.items()}
 
 
 class VulkanPackageTests(unittest.TestCase):
@@ -40,7 +44,7 @@ class VulkanPackageTests(unittest.TestCase):
                 archive.writestr(name, data)
         return path
 
-    def seal(self, files, approved):
+    def seal(self, files, approved, configurable_workers=None):
         manifest = {
             "kind": "unsigned-windows-x64-developer-folder-v1", "source_commit": "a" * 40,
             "target": "x86_64-pc-windows-msvc", "dev_harness": False, "model_weights_included": False,
@@ -51,6 +55,7 @@ class VulkanPackageTests(unittest.TestCase):
         }
         if approved is not None:
             manifest[vulkan.MANIFEST_KEY] = approved
+        manifest.update(configurable.manifest_fields(configurable_workers))
         files["build-manifest.json"] = PACKAGE["encode"](manifest)
         return files
 
@@ -169,8 +174,7 @@ class VulkanPackageTests(unittest.TestCase):
     def test_node_stages_and_clears_both_copies_without_touching_models(self):
         script = self.root / "stage-runtime.mjs"
         original = (PACKAGE["ROOT"] / "apps/desktop/stage-runtime.mjs").read_text()
-        cpu_pin = "b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434"
-        script.write_text(original.replace(cpu_pin, SHA(CPU)))
+        script.write_text(original.replace(LEGACY_CPU_PIN, SHA(CPU)))
         cpu, gpu = self.root / "cpu.exe", self.root / "vulkan.exe"
         cpu.write_bytes(CPU)
         gpu.write_bytes(GPU)
@@ -246,6 +250,182 @@ class VulkanPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match approved SHA-256"):
             STEAM(args)
         self.assertFalse(args.output.exists())
+
+    def test_configurable_release_workers_match_across_all_manifests(self):
+        model = self.root / "default.gguf"
+        model.write_bytes(b"model")
+        profile = runpy.run_path(str(SCRIPTS / "stage-default-model.py"))
+        profile.update(MODEL_BYTES=5, MODEL_HASH=SHA(b"model"))
+        for approved in ({"cpu": CONFIG_APPROVALS["cpu"]}, CONFIG_APPROVALS):
+            with self.subTest(approved=approved):
+                files = self.files()
+                for backend in approved:
+                    files[configurable.WORKERS[backend]] = CONFIG_BYTES[backend]
+                base = self.archive(self.root / "base.zip", self.seal(files, APPROVED, approved))
+                verify = PACKAGE["inspect_archive"]
+                with self.assertRaisesRegex(ValueError, "Configurable workers"):
+                    verify(base, vulkan_worker_sha256=APPROVED)
+                fields = configurable.manifest_fields(approved)
+                report = verify(base, vulkan_worker_sha256=APPROVED, configurable_workers=approved)
+                self.assertEqual({key: report[key] for key in fields}, fields)
+                standalone = self.root / "standalone.zip"
+                with patch.object(runpy, "run_path", side_effect=[PACKAGE, profile]):
+                    ASSEMBLE(base, model, standalone, vulkan_worker_sha256=APPROVED, configurable_workers=approved)
+                output = self.root / f"depot-{len(approved)}"
+                args = argparse.Namespace(package=standalone, output=output, sha256=SHA(standalone.read_bytes()),
+                    vulkan_worker_sha256=APPROVED, verified_extraction=None, app_id=None, depot_id=None,
+                    webview_installer=None, webview_sha256=None)
+                with self.assertRaisesRegex(ValueError, "Configurable workers"):
+                    STEAM(args)
+                self.assertFalse(output.exists())
+                for key, value in fields.items():
+                    setattr(args, key, value)
+                STEAM(args)
+                with ZipFile(standalone) as archive:
+                    manifests = [json.loads(archive.read("build-manifest.json")),
+                        json.loads(archive.read("distribution-manifest.json")),
+                        json.loads((output / "content/distribution-manifest.json").read_bytes()),
+                        json.loads((output / "depot-manifest.json").read_bytes())]
+                    for manifest in manifests:
+                        self.assertEqual({key: manifest[key] for key in fields}, fields)
+                        self.assertEqual(configurable.MEMBERS.intersection(manifest["files"]),
+                                         {configurable.WORKERS[backend] for backend in approved})
+                    for backend in approved:
+                        name = configurable.WORKERS[backend]
+                        self.assertEqual(archive.read(name), CONFIG_BYTES[backend])
+                        self.assertEqual((output / "content" / name).read_bytes(), CONFIG_BYTES[backend])
+                    model_names = {name for name in archive.namelist() if name.endswith(".gguf")}
+                    self.assertEqual(model_names, {"runtime/models/Qwen3-0.6B-Q8_0.gguf"})
+
+                if len(approved) == 2:
+                    args.output = self.root / "refused"
+                    with ZipFile(standalone) as archive:
+                        released = {name: archive.read(name) for name in archive.namelist()}
+                    name = configurable.WORKERS["vulkan"]
+                    for key, replacement, error in (
+                        ("distribution-manifest.json", b"{}", "invalid standalone distribution manifest"),
+                        (name, CONFIG_BYTES["vulkan"] + b"tampered", "Unapproved configurable worker"),
+                    ):
+                        args.package = self.archive(self.root / "changed.zip", {**released, key: replacement})
+                        args.sha256 = SHA(args.package.read_bytes())
+                        with self.assertRaisesRegex(ValueError, error):
+                            STEAM(args)
+                        self.assertFalse(args.output.exists())
+                    optional_weight = "runtime/models/optional.gguf"
+                    released[optional_weight] = b"excluded"
+                    distribution = json.loads(released["distribution-manifest.json"])
+                    distribution["files"][optional_weight] = {"bytes": 8, "sha256": SHA(b"excluded")}
+                    released["distribution-manifest.json"] = PACKAGE["encode"](distribution)
+                    args.package = self.archive(self.root / "optional-weight.zip", released)
+                    args.sha256 = SHA(args.package.read_bytes())
+                    with self.assertRaisesRegex(ValueError, "unexpected depot content"):
+                        STEAM(args)
+                    self.assertFalse(args.output.exists())
+
+    def test_configurable_archive_rejects_malformed_fields_and_missing_workers(self):
+        files = self.files(cpu_only=True)
+        cpu = configurable.WORKERS["cpu"]
+        approval = {"cpu": CONFIG_APPROVALS["cpu"]}
+        validate = PACKAGE["validate_files"]
+        with self.assertRaisesRegex(ValueError, "Configurable workers"):
+            validate(self.seal(files, None, approval), configurable_workers=approval)
+        files[cpu] = CONFIG_BYTES["cpu"]
+        for approved in ({"vulkan": CONFIG_APPROVALS["vulkan"]}, {"cpu": ""},
+                         {"cpu": "A" * 64}, {"cpu": 123}):
+            with self.subTest(approved=approved), self.assertRaises(ValueError):
+                validate(self.seal(files, None, approval), configurable_workers=approved)
+        self.seal(files, None, approval)
+        field = configurable.MANIFEST_KEYS["cpu"]
+        files["build-manifest.json"] = b'{"' + field.encode() + b'": null,' + files["build-manifest.json"][1:]
+        with self.assertRaisesRegex(ValueError, "Duplicate manifest field"):
+            validate(files, configurable_workers=approval)
+        files[cpu] = b"not a Windows executable"
+        wrong_kind = {"cpu": SHA(files[cpu])}
+        with self.assertRaisesRegex(ValueError, "Unapproved configurable worker"):
+            validate(self.seal(files, None, wrong_kind), configurable_workers=wrong_kind)
+
+    def test_configurable_build_pins_explicit_verified_workers_only(self):
+        paths = {}
+        for backend, data in CONFIG_BYTES.items():
+            paths[backend] = self.root / f"{backend}.exe"
+            paths[backend].write_bytes(data)
+        for approved, supplied, valid in (
+            ({}, {}, True),
+            ({"cpu": CONFIG_APPROVALS["cpu"]}, {"cpu": paths["cpu"]}, True),
+            (CONFIG_APPROVALS, paths, True),
+            ({"cpu": "0" * 64}, {"cpu": paths["cpu"]}, False),
+            ({}, {"cpu": paths["cpu"]}, False),
+            ({"cpu": CONFIG_APPROVALS["cpu"]}, {}, False),
+            ({"vulkan": CONFIG_APPROVALS["vulkan"]}, {"vulkan": paths["vulkan"]}, False),
+        ):
+            with self.subTest(approved=approved, supplied=supplied):
+                seen = []
+
+                def run(argv, *, env):
+                    seen.append({backend: env.get(f"LOCALLORE_CONFIGURABLE_{backend.upper()}_SHA256")
+                                 for backend in configurable.BACKENDS})
+                    if argv[-1] == "--version":
+                        return PACKAGE["NPM_VERSION"] if len(argv) == 3 else PACKAGE["NODE_VERSION"]
+                    if argv[-1] == "-vV":
+                        return "host: x86_64-pc-windows-msvc"
+                    if argv[:3] == ["cargo", "+1.93.1", "rustc"]:
+                        raise RuntimeError("reached Rust build")
+
+                args = argparse.Namespace(worker=self.root / "legacy.exe",
+                    vulkan_worker=None, vulkan_worker_sha256=None,
+                    node=self.root / "node.exe", npm_cli=self.root / "npm.js", play_build=False,
+                    output=self.root / "output", target_dir=self.root / "target",
+                    **{f"configurable_{backend}_worker": path for backend, path in supplied.items()},
+                    **{configurable.MANIFEST_KEYS[backend]: digest for backend, digest in approved.items()})
+                with patch.object(os.sys, "platform", "win32"), \
+                     patch.dict(os.environ, {"PATH": os.defpath, "CARGO_HOME": str(self.root),
+                         "LOCALLORE_CONFIGURABLE_CPU_SHA256": "ambient",
+                         "LOCALLORE_CONFIGURABLE_VULKAN_SHA256": "ambient"}, clear=True), \
+                     patch.dict(PACKAGE, run=run, validate_worker=lambda _: CPU,
+                                source_inventory=lambda: ("a" * 40, {})):
+                    if valid:
+                        with self.assertRaisesRegex(RuntimeError, "reached Rust build"):
+                            PACKAGE["build"](args)
+                        self.assertEqual(seen[-1], {backend: approved.get(backend) for backend in configurable.BACKENDS})
+                        self.assertTrue(all(all(pin is None for pin in env.values()) for env in seen[:-1]))
+                    else:
+                        with self.assertRaises(ValueError):
+                            PACKAGE["build"](args)
+                        self.assertFalse(seen)
+
+    def test_node_configurable_workers_stage_and_clear_independently(self):
+        script = self.root / "stage-runtime.mjs"
+        original = (PACKAGE["ROOT"] / "apps/desktop/stage-runtime.mjs").read_text()
+        script.write_text(original.replace(LEGACY_CPU_PIN, SHA(CPU)))
+        cpu = self.root / "legacy.exe"
+        cpu.write_bytes(CPU)
+        target = self.root / "target"
+        env = {**os.environ, "LOCALLORE_D04_WORKER_SOURCE": str(cpu), "LOCALLORE_D04_TARGET_DIR": str(target),
+               "LOCALLORE_CONFIGURABLE_VULKAN_SHA256": "ambient"}
+        for backend, data in CONFIG_BYTES.items():
+            path = self.root / f"{backend}.exe"
+            path.write_bytes(data)
+            env[f"LOCALLORE_D04_CONFIGURABLE_{backend.upper()}_SOURCE"] = str(path)
+            env[f"LOCALLORE_D04_CONFIGURABLE_{backend.upper()}_SHA256"] = CONFIG_APPROVALS[backend]
+
+        def stage():
+            return subprocess.run(["node", str(script)], env=env, capture_output=True, text=True, timeout=30)
+
+        result = stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        destinations = (self.root / "src-tauri/runtime", target / "debug/runtime")
+        for destination in destinations:
+            for backend, data in CONFIG_BYTES.items():
+                self.assertEqual((destination / Path(configurable.WORKERS[backend]).name).read_bytes(), data)
+        del env["LOCALLORE_D04_CONFIGURABLE_CPU_SHA256"]
+        self.assertNotEqual(stage().returncode, 0)
+        del env["LOCALLORE_D04_CONFIGURABLE_CPU_SOURCE"]
+        self.assertIn("Configurable Vulkan requires", stage().stderr)
+        del env["LOCALLORE_D04_CONFIGURABLE_VULKAN_SOURCE"], env["LOCALLORE_D04_CONFIGURABLE_VULKAN_SHA256"]
+        result = stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for destination in destinations:
+            self.assertTrue(all(not (destination / Path(name).name).exists() for name in configurable.MEMBERS))
 
 
 if __name__ == "__main__":

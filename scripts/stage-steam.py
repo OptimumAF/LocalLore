@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_configurable_workers as configurable
 import desktop_vulkan_worker as vulkan
 
 EXE = "LocalLore Desktop.exe"
@@ -32,7 +33,7 @@ def digest(path):
 def read_json(archive, name):
     if archive.getinfo(name).file_size > 2 * 1024 * 1024:
         raise ValueError(f"oversized metadata: {name}")
-    return json.loads(archive.read(name))
+    return configurable.read_manifest(archive.read(name))
 
 
 def safe_members(archive):
@@ -57,15 +58,17 @@ def safe_members(archive):
     return entries
 
 
-def copy_content(archive, content, verified_extraction=None, *, vulkan_worker_sha256=None):
+def copy_content(archive, content, verified_extraction=None, *, vulkan_worker_sha256=None,
+                 configurable_workers=None):
     entries = safe_members(archive)
     build = read_json(archive, "build-manifest.json")
     edition = read_json(archive, EDITION_MANIFEST)
     model = read_json(archive, "runtime/profile-v1.json")
-    base = build["files"]
+    base = build.get("files")
     names = {e.filename for e in entries}
-    inventory = edition["files"]
+    inventory = edition.get("files")
     if (edition.get("edition") != "standalone" or edition.get("model_weights_included") is not True
+            or not isinstance(base, dict) or not isinstance(inventory, dict)
             or edition.get("source_commit") != build["source_commit"] or set(inventory) != names - {EDITION_MANIFEST}):
         raise ValueError("invalid standalone distribution manifest")
     if "LICENSE" not in names or archive.getinfo("LICENSE").file_size > 65536:
@@ -78,6 +81,17 @@ def copy_content(archive, content, verified_extraction=None, *, vulkan_worker_sh
         raise ValueError("expected complete Windows x64 player package")
     vulkan.validate_layout(base, build, vulkan_worker_sha256)
     vulkan.validate_layout(names, edition, vulkan_worker_sha256)
+    configurable.validate_layout(base, build, configurable_workers)
+    configurable.validate_layout(names, edition, configurable_workers)
+    for backend, approved in (configurable_workers or {}).items():
+        name = configurable.WORKERS[backend]
+        entry = archive.getinfo(name)
+        configurable.validate_zip_member(entry)
+        # Check even when the copy will hard-link a verified extraction.
+        data = archive.read(entry)
+        configurable.validate_worker(name, data, approved)
+        configurable.validate_inventory(name, data, approved, base)
+        configurable.validate_inventory(name, data, approved, inventory)
     if vulkan_worker_sha256 is not None:
         if (archive.getinfo(vulkan.WORKER).file_size > vulkan.MAX_BYTES
                 or archive.getinfo(vulkan.CHECKSUM).file_size != vulkan.DIGEST_BYTES):
@@ -92,7 +106,7 @@ def copy_content(archive, content, verified_extraction=None, *, vulkan_worker_sh
             or not re.fullmatch("[0-9a-f]{40}", build["source_commit"])):
         raise ValueError("invalid package identity")
     roster = {s for s in [build.get("featured_title_sha256"), *build.get("shelf_title_sha256", [])] if s}
-    allowed = required | vulkan.MEMBERS | {"Quick start.md"}
+    allowed = required | vulkan.MEMBERS | configurable.MEMBERS | {"Quick start.md"}
     titles = []
     files = {}
     for e in entries:
@@ -183,6 +197,8 @@ def stage(args):
         if not extraction.is_dir():
             raise ValueError("expected a frozen standalone extraction directory")
     vulkan_sha = args.vulkan_worker_sha256
+    configurable_workers = configurable.approvals(args)
+    configurable_fields = configurable.manifest_fields(configurable_workers)
     with args.package.open("rb") as source, tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         sha = hashlib.file_digest(source, "sha256").hexdigest()
         if sha != args.sha256.lower():
@@ -191,11 +207,13 @@ def stage(args):
         pending = Path(scratch) / "stage"
         pending.mkdir()
         with zipfile.ZipFile(source) as archive:
-            commit, files = copy_content(archive, pending / "content", extraction, vulkan_worker_sha256=vulkan_sha)
+            commit, files = copy_content(archive, pending / "content", extraction, vulkan_worker_sha256=vulkan_sha,
+                                         configurable_workers=configurable_workers)
         if args.webview_installer:
             files.update(webview_prerequisite(pending / "content", args.webview_installer, args.webview_sha256))
         edition_file = pending / "content" / EDITION_MANIFEST
-        edition = {"edition": "steam", "source_commit": commit, "model_weights_included": True, "files": files}
+        edition = {"edition": "steam", "source_commit": commit, "model_weights_included": True, "files": files,
+                   **configurable_fields}
         if vulkan_sha is not None:
             edition[vulkan.MANIFEST_KEY] = vulkan_sha
         edition_file.write_text(json.dumps(edition, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -206,7 +224,8 @@ def stage(args):
                     "standalone_sha256": sha, "app_id": args.app_id, "depot_id": args.depot_id,
                     "launch": {"executable": EXE, "arguments": "", "os": "windows", "architecture": "64"},
                     "webview_evergreen_installer_in_depot": bool(args.webview_installer),
-                    "installed_bytes": sum(f["bytes"] for f in files.values()), "files": files}
+                    "installed_bytes": sum(f["bytes"] for f in files.values()), "files": files,
+                    **configurable_fields}
         if vulkan_sha is not None:
             manifest[vulkan.MANIFEST_KEY] = vulkan_sha
         (pending / "depot-manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n",
@@ -230,6 +249,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the packaged Vulkan worker")
+    configurable.add_arguments(parser)
     parser.add_argument("--app-id", type=int)
     parser.add_argument("--depot-id", type=int)
     parser.add_argument("--verified-extraction", type=Path,

@@ -8,7 +8,7 @@ use locallore::{
     },
     host::Host,
 };
-use locallore_local_runtime::{adapter::SharedRuntime, Error as RuntimeError, Generation, Role, PROFILE};
+use locallore_local_runtime::{adapter::SharedRuntime, Error as RuntimeError, Generation, Role};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1403,11 +1403,12 @@ fn with_creator_cpu_retry<T>(
     if let Some((owner, _)) = &original.runtime {
         // An interpretation route can swallow a generation error and fall
         // back to authored wording. Check the captured owner before returning.
-        if original.generation_failed.get() && lease.valid(epoch)
-            && model.retry_creator_on_cpu(owner, host, lease, epoch)?
-        {
+        if original.generation_failed.get() && lease.valid(epoch) {
+            let Some(recovered) = model.retry_creator_on_cpu(owner, host, lease, epoch)? else {
+                return Ok(result);
+            };
             let cpu = capture();
-            if cpu.runtime.as_ref().is_some_and(|(_, profile)| profile == PROFILE) {
+            if cpu.runtime.as_ref().is_some_and(|(current, _)| Arc::ptr_eq(current, &recovered)) {
                 // These calls only preview the draft or read an existing receipt.
                 // Replay the whole call with the CPU profile and the same inputs.
                 return Ok(run(&cpu));

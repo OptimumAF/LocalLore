@@ -1222,13 +1222,13 @@ impl ModelManager {
         host: &Host,
         lease: &WindowLease,
         epoch: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<SharedRuntime>, String> {
         let fault = failed
             .try_lock()
             .map(|runtime| runtime.accelerator_failed())
             .unwrap_or(false);
         if !fault {
-            return Ok(false);
+            return Ok(None);
         }
         let (profile, cpu) = self.recover_cpu(
             &Arc::downgrade(failed),
@@ -1250,9 +1250,9 @@ impl ModelManager {
                 return Err("Closed".into());
             }
             drop(active);
-            host.configure_local_provider(profile.clone(), configured_provider(cpu, profile.id))
+            host.configure_local_provider(profile.clone(), configured_provider(cpu.clone(), profile.id))
         })?;
-        Ok(true)
+        Ok(Some(cpu))
     }
 
     fn discard_startup(&self, job: u64, owner: &SharedRuntime, cause: &str) -> Result<(), String> {

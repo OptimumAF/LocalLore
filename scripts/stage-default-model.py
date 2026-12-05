@@ -14,6 +14,7 @@ MODEL = "Qwen3-0.6B-Q8_0.gguf"
 LICENSE = "LICENSE-Qwen.txt"
 NOTICE = "Qwen-model-notice.txt"
 MODEL_HASH = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"
+MODEL_BYTES = 639446688
 LICENSE_HASH = "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd"
 
 
@@ -26,7 +27,7 @@ def verify(models):
     files = {MODEL: MODEL_HASH, LICENSE: LICENSE_HASH, NOTICE: digest(NOTICES / NOTICE)}
     if set(path.name for path in models.iterdir()) != set(files):
         raise ValueError("The packaged model directory must contain the GGUF and its two notices.")
-    if (models / MODEL).stat().st_size != 639446688:
+    if (models / MODEL).stat().st_size != MODEL_BYTES:
         raise ValueError("The model size differs from the approved Qwen3-0.6B Q8_0 file.")
     for name, expected in files.items():
         path = models / name

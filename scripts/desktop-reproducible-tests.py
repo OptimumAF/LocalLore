@@ -184,7 +184,7 @@ class ReproTests(unittest.TestCase):
         worker.write_bytes(b"MZ synthetic never executed")
         args = argparse.Namespace(source_commit="a" * 40, node=self.root / "node.exe",
             npm_cli=self.root / "npm-cli.js", dependencies=self.root / "dependencies",
-            worker=worker, output=self.root / "new output")
+            worker=worker, output=self.root / "new output", vulkan_worker=None, vulkan_worker_sha256=None)
         with patch.object(repro.sys, "platform", "win32"), patch.dict(os.environ, {}, clear=True), \
              patch.object(repro, "command") as child, self.assertRaisesRegex(ValueError, "UnapprovedWorker"):
             repro.run(args)
@@ -201,7 +201,7 @@ class ReproTests(unittest.TestCase):
     def test_packager_maps_checkout_and_resolved_registry_sources(self):
         args = argparse.Namespace(target_dir=self.root / "target", output=self.root / "output",
             worker=self.root / "unused-worker.exe", node=self.root / "Node tools/node.exe",
-            npm_cli=self.root / "npm-cli.js")
+            npm_cli=self.root / "npm-cli.js", vulkan_worker=None, vulkan_worker_sha256=None)
         source = self.root.resolve() / "source with ASCII spaces"
         home = self.root.resolve() / "user home"
         for configured, cargo_home in (({}, home / ".cargo"),

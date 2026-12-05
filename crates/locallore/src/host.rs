@@ -507,6 +507,19 @@ struct State {
     local_play: Option<LocalPlay>,
     authoring: story_authoring::AuthoringState,
 }
+impl State {
+    fn disable_local_provider(&mut self) {
+        self.local_play = None;
+        self.authoring.cancel_current();
+        for session in self.sessions.values() {
+            for turn in session.turns.values() {
+                if matches!(turn.request.intent, Intent::FreeText { .. }) {
+                    turn.cancel.cancel();
+                }
+            }
+        }
+    }
+}
 
 pub type ProviderFactory = Arc<dyn Fn() -> Box<dyn InferenceProvider + Send> + Send + Sync>;
 pub type CpuRecovery = Arc<
@@ -1009,16 +1022,28 @@ impl Host {
     }
     pub fn disable_local_provider(&self) {
         if let Ok(mut state) = self.state.lock() {
-            state.local_play = None;
-            state.authoring.cancel_current();
-            for session in state.sessions.values() {
-                for turn in session.turns.values() {
-                    if matches!(turn.request.intent, Intent::FreeText { .. }) {
-                        turn.cancel.cancel();
-                    }
-                }
-            }
+            state.disable_local_provider();
         }
+    }
+    /// Trusted native model replacement. Refuse without changes while a free-text
+    /// turn is queued, running or prepared for commit, or author inference is
+    /// still running. Commit, turn admission and disable share the state lock.
+    /// A poisoned state also refuses replacement.
+    pub fn disable_local_provider_if_idle(&self) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        if state.authoring.generation_in_progress()
+            || state.sessions.values().any(|session| {
+                session.turns.values().any(|turn| {
+                    turn.phase.active() && matches!(turn.request.intent, Intent::FreeText { .. })
+                })
+            })
+        {
+            return false;
+        }
+        state.disable_local_provider();
+        true
     }
     /// Native-only immutable export capture. No path or file-writing capability is on the wire.
     /// Storage is reloaded transactionally before the explicit head check; generation and writes
@@ -3899,10 +3924,8 @@ fn reject(error: impl std::fmt::Display) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn trusted_fixture_configuration_is_honest_without_changing_real_provider_provenance() {
-        let h = Host::default();
-        let profile = crate::play::PlayProfile {
+    fn test_play_profile() -> crate::play::PlayProfile {
+        crate::play::PlayProfile {
             id: "test-scripted".into(),
             model_sha256: "a".repeat(64),
             runtime_revision: "b".repeat(40),
@@ -3914,7 +3937,12 @@ mod tests {
             narrator_tokens: 220,
             deadline_ms: 1000,
             repair_limit: 1,
-        };
+        }
+    }
+    #[test]
+    fn trusted_fixture_configuration_is_honest_without_changing_real_provider_provenance() {
+        let h = Host::default();
+        let profile = test_play_profile();
         let provider: ProviderFactory =
             Arc::new(|| Box::new(FakeProvider::new(FakeMode::Accepted)));
         let seed: Seed =
@@ -3991,6 +4019,74 @@ mod tests {
     }
     fn op(h: &Host, id: &str, scope: &Scope, turn: &str, op: &str) -> Value {
         call(h, json!({"op":op,"session":id,"scope":scope,"turn":turn}))
+    }
+    #[test]
+    fn idle_model_replacement_preserves_admitted_free_text_through_commit() {
+        struct Script;
+        impl InferenceProvider for Script {
+            fn poll(
+                &mut self,
+                request: &GenerationRequest,
+                _: &Cancellation,
+            ) -> Poll<Result<Vec<u8>, Error>> {
+                let Input::Structured { role, .. } = &request.input else {
+                    panic!("expected the Play pipeline");
+                };
+                let result = match role.as_str() {
+                    "director" => json!({"commands":[{"op":"wait","ticks":1}]}),
+                    "narrator" => json!({"text":"Time passes.","event_ids":[1],"speaker":"narrator"}),
+                    _ => panic!("unexpected role: {role}"),
+                };
+                Poll::Ready(Ok(serde_json::to_vec(&result).unwrap()))
+            }
+        }
+
+        let h = Host::default();
+        h.configure_fixture_provider_with_construction(
+            test_play_profile(),
+            Arc::new(|| Box::new(Script)),
+            HostPlayConstructionV1::PlayerLiteralV1,
+        )
+        .unwrap();
+        let (id, scope) = session(&h);
+        let mut free = request(&scope, "free");
+        free.intent = Intent::FreeText {
+            kind: PlayInputKind::Action,
+            text: "I wait for one tide tick.".into(),
+        };
+        assert_eq!(submit(&h, &id, &free)["data"]["phase"], "queued");
+        assert!(!h.disable_local_provider_if_idle());
+        let work = h.begin_work(&id, &scope, "free").ok().unwrap();
+        assert!(!h.disable_local_provider_if_idle());
+        assert!(!work.cancel.is_cancelled());
+        let result = h.generate_candidate(&work, GenerationLane::Standard, &Cell::new(false));
+        assert_eq!(h.finish_work(work, result)["data"]["phase"], "ready");
+        assert!(!h.disable_local_provider_if_idle());
+        let committed = op(&h, &id, &scope, "free", "commit");
+        assert_eq!(committed["data"]["phase"], "committed");
+
+        let mut abandoned = free.clone();
+        abandoned.turn = "abandoned".into();
+        abandoned.expected_revision = 1;
+        assert_eq!(submit(&h, &id, &abandoned)["data"]["phase"], "queued");
+        assert_eq!(
+            op(&h, &id, &scope, "abandoned", "cancel")["data"]["phase"],
+            "cancelled"
+        );
+        let mut typed = request(&scope, "typed");
+        typed.expected_revision = 1;
+        assert_eq!(submit(&h, &id, &typed)["data"]["phase"], "queued");
+        assert!(h.disable_local_provider_if_idle());
+        assert_eq!(
+            op(&h, &id, &scope, "free", "turn_status")["data"],
+            committed["data"]
+        );
+        assert_eq!(
+            op(&h, &id, &scope, "typed", "prepare")["data"]["phase"],
+            "ready"
+        );
+        abandoned.turn = "new-free".into();
+        assert_eq!(submit(&h, &id, &abandoned)["error"], "Unsupported");
     }
     #[test]
     fn trace_busy_and_poison_never_decide_gameplay_and_reconfigure_recovers() {

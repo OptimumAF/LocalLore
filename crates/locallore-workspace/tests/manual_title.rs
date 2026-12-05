@@ -232,6 +232,92 @@ fn detail_candidates_match_words_from_one_shared_evidence_row() {
 }
 
 #[test]
+fn declared_cost_questions_use_only_facts_shared_by_the_participants() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-authored-cost-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+
+    let battery =
+        "The spare battery could light the front room for two hours, leaving the annex dark.";
+    let pump = "Running the pump costs a day of wages.";
+    let (mut input, mut proposal) = garden_fixture();
+    input["premise"] = json!("A workshop has to allocate its last battery before dark.");
+    input["cast"] = json!([
+        {"name":"Ren","description":"The shift keeper."},
+        {"name":"Kit","description":"A visitor."}
+    ]);
+    proposal["locations"] = json!([{"name":"Workshop","description":"The lamps are still off."}]);
+    proposal["characters"] = input["cast"].clone();
+    for actor in proposal["characters"].as_array_mut().unwrap() {
+        actor["location"] = json!(0);
+        actor["known_by"] = json!([0, 1, 2]);
+    }
+    proposal["facts"] = json!([
+        {"text":battery,"known_by":[0,1],"discoverable_at":null},
+        {"text":pump,"known_by":[0,1,2],"discoverable_at":null},
+        {"text":"Replacing the window costs a day of wages.","known_by":[1,2],"discoverable_at":null}
+    ]);
+
+    let review = call(
+        &host,
+        json!({"op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Workshop Check"}),
+    );
+    let opened = call(
+        &host,
+        json!({"op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"126995518b694705963b876b122bdeca"}),
+    );
+    let session = opened["session"].as_str().unwrap();
+    let scope = serde_json::from_value(opened["scope"].clone()).unwrap();
+    let ren = review["cast"][0]["id"].as_str().unwrap();
+    let kit = review["cast"][1]["id"].as_str().unwrap();
+    let group = &[kit.to_owned()];
+    let cost = |speaker: &str, draft: &str, listeners: &[String]| {
+        host.creator_wayfinding_scene(session, &scope, 0, speaker, draft, listeners)
+            .ok()
+            .expect("reviewed native scene")
+            .declared_cost
+    };
+
+    // Some(empty) requests an uncertainty answer. None leaves the turn to other handlers.
+    for question in [
+        "What would it cost the annex if we use the spare battery in the front room?",
+        "Will the annex have lights if the spare battery goes to the front room?",
+    ] {
+        assert_eq!(
+            cost(ren, question, &[]),
+            Some(vec![battery.to_owned()]),
+            "Ren, {question}"
+        );
+        assert_eq!(cost(kit, question, &[]), Some(vec![]), "Kit, {question}");
+        assert_eq!(
+            cost(ren, question, group),
+            Some(vec![]),
+            "Ren with Kit, {question}"
+        );
+    }
+    assert_eq!(
+        cost(ren, "What would it cost to run the pump?", group),
+        Some(vec![pump.to_owned()])
+    );
+    for question in [
+        "What would it cost to repair the bench tonight?",
+        "Will the annex have lights if we repair the bench tonight?",
+        "Will the workshop have heat if the spare battery goes to the front room?",
+        "What would it cost to replace the window?",
+    ] {
+        assert_eq!(cost(ren, question, &[]), Some(vec![]), "{question}");
+    }
+    assert_eq!(
+        cost(ren, "We used the spare battery in the front room.", &[]),
+        None
+    );
+}
+
+#[test]
 fn gratitude_does_not_recruit_the_listener() {
     use locallore::host::creator_voice::WayfindingReading;
 

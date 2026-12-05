@@ -186,11 +186,13 @@ pub(super) fn cost_answer(
     let facts=scene.declared_cost.as_ref()?;
     let lines=match facts.as_slice() {
         [fact] => vec![fact.to_owned(),format!("Here's what it would mean. {fact}")],
-        _ => vec!["Which arrangement are you asking me to price?".into(),
+        [] => vec!["I can't say what that would cost from what I know.".into(),
+            "I don't know what would happen under those terms.".into()],
+        _ => vec!["I know more than one arrangement. Which do you mean?".into(),
             "Which of the proposed terms do you mean?".into()],
     };
     let raw=generate(Generation{role:Role::Narrator,max_tokens:100,
-        prompt:format!("Speak as {}. The visitor asks {}. This is a discussion before anyone acts. State the cost you know, or ask them to identify the terms when unclear.",scene.speaker,json!(draft)),
+        prompt:format!("Speak as {}. The visitor asks {}. This is a discussion before anyone acts. Give the known trade-off, say what you don't know, or ask which of several terms they mean.",scene.speaker,json!(draft)),
         schema:Some(json!({"type":"object","properties":{"line":{"enum":lines}},"required":["line"],"additionalProperties":false}))}).ok()?;
     let chosen:Value=serde_json::from_str(&raw).ok()?;
     let line=lines.iter().find(|s|Some(s.as_str())==chosen["line"].as_str())?;

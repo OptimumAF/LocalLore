@@ -60,29 +60,75 @@ pub(super) fn asks_personal_preference(draft: &str) -> bool {
             ["would you", "do you want", "would feel", "would suit you"].iter().any(|s|t.contains(s))
 }
 
-/// A hypothetical cost is public information only when an eligible world
-/// statement actually declares the exchange. Never inspect an action's
-/// unpublished success message or an ending to answer this question.
+/// Ground a question about a possible cost in an eligible authored exchange.
+/// Match both the proposed use and the affected party for a conditional
+/// question. Never use an action's unpublished consequence or an ending.
 pub(super) fn declared_cost(query: &[String], facts: &[&str]) -> Option<Vec<String>> {
-    let has = |word: &str| query.iter().any(|w| w==word);
-    if !(has("would") || has("if") || has("will")) ||
-        !(has("cost") || has("spend") || has("sacrifice") ||
-          has("many") && has("how") && (has("happens") || has("take") || has("need"))) {
+    let has = |word: &str| query.iter().any(|w| w == word);
+    let asks_price = has("cost") || has("spend") || has("sacrifice")
+        || has("many") && has("how") && (has("happens") || has("take") || has("need"));
+    if !(has("would") || has("if") || has("will")) {
         return None;
     }
-    let topic: Vec<_>=query.iter().filter(|w| voice_keyword(w) && !matches!(w.as_str(),
-        "would"|"actually"|"cost"|"costs"|"takes"|"what"|"that"|"this"|"will"|"many"|"happens"|
-        "there"|"your"|"spend"|"need"|"take"|"sacrifice"|"could"|"were")).map(|w|noun_key(w)).collect();
-    let mut matches=Vec::new();
-    for s in facts.iter().flat_map(|f| f.split_inclusive(['.','!','?'])).map(str::trim) {
-        let w:Vec<_>=words(s).collect();
-        if !s.ends_with('.') || s.len()>230 || !w.iter().any(|w| matches!(w.as_str(),
-            "costs"|"cost"|"requires"|"consumes"|"spends"|"takes"|"leaves"|"forgoes"|"sacrifices")) {continue;}
-        let score=topic.iter().filter(|q|w.iter().any(|t|noun_key(t)==**q)).count();
-        if score>0 { matches.push((score,s)); }
+
+    let if_at = query.iter().position(|word| word == "if");
+    let consequence_question = if_at.is_some_and(|at| {
+        query.first().is_some_and(|word| matches!(word.as_str(), "will" | "would"))
+            && query[..at].iter().any(|word| {
+                matches!(word.as_str(), "have" | "get" | "lose" | "keep" | "remain" | "be")
+            })
+    });
+    if !asks_price && !consequence_question {
+        return None;
     }
-    let best=matches.iter().map(|(score,_)|*score).max().unwrap_or(0);
-    let unique:std::collections::BTreeSet<_>=matches.into_iter().filter(|(score,_)| *score==best).map(|(_,s)|s).collect();
+    let anchors = |terms: &[String]| -> Vec<String> {
+        terms.iter().filter(|word| {
+            voice_keyword(word) && !matches!(word.as_str(),
+                "actually" | "cost" | "costs" | "take" | "takes" | "will" | "many" | "happens"
+                | "spend" | "sacrifice" | "goes" | "going" | "lose" | "keep" | "remain"
+                | "using" | "move" | "moves" | "moving" | "send" | "bring" | "mean")
+        }).cloned().collect()
+    };
+    let affected = anchors(&query[..if_at.unwrap_or(query.len())]);
+    let proposed = if_at.map(|at| anchors(&query[at + 1..]));
+    if !asks_price && (affected.is_empty() || proposed.as_ref().is_none_or(|part| part.len() < 2)) {
+        return None;
+    }
+    let matches_terms = |wanted: &[String], observed: &[String]| {
+        wanted.iter().map(|word| noun_key(word))
+            .filter(|wanted| observed.iter().any(|word| noun_key(word) == *wanted))
+            .collect::<std::collections::BTreeSet<_>>().len()
+    };
+    let exchanges = facts.iter().flat_map(|fact| fact.split_inclusive(['.', '!', '?']))
+        .map(str::trim)
+        .filter(|fact| fact.ends_with('.') && fact.chars().count() <= 230);
+    let mut matches = Vec::new();
+    for fact in exchanges {
+        let terms: Vec<_> = words(fact).collect();
+        let Some(boundary) = terms.iter().position(|word| matches!(word.as_str(),
+            "costs" | "cost" | "requires" | "consumes" | "spends" | "takes"
+            | "leaves" | "leaving" | "forgoes" | "sacrifices")) else { continue };
+        let score = if let Some(proposed) = &proposed {
+            let changed = matches_terms(&affected, &terms[boundary + 1..]);
+            let overlap = matches_terms(proposed, &terms[..boundary]);
+            if changed == 0 || overlap < 2 {
+                continue;
+            }
+            changed + overlap
+        } else {
+            voice_relevance(&affected, fact)
+        };
+        if score > 0 {
+            matches.push((score, fact));
+        }
+    }
+    let Some(best) = matches.iter().map(|(score, _)| *score).max() else {
+        return Some(Vec::new());
+    };
+    let unique: std::collections::BTreeSet<_> = matches.into_iter()
+        .filter(|(score, _)| *score == best)
+        .map(|(_, fact)| fact)
+        .collect();
     Some(unique.into_iter().take(3).map(str::to_owned).collect())
 }
 

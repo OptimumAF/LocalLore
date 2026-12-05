@@ -31,6 +31,21 @@ pub struct EpisodeRecap {
     pub lead_source: Option<u64>,
 }
 
+/// The selected branch's earned ending, if its source is a complete player-visible turn.
+pub fn earned_ending_id(engine: &Engine) -> Result<Option<&str>, Error> {
+    let Some(ending) = engine.state().creator.as_ref().and_then(|creator| creator.ending.as_ref()) else {
+        return Ok(None);
+    };
+    let visible = player_visible_receipts(engine)?.into_iter().any(|receipt| {
+        receipt.events().iter().any(|event| {
+            event.sequence() == ending.source
+                && matches!(event.outcome(), Effect::CreatorDialogue(effects)
+                    if effects.ending.as_ref() == Some(ending))
+        })
+    });
+    Ok(visible.then_some(ending.id.as_str()))
+}
+
 /// Unfinished work the player actually discussed, paired with the next step they heard.
 struct OpenThread {
     waiting: String,

@@ -235,6 +235,12 @@ impl Session {
             "episode_recaps" => {
                 response(episode_recaps::episode_recaps_for_player(l, w, arg!("heads")).await?)
             }
+            "episode_ending" => response(
+                episode_recaps::episode_ending_for_player(l, w, arg!("head")).await?,
+            ),
+            "portable_title_edition_key" => response(
+                crate::portable_title::checked_edition_key(arg!("definition"))?,
+            ),
             "recover_creator_titles" => response(
                 creator_recovery::recover_creator_titles_for_player(l, w, arg!("storyIds")).await?,
             ),

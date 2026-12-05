@@ -16,6 +16,8 @@ const FORMAT: &str = "locallore-creator-title";
 const LEGACY_VERSION: u32 = 1;
 const PUBLICATION_VERSION: u32 = 2;
 const CREATOR_ID_VERSION: u32 = 3;
+const ENDING_LINKS_VERSION: u32 = 4;
+const MAX_ENDING_LINKS: usize = 8;
 const EXTENSION: &str = "locallore-title";
 const MAX_FILE_BYTES: usize = 512 * 1024;
 const MAX_PORTRAIT_BYTES: usize = 240_000;
@@ -29,6 +31,8 @@ static PICKER: Mutex<()> = Mutex::new(());
 pub(crate) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     publication: Option<Publication>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ending_links: Vec<EndingLink>,
     kind: CreatorKindV1,
     title: String,
     description: String,
@@ -283,8 +287,32 @@ fn bounded_webp(mut chunks: &[u8]) -> bool {
         && extended.is_some_and(|flags| flags & COLOR_PROFILE != 0) == color_profile
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EndingLink {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_title_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_edition: Option<u32>,
+    source_edition_key: String,
+    source_ending_id: String,
+    opening_id: String,
+}
+
+fn public_title_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn authored_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 32
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 impl Definition {
     fn file_version(&self) -> u32 {
+        if !self.ending_links.is_empty() {
+            return ENDING_LINKS_VERSION;
+        }
         match &self.publication {
             Some(meta) if meta.creator_id.is_some() => CREATOR_ID_VERSION,
             Some(_) => PUBLICATION_VERSION,
@@ -320,6 +348,36 @@ impl Definition {
                 ("publication.credits", &meta.credits, 240, 480),
             ] {
                 if let Some(text) = value { field(name, text, characters, bytes)?; }
+            }
+        }
+        if !self.ending_links.is_empty() {
+            if self.kind != CreatorKindV1::Story || self.publication.is_none()
+                || self.ending_links.len() > MAX_ENDING_LINKS
+            {
+                return Err("TitleField: endingLinks requires a published story and at most eight links.".into());
+            }
+            let mut keys = std::collections::BTreeSet::new();
+            for link in &self.ending_links {
+                let source_publication_valid = match (&link.source_title_id, link.source_edition) {
+                    (None, None) => true,
+                    (Some(id), Some(edition)) => public_title_id(id)
+                        && (1..=1_000_000).contains(&edition)
+                        && self.publication.as_ref().is_some_and(|own| &own.title_id != id),
+                    _ => false,
+                };
+                if !source_publication_valid || !public_title_id(&link.source_edition_key)
+                    || !authored_id(&link.source_ending_id)
+                {
+                    return Err("TitleField: endingLinks contains an invalid source edition or ending ID.".into());
+                }
+                if !self.creator_rules.as_ref().is_some_and(|rules| rules.alternate_openings.iter()
+                    .any(|opening| opening.id == link.opening_id))
+                {
+                    return Err("TitleField: endingLinks must point to alternate openings in this title.".into());
+                }
+                if !keys.insert((&link.source_edition_key, &link.source_ending_id)) {
+                    return Err("TitleField: endingLinks may map a source edition and ending only once.".into());
+                }
             }
         }
         if self.kind == CreatorKindV1::Character && self.title != self.character_name {
@@ -456,7 +514,7 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
     if header.format != FORMAT {
         return Err("InvalidTitleFile".into());
     }
-    if !matches!(header.version, LEGACY_VERSION | PUBLICATION_VERSION | CREATOR_ID_VERSION) {
+    if !matches!(header.version, LEGACY_VERSION | PUBLICATION_VERSION | CREATOR_ID_VERSION | ENDING_LINKS_VERSION) {
         return Err("UnsupportedTitleVersion".into());
     }
     let file: TitleFile = serde_json::from_slice(bytes).map_err(|error| {
@@ -475,26 +533,30 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
     })?;
     file.definition.validate()?;
     if file.version != file.definition.file_version() {
-        return Err("TitleField: version 1 requires no publication metadata, version 2 requires publication without a public creator ID, and version 3 requires publication.creatorId.".into());
+        return Err("TitleField: version 1 requires no publication metadata, version 2 requires publication without a public creator ID, version 3 requires publication.creatorId, and version 4 requires endingLinks.".into());
     }
-    // Canonical content identity survives whitespace changes and lets a retry
-    // find the same local publication if its first acknowledgement was lost.
-    let identity = if header.version == LEGACY_VERSION {
-        let mut bytes = b"locallore/import-creator-title/v1\0".to_vec();
-        bytes.extend(serde_json::to_vec(&file.definition).map_err(|_| "InvalidTitleFile")?);
-        bytes
+    let key = edition_key(&file.definition)?;
+    Ok(TitleImport { definition: file.definition, key })
+}
+
+// Use the same canonical identity for a Studio publication and a file import.
+fn edition_key(definition: &Definition) -> Result<String, String> {
+    let version = definition.file_version();
+    let mut identity = format!("locallore/import-creator-title/v{version}\0").into_bytes();
+    let encoded = if version == LEGACY_VERSION {
+        serde_json::to_vec(definition)
     } else {
-        let mut definition = serde_json::to_value(&file.definition).map_err(|_| "InvalidTitleFile")?;
-        definition.sort_all_objects();
-        let mut bytes = format!("locallore/import-creator-title/v{}\0", header.version).into_bytes();
-        bytes.extend(serde_json::to_vec(&definition).map_err(|_| "InvalidTitleFile")?);
-        bytes
+        let mut value = serde_json::to_value(definition).map_err(|_| "InvalidTitleFile")?;
+        value.sort_all_objects();
+        serde_json::to_vec(&value)
     };
-    let key = locallore::inspection::sha256(&identity)[..32].to_owned();
-    Ok(TitleImport {
-        definition: file.definition,
-        key,
-    })
+    identity.extend(encoded.map_err(|_| "InvalidTitleFile")?);
+    Ok(locallore::inspection::sha256(&identity)[..32].to_owned())
+}
+
+pub(crate) fn checked_edition_key(definition: Definition) -> Result<String, String> {
+    // Identity is available only for a definition that could be exported.
+    decode(&encode(definition)?).map(|title| title.key)
 }
 
 // A save's playable definition always comes from the accepted Studio seed. The
@@ -783,6 +845,22 @@ fn discard_stage(file: File, _: &Path) -> Result<(), String> {
 fn discard_stage(file: File, stage: &Path) -> Result<(), String> {
     drop(file);
     std::fs::remove_file(stage).map_err(|_| "TitleCleanupFailed".into())
+}
+
+#[tauri::command]
+pub(crate) async fn portable_title_edition_key(
+    window: WebviewWindow,
+    workspace: State<'_, WorkspaceState>,
+    definition: Definition,
+) -> Result<String, String> {
+    let epoch = workspace.lease.capture(window.label())?;
+    let lease = workspace.lease.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let key = checked_edition_key(definition)?;
+        lease.dispatch(epoch, || Ok(key))
+    })
+    .await
+    .map_err(|_| "Transport".to_owned())?
 }
 
 #[tauri::command]

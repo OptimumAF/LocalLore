@@ -46,3 +46,41 @@ the supported worker profile. It is a maximum window, not a request to fill the
 context. On restart, if the requested window can no longer be verified, the
 same model can try 4K; the UI retains the requested value and reports the
 effective one. Saved history and drafts are independent of these settings.
+
+## Local verification
+
+Windows candidate source `b43f1304c02f3ce30de9f53b749bb38503a70066`.
+Standalone ZIP SHA-256
+`5e0f948560dc1108dd1b7d2b42106e863450a1a495022062c68839e4ee2a6f7f`.
+The 500-file local Steam layout and standalone extraction have identical
+application and configurable worker binaries.
+
+Passed: 150 core tests (one historical ignore), 66 runtime tests (one
+symlink-privilege ignore), six scoped desktop acquisition tests, the opt-in
+live WinHTTP publisher check for a starting range and a one-byte resumed
+range, 31 scoped desktop model lifecycle tests (ten opt-in/privilege ignores),
+TypeScript and Chromium Settings checks, 45 package tests and 21
+reproducibility tests. Both configurable worker binaries ran real Gemma JSON
+generation on this Windows system during native qualification. Those native
+probes did not establish story quality or sustained 8K performance.
+
+Both packaged layouts accepted consent and completed the last 4,096 bytes of
+a seeded, interrupted publisher transfer over WinHTTP. The app checked the
+whole 2,489,757,856-byte file and activated Gemma at 4K on Intel Vulkan. This
+is a real resume plus full verification, not a fresh download from zero.
+
+On standalone, the app also accepted 8K on the bundled model and refused a
+16K request without changing it. Both synthetic profiles reopened with
+Gemma, restored and sent the pre-install draft, and retained the next draft
+through another clean quit and Library resume. Switching back restored the
+per-model context choice: 8K on standalone and 4K in the Steam layout.
+Removing Gemma left exactly two distinct committed turns and two model-authored
+replies attributed to their actual Qwen and Gemma profiles in each database.
+An earlier observation checked the composer while the story was still
+opening; SQLite already held the draft. The corrected runs waited for
+story hydration and used the same profiles.
+
+These were direct launches of the two local packages with renderer traffic
+restricted to the application and local IPC. They do not qualify a fresh
+full-weight download, the native file-picker journey, a live Steam
+installation or Steam-client Offline Mode, or the low-memory hardware matrix.

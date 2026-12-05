@@ -269,17 +269,28 @@ impl Engine {
                 || actor.name.split_whitespace().next().is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
         }).map_or(question, |(_, question)| question);
         let input = tokens(question);
-        let [modal, you, rest @ ..] = input.as_slice() else { return None };
-        let rest = if rest.first().is_some_and(|word| word == "still") { &rest[1..] } else { rest };
-        if !matches!(modal.as_str(), "will" | "would" | "could" | "can")
-            || you != "you"
-            || !(rest.first().is_some_and(|word| word == "sign")
-                || contains(rest, "put your name to") || contains(rest, "put your name on"))
-            || !any(rest, "note account report record findings check")
-            || any(rest, "if suppose pretend rehearse not never")
-        {
-            return None;
-        }
+        let privacy = input.first().is_some_and(|word| {
+            matches!(word.as_str(), "what" | "how" | "would" | "could" | "will" | "if")
+        }) && ["keep it private", "keep the account private", "keep the report private",
+            "keep it between us", "keep the account between us", "keep the report between us",
+            "keeping it private", "keeping the account private"]
+            .iter().any(|phrase| contains(&input, phrase));
+        let mentions_account = if privacy {
+            true
+        } else {
+            let [modal, you, rest @ ..] = input.as_slice() else { return None };
+            let rest = if rest.first().is_some_and(|word| word == "still") { &rest[1..] } else { rest };
+            if !matches!(modal.as_str(), "will" | "would" | "could" | "can")
+                || you != "you"
+                || !(rest.first().is_some_and(|word| word == "sign")
+                    || contains(rest, "put your name to") || contains(rest, "put your name on"))
+                || !any(rest, "note account report record findings check")
+                || any(rest, "if suppose pretend rehearse not never")
+            {
+                return None;
+            }
+            any(rest, "trial test check account")
+        };
         let state = self.state.creator.as_ref()?;
         let asked_position = input.iter().rposition(|word| matches!(word.as_str(), "at" | "from"));
         let visible = |source| self.receipts().iter().rev().flat_map(|r| r.events().iter())
@@ -293,7 +304,11 @@ impl Engine {
                 && audience.is_subset(&plan.audience) && work.offered && !work.kept_private
                 && work.signed.is_none() && visible(work.source) && work.offered_at.is_some_and(visible)
         });
-        let not_available = || Some((None, "I can only sign for a check I made and can discuss with this group.".into()));
+        let not_available = || Some((None, if privacy {
+            "I don't have an open handoff I can discuss with this group."
+        } else {
+            "I can only sign for a check I made and can discuss with this group."
+        }.into()));
         let pick = |work: &&Completed| {
             let named_tool = contains(&input, &work.plan.tool) || self.refers_to_trial_object(&input, &work.plan.tool);
             let position_matches = asked_position.is_none_or(|at| contains(&input[at + 1..], &work.plan.subject));
@@ -306,7 +321,7 @@ impl Engine {
             }
             work
         } else {
-            if asked_position.is_some() || !any(rest, "trial test check account") {
+            if asked_position.is_some() || !mentions_account {
                 return not_available();
             }
             let Some(work) = offers.next() else { return not_available() };
@@ -315,6 +330,11 @@ impl Engine {
             }
             work
         };
+        if privacy {
+            return Some((work.offered_at,
+                "If we keep it private, I won't sign or pass it on. The people who saw the check can still rely on what they saw. The choice is yours."
+                    .into()));
+        }
         Some((work.offered_at, format!(
             "I can sign for our use of the {} at the {}. The note can cover what I checked there. Tell me to go ahead when you're ready.",
             work.plan.tool, work.plan.subject,

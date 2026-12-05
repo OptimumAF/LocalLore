@@ -41,6 +41,42 @@ def existing_listing(directory, app_id, revised):
     return item_id
 
 
+def check_ending_links(definition, publication, links):
+    if not isinstance(publication, dict) or not re.fullmatch(
+        r"[a-f0-9]{32}", publication.get("titleId", "")
+    ):
+        raise ValueError("linked endings need public title identity")
+    if not isinstance(links, list) or not 1 <= len(links) <= 8:
+        raise ValueError("linked endings need one to eight recap links")
+    required = {"sourceEditionKey", "sourceEndingId", "openingId"}
+    publication_fields = {"sourceTitleId", "sourceEdition"}
+    openings = {
+        entry["id"] for entry in definition.get("creator_rules", {}).get("alternate_openings", [])
+    }
+    seen = set()
+    for link in links:
+        if not isinstance(link, dict) or link.keys() not in (
+            required, required | publication_fields
+        ):
+            raise ValueError("recap links may contain only public ending and opening identifiers")
+        if "sourceTitleId" in link:
+            if not re.fullmatch(r"[a-f0-9]{32}", link["sourceTitleId"]) or (
+                link["sourceTitleId"] == publication["titleId"]
+            ):
+                raise ValueError("a recap link needs a different public source title")
+            edition = link["sourceEdition"]
+            if type(edition) is not int or not 1 <= edition <= 1_000_000:
+                raise ValueError("invalid recap source edition")
+        if not re.fullmatch(r"[a-f0-9]{32}", link["sourceEditionKey"]) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,32}", link["sourceEndingId"]
+        ) or link["openingId"] not in openings:
+            raise ValueError("invalid recap source or alternate opening")
+        pair = (link["sourceEditionKey"], link["sourceEndingId"])
+        if pair in seen:
+            raise ValueError("each source edition and ending may be linked only once")
+        seen.add(pair)
+
+
 def stage(args):
     if args.title.suffix.casefold() != ".locallore-title" or args.title.stat().st_size > 512 * 1024:
         raise ValueError("select the Studio title export, up to 512 KiB")
@@ -48,14 +84,26 @@ def stage(args):
     if hashlib.sha256(data).hexdigest() != args.sha256.lower():
         raise ValueError("reviewed title digest mismatch")
     title = json.loads(data)
-    if (set(title) != {"format", "version", "definition"} or title["version"] not in (1, 2, 3)
+    if (set(title) != {"format", "version", "definition"} or title["version"] not in (1, 2, 3, 4)
             or title["format"] != "locallore-creator-title" or title["definition"]["kind"] != "story"):
         raise ValueError("expected a supported Studio story title")
-    publication = title["definition"].get("publication")
-    version = 3 if publication and "creatorId" in publication else 2 if publication is not None else 1
+    definition = title["definition"]
+    publication = definition.get("publication")
+    links = definition.get("endingLinks")
+    if links is not None and not isinstance(links, list):
+        raise ValueError("invalid linked endings")
+    if links:
+        check_ending_links(definition, publication, links)
+        version = 4
+    elif publication is None:
+        version = 1
+    else:
+        version = 3 if "creatorId" in publication else 2
     if version != title["version"]:
-        raise ValueError("the Studio title version and publication metadata disagree")
-    if version == 3 and not re.fullmatch(r"[a-f0-9]{32}", publication["creatorId"]):
+        raise ValueError("the Studio title version, publication and recap metadata disagree")
+    if publication and "creatorId" in publication and not re.fullmatch(
+        r"[a-f0-9]{32}", publication["creatorId"]
+    ):
         raise ValueError("invalid public creator ID")
     if args.app_id is not None and not 0 < args.app_id < 2**32:
         raise ValueError("invalid Steam app ID")

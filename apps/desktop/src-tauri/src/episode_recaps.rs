@@ -14,6 +14,51 @@ pub(crate) struct EpisodeHead {
     revision: u64,
 }
 
+fn valid_head(head: &EpisodeHead) -> bool {
+    head.scope.story.strip_prefix("original-").is_some_and(valid_creation_id)
+        && !head.scope.branch.is_empty()
+        && head.scope.branch.len() <= 64
+        && head.scope.branch.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && head.revision <= 9_007_199_254_740_991
+}
+
+#[tauri::command]
+pub(crate) async fn episode_ending(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, WorkspaceState>,
+    head: EpisodeHead,
+) -> Result<Option<String>, String> {
+    episode_ending_for_player(window.label(), workspace.inner(), head).await
+}
+
+pub(crate) async fn episode_ending_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    head: EpisodeHead,
+) -> Result<Option<String>, String> {
+    if !valid_head(&head) {
+        return Err("InvalidInput".into());
+    }
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
+    if workspace.ready().is_none() {
+        return Err("StorageUnavailable".into());
+    }
+    let lease = workspace.lease.clone();
+    let path = workspace.path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Store::open_read_only(&path).map_err(|_| "StorageUnavailable".to_owned())?;
+        let episode = db.resume(&head.scope).map_err(|_| "EpisodeUnavailable".to_owned())?;
+        if episode.engine.scope() != &head.scope || episode.engine.revision() != head.revision {
+            return Err("EpisodeChanged".into());
+        }
+        let ending = episode_recap::earned_ending_id(&episode.engine)
+            .map_err(|_| "EpisodeUnavailable".to_owned())?.map(str::to_owned);
+        lease.dispatch(epoch, || Ok(ending))
+    })
+    .await
+    .map_err(|_| "Transport".to_owned())?
+}
+
 #[tauri::command]
 pub(crate) async fn episode_recaps(
     window: tauri::WebviewWindow,
@@ -32,22 +77,7 @@ pub(crate) async fn episode_recaps_for_player(
     workspace: &WorkspaceState,
     heads: Vec<EpisodeHead>,
 ) -> Result<Vec<EpisodeRecap>, String> {
-    if heads.len() > 8
-        || heads.iter().any(|head| {
-            !head
-                .scope
-                .story
-                .strip_prefix("original-")
-                .is_some_and(valid_creation_id)
-                || head.scope.branch.is_empty()
-                || head.scope.branch.len() > 64
-                || !head
-                    .scope
-                    .branch
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-        })
-    {
+    if heads.len() > 8 || heads.iter().any(|head| !valid_head(head)) {
         return Err("InvalidInput".into());
     }
     let epoch = workspace

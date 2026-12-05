@@ -40,6 +40,7 @@ import {
 import { CreatorPortraitPicker } from "./CreatorPortraitPicker";
 import { emptyCreatorRules } from "./creator-rules";
 import { CreatorRulesEditor, CreatorRulesPreview } from "./CreatorRulesEditor";
+import { EndingLinksEditor } from "./EndingLinks";
 import { CastDirectory } from "./CastDirectory";
 import { titleCover } from "./title-art";
 import { OpeningPreview } from "./OpeningPreview";
@@ -1318,6 +1319,8 @@ function DetailFields({
                 }
                 onChange={(creator_rules) => change({ creator_rules })}
             />
+            {draft.kind === "story" && <EndingLinksEditor draft={draft}
+                onChange={(endingLinks) => change({ endingLinks })} />}
         </>
     );
 }

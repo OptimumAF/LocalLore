@@ -56,9 +56,14 @@ if (featuredPath || shelfPaths.length) {
         if (source.length > 512 * 1024)
             throw Error("Portable title exceeds 512 KiB.");
         const file = JSON.parse(source.toString("utf8").replace(/^\uFEFF/, ""));
+        const hasEndingLinks = Array.isArray(file.definition?.endingLinks) && file.definition.endingLinks.length > 0;
+        const expectedVersion = hasEndingLinks ? 4
+            : file.definition?.publication?.creatorId !== undefined ? 3
+            : file.definition?.publication ? 2 : 1;
         if (
             file.format !== "locallore-creator-title" ||
-            file.version !== (file.definition?.publication?.creatorId !== undefined ? 3 : file.definition?.publication ? 2 : 1) ||
+            file.version !== expectedVersion ||
+            (hasEndingLinks && (file.definition.kind !== "story" || !file.definition.publication)) ||
             !["story", "character"].includes(file.definition?.kind) ||
             !file.definition.title
         )

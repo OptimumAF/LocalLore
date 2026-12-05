@@ -133,11 +133,12 @@ async function portablePortrait(portrait?: string) {
     return portrait;
 }
 
-async function makeDefinition(entry: CreatorTitle): Promise<Definition> {
-    const title = await syncCreatorAssignment(entry);
+async function makeDefinition(entry: CreatorTitle, persist = true): Promise<Definition> {
+    const title = await syncCreatorAssignment(entry, persist);
     const supporting = title.supportingCharacter;
     const definition: Definition = {
         publication: title.publication,
+        endingLinks: title.endingLinks,
         kind: title.kind ?? "story",
         title: title.title,
         description: title.description,
@@ -185,6 +186,13 @@ async function makeDefinition(entry: CreatorTitle): Promise<Definition> {
     return definition;
 }
 
+export async function portableEditionKey(title: CreatorTitle): Promise<string> {
+    const definition = await makeDefinition(title, false);
+    const key = await window.__TAURI__.core.invoke("portable_title_edition_key", { definition });
+    if (typeof key !== "string" || !/^[0-9a-f]{32}$/.test(key)) throw Error("InvalidTitleFile");
+    return key;
+}
+
 function ImportPreview({ definition, heading }: {
     definition: Definition;
     heading: Ref<HTMLHeadingElement>;
@@ -209,6 +217,9 @@ function ImportPreview({ definition, heading }: {
                         Edition {definition.publication.edition}{definition.publication.creator ? ` · ${definition.publication.creator}` : ""}
                     </p>}
                     <p>{definition.description}</p>
+                {!!definition.endingLinks?.length && (
+                    <p>Offers alternate openings from an earlier local campaign if you choose one.</p>
+                )}
                     <ListingMetadata title={definition} />
                 </div>
             </header>

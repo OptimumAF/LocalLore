@@ -23,6 +23,8 @@ import time
 import uuid
 import zipfile
 
+# The pinned Windows embeddable Python can omit the script directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_vulkan_worker as vulkan
 
 ROOT = Path(__file__).resolve().parents[1]

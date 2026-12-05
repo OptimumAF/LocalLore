@@ -5,10 +5,12 @@ import hashlib
 import json
 import re
 import shutil
+import sys
 import tempfile
 import zipfile
 from pathlib import Path, PureWindowsPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_vulkan_worker as vulkan
 
 EXE = "LocalLore Desktop.exe"

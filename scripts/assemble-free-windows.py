@@ -6,9 +6,11 @@ import json
 import shutil
 from pathlib import Path
 import runpy
+import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_vulkan_worker as vulkan
 
 

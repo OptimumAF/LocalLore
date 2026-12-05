@@ -20,6 +20,7 @@ import sys
 import time
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_vulkan_worker as vulkan
 
 ROOT = Path(__file__).resolve().parents[1]

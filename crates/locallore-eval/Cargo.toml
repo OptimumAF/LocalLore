@@ -5,13 +5,20 @@ edition = "2021"
 rust-version = "1.93"
 license = "PolyForm-Noncommercial-1.0.0"
 description = "Bounded synthetic deterministic evaluation using the shared durable Host"
+default-run = "locallore-eval"
 
 [workspace]
 
 [features]
 local-model = ["dep:locallore-local-runtime"]
+dialogue-model-eval = ["local-model", "locallore-local-runtime/development-worker"]
 # Opt-in fixed-child ownership tests. No arbitrary executable or model input.
 protocol-owner-tests = ["local-model", "locallore-local-runtime/development-worker"]
+
+[[bin]]
+name = "locallore-dialogue-eval"
+path = "src/bin/dialogue-model-eval.rs"
+required-features = ["dialogue-model-eval"]
 
 [dependencies]
 locallore-local-runtime = { path = "../locallore-local-runtime", features = ["engine-adapter"], optional = true }

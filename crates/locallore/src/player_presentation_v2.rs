@@ -191,6 +191,10 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
         })
     {
         turn["creator"] = json!(effects);
+        // Label the attributed claim in the reader without changing the
+        // accepted receipt that existing saves and replays depend on.
+        let player_claim = shown.complete()
+            && Engine::is_player_scene_claim(&receipt.request().intent);
         // The spoken report and its public agreement are the reader's sources.
         // The keeper's private checkpoint id is only for validating that report.
         if let Some(rows) = turn["creator"]
@@ -198,6 +202,9 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
             .and_then(Value::as_array_mut)
         {
             for row in rows {
+                if player_claim && row["kind"] == "lead" && row["title"] == "Shared observation" {
+                    row["title"] = json!("Player claim");
+                }
                 if let Some(work) = row.get_mut("division").and_then(Value::as_object_mut) {
                     work.remove("shift");
                 }

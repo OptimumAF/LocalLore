@@ -470,6 +470,15 @@ pub(super) fn has_recorded_motion(wire: &str) -> bool {
 const OWN_SUGGESTION: &str = "Own suggestion recalled";
 
 impl Engine {
+    pub(crate) fn is_player_scene_claim(intent: &Intent) -> bool {
+        intent.addressed_dialogue().is_some_and(|(wire, _, _)| {
+            parse(wire).is_ok_and(|proposal| {
+                proposal.act == Act::Observe
+                    && proposal.detail.is_some_and(|detail| !detail.trim().is_empty())
+            })
+        })
+    }
+
     pub(crate) fn own_suggestion_followup(
         &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
     ) -> Option<(u64, String, [String; 2])> {

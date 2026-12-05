@@ -1392,11 +1392,11 @@ impl Session {
                 "offline_observation",
             ],
             provider_profiles: if dialogue {
-                vec![profile.id.clone()]
+                vec![profile.id.clone().into()]
             } else if native {
-                vec!["qwen3-0.6b-q8-cpu-v1"]
+                vec!["qwen3-0.6b-q8-cpu-v1".into()]
             } else {
-                vec!["eval-scripted-fake-v1"]
+                vec!["eval-scripted-fake-v1".into()]
             },
             binding_sha256: binding.clone(),
             provenance: json!({"binding":basis,"quality_rubric":{"faithfulness":"not_reviewed","agency":"not_reviewed","repetition":"not_reviewed","readability":"not_reviewed","enjoyment":"not_reviewed","npc_distinctiveness":"unsupported_narrator_only","human_acceptance":false,"lexical_checks":"finite_not_semantic_oracle","fallback":"not_generated_prose_acceptance"},"native_startup":if preowned{"outside_run_unknown"}else{"included_in_invocation"}}),

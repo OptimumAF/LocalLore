@@ -16,6 +16,30 @@ export type PlayInterpretation = "model_selected" | "grounded_fallback";
 export type Json =
     null | boolean | number | string | Json[] | { [key: string]: Json };
 export type HardwareAcceleration = "auto" | "cpu_only";
+export type ContextWindowSetting =
+    | { mode: "auto" }
+    | { mode: "manual"; tokens: number };
+export interface ContextWindowStatus {
+    mode: ContextWindowSetting["mode"];
+    requested_tokens: number;
+    effective_tokens: number | null;
+    max_tokens: number;
+    supported_tokens?: number;
+}
+export interface DialogueModel {
+    id: string;
+    name: string;
+    bytes: number;
+    installed: boolean;
+    selected: boolean;
+    preview: boolean;
+    source: string;
+    notice: string;
+}
+export interface DialogueModelCatalog {
+    models: DialogueModel[];
+    free_bytes: number | null;
+}
 export interface ModelState {
     operation_id: number;
     resident: boolean;
@@ -28,6 +52,8 @@ export interface ModelState {
     backend?: "cpu" | "vulkan" | null;
     device?: string | null;
     acceleration_status?: string | null;
+    context_window?: ContextWindowStatus;
+    operation_detail?: string;
     loaded: boolean;
     error: string | null;
     import_failure_stage?:
@@ -345,6 +371,12 @@ export type NativeAction =
     | "set_hardware_acceleration"
     | "retry_hardware_acceleration"
     | "use_bundled_model"
+    | "dialogue_model_catalog"
+    | "install_dialogue_model"
+    | "import_dialogue_model"
+    | "select_dialogue_model"
+    | "remove_dialogue_model"
+    | "set_context_window"
     | "inspection_database_preview"
     | "inspection_preview"
     | "inspection_save"

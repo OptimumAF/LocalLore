@@ -41,6 +41,8 @@ import type {
     ExportPreview,
     NativeAction,
     ModelState,
+    ContextWindowSetting,
+    DialogueModelCatalog,
     HardwareAcceleration,
 } from "./model";
 const terminalTurnPhases = ["committed", "cancelled", "failed", "stale"];
@@ -2114,6 +2116,36 @@ export class Controller {
     async useBundledModel() {
         if (this.state.pending || !this.state.model?.bundled_available) return;
         return this.runModelOperation(() => this.native("use_bundled_model"));
+    }
+    async dialogueModelCatalog(): Promise<DialogueModelCatalog | null> {
+        if (this.state.disposed) return null;
+        try {
+            const catalog = (await this.native(
+                "dialogue_model_catalog",
+            )) as DialogueModelCatalog | null;
+            return Array.isArray(catalog?.models) ? catalog : null;
+        } catch {
+            // Older native and harness implementations have no catalog.
+            return null;
+        }
+    }
+    async changeDialogueModel(
+        action: "install" | "import" | "select" | "remove",
+        modelId: string,
+    ) {
+        if (this.state.pending) return;
+        const command = `${action}_dialogue_model` as const;
+        const args =
+            action === "install" || action === "import"
+                ? { modelId, consent: true }
+                : { modelId };
+        return this.runModelOperation(() => this.native(command, args));
+    }
+    async setContextWindow(setting: ContextWindowSetting) {
+        if (!this.state.model?.context_window || this.state.pending) return;
+        return this.runModelOperation(() =>
+            this.native("set_context_window", setting),
+        );
     }
     private async runModelOperation(invoke: () => Promise<unknown>) {
         if (this.state.modelBusy || this.state.disposed) return;

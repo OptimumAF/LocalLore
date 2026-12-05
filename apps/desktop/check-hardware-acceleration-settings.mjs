@@ -24,6 +24,7 @@ const bundle = await build({
             const controller = new Controller({
                 async native(command, args) {
                     if (command === "model_status") return report;
+                    if (command === "dialogue_model_catalog") throw Error("Unsupported");
                     commands.push([command, args]);
                     await new Promise((resolve, reject) => { settle = { resolve, reject }; });
                     return report;

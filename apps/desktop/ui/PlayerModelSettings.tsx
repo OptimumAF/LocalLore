@@ -6,7 +6,12 @@ import {
     writePlayerPreference,
 } from "./desktop-preferences";
 import type { Controller } from "./controller";
-import type { ModelState, State } from "./model";
+import type { DialogueModelCatalog, ModelState, State } from "./model";
+import { ContextWindowSettings } from "./ContextWindowSettings";
+import {
+    DialogueModelCards,
+    type DialogueModelAction,
+} from "./DialogueModelCards";
 import {
     activeModelBackend,
     loadOnLaunch,
@@ -23,7 +28,7 @@ function modelIssue(model: ModelState | null, visibleError: string | null) {
         visibleError === "StaleModelOperation"
     )
         return "The model operation has changed. Refresh status before trying again.";
-    if (!model?.error) return;
+    if (!model?.error || model.loaded) return;
     if (model.resident)
         return "Unload the model to finish stopping it before loading it again.";
     const importIssue = importFailureMessage(
@@ -52,6 +57,15 @@ export function PlayerModelSettings({
     const [accelerationError, setAccelerationError] = useState<string | null>(
         null,
     );
+    const [catalogRead, setCatalogRead] = useState<{
+        model: ModelState | null;
+        catalog: DialogueModelCatalog | null;
+    }>();
+    const [catalogFeedback, setCatalogFeedback] = useState<{
+        text: string;
+        failed: boolean;
+        operationId?: number;
+    } | null>(null);
     const modelOnLaunch = useSyncExternalStore(subscribePlayerPreferences, () =>
         getPlayerPreferenceEdit(modelOnLaunchKey),
     );
@@ -66,6 +80,17 @@ export function PlayerModelSettings({
     }, [c]);
 
     const model = s.model;
+    useEffect(() => {
+        if (checking || s.modelBusy || s.disposed) return;
+        let active = true;
+        void c.dialogueModelCatalog().then((catalog) => {
+            if (active) setCatalogRead({ model, catalog });
+        });
+        return () => {
+            active = false;
+        };
+    }, [c, model, checking, s.modelBusy, s.disposed]);
+    const catalog = catalogRead?.catalog;
     const blocked = s.modelBusy || checking || s.disposed || !model;
     const copying = s.modelBusy && model?.phase === "copying";
     const issue = s.modelBusy ? undefined : modelIssue(model, s.visibleError);
@@ -73,6 +98,9 @@ export function PlayerModelSettings({
     const backend = !checking && !s.modelBusy && activeModelBackend(model);
     const offerBundled =
         !blocked &&
+        !catalog?.models.some(
+            (entry) => entry.id === "bundled" && entry.installed && !entry.selected,
+        ) &&
         model.bundled_available === true &&
         !model.bundled &&
         !model.loaded &&
@@ -80,6 +108,37 @@ export function PlayerModelSettings({
         model.phase === "failed" &&
         Boolean(model.error) &&
         !model.import_failure_stage;
+
+    async function changeModel(action: DialogueModelAction, id: string) {
+        setCatalogFeedback(null);
+        const previous = c.get().model;
+        const accepted = await c.changeDialogueModel(action, id);
+        const { model: current, visibleError } = c.get();
+        const operationId = current?.operation_id;
+        const detail =
+            operationId !== previous?.operation_id ||
+            current?.operation_detail !== previous?.operation_detail
+                ? current?.operation_detail
+                : undefined;
+        if (current?.phase === "cancelled" || (!accepted && visibleError === "Cancelled")) {
+            setCatalogFeedback({
+                text: detail ?? "Model operation cancelled.",
+                failed: false,
+                operationId,
+            });
+        } else if (!accepted || current?.error || current?.phase === "failed") {
+            const retry = {
+                install: "The model could not be set up. Check your connection, disk space and available memory, then try again. You can also import a previously downloaded copy.",
+                import: "The model could not be imported. Choose the exact GGUF from the listed source and check disk space and available memory.",
+                select: "The model could not be selected. Check available memory and try again.",
+                remove: "The model could not be removed. Switch to the included model and try again.",
+            };
+            setCatalogFeedback({ text: detail ?? retry[action], failed: true, operationId });
+        } else if (detail) {
+            setCatalogFeedback({ text: detail, failed: false, operationId });
+        }
+    }
+
     return (
         <section className="shell-settings-section player-model-settings">
             <div className="player-model-heading">
@@ -87,7 +146,8 @@ export function PlayerModelSettings({
                 <span className="player-model-status" role="status">
                     {backend
                         ? `Active backend: ${backend}`
-                        : modelStatus(model, checking, s.modelBusy)}
+                        : (s.modelBusy && model?.operation_detail) ||
+                          modelStatus(model, checking, s.modelBusy)}
                 </span>
             </div>
             <p>
@@ -193,6 +253,27 @@ export function PlayerModelSettings({
                     Refresh status
                 </button>
             </div>
+            {catalog && catalog.models.length > 0 && (
+                <DialogueModelCards
+                    catalog={catalog}
+                    blocked={
+                        blocked || s.pending !== null || catalogRead?.model !== model
+                    }
+                    onAction={(action, id) => void changeModel(action, id)}
+                />
+            )}
+            {!s.modelBusy && catalogFeedback && catalogFeedback.operationId === model?.operation_id && (
+                <p role={catalogFeedback.failed ? "alert" : "status"}>
+                    {catalogFeedback.text}
+                </p>
+            )}
+            {model?.context_window && (
+                <ContextWindowSettings
+                    controller={c}
+                    status={model.context_window}
+                    blocked={blocked || s.pending !== null}
+                />
+            )}
             {(acceleration === "auto" || acceleration === "cpu_only") && (
                 <>
                     <div className="shell-actions player-hardware-settings">

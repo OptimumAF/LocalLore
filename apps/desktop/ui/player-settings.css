@@ -31,6 +31,59 @@
     margin-top: 0.7rem;
 }
 
+.player-model-options,
+.player-context-window {
+    margin-block: 1rem;
+}
+
+.player-model-card,
+.player-context-window {
+    padding: 0.75rem;
+    border: 1px solid var(--shell-line);
+    border-radius: 0.6rem;
+    min-inline-size: 0;
+}
+
+.player-model-card + .player-model-card {
+    margin-top: 0.65rem;
+}
+
+.player-model-card h5,
+.player-model-options h4 {
+    margin: 0 0 0.35rem;
+    font-size: 1em;
+}
+
+.player-model-notice {
+    overflow-wrap: anywhere;
+}
+
+.player-model-notice a {
+    color: var(--shell-gold);
+}
+
+.player-context-range {
+    margin-top: 0.65rem;
+}
+
+.player-context-range input {
+    display: block;
+    width: 100%;
+    margin-inline: 0;
+    accent-color: var(--shell-gold);
+}
+
+.player-context-ticks {
+    position: relative;
+    margin-inline: 0.6rem;
+    font-size: 0.85em;
+}
+
+.player-context-ticks span + span {
+    position: absolute;
+    transform: translateX(-50%);
+}
+
 .archive-panel.archive-panel-player {
     padding: 0.55rem 0 0.9rem;
 }

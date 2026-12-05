@@ -29,6 +29,9 @@ pub use verified::{
 
 pub const COMPILER_VERSION: u16 = 1;
 pub const MAX_CONTEXT_BYTES: usize = 24_576;
+// The internal package also carries provenance and diagnostics that the
+// Director projection does not forward. Give those fields room at 8K.
+const MAX_DIRECTOR_CONTEXT_BYTES: usize = 2 * MAX_CONTEXT_BYTES;
 const MAX_CANDIDATES: usize = 8192;
 const MAX_CANDIDATE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SELECTED: usize = 128;
@@ -56,6 +59,20 @@ impl Default for Budget {
             reserved_tokens: 512,
             recent_events: 4,
             optional_records: 16,
+        }
+    }
+}
+impl Budget {
+    pub(crate) fn for_director(context_tokens: u32) -> Self {
+        Self {
+            max_bytes: if context_tokens > crate::play::STANDARD_PLAY_CONTEXT_TOKENS {
+                MAX_DIRECTOR_CONTEXT_BYTES
+            } else {
+                MAX_CONTEXT_BYTES
+            },
+            estimated_tokens: context_tokens,
+            reserved_tokens: 512.min(context_tokens.saturating_sub(1)),
+            ..Self::default()
         }
     }
 }
@@ -611,13 +628,20 @@ fn compile_inner_with_fit(
     if !construction.is_current() && engine.domain_version() != 1 {
         return Err(CompileError::Version);
     }
-    if let FitBasis::Director(frame) = fit_basis {
-        frame.validate_basis(request)?;
-    }
+    let (max_bytes, max_tokens) = match fit_basis {
+        FitBasis::DiagnosticWire => (MAX_CONTEXT_BYTES, Budget::default().estimated_tokens),
+        FitBasis::Director(frame) => {
+            frame.validate_basis(request)?;
+            (
+                MAX_DIRECTOR_CONTEXT_BYTES,
+                crate::play::MAX_PLAY_CONTEXT_TOKENS,
+            )
+        }
+    };
     let b = request.budget;
-    if !(1024..=MAX_CONTEXT_BYTES).contains(&b.max_bytes)
+    if !(1024..=max_bytes).contains(&b.max_bytes)
         || b.estimated_tokens == 0
-        || b.estimated_tokens > 4096
+        || b.estimated_tokens > max_tokens
         || b.reserved_tokens >= b.estimated_tokens
         || b.recent_events > 8
         || b.optional_records > 64

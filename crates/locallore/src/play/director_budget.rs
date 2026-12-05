@@ -4,6 +4,17 @@ use super::*;
 use crate::context_compiler::{ContextPackage, Kind, Payload, Role};
 
 const REPAIR_SUFFIX: &str = "\nPrevious output was malformed. Repair exactly once using the schema. Do not change the player's requested intent.";
+// Bound the forwarded prompt independently of schema and the byte/token estimate.
+// At 8K the estimate allows at most 30,720 combined bytes including repair.
+const MAX_DIRECTOR_PROMPT_BYTES: usize = 32_000;
+
+pub(super) fn director_frame_max_bytes(profile: &PlayProfile) -> usize {
+    if profile.context_tokens > STANDARD_PLAY_CONTEXT_TOKENS {
+        MAX_DIRECTOR_PROMPT_BYTES
+    } else {
+        MAX_ROLE_INPUT_BYTES
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectorPassV25 {
@@ -58,20 +69,18 @@ pub fn director_forwarded_budget_v25(
     if pass == DirectorPassV25::Repair && profile.repair_limit == 0 {
         return Err(Error::Rule);
     }
-    // Existing private capture refuses role prompts over32000 bytes. Context
-    // and schema inputs have independent existing bounded JSON checks as well.
-    if actual_prompt.len() > 32_000 {
+    let repair_extra_bytes = if pass == DirectorPassV25::Initial && profile.repair_limit == 1 {
+        REPAIR_SUFFIX.len()
+    } else {
+        0
+    };
+    if actual_prompt.len().saturating_add(repair_extra_bytes) > MAX_DIRECTOR_PROMPT_BYTES {
         return Err(Error::TooLarge);
     }
     crate::engine::check_json_budget(actual_schema, MAX_PROPOSAL_BYTES)?;
     let schema_bytes = serde_json::to_vec(actual_schema)
         .map_err(|_| Error::TooLarge)?
         .len();
-    let repair_extra_bytes = if pass == DirectorPassV25::Initial && profile.repair_limit == 1 {
-        REPAIR_SUFFIX.len()
-    } else {
-        0
-    };
     let actual_bytes = actual_prompt
         .len()
         .checked_add(schema_bytes)
@@ -265,15 +274,16 @@ impl DirectorEnvelopeV25 {
         &self,
         request: &crate::context_compiler::CompileRequest,
     ) -> Result<(), crate::context_compiler::CompileError> {
+        let budget = crate::context_compiler::Budget::for_director(self.profile.context_tokens);
         if request.version != crate::context_compiler::POLICY_COMPILER_VERSION
             || request.scope != self.scope
             || request.expected_head != self.revision
             || request.at_revision.is_some()
             || request.observer != self.player
             || request.role != Role::Director
-            || request.budget.estimated_tokens != self.profile.context_tokens
-            || request.budget.reserved_tokens
-                != 512.min(self.profile.context_tokens.saturating_sub(1))
+            || request.budget.max_bytes != budget.max_bytes
+            || request.budget.estimated_tokens != budget.estimated_tokens
+            || request.budget.reserved_tokens != budget.reserved_tokens
         {
             return Err(crate::context_compiler::CompileError::InvalidRequest);
         }
@@ -340,7 +350,7 @@ impl DirectorEnvelopeV25 {
         if let Some(location) = &self.quay_location {
             input["current_place"] = json!(location);
         }
-        crate::engine::check_json_budget(&input, MAX_ROLE_INPUT_BYTES)?;
+        crate::engine::check_json_budget(&input, director_frame_max_bytes(&self.profile))?;
         let instructions = match self.kind {
             PlayInputKind::Action => "ACTION mode: translate the attempted physical action into commands, never say. Return {\"commands\":[...]}. Command shapes: {\"op\":\"give\",\"item\":item_id,\"to\":actor_id,\"quantity\":integer}; {\"op\":\"consume\",\"item\":item_id}; {\"op\":\"use_ability\",\"ability\":ability_id}; {\"op\":\"learn\",\"ability\":ability_id}; {\"op\":\"move\",\"to\":location_id}; {\"op\":\"discover\",\"fact\":fact_id}; {\"op\":\"believe\",\"claim_event\":integer}; {\"op\":\"wait\",\"ticks\":integer}. A gift uses give, not consume. Preserve the attempted action even if it will be rejected for missing inventory or ability; never replace it with speech or wait.",
             PlayInputKind::Dialogue => "DIALOGUE mode: return exactly one say command: {\"commands\":[{\"op\":\"say\",\"text\":exact_player_text,\"audience\":[present_actor_id]}]}. Preserve player_text exactly. Choose only present audience IDs; never perform a physical action.",

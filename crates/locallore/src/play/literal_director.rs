@@ -148,6 +148,7 @@ fn initial_prompt(
     kind: PlayInputKind,
     text: &str,
     units: &[LiteralTranscriptUnitV1],
+    frame_max_bytes: usize,
 ) -> Result<String, Error> {
     let conversation = units
         .iter()
@@ -159,7 +160,7 @@ fn initial_prompt(
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let frame = json!({"kind":kind,"player_text":text,"conversation":conversation});
-    crate::engine::check_json_budget(&frame, MAX_ROLE_INPUT_BYTES)?;
+    crate::engine::check_json_budget(&frame, frame_max_bytes)?;
     let instructions = match kind {
         PlayInputKind::Action => ACTION_INSTRUCTIONS,
         PlayInputKind::Dialogue => DIALOGUE_INSTRUCTIONS,
@@ -209,16 +210,18 @@ pub fn render_player_literal_director_v1_cancelled(
     let schema = schema(*kind, text)?;
     let source_units = source.units().len();
     let mut selected_start = source_units;
-    let mut prompt = initial_prompt(*kind, text, &[])?;
+    let frame_max_bytes = director_budget::director_frame_max_bytes(profile);
+    let mut prompt = initial_prompt(*kind, text, &[], frame_max_bytes)?;
     // Always admit Initial plus its possible repair allowance, even when the
     // caller asks for Repair. A repaired pass cannot silently pick new history.
     director_forwarded_budget_v25(profile, DirectorPassV25::Initial, &prompt, &schema)?;
     for start in (0..source_units).rev().take(MAX_SELECTED_UNITS) {
         check(cancel)?;
-        let candidate = initial_prompt(*kind, text, &source.units()[start..]).and_then(|p| {
-            director_forwarded_budget_v25(profile, DirectorPassV25::Initial, &p, &schema)?;
-            Ok(p)
-        });
+        let candidate = initial_prompt(*kind, text, &source.units()[start..], frame_max_bytes)
+            .and_then(|p| {
+                director_forwarded_budget_v25(profile, DirectorPassV25::Initial, &p, &schema)?;
+                Ok(p)
+            });
         match candidate {
             Ok(p) => {
                 selected_start = start;

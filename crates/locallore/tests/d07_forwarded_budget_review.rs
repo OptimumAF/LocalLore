@@ -6,7 +6,7 @@ use locallore::{
     engine::Engine,
     inference::{Cancellation, GenerationRequest, InferenceProvider, Input},
     memory_coverage::{CoverageRead, FallbackReason},
-    play::{self, PlayConstructionInput, PlayProfile},
+    play::{self, DirectorPassV25, PlayConstructionInput, PlayProfile},
     turn_capture::Artifact,
     turn_trace::{StageMeasurement, TraceSink},
 };
@@ -425,6 +425,120 @@ fn truly_oversized_mandatory_known_values_refuse_with_zero_roles_and_no_canon_ch
         assert!(script.seen.is_empty());
         assert_eq!(engine.canonical_bytes(), before);
     }
+}
+
+#[test]
+fn eight_k_play_forwards_dense_mandatory_evidence_and_persists_profile_across_restore() {
+    let suite = suite();
+    let mut seed = suite.seed().clone();
+    for n in 0..8 {
+        seed.facts.insert(
+            format!("budget-known-{n}"),
+            Fact {
+                proposition: format!("visible-fact-{n} {}", "\"".repeat(1200)),
+                discoverable_at: None,
+                known_by: [seed.player.clone()].into(),
+            },
+        );
+    }
+    let other = seed.actors.keys().find(|id| *id != &seed.player).unwrap();
+    seed.facts.insert(
+        "budget-other-observer".into(),
+        Fact {
+            proposition: "OTHER_OBSERVER_ONLY".into(),
+            discoverable_at: None,
+            known_by: [other.clone()].into(),
+        },
+    );
+
+    let mut engine = Engine::new(seed.clone()).unwrap();
+    let step = &suite.steps()[0];
+    let mut script = Script::step(&engine, step);
+    let policy = ContextPolicy::StateRelevantMemoryV1;
+    let mut capture = Capture::default();
+    let before = engine.canonical_bytes();
+    assert_eq!(
+        execute(&mut engine, step, policy, &mut script, &mut capture).unwrap_err(),
+        Error::TooLarge
+    );
+    assert!(script.seen.is_empty());
+    assert_eq!(engine.canonical_bytes(), before);
+
+    let mut wide = profile();
+    wide.context_tokens = 8193;
+    assert_eq!(wide.validate(), Err(Error::Rule));
+    wide.context_tokens = 8192;
+    let request = step.request(&engine);
+    script.malformed_first = true;
+    let receipt = play::execute_traced_with_policy(
+        &mut engine,
+        &request,
+        &mut script,
+        &Cancellation::default(),
+        &wide,
+        Some(&mut capture),
+        PlayConstructionInput {
+            coverage: &CoverageRead::RawFallback(FallbackReason::Missing),
+            policy,
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error:?} after {} provider calls", script.seen.len()));
+    assert_eq!(script.seen.len(), 3);
+    assert_eq!(receipt.play().unwrap().repairs, 1);
+    let package = &capture.0[0];
+    assert_eq!(package.observer, seed.player);
+    assert!(package.serialized_bytes > compiler::MAX_CONTEXT_BYTES);
+    for n in 0..8 {
+        let marker = format!("visible-fact-{n}");
+        assert!(package.records.iter().any(|record| {
+            record.mandatory
+                && serde_json::to_string(&record.payload)
+                    .unwrap()
+                    .contains(&marker)
+        }));
+    }
+    let (initial, initial_schema, initial_input) = actual_input(&script.seen[0]);
+    let (repair, repair_schema, repair_input) = actual_input(&script.seen[1]);
+    assert_eq!(initial_input, repair_input);
+    assert_eq!(initial_schema, repair_schema);
+    assert!(play::director_repair_matches_v25(initial, repair));
+    assert!(serde_json::to_vec(&initial_input).unwrap().len() > 24_576);
+    for (prompt, schema, pass) in [
+        (initial, initial_schema, DirectorPassV25::Initial),
+        (repair, repair_schema, DirectorPassV25::Repair),
+    ] {
+        for n in 0..8 {
+            assert!(prompt.contains(&format!("visible-fact-{n}")));
+        }
+        assert!(!prompt.contains("OTHER_OBSERVER_ONLY"));
+        assert!(!prompt.contains("budget-other-observer"));
+        let estimate = play::director_forwarded_budget_v25(&wide, pass, prompt, schema).unwrap();
+        let repair_bytes = if pass == DirectorPassV25::Initial {
+            REPAIR_SUFFIX.len()
+        } else {
+            0
+        };
+        assert_eq!(
+            estimate.estimated_total_tokens() as usize,
+            (prompt.len() + serde_json::to_vec(schema).unwrap().len() + repair_bytes).div_ceil(4)
+                + 512
+        );
+        // Mirror the desktop worker's compact JSON request without depending on
+        // native runtime code. Prompt escapes are charged again on the wire.
+        let frame = json!({"version":1,"id":u64::MAX,"op":"generate","generation":{
+            "role":"director","prompt":prompt,"schema":schema,"max_tokens":wide.director_tokens
+        }});
+        let frame_bytes = serde_json::to_vec(&frame).unwrap().len();
+        assert!(
+            frame_bytes > 32_768 && frame_bytes < 65_536,
+            "{frame_bytes}"
+        );
+    }
+    assert_eq!(&receipt.play().unwrap().profile, &wide);
+    let saved = serde_json::to_string(&receipt).unwrap();
+    let restored = Engine::restore(seed, &[saved]).unwrap();
+    assert_eq!(restored.canonical_bytes(), engine.canonical_bytes());
+    assert_eq!(&restored.receipts()[0].play().unwrap().profile, &wide);
 }
 
 #[test]

@@ -52,7 +52,6 @@ impl PreparedDirector {
                 let Intent::FreeText { kind, text } = &request.intent else {
                     return Err(Error::Agency);
                 };
-                let reserved_tokens = 512.min(profile.context_tokens.saturating_sub(1));
                 let compilation = crate::context_compiler::compile_for_director_cancelled(
                     engine,
                     &crate::context_compiler::CompileRequest {
@@ -68,11 +67,9 @@ impl PreparedDirector {
                             String::new()
                         },
                         referenced_ids: vec![],
-                        budget: crate::context_compiler::Budget {
-                            estimated_tokens: profile.context_tokens,
-                            reserved_tokens,
-                            ..crate::context_compiler::Budget::default()
-                        },
+                        budget: crate::context_compiler::Budget::for_director(
+                            profile.context_tokens,
+                        ),
                     },
                     input.policy,
                     input.proof,

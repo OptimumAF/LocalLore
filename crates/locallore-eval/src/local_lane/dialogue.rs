@@ -104,8 +104,13 @@ pub fn cli(args: &[String]) -> Result<Report> {
             return Err(format!("Runtime{error:?}"));
         }
     };
-    let load = match runtime.load(stopped) {
-        Ok(load) => load,
+    let loaded = if backend == "vulkan" {
+        runtime.load_vulkan(stopped).map(Some)
+    } else {
+        runtime.load(stopped).map(|_| None)
+    };
+    let vulkan = match loaded {
+        Ok(device) => device,
         Err(error) => {
             runtime
                 .terminate_and_reap()
@@ -115,7 +120,15 @@ pub fn cli(args: &[String]) -> Result<Report> {
         }
     };
     session.report.provenance["native_load"] =
-        serde_json::to_value(load).map_err(|_| "Encoding")?;
+        serde_json::to_value(runtime.last_metrics()).map_err(|_| "Encoding")?;
+    if let Some(device) = vulkan {
+        session.report.provenance["vulkan_device"] = json!({
+            "device": device.device,
+            "shared": device.shared,
+            "free_bytes": device.free_bytes,
+            "total_bytes": device.total_bytes,
+        });
+    }
     session.report.provenance["native_setup_ms"] = json!(started.elapsed().as_millis());
     let runtime = Arc::new(Mutex::new(runtime));
     let factory = LaneFactory::Dialogue(DialogueFactory {

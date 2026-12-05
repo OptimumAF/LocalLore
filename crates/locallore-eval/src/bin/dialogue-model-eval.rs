@@ -7,7 +7,18 @@ fn main() -> ExitCode {
         println!("{}", dialogue::USAGE);
         return ExitCode::SUCCESS;
     }
-    match dialogue::cli(&args) {
+    // Debug Windows builds can exhaust the main thread's stack in Host turn preparation.
+    let outcome = std::thread::Builder::new()
+        .name("dialogue-model-eval".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || dialogue::cli(&args))
+        .map_err(|error| format!("Could not start Host evaluation: {error}"))
+        .and_then(|worker| {
+            worker
+                .join()
+                .map_err(|_| "Host evaluation panicked".to_owned())?
+        });
+    match outcome {
         Ok(report) => {
             let failed = report
                 .cases

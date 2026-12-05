@@ -40,6 +40,7 @@ Use a different output directory for every invocation. The fixture, starting sta
 - Castor v1a, CPU: the gift director timed out. The Host cancelled the turn and did not reach the rest of the story. The direct worker produced the correct potion proposal in the shorter structured fixture.
 - Castor v1c, CPU: the gift director timed out at 60.0 seconds and no turn committed.
 - Gemma 3 4B, CPU: the director completed in 54.7 seconds; the narrator was cancelled at the 60-second turn limit. No turn committed.
+- Gemma 3 4B, RTX 3080: passed all 69 `gift-agency` checks. Three turns committed with model-authored narration; attempting to give the spent potion was refused without inference. The gift's director and narrator took 6.16 and 8.12 seconds. The database reopened with the same canon and receipts, and the exact provider-free retry passed. The two later replies noticeably reused “The air hangs heavy” and the pond image. This was the headless Host, and its result did not set overall quality acceptance.
 
 ## Measured workstation
 
@@ -74,7 +75,7 @@ The local GGUF headers confirmed the manifest's architecture and template hashes
 
 ## Recommendation
 
-Keep bundled Qwen3-0.6B as the only distributed model for now. The larger files all generated text in the CPU worker, but none completed the durable gift scenario. Qwen3.5-4B is the clearest candidate to revisit: its distribution provenance is documented and it produced one accepted model-authored gift turn. Its dialogue timeout and invented unwitnessed promise still block a pack recommendation. Hold both Castor variants for publisher lineage/terms; keep Gemma 3 import-only pending product compatibility and its distinct distribution review.
+Keep bundled Qwen3-0.6B as the only distributed model for now. All larger files generated text, but none completed `gift-agency` on CPU. Gemma 3 is the strongest next GPU playtest candidate: it was the fastest larger model in the RTX comparison and passed the durable gift fixture on that device. Its false bridge claim, repeated wording, normal player compatibility and distribution terms still need separate review; keep it import-only for this evaluation. Qwen3.5-4B has the clearest potential redistribution path, but its CPU dialogue timeout and invented unwitnessed promise still block a pack recommendation. Hold both Castor variants for publisher lineage and terms.
 
 The evaluator and evidence are ready for review. Qualification still needs the candidate in normal packaged story play, successful durable witnessed/late-follow-up journeys, the Library UI resume, and real 8/16 GiB CPU and sustained play checks. Fallback is evidence that the engine can retain safe state; it is not credited to a candidate.
 

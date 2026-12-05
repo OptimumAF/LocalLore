@@ -20,9 +20,9 @@ type SharedRuntime = Arc<Mutex<LocalRuntime>>;
 pub(crate) use crate::model_acceleration::Mode;
 #[path = "dialogue_setup.rs"]
 mod dialogue_setup;
-pub(crate) use dialogue_setup::{optional_model, ContextMode, SetupRequest};
-use dialogue_setup::{configured_provider, Setup, Target};
 use crate::model_acceleration::{probe, VULKAN_WORKER_SHA};
+use dialogue_setup::{configured_provider, Setup, Target};
+pub(crate) use dialogue_setup::{optional_model, ContextMode, SetupRequest};
 #[derive(Clone, Copy)]
 pub(crate) enum ModelLoad {
     Current,
@@ -823,7 +823,13 @@ impl ModelManager {
         epoch: u64,
         request: ModelLoad,
     ) -> Result<Value, String> {
-        let configured = self.inner.lock().map_err(|_| "Internal")?.setup.target().configured();
+        let configured = self
+            .inner
+            .lock()
+            .map_err(|_| "Internal")?
+            .setup
+            .target()
+            .configured();
         if configured {
             let setup = match request {
                 ModelLoad::Current => SetupRequest::Current,
@@ -1179,7 +1185,10 @@ impl ModelManager {
             };
             let profile = {
                 let runtime = cpu.lock().map_err(|_| "Cleanup")?;
-                target.map_or_else(|| play_profile(&runtime, false), |target| target.profile(&runtime, false))
+                target.map_or_else(
+                    || play_profile(&runtime, false),
+                    |target| target.profile(&runtime, false),
+                )
             };
             lease.dispatch(epoch, || {
                 let mut s = self.inner.lock().map_err(|_| "Internal")?;
@@ -1384,6 +1393,7 @@ impl ModelManager {
                     s.runtime_cleanup_witness = None;
                     s.runtime = None;
                     s.profile = None;
+                    s.verified_target = None;
                     s.device = None;
                     s.cleanup_uncertain = false;
                     s.cleanup_cause = None;

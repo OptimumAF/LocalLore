@@ -32,11 +32,18 @@ impl Setup {
     }
 
     pub(super) fn target(self) -> Target {
-        Target { optional: self.optional, context: self.context().unwrap_or(MIN_CONTEXT) }
+        Target {
+            optional: self.optional,
+            context: self.context().unwrap_or(MIN_CONTEXT),
+        }
     }
 
     fn context(self) -> Option<u32> {
-        if self.optional { self.optional_context } else { self.bundled_context }
+        if self.optional {
+            self.optional_context
+        } else {
+            self.bundled_context
+        }
     }
 }
 
@@ -92,7 +99,11 @@ impl Target {
     }
 
     pub(super) fn installed(self, manager: &ModelManager, path: &Path) -> bool {
-        if self.optional { installed(&manager.root) } else { approved_shape(path) }
+        if self.optional {
+            installed(&manager.root)
+        } else {
+            approved_shape(path)
+        }
     }
 
     pub(super) fn configured(self) -> bool {
@@ -117,14 +128,20 @@ impl Target {
             return profile;
         }
         let backend = if vulkan { "vulkan" } else { "cpu" };
-        let model = if self.optional { "gemma3-4b-q4km" } else { "qwen3-0.6b-q8" };
+        let model = if self.optional {
+            "gemma3-4b-q4km"
+        } else {
+            "qwen3-0.6b-q8"
+        };
         let (digest, _, template) = self.model();
         profile.id = format!("{model}-{backend}-window-v1");
         profile.model_sha256 = digest.into();
         profile.template_sha256 = template.into();
         profile.context_tokens = self.context;
-        let descriptor = format!("locallore-configured-v1:{digest}:{template}:{backend}:{}:{RUNTIME_COMMIT}",
-            self.context);
+        let descriptor = format!(
+            "locallore-configured-v1:{digest}:{template}:{backend}:{}:{RUNTIME_COMMIT}",
+            self.context
+        );
         profile.profile_manifest_sha256 = format!("{:x}", Sha256::digest(descriptor.as_bytes()));
         profile
     }
@@ -132,15 +149,27 @@ impl Target {
 
 impl ModelManager {
     fn configurable_cpu(&self) -> Option<&'static str> {
-        CPU_WORKER.filter(|_| self.resource.join("locallore-model-worker-cpu.exe").is_file())
+        CPU_WORKER.filter(|_| {
+            self.resource
+                .join("locallore-model-worker-cpu.exe")
+                .is_file()
+        })
     }
 
     fn configurable_vulkan(&self) -> Option<&'static str> {
-        VULKAN_WORKER.filter(|_| self.resource.join("locallore-model-worker-vulkan.exe").is_file())
+        VULKAN_WORKER.filter(|_| {
+            self.resource
+                .join("locallore-model-worker-vulkan.exe")
+                .is_file()
+        })
     }
 
     pub(super) fn target_path(&self, target: Target) -> PathBuf {
-        if target.optional { pack::installed_path(&self.root) } else { self.path() }
+        if target.optional {
+            pack::installed_path(&self.root)
+        } else {
+            self.path()
+        }
     }
 
     pub(super) fn setup_status(&self, s: &Inner) -> Value {
@@ -170,29 +199,60 @@ impl ModelManager {
             }));
         }
         drop(s);
-        let disk = self.root.ancestors().find(|dir| dir.is_dir())
+        let disk = self
+            .root
+            .ancestors()
+            .find(|dir| dir.is_dir())
             .and_then(|path| available(path).ok());
         Ok(json!({"models": models, "free_bytes": disk}))
     }
 
     pub(super) fn start_target(
-        &self, job: u64, target: Target, vulkan: bool, cancel: &impl Fn() -> bool,
+        &self,
+        job: u64,
+        target: Target,
+        vulkan: bool,
+        cancel: &impl Fn() -> bool,
     ) -> Result<(SharedRuntime, Option<VulkanDevice>), String> {
         let path = self.target_path(target);
         if !target.configured() {
-            let hash = if vulkan { Some(VULKAN_WORKER_SHA.ok_or("WorkerUnavailable")?) } else { None };
+            let hash = if vulkan {
+                Some(VULKAN_WORKER_SHA.ok_or("WorkerUnavailable")?)
+            } else {
+                None
+            };
             return self.start_runtime(job, &path, hash, cancel);
         }
-        let hash = if vulkan { self.configurable_vulkan() } else { self.configurable_cpu() }
-            .ok_or("WorkerUnavailable")?;
+        let hash = if vulkan {
+            self.configurable_vulkan()
+        } else {
+            self.configurable_cpu()
+        }
+        .ok_or("WorkerUnavailable")?;
         let (digest, size, _) = target.model();
-        self.load_started(job, LocalRuntime::spawn_configured_owned_cancelled(
-            &self.resource, &path, hash, digest, size, target.context, vulkan, cancel,
-        ), vulkan, cancel)
+        self.load_started(
+            job,
+            LocalRuntime::spawn_configured_owned_cancelled(
+                &self.resource,
+                &path,
+                hash,
+                digest,
+                size,
+                target.context,
+                vulkan,
+                cancel,
+            ),
+            vulkan,
+            cancel,
+        )
     }
 
     fn verify_target(
-        &self, job: u64, target: Target, only_cpu: bool, cancel: &impl Fn() -> bool,
+        &self,
+        job: u64,
+        target: Target,
+        only_cpu: bool,
+        cancel: &impl Fn() -> bool,
     ) -> Result<(SharedRuntime, Option<VulkanDevice>), String> {
         let attempt = |vulkan| -> Result<_, String> {
             let (owner, device) = self.start_target(job, target, vulkan, cancel)?;
@@ -217,16 +277,26 @@ impl ModelManager {
     }
 
     pub(crate) fn configure_dialogue(
-        self: &Arc<Self>, host: &Host, lease: &Arc<WindowLease>, epoch: u64,
-        request: SetupRequest, picker_owner: Option<isize>,
+        self: &Arc<Self>,
+        host: &Host,
+        lease: &Arc<WindowLease>,
+        epoch: u64,
+        request: SetupRequest,
+        picker_owner: Option<isize>,
     ) -> Result<Value, String> {
         let pref = self.preferences.as_deref().ok_or("Forbidden")?;
-        let (job, cancelled, previous, previous_target, previous_gpu, next, cpu_only) =
-            lease.dispatch(epoch, || {
+        let (job, cancelled, previous, previous_target, previous_gpu, next, cpu_only) = lease
+            .dispatch(epoch, || {
                 let mut s = self.inner.lock().map_err(|_| "Internal")?;
-                if s.starting.is_some() || s.closing.is_some() || s.evaluation.is_some()
-                    || s.retained_evaluations != 0 || s.cleanup_uncertain
-                    || matches!(s.phase, "choosing" | "checking" | "copying" | "loading" | "unloading")
+                if s.starting.is_some()
+                    || s.closing.is_some()
+                    || s.evaluation.is_some()
+                    || s.retained_evaluations != 0
+                    || s.cleanup_uncertain
+                    || matches!(
+                        s.phase,
+                        "choosing" | "checking" | "copying" | "loading" | "unloading"
+                    )
                 {
                     return Err("Busy".into());
                 }
@@ -238,20 +308,31 @@ impl ModelManager {
                 match request {
                     SetupRequest::Select { optional } => next.optional = optional,
                     SetupRequest::Install | SetupRequest::Import => next.optional = true,
-                    SetupRequest::Remove if next.optional => return Err("ChooseBundledFirst".into()),
+                    SetupRequest::Remove if next.optional => {
+                        return Err("ChooseBundledFirst".into())
+                    }
                     SetupRequest::Context(mode, tokens) => {
                         let choice = match (mode, tokens) {
                             (ContextMode::Auto, None) => None,
-                            (ContextMode::Manual, Some(tokens)) if valid_context(tokens) => Some(tokens),
+                            (ContextMode::Manual, Some(tokens)) if valid_context(tokens) => {
+                                Some(tokens)
+                            }
                             _ => return Err("InvalidContextWindow".into()),
                         };
-                        if next.optional { next.optional_context = choice; } else { next.bundled_context = choice; }
+                        if next.optional {
+                            next.optional_context = choice;
+                        } else {
+                            next.bundled_context = choice;
+                        }
                     }
-                    SetupRequest::Acceleration(Some(mode)) => cpu_only = matches!(mode, Mode::CpuOnly),
+                    SetupRequest::Acceleration(Some(mode)) => {
+                        cpu_only = matches!(mode, Mode::CpuOnly)
+                    }
                     SetupRequest::Acceleration(None) if cpu_only => return Err("Forbidden".into()),
                     _ => {}
                 }
-                if next.target().configured() && self.configurable_cpu().is_none()
+                if next.target().configured()
+                    && self.configurable_cpu().is_none()
                     && !matches!(request, SetupRequest::Current)
                 {
                     return Err("WorkerUnavailable".into());
@@ -275,7 +356,15 @@ impl ModelManager {
                 } else {
                     "Checking the selected model and context."
                 });
-                Ok((s.job, s.cancel.clone(), s.runtime.clone(), s.verified_target, s.device.is_some(), next, cpu_only))
+                Ok((
+                    s.job,
+                    s.cancel.clone(),
+                    s.runtime.clone(),
+                    s.verified_target,
+                    s.device.is_some(),
+                    next,
+                    cpu_only,
+                ))
             })?;
         let cancel = || cancelled.load(Ordering::SeqCst) || !lease.valid(epoch);
         let mut displaced = false;
@@ -283,7 +372,9 @@ impl ModelManager {
         let result: Result<(), String> = (|| {
             if matches!(request, SetupRequest::Remove) {
                 return lease.dispatch(epoch, || {
-                    if cancel() { return Err("Cancelled".into()); }
+                    if cancel() {
+                        return Err("Cancelled".into());
+                    }
                     pack::remove(&self.root)
                 });
             }
@@ -291,7 +382,9 @@ impl ModelManager {
             if matches!(request, SetupRequest::Install) {
                 pack::install(&self.root, cancel, progress)?;
             } else if matches!(request, SetupRequest::Import) {
-                if cancel() { return Err("Cancelled".into()); }
+                if cancel() {
+                    return Err("Cancelled".into());
+                }
                 let source = choose_model(picker_owner.ok_or("Forbidden")?)?.ok_or("Cancelled")?;
                 self.progress(job, "copying", 0);
                 pack::import(&self.root, &source, cancel, progress)?;
@@ -326,8 +419,10 @@ impl ModelManager {
                 s.operation_detail = Some("Running local verification.");
             }
             let loaded = match self.verify_target(job, target, cpu_only, &cancel) {
-                Err(error) if matches!(request, SetupRequest::Current)
-                    && target.context > MIN_CONTEXT && !cancel() =>
+                Err(error)
+                    if matches!(request, SetupRequest::Current)
+                        && target.context > MIN_CONTEXT
+                        && !cancel() =>
                 {
                     self.clear_failed_startup(job, &error)?;
                     target.context = MIN_CONTEXT;
@@ -335,16 +430,26 @@ impl ModelManager {
                 }
                 other => other?,
             };
-            let persist = !matches!(request, SetupRequest::Current | SetupRequest::Acceleration(None));
-            self.publish_target(host, lease, epoch, job, target, loaded,
-                |s| {
-                    if cancel() { return Err("Cancelled".into()); }
-                    if persist { preferences::set_dialogue_setup(pref, &serde_json::to_string(&next).map_err(|_| "Internal")?, cpu_only)?; }
-                    s.setup = next;
-                    s.cpu_only = cpu_only;
-                    s.acceleration_status = None;
-                    Ok(())
-                })?;
+            let persist = !matches!(
+                request,
+                SetupRequest::Current | SetupRequest::Acceleration(None)
+            );
+            self.publish_target(host, lease, epoch, job, target, loaded, |s| {
+                if cancel() {
+                    return Err("Cancelled".into());
+                }
+                if persist {
+                    preferences::set_dialogue_setup(
+                        pref,
+                        &serde_json::to_string(&next).map_err(|_| "Internal")?,
+                        cpu_only,
+                    )?;
+                }
+                s.setup = next;
+                s.cpu_only = cpu_only;
+                s.acceleration_status = None;
+                Ok(())
+            })?;
             Ok(())
         })();
         let mut restore_failed = false;
@@ -352,18 +457,28 @@ impl ModelManager {
             // A download can fail before we touch the working provider.
             let cleanup = if displaced || previous.is_none() {
                 self.clear_failed_startup(job, cause)
-            } else { Ok(()) };
+            } else {
+                Ok(())
+            };
             if displaced && cleanup.is_ok() && lease.valid(epoch) {
-                let original = previous_target.unwrap_or(Target { optional: false, context: MIN_CONTEXT });
+                let original = previous_target.unwrap_or(Target {
+                    optional: false,
+                    context: MIN_CONTEXT,
+                });
                 let restore_cancel = || !lease.valid(epoch);
-                let restored = self.start_target(job, original, previous_gpu, &restore_cancel)
+                let restored = self
+                    .start_target(job, original, previous_gpu, &restore_cancel)
                     .or_else(|error| {
                         self.clear_failed_startup(job, &error)?;
                         if previous_gpu {
                             self.start_target(job, original, false, &restore_cancel)
-                        } else { Err(error) }
+                        } else {
+                            Err(error)
+                        }
                     })
-                    .and_then(|loaded| self.publish_target(host, lease, epoch, job, original, loaded, |_| Ok(())));
+                    .and_then(|loaded| {
+                        self.publish_target(host, lease, epoch, job, original, loaded, |_| Ok(()))
+                    });
                 if restored.is_err() {
                     restore_failed = true;
                     let _ = self.clear_failed_startup(job, "Restore");
@@ -377,15 +492,24 @@ impl ModelManager {
                 s.operation_detail = None;
             }
         }
-        let result = if restore_failed { Err("ModelRestoreFailed".into()) } else { result };
+        let result = if restore_failed {
+            Err("ModelRestoreFailed".into())
+        } else {
+            result
+        };
         self.finish(job, &result);
         result?;
         self.status()
     }
 
     fn publish_target(
-        self: &Arc<Self>, host: &Host, lease: &Arc<WindowLease>, epoch: u64, job: u64,
-        target: Target, (owner, device): (SharedRuntime, Option<VulkanDevice>),
+        self: &Arc<Self>,
+        host: &Host,
+        lease: &Arc<WindowLease>,
+        epoch: u64,
+        job: u64,
+        target: Target,
+        (owner, device): (SharedRuntime, Option<VulkanDevice>),
         persist: impl FnOnce(&mut Inner) -> Result<(), String>,
     ) -> Result<(), String> {
         let gpu = device.is_some();
@@ -395,7 +519,9 @@ impl ModelManager {
         };
         profile.validate().map_err(|error| error.to_string())?;
         lease.dispatch(epoch, || {
-            if self.inner.lock().map_err(|_| "Internal")?.job != job { return Err("Closed".into()); }
+            if self.inner.lock().map_err(|_| "Internal")?.job != job {
+                return Err("Closed".into());
+            }
             let provider = configured_provider(owner.clone(), profile.id.clone());
             if gpu {
                 let manager = Arc::downgrade(self);
@@ -403,17 +529,31 @@ impl ModelManager {
                 let lease = lease.clone();
                 let path = self.target_path(target);
                 host.configure_local_provider_with_cpu_recovery(
-                    profile.clone(), provider, Arc::new(move |turn_cancel| {
-                        let (cpu_profile, cpu) = manager.upgrade().ok_or("Closed")?
-                            .recover_cpu(&failed, &lease, epoch, &path, turn_cancel)?;
-                        Ok((cpu_profile.clone(), configured_provider(cpu, cpu_profile.id)))
+                    profile.clone(),
+                    provider,
+                    Arc::new(move |turn_cancel| {
+                        let (cpu_profile, cpu) = manager.upgrade().ok_or("Closed")?.recover_cpu(
+                            &failed,
+                            &lease,
+                            epoch,
+                            &path,
+                            turn_cancel,
+                        )?;
+                        Ok((
+                            cpu_profile.clone(),
+                            configured_provider(cpu, cpu_profile.id),
+                        ))
                     }),
                 )?;
             } else {
                 host.configure_local_provider(profile.clone(), provider)?;
             }
             let mut s = self.inner.lock().map_err(|_| "Internal")?;
-            let settled = if s.job != job || !lease.valid(epoch) { Err("Closed".into()) } else { persist(&mut s) };
+            let settled = if s.job != job || !lease.valid(epoch) {
+                Err("Closed".into())
+            } else {
+                persist(&mut s)
+            };
             if let Err(error) = settled {
                 drop(s);
                 host.disable_local_provider();
@@ -427,11 +567,24 @@ impl ModelManager {
     }
 }
 
-pub(super) fn configured_provider(owner: SharedRuntime, id: String) -> locallore::host::ProviderFactory {
-    Arc::new(move || Box::new(locallore_local_runtime::adapter::RuntimeProvider::new_profile(owner.clone(), id.clone())))
+pub(super) fn configured_provider(
+    owner: SharedRuntime,
+    id: String,
+) -> locallore::host::ProviderFactory {
+    Arc::new(move || {
+        Box::new(
+            locallore_local_runtime::adapter::RuntimeProvider::new_profile(
+                owner.clone(),
+                id.clone(),
+            ),
+        )
+    })
 }
 
-fn verify_longer_prompt(runtime: &mut LocalRuntime, cancel: &impl Fn() -> bool) -> Result<(), String> {
+fn verify_longer_prompt(
+    runtime: &mut LocalRuntime,
+    cancel: &impl Fn() -> bool,
+) -> Result<(), String> {
     let clues: String = (0..185)
         .map(|row| format!("r{row}:a=Mira;v=bay;n=3;ok=0;phase=ebb.\n"))
         .collect();

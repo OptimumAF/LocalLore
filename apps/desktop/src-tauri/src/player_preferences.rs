@@ -14,32 +14,33 @@ type Changes = BTreeMap<String, Option<String>>;
 
 fn allowed_key(key: &str) -> bool {
     key.len() <= MAX_KEY_BYTES
-        && (matches!(key, ACCELERATION_KEY | BUNDLED_MODEL_KEY | DIALOGUE_SETUP_KEY)
-            || matches!(
-                key,
-                "locallore.creator.v1"
-                    | "locallore.model-on-launch.v1"
-                    | "locallore.reading-size.v1"
-                    | "locallore.recent-sessions.v1"
-                    | "locallore.session-previews.v1"
-                    | "locallore.reader-notes.v1.global"
-            )
-            || [
-                "locallore.creator.cast-art.v1:",
-                "locallore.reader-notes.v1.story:",
-                "locallore.reader-notes.v1.title:",
-                "locallore.timeline-name.v1:",
-                "locallore.imported-episode.v1:",
-                "locallore.reader.response.v1.",
-                "locallore.reader.persona.v1:",
-                "locallore.reader.draft.v1:",
-                "locallore.reader.bookmark.v1:",
-            ]
-            .iter()
-            .any(|prefix| {
-                key.strip_prefix(prefix)
-                    .is_some_and(|suffix| !suffix.is_empty())
-            }))
+        && (matches!(
+            key,
+            ACCELERATION_KEY | BUNDLED_MODEL_KEY | DIALOGUE_SETUP_KEY
+        ) || matches!(
+            key,
+            "locallore.creator.v1"
+                | "locallore.model-on-launch.v1"
+                | "locallore.reading-size.v1"
+                | "locallore.recent-sessions.v1"
+                | "locallore.session-previews.v1"
+                | "locallore.reader-notes.v1.global"
+        ) || [
+            "locallore.creator.cast-art.v1:",
+            "locallore.reader-notes.v1.story:",
+            "locallore.reader-notes.v1.title:",
+            "locallore.timeline-name.v1:",
+            "locallore.imported-episode.v1:",
+            "locallore.reader.response.v1.",
+            "locallore.reader.persona.v1:",
+            "locallore.reader.draft.v1:",
+            "locallore.reader.bookmark.v1:",
+        ]
+        .iter()
+        .any(|prefix| {
+            key.strip_prefix(prefix)
+                .is_some_and(|suffix| !suffix.is_empty())
+        }))
 }
 
 fn validate<'a>(
@@ -107,12 +108,15 @@ pub(crate) fn dialogue_setup(path: &Path) -> Option<String> {
 pub(crate) fn set_dialogue_setup(path: &Path, setup: &str, cpu_only: bool) -> Result<(), String> {
     let mode = if cpu_only { "cpu_only" } else { "auto" };
     exchange(
-        path, Snapshot::new(),
+        path,
+        Snapshot::new(),
         Changes::from([
             (DIALOGUE_SETUP_KEY.into(), Some(setup.into())),
             (ACCELERATION_KEY.into(), Some(mode.into())),
         ]),
-    ).map(|_| ()).map_err(str::to_owned)
+    )
+    .map(|_| ())
+    .map_err(str::to_owned)
 }
 
 fn set_local_model_preference(path: &Path, key: &str, value: &str) -> Result<(), String> {
@@ -225,10 +229,13 @@ pub(crate) async fn player_preferences_for_player(
     changes: Option<Changes>,
     seed: Option<Snapshot>,
 ) -> Result<Snapshot, String> {
-    if [ACCELERATION_KEY, BUNDLED_MODEL_KEY, DIALOGUE_SETUP_KEY].iter().any(|key| {
-        changes.as_ref().is_some_and(|m| m.contains_key(*key))
-            || seed.as_ref().is_some_and(|m| m.contains_key(*key))
-    }) {
+    if [ACCELERATION_KEY, BUNDLED_MODEL_KEY, DIALOGUE_SETUP_KEY]
+        .iter()
+        .any(|key| {
+            changes.as_ref().is_some_and(|m| m.contains_key(*key))
+                || seed.as_ref().is_some_and(|m| m.contains_key(*key))
+        })
+    {
         return Err("InvalidInput".into());
     }
     let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;

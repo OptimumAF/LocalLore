@@ -88,6 +88,7 @@ mod native {
     const LOCK: &str = ".gemma3-4b-preview.lock";
     const DISK_RESERVE: u64 = 64 * 1024 * 1024;
     const CHUNK: usize = 256 * 1024;
+    const REQUEST_BYTES: u64 = 64 * 1024 * 1024;
     const DOWNLOAD_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
 
     pub(super) fn install(
@@ -207,9 +208,19 @@ mod native {
             partial.set_len(0).map_err(|error| file_error(&error))?;
             offset = 0;
         }
-        if offset < MODEL_BYTES {
-            check_disk(root, MODEL_BYTES - offset)?;
-            let mut response = Response::open(offset, MODEL_BYTES, cancelled)
+        let deadline = Instant::now() + DOWNLOAD_LIMIT;
+        let check = || {
+            check_cancel(cancelled)?;
+            if Instant::now() >= deadline {
+                return Err("DownloadTimedOut");
+            }
+            Ok(())
+        };
+        check_disk(root, MODEL_BYTES - offset)?;
+        while offset < MODEL_BYTES {
+            check()?;
+            let mut end = (offset + REQUEST_BYTES).min(MODEL_BYTES);
+            let mut response = Response::open(offset, end, MODEL_BYTES, cancelled)
                 .map_err(|error| cancelled_error(cancelled, error))?;
             if offset != 0 && !response.ranged {
                 // If the publisher ignored Range, restart only after validating
@@ -219,21 +230,11 @@ mod native {
                 partial.set_len(0).map_err(|error| file_error(&error))?;
                 offset = 0;
             }
-            let deadline = Instant::now() + DOWNLOAD_LIMIT;
-            transfer(
-                &mut response,
-                partial,
-                offset,
-                MODEL_BYTES,
-                &|| {
-                    check_cancel(cancelled)?;
-                    if Instant::now() >= deadline {
-                        return Err("DownloadTimedOut");
-                    }
-                    Ok(())
-                },
-                progress,
-            )?;
+            if !response.ranged {
+                end = MODEL_BYTES;
+            }
+            transfer(&mut response, partial, offset, end, &check, progress)?;
+            offset = end;
         }
         Ok(())
     }
@@ -472,7 +473,12 @@ mod native {
     }
 
     impl Response {
-        fn open(offset: u64, total: u64, cancelled: &dyn Fn() -> bool) -> ModelResult<Self> {
+        fn open(
+            offset: u64,
+            end: u64,
+            total: u64,
+            cancelled: &dyn Fn() -> bool,
+        ) -> ModelResult<Self> {
             check_cancel(cancelled)?;
             let session = HttpHandle::new(unsafe {
                 WinHttpOpen(
@@ -489,7 +495,7 @@ mod native {
                 WINHTTP_OPTION_SECURE_PROTOCOLS,
                 WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
             )?;
-            session.option(WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, 10_000)?;
+            session.option(WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, 30_000)?;
             session.option(WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, 4)?;
             let source = MODEL_SOURCE
                 .strip_prefix("https://")
@@ -521,9 +527,7 @@ mod native {
             )?;
             request.option(WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE, 32 * 1024)?;
             let mut headers = String::from("Accept-Encoding: identity\r\n");
-            if offset != 0 {
-                headers.push_str(&format!("Range: bytes={offset}-{}\r\n", total - 1));
-            }
+            headers.push_str(&format!("Range: bytes={offset}-{}\r\n", end - 1));
             let headers: Vec<u16> = headers.encode_utf16().collect();
             check_cancel(cancelled)?;
             unsafe { WinHttpSendRequest(request.0, Some(&headers), None, 0, 0, 0) }
@@ -542,6 +546,7 @@ mod native {
                 length.as_deref(),
                 encoding.as_deref(),
                 offset,
+                end,
                 total,
             )?;
             Ok(Self {
@@ -567,6 +572,7 @@ mod native {
         length: Option<&str>,
         encoding: Option<&str>,
         offset: u64,
+        end: u64,
         total: u64,
     ) -> ModelResult<bool> {
         if encoding.is_some_and(|value| !value.eq_ignore_ascii_case("identity")) {
@@ -576,8 +582,8 @@ mod native {
         match status {
             Some("200") if range.is_none() && length == Some(total) => Ok(false),
             Some("206")
-                if range == Some(&format!("bytes {offset}-{}/{total}", total - 1))
-                    && length == Some(total - offset) =>
+                if range == Some(&format!("bytes {offset}-{}/{total}", end - 1))
+                    && length == Some(end - offset) =>
             {
                 Ok(true)
             }
@@ -652,7 +658,7 @@ mod native {
         #[test]
         fn publisher_response_must_match_the_requested_interval() {
             let shape = |status, range, length, encoding| {
-                response_shape(Some(status), range, length, encoding, 4, 10)
+                response_shape(Some(status), range, length, encoding, 4, 10, 10)
             };
             assert_eq!(
                 shape("206", Some("bytes 4-9/10"), Some("6"), None),
@@ -796,10 +802,14 @@ mod native {
         #[test]
         #[ignore = "checks the fresh response headers and a one-byte range from the public publisher"]
         fn publisher_supports_starting_and_resuming_in_winhttp() {
-            let initial = Response::open(0, MODEL_BYTES, &|| false).unwrap();
-            assert!(!initial.ranged);
+            let mut initial = Response::open(0, 4096, MODEL_BYTES, &|| false).unwrap();
+            assert!(initial.ranged);
+            let mut prefix = [0; 4];
+            initial.read_exact(&mut prefix).unwrap();
+            assert_eq!(&prefix, b"GGUF");
             drop(initial);
-            let mut response = Response::open(MODEL_BYTES - 1, MODEL_BYTES, &|| false).unwrap();
+            let mut response =
+                Response::open(MODEL_BYTES - 1, MODEL_BYTES, MODEL_BYTES, &|| false).unwrap();
             assert!(response.ranged);
             let mut buffer = [0; 1];
             response.read_exact(&mut buffer).unwrap();

@@ -98,10 +98,19 @@ def run(args):
             assert wide_reply["error"] == "context_limit"
             assert wide_reply["metrics"]["contexts_created"] == 0
 
+            expected = {"answer": "ready"}
             if args.long_prompt:
                 request["prompt"] += " oak" * 4200
             elif args.reference_words is not None:
-                request["prompt"] += " oak" * args.reference_words
+                request["prompt"] = (
+                    "The key to Stair Nine is hidden in the lantern. Remember this location.\n"
+                    + " oak" * args.reference_words
+                    + "\nWhere is the key to Stair Nine hidden? Return only JSON, with the location as answer."
+                )
+                request["schema"]["properties"]["answer"] = {
+                    "enum": ["basin", "closet", "lantern", "trunk"]
+                }
+                expected = {"answer": "lantern"}
             reply = call("generate", generation=request)
             result["generation"] = reply
             print(json.dumps(result), flush=True)
@@ -110,7 +119,7 @@ def run(args):
                 assert reply["metrics"]["contexts_created"] == 0
             else:
                 assert reply["status"] == "completed"
-                assert json.loads(reply["text"]) == {"answer": "ready"}
+                assert json.loads(reply["text"]) == expected
                 assert reply["metrics"]["contexts_created"] == 1
                 assert 0 < reply["metrics"]["input_tokens"] + 24 <= args.context
                 if args.long_prompt:

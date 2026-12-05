@@ -533,7 +533,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
             // Give a decision question priority over a keyword's evidence
             // excerpt. The checked response only contributes speech.
-            if scene.inquiry.is_none() && scene.position_question.is_none() && scene.report_reply.is_none()
+            let inspection = named_parties::inspection_permission(
+                &draft, &scene.speaker, scene.present_helpers.iter().map(String::as_str),
+            );
+            if (inspection.is_some() || scene.inquiry.is_none() && scene.position_question.is_none())
+                && scene.report_reply.is_none()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.witnessed_reply)
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
@@ -549,7 +553,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
                 if let Some(answer) = scoped_question::decision_answer(
-                    &scene, &draft, &profile, |request| attempt.generate(request), checked,
+                    &scene, &draft, inspection, &profile, |request| attempt.generate(request), checked,
                 ) {
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }

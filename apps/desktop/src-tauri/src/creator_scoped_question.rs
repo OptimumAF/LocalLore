@@ -40,11 +40,12 @@ fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
 pub(super) fn decision_answer(
     scene: &WayfindingScene,
     draft: &str,
+    inspection: Option<(&str, &str)>,
     profile: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    if !asks_for_decision(scene, draft) {
+    if inspection.is_none() && !asks_for_decision(scene, draft) {
         return None;
     }
     let scene_facts = scene.current_place.iter().chain(scene.opening_evidence.iter())
@@ -70,7 +71,12 @@ pub(super) fn decision_answer(
     });
     // Each line stays advisory. A choice belonging to a person calls for
     // their input. A factual threshold calls for an observation, not consent.
-    let lines = if personal_choice {
+    let lines = if let Some((helper, task)) = inspection {
+        [
+            format!("Ask {helper} if they’d like to {task}. We can wait for their answer."),
+            format!("I’d check with {helper} first. Ask if they want to {task}."),
+        ]
+    } else if personal_choice {
         [
             "I wouldn’t decide for them from this alone. I’d let them see it and choose.".into(),
             "Show them what we know, then let them tell us what works for them.".into(),
@@ -103,7 +109,7 @@ pub(super) fn decision_answer(
         return None;
     }
     let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
-    let label = "Ask for a decision";
+    let label = if inspection.is_some() { "Ask about a proposed helper" } else { "Ask for a decision" };
     (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
         candidate: CreatorActionCandidate { text, label: label.into() },
         model_profile: profile.into(),

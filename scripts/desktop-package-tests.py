@@ -175,8 +175,8 @@ class PackageTests(unittest.TestCase):
         original = path.read_bytes()
         validate_files = package.validate_files
 
-        def validate_then_replace(files):
-            validate_files(files)
+        def validate_then_replace(files, **kwargs):
+            validate_files(files, **kwargs)
             path.write_bytes(b"replacement after payload validation")
 
         with patch.object(package, "validate_files", side_effect=validate_then_replace):
@@ -276,13 +276,12 @@ class PackageTests(unittest.TestCase):
 
 
 def load_tests(loader, tests, _pattern):
-    # Keep the existing CI entrypoint: the new catalog/source-material policy
-    # regressions must run wherever the original twelve package checks run.
-    license_spec = importlib.util.spec_from_file_location(
-        "desktop_license_tests", Path(__file__).with_name("desktop-license-tests.py"))
-    license_tests = importlib.util.module_from_spec(license_spec)
-    license_spec.loader.exec_module(license_tests)
-    tests.addTests(loader.loadTestsFromModule(license_tests))
+    # Keep the existing CI entrypoint for package, license and staging policy.
+    for name in ("desktop-license-tests.py", "desktop-vulkan-package-tests.py"):
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        tests.addTests(loader.loadTestsFromModule(module))
     return tests
 
 

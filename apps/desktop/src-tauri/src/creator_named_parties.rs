@@ -159,7 +159,7 @@ pub(crate) async fn creator_named_parties_for_player(
     let lease = workspace.lease.clone();
     let permits = permits.clone();
     let model = model.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
         let words = tokens(&draft);
         let indirect = words.iter().any(|w| {
             matches!(
@@ -209,7 +209,7 @@ pub(crate) async fn creator_named_parties_for_player(
                     .is_some_and(|account| account.delivers_unsigned_account());
                 if resolved {
                     return Some(Parties {
-                        speaker: operator.id.clone(), listeners: hearers, accepted: draft,
+                        speaker: operator.id.clone(), listeners: hearers, accepted: draft.clone(),
                         label: "Give the unsigned account".into(), profile: None,
                     });
                 }
@@ -313,16 +313,14 @@ pub(crate) async fn creator_named_parties_for_player(
         if leading.is_none() && recipient.is_none() && !hearsay {
             return None;
         }
-        let runtime = model.creator_voice_runtime();
-        let reading = runtime.as_ref().filter(|_| {
+        let reading = attempt.profile().filter(|_| {
             leading.is_none() || (recipient.is_some() || hearsay)
-        }).and_then(|(owner, profile)| {
+        }).and_then(|profile| {
             let _permit = permits.try_acquire().ok()?;
-            let current = || lease.valid(epoch) && model.creator_voice_runtime_is_current(owner);
-            let raw = run_generation(owner, current, generation(&draft, &people)).ok()?;
+            let raw = attempt.generate(generation(&draft, &people)).ok()?;
             serde_json::from_str::<Reading>(&raw)
                 .ok()
-                .map(|r| (r, profile.clone()))
+                .map(|r| (r, profile))
         });
         // A model reading can support the explicit address. It cannot add
         // a speaker to a private turn merely because the person was named.
@@ -363,7 +361,7 @@ pub(crate) async fn creator_named_parties_for_player(
             if let Ok(scene) = host.creator_wayfinding_scene(&session, &scope, revision, &resolved.id, &draft, &hearers) {
                 if receiver.is_none() && scene.own_suggestion.is_some() {
                     return Some(Parties {
-                        speaker: resolved.id.clone(), listeners: hearers, accepted: draft,
+                        speaker: resolved.id.clone(), listeners: hearers, accepted: draft.clone(),
                         label: "Ask about the speaker's suggestion".into(), profile: None,
                     });
                 }
@@ -383,7 +381,7 @@ pub(crate) async fn creator_named_parties_for_player(
             return Some(Parties {
                 speaker: resolved.id.clone(),
                 listeners: group,
-                accepted: draft,
+                accepted: draft.clone(),
                 label: "Discuss the reported account".into(),
                 profile: None,
             });
@@ -428,7 +426,7 @@ pub(crate) async fn creator_named_parties_for_player(
             label: action_label.into(),
             profile,
         })
-    })
+    }))
     .await
-    .map_err(|_| "Transport".to_owned())
+    .map_err(|_| "Transport".to_owned())?
 }

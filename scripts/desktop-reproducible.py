@@ -20,6 +20,10 @@ import sys
 import time
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_configurable_workers as configurable
+import desktop_vulkan_worker as vulkan
+
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE = 128 * 1024 * 1024
 MAX_TREE = 512 * 1024 * 1024
@@ -209,16 +213,23 @@ def compare_bytes(left: bytes, right: bytes) -> dict:
             "right": {"bytes": len(right), "sha256": sha(right)}}
 
 
-def zip_inventory(path: Path) -> list[dict]:
+def zip_inventory(path: Path, configurable_members=()) -> list[dict]:
     with zipfile.ZipFile(path) as archive:
         if len(archive.infolist()) > 2048:
             raise ValueError("Archive count budget")
         result = []
         total = 0
+        seen_workers = set()
         for entry in archive.infolist():
-            total += entry.file_size
-            if total > 256 * 1024 * 1024:
-                raise ValueError("Archive bytes budget")
+            if entry.filename in configurable_members:
+                if entry.filename in seen_workers:
+                    raise ValueError("Duplicate configurable worker")
+                seen_workers.add(entry.filename)
+                configurable.validate_zip_member(entry)
+            else:
+                total += entry.file_size
+                if total > 256 * 1024 * 1024:
+                    raise ValueError("Archive bytes budget")
             row = {key: getattr(entry, key) for key in (
                 "filename", "date_time", "compress_type", "flag_bits", "create_system",
                 "create_version", "extract_version", "reserved", "volume", "internal_attr",
@@ -229,16 +240,17 @@ def zip_inventory(path: Path) -> list[dict]:
         return result
 
 
-def compare_packages(left: Path, right: Path) -> dict:
+def compare_packages(left: Path, right: Path, configurable_members=()) -> dict:
     left_zip, right_zip = left.with_suffix(".zip"), right.with_suffix(".zip")
-    a, b = zip_inventory(left_zip), zip_inventory(right_zip)
+    archive_cap = MAX_FILE + len(configurable_members) * configurable.MAX_BYTES
+    a, b = zip_inventory(left_zip, configurable_members), zip_inventory(right_zip, configurable_members)
     a_by_name, b_by_name = {e["filename"]: e for e in a}, {e["filename"]: e for e in b}
     changed = [name for name in sorted(a_by_name.keys() | b_by_name.keys())
                if a_by_name.get(name) != b_by_name.get(name)]
     changed_payloads = [name for name in sorted(a_by_name.keys() | b_by_name.keys())
                         if a_by_name.get(name, {}).get("sha256") != b_by_name.get(name, {}).get("sha256")]
     executable = compare_bytes(ordinary(left / "LocalLore Desktop.exe"), ordinary(right / "LocalLore Desktop.exe"))
-    archive = compare_bytes(ordinary(left_zip), ordinary(right_zip))
+    archive = compare_bytes(ordinary(left_zip, archive_cap), ordinary(right_zip, archive_cap))
     folder_a, folder_b = tree_inventory(left), tree_inventory(right)
     return {"equal": executable["equal"] and archive["equal"] and a == b and folder_a == folder_b,
             "executable": executable, "archive": archive, "zip_metadata_and_member_order_equal": a == b,
@@ -284,6 +296,17 @@ def build_one(source: Path, directory: Path, args: argparse.Namespace, tools: di
     argv = [sys.executable, "-X", "utf8", str(source / "scripts/desktop-package.py"), "build",
             "--node", str(args.node), "--npm-cli", str(args.npm_cli),
             "--target-dir", str(target), "--worker", str(args.worker), "--output", str(package)]
+    verify = [sys.executable, "-X", "utf8", str(source / "scripts/desktop-package.py"),
+              "verify", str(package.with_suffix(".zip"))]
+    if args.vulkan_worker is not None:
+        approval = ["--vulkan-worker-sha256", args.vulkan_worker_sha256]
+        argv.extend(["--vulkan-worker", str(args.vulkan_worker), *approval])
+        verify.extend(approval)
+    configurable_approvals = configurable.approvals(args)
+    for backend, path in configurable.paths_for_build(args, configurable_approvals).items():
+        approval = [f"--configurable-{backend}-sha256", configurable_approvals[backend]]
+        argv.extend([f"--configurable-{backend}-worker", str(path), *approval])
+        verify.extend(approval)
     started = time.monotonic()
     with (directory / "build.log").open("xb") as log:
         result = subprocess.run(argv, cwd=source, env=local_env, stdout=log,
@@ -299,8 +322,7 @@ def build_one(source: Path, directory: Path, args: argparse.Namespace, tools: di
     if result.returncode:
         write_new(directory / "manifest.json", manifest)
         raise ValueError("Normal package build failed; see retained build.log")
-    manifest["verify"] = json.loads(command([sys.executable, "-X", "utf8",
-        str(source / "scripts/desktop-package.py"), "verify", str(package.with_suffix(".zip"))], source, local_env))
+    manifest["verify"] = json.loads(command(verify, source, local_env))
     manifest["normal_frontend"] = tree_inventory(source / "apps/desktop/dist")
     if not manifest["normal_frontend"].get("app.js", {}).get("bytes"):
         raise ValueError("Missing normal frontend")
@@ -332,10 +354,22 @@ def run(args: argparse.Namespace) -> dict:
             raise ValueError(f"Remove build override: {key}")
     for name in ("node", "npm_cli", "dependencies", "worker", "output"):
         setattr(args, name, getattr(args, name).absolute())
-    validate_destination(args.output, [ROOT, args.dependencies, args.worker, args.node, args.npm_cli])
+    inputs = [ROOT, args.dependencies, args.worker, args.node, args.npm_cli]
+    if (args.vulkan_worker is None) != (args.vulkan_worker_sha256 is None):
+        raise ValueError("Supply --vulkan-worker and --vulkan-worker-sha256 together")
+    if args.vulkan_worker is not None:
+        args.vulkan_worker = args.vulkan_worker.absolute()
+        inputs.append(args.vulkan_worker)
+    configurable_approvals = configurable.approvals(args)
+    configurable_paths = configurable.paths_for_build(args, configurable_approvals)
+    inputs.extend(configurable_paths.values())
+    validate_destination(args.output, inputs)
     worker = ordinary(args.worker, 16 * 1024 * 1024)
     if sha(worker) != "b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434":
         raise ValueError("UnapprovedWorker")
+    if args.vulkan_worker is not None:
+        vulkan.validate_worker(ordinary(args.vulkan_worker, vulkan.MAX_BYTES), args.vulkan_worker_sha256)
+    configurable.read_artifacts(configurable_paths, configurable_approvals, ordinary)
     checker_commit = command(["git", "rev-parse", "HEAD"], ROOT)
     checker_files = clean_source(ROOT, checker_commit)
     env = {**os.environ, "PATH": str(args.node.parent) + os.pathsep + os.environ["PATH"],
@@ -353,7 +387,10 @@ def run(args: argparse.Namespace) -> dict:
               "qualification": "same installed tools, two clean ASCII/space source/target paths only",
               "normalizer": "none; every packaged member including manifest participates",
               "noncomparable_evidence": "external manifests/log paths/elapsed times are not packaged",
-              "tools": tools, "dependencies": dependencies, "builds": []}
+               "tools": tools, "dependencies": dependencies, "builds": []}
+    if args.vulkan_worker is not None:
+        report[vulkan.MANIFEST_KEY] = args.vulkan_worker_sha256
+    report.update(configurable.manifest_fields(configurable_approvals))
     try:
         for label in ("first source", "second longer source"):
             print(f"Building fixed source in {label}; independent empty native target.", flush=True)
@@ -367,13 +404,17 @@ def run(args: argparse.Namespace) -> dict:
                                  tools, source_files, dependencies, env)
             report["builds"].append(manifest)
         a, b = [Path(build["source"]).parent / "independent build/normal developer folder" for build in report["builds"]]
-        report["comparison"] = compare_packages(a, b)
+        configurable_members = {configurable.WORKERS[backend] for backend in configurable_approvals}
+        report["comparison"] = compare_packages(a, b, configurable_members)
         report["normal_frontend_equal"] = report["builds"][0]["normal_frontend"] == report["builds"][1]["normal_frontend"]
         report["tools_after"] = tool_inventory(args, env)
         if report["tools_after"] != tools or dependency_inventory(args.dependencies, lock) != dependencies:
             raise ValueError("Tool or supplied dependency drift")
         if ordinary(args.worker) != worker or clean_source(ROOT, checker_commit) != checker_files:
             raise ValueError("Worker or checker source drift")
+        if args.vulkan_worker is not None:
+            vulkan.validate_worker(ordinary(args.vulkan_worker, vulkan.MAX_BYTES), args.vulkan_worker_sha256)
+        configurable.read_artifacts(configurable_paths, configurable_approvals, ordinary)
         report["status"] = "passed_two_clean_paths" if report["comparison"]["equal"] and report["normal_frontend_equal"] else "failed_bytes_differ"
     except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         report["status"] = "failed_build_or_precondition"
@@ -389,6 +430,9 @@ def main() -> None:
     parser.add_argument("--source-commit", required=True)
     for name in ("node", "npm-cli", "dependencies", "worker", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--vulkan-worker", type=Path, help="Optional reviewed local Windows Vulkan worker")
+    parser.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the Vulkan worker")
+    configurable.add_arguments(parser, build=True)
     report = run(parser.parse_args())
     print(json.dumps({"status": report["status"], "models_read_or_loaded": False,
                       "source_commit": report["source_commit"]}, indent=2))

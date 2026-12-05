@@ -1,11 +1,40 @@
 // Adapted from the accepted experiment and pinned llama.cpp MIT API examples. See NOTICE.
-static json generate(llama_model * model, const json & req, GenerationLimits limits) {
+static llama_context_params generation_context_params(uint32_t context_tokens) {
+#ifdef LOCALLORE_VULKAN_WORKER
+    return vulkan_context_params(context_tokens);
+#else
+    auto cp = llama_context_default_params();
+    cp.n_ctx = context_tokens;
+    cp.n_batch = 512;
+    cp.n_ubatch = 512;
+    cp.n_threads = 4;
+    cp.n_threads_batch = 4;
+    cp.offload_kqv = false;
+    cp.op_offload = false;
+    cp.no_perf = true;
+    return cp;
+#endif
+}
+
+static json generate(llama_model * model, const json & req, GenerationLimits limits, uint32_t context_tokens) {
     const auto operation_start=clock_type::now();
     checkpoint();
     const auto vocab = llama_model_get_vocab(model);
     auto templates = common_chat_templates_init(model, "");
-    if (!common_chat_templates_was_explicit(templates.get()) ||
-        !common_chat_templates_support_enable_thinking(templates.get())) throw failure("unsupported_template");
+    const bool supports_thinking = common_chat_templates_support_enable_thinking(templates.get());
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    // Structured requests keep the normal non-thinking JSON grammar. Compare
+    // Castor's thinking mode on the unconstrained replies only.
+    const bool thinking = evaluation_thinking && req["schema"].is_null();
+    if (!common_chat_templates_was_explicit(templates.get()) || (thinking && !supports_thinking))
+        throw failure("unsupported_template");
+#elif defined(LOCALLORE_CONFIGURED_WORKER)
+    if (!common_chat_templates_was_explicit(templates.get()))
+        throw failure("unsupported_template");
+#else
+    if (!common_chat_templates_was_explicit(templates.get()) || !supports_thinking)
+        throw failure("unsupported_template");
+#endif
     common_chat_templates_inputs inputs;
     common_chat_msg user;
     user.role = "user";
@@ -18,6 +47,18 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
     inputs.tool_choice = COMMON_CHAT_TOOL_CHOICE_NONE;
     inputs.parallel_tool_calls = false;
     inputs.force_pure_content = true;
+#ifdef LOCALLORE_CONFIGURED_WORKER
+    if (!supports_thinking) inputs.chat_template_kwargs.erase("enable_thinking");
+#endif
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    if (!supports_thinking) inputs.chat_template_kwargs.erase("enable_thinking");
+    if (thinking) {
+        inputs.enable_thinking = true;
+        inputs.chat_template_kwargs["enable_thinking"] = "true";
+        inputs.force_pure_content = false;
+        inputs.reasoning_format = COMMON_REASONING_FORMAT_DEEPSEEK;
+    }
+#endif
     // Both template schema formatting and grammar compilation consume the same
     // insertion-ordered schema; never reserialize it through the sorted transport map.
     const auto ordered_schema=locallore_ordered_schema(req["schema"]);
@@ -32,20 +73,19 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
         first = false;
     }
     const int max_tokens = limits.output_tokens;
-    if (tokens.empty() || tokens.size() + max_tokens > 4096) throw failure("context_limit");
-    auto cp = llama_context_default_params();
-    cp.n_ctx = 4096;
-    cp.n_batch = 512;
-    cp.n_ubatch = 512;
-    cp.n_threads = 4;
-    cp.n_threads_batch = 4;
-    cp.offload_kqv = false;
-    cp.op_offload = false;
-    cp.no_perf = true;
+    // llama.cpp pads the allocation internally. The trusted ceiling still applies
+    // to the exact configured token count, including the reserved reply.
+    if (tokens.empty() || tokens.size() + max_tokens > context_tokens) throw failure("context_limit");
+    auto cp = generation_context_params(context_tokens);
     cp.abort_callback = [](void *) { const bool stop=interrupted(); if(stop) ++abort_callbacks; return stop; };
     using context_ptr = std::unique_ptr<llama_context, decltype(&llama_free)>;
     context_ptr ctx(llama_init_from_model(model, cp), llama_free);
     if (!ctx) throw failure("context_failed");
+#ifdef LOCALLORE_VULKAN_WORKER
+    const auto memory = llama_get_memory_breakdown(ctx.get());
+    const auto allocation = memory.find(ggml_backend_dev_buffer_type(running_device));
+    if (allocation == memory.end() || allocation->second.model == 0) throw failure("offload_failed");
+#endif
     common_params_sampling sp;
     sp.seed = 42;
     sp.temp = 0.7f;
@@ -93,6 +133,11 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
     for (const auto token : tokens) common_sampler_accept(sampler.get(), token, false);
     common_chat_input generated;
     int output_tokens = 0;
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    int thinking_tokens = 0;
+    double thinking_ms = 0;
+    if (thinking && chat.thinking_end_tags().empty()) throw failure("unsupported_template");
+#endif
     for (; output_tokens < max_tokens; ++output_tokens) {
         checkpoint();
         const auto token = common_sampler_sample(sampler.get(), ctx.get(), -1);
@@ -101,13 +146,40 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
         generated.append(common_token_to_piece(vocab, token, true), token);
         if (generated.size() > limits.text_bytes) throw failure("output_limit");
         decode(&token, 1, static_cast<int>(tokens.size()) + output_tokens);
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+        if (thinking && thinking_tokens == 0) {
+            for (const auto & end : chat.thinking_end_tags()) {
+                if (!end.empty() && generated.text.find(end) != std::string::npos) {
+                    thinking_tokens = output_tokens + 1;
+                    thinking_ms = elapsed(decode_start);
+                    break;
+                }
+            }
+        }
+#endif
     }
     const auto & final = chat.finish(generated);
     // Do not retain or expose reasoning, tool calls, or partly parsed role output.
-    if (!final.reasoning_content.empty() || !final.tool_calls.empty() || final.content.size() > limits.text_bytes ||
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    if (thinking) {
+        if (thinking_tokens == 0 || final.content.empty()) {
+            result["status"] = "error";
+            result["error"] = "incomplete_thinking";
+        }
+        result["metrics"]["thinking_tokens"] = thinking_tokens == 0 ? output_tokens : thinking_tokens;
+        result["metrics"]["thinking_ms"] = thinking_tokens == 0 ? elapsed(decode_start) : thinking_ms;
+    }
+    if ((!thinking && !final.reasoning_content.empty()) ||
+        final.content.find("<|channel>") != std::string::npos ||
+        final.content.find("<channel|>") != std::string::npos ||
+        final.content.find("<|thought|>") != std::string::npos ||
+#else
+    if (!final.reasoning_content.empty() ||
+#endif
+        !final.tool_calls.empty() || final.content.size() > limits.text_bytes ||
         final.content.find("<think>") != std::string::npos || final.content.find("</think>") != std::string::npos)
         throw failure("unexpected_output");
-    result["text"] = final.content;
+    if (result["status"] == "completed") result["text"] = final.content;
     result["metrics"]["output_tokens"] = output_tokens;
     result["metrics"]["decode_ms"] = elapsed(decode_start);
     result["metrics"]["total_ms"] = elapsed(operation_start);

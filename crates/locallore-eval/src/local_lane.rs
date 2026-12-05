@@ -99,6 +99,8 @@ pub enum LaneFactory {
         runtime: locallore_local_runtime::adapter::SharedRuntime,
         profile: PlayProfile,
     },
+    #[cfg(feature = "dialogue-model-eval")]
+    Dialogue(dialogue::DialogueFactory),
     #[cfg(test)]
     TestFault(TestFault),
 }
@@ -117,10 +119,16 @@ impl LaneFactory {
         match self {
             #[cfg(feature = "local-model")]
             Self::Native { .. } => true,
+            #[cfg(feature = "dialogue-model-eval")]
+            Self::Dialogue(_) => true,
             _ => false,
         }
     }
     fn profile(&self) -> Result<PlayProfile> {
+        #[cfg(feature = "dialogue-model-eval")]
+        if let Self::Dialogue(factory) = self {
+            return Ok(factory.profile.clone());
+        }
         #[cfg(feature = "local-model")]
         if let Self::Native { runtime, profile } = self {
             profile.validate().map_err(|_| "Profile")?;
@@ -156,21 +164,39 @@ impl LaneFactory {
         forbidden: ForbiddenByRole,
     ) -> Box<dyn InferenceProvider + Send> {
         #[cfg(feature = "local-model")]
-        if let Self::Native { runtime, .. } = self {
-            let log = locallore_local_runtime::RoleMetricsLog::new();
-            let inner = locallore_local_runtime::adapter::RuntimeProvider::with_resource_metrics(
-                runtime.clone(),
-                log.clone(),
-            );
-            return Box::new(
-                RecordingProvider::new(
-                    Box::new(inner),
-                    state,
-                    step.prompt_targets.clone(),
-                    forbidden,
-                )
-                .with_native_log(log),
-            );
+        {
+            use locallore_local_runtime::adapter::RuntimeProvider;
+            let native = match self {
+                Self::Native { runtime, .. } => Some((runtime, None::<&str>)),
+                #[cfg(feature = "dialogue-model-eval")]
+                Self::Dialogue(factory) => {
+                    Some((&factory.runtime, Some(factory.profile.id.as_str())))
+                }
+                _ => None,
+            };
+            if let Some((runtime, _dialogue_profile)) = native {
+                let log = locallore_local_runtime::RoleMetricsLog::new();
+                #[cfg(feature = "dialogue-model-eval")]
+                let inner = match _dialogue_profile {
+                    Some(id) => RuntimeProvider::with_dialogue_metrics(
+                        runtime.clone(),
+                        id.to_owned(),
+                        log.clone(),
+                    ),
+                    None => RuntimeProvider::with_resource_metrics(runtime.clone(), log.clone()),
+                };
+                #[cfg(not(feature = "dialogue-model-eval"))]
+                let inner = RuntimeProvider::with_resource_metrics(runtime.clone(), log.clone());
+                return Box::new(
+                    RecordingProvider::new(
+                        Box::new(inner),
+                        state,
+                        step.prompt_targets.clone(),
+                        forbidden,
+                    )
+                    .with_native_log(log),
+                );
+            }
         }
         let plan = ScriptPlan {
             commands: step.commands.clone(),
@@ -1298,6 +1324,20 @@ impl Session {
             .filter(|s| selected.is_none_or(|id| s.id == id))
             .collect();
         let basis = curated_basis(&stories, profile.clone(), native, preowned)?;
+        Self::open_bound(directory, resume, stories, profile, basis, entry_started)
+    }
+
+    fn open_bound(
+        directory: &Path,
+        resume: bool,
+        stories: Vec<Story>,
+        profile: PlayProfile,
+        basis: Value,
+        entry_started: Option<Instant>,
+    ) -> Result<Self> {
+        let native = basis["native"] == true;
+        let preowned = basis["preowned_runtime"] == true;
+        let dialogue = cfg!(feature = "dialogue-model-eval") && basis.get("dialogue_665").is_some();
         let bytes = encode(&basis)?;
         if bytes.len() > 128 * 1024 {
             return Err("BindingBudget".into());
@@ -1327,7 +1367,9 @@ impl Session {
         ledger.begin_invocation()?;
         let report = Report {
             version: VERSION,
-            lane: if native {
+            lane: if dialogue {
+                "dialogue_model_eval_shared_host"
+            } else if native {
                 "native_curated_shared_host"
             } else {
                 "scripted_curated_shared_host"
@@ -1349,10 +1391,12 @@ impl Session {
                 "physical_device",
                 "offline_observation",
             ],
-            provider_profiles: if native {
-                vec!["qwen3-0.6b-q8-cpu-v1"]
+            provider_profiles: if dialogue {
+                vec![profile.id.clone().into()]
+            } else if native {
+                vec!["qwen3-0.6b-q8-cpu-v1".into()]
             } else {
-                vec!["eval-scripted-fake-v1"]
+                vec!["eval-scripted-fake-v1".into()]
             },
             binding_sha256: binding.clone(),
             provenance: json!({"binding":basis,"quality_rubric":{"faithfulness":"not_reviewed","agency":"not_reviewed","repetition":"not_reviewed","readability":"not_reviewed","enjoyment":"not_reviewed","npc_distinctiveness":"unsupported_narrator_only","human_acceptance":false,"lexical_checks":"finite_not_semantic_oracle","fallback":"not_generated_prose_acceptance"},"native_startup":if preowned{"outside_run_unknown"}else{"included_in_invocation"}}),
@@ -1600,10 +1644,10 @@ pub fn run_curated(
 /// No active content or dynamic links; same bounded escaped JSON view as the original runner.
 pub(crate) fn publish_local_report(directory: &Path, report: &Report) -> Result<()> {
     let data = serde_json::to_vec_pretty(report).map_err(|_| "Encoding")?;
-    let heading = if report.lane == "native_curated_shared_host" {
-        "Synthetic local-model evaluation"
-    } else {
-        "Synthetic scripted baseline evaluation"
+    let heading = match report.lane {
+        "dialogue_model_eval_shared_host" => "Synthetic dialogue-model evaluation",
+        "native_curated_shared_host" => "Synthetic local-model evaluation",
+        _ => "Synthetic scripted baseline evaluation",
     };
     let html=format!("<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'none'\"><title>{heading}</title><h1>{heading}</h1><p>No human quality acceptance, Android parity or network-block observation.</p><pre>{}</pre>",escape(std::str::from_utf8(&data).map_err(|_|"Encoding")?)).into_bytes();
     if data.len() > MAX_REPORT || html.len() > MAX_REPORT {
@@ -1778,6 +1822,9 @@ pub mod desktop_api;
 
 /// Version2 comparison uses the same native lane, provider recording and resource ledger.
 pub mod comparison;
+
+#[cfg(feature = "dialogue-model-eval")]
+pub mod dialogue;
 
 #[cfg(feature = "local-model")]
 mod owned_curated;

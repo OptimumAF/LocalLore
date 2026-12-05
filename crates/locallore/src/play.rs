@@ -244,6 +244,9 @@ const RECORDED_PROMPT_V2_3: &str = "locallore-play-v2.3";
 const RECORDED_PROMPT_V2_4: &str = "locallore-play-v2.4";
 const RECORDED_NARRATION_POLICY: &str = "grounded-prose-v2.1";
 const MAX_ROLE_INPUT_BYTES: usize = 24_576;
+pub(crate) const STANDARD_PLAY_CONTEXT_TOKENS: u32 = 4096;
+pub(crate) const LEGACY_WIDE_PLAY_CONTEXT_TOKENS: u32 = 8192;
+pub const MAX_PLAY_CONTEXT_TOKENS: u32 = 32_768;
 pub use crate::context_compiler::ContextPolicy as PlayContextPolicy;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,7 +283,7 @@ impl PlayProfile {
             || !hex(&self.template_sha256, 64)
             || !hex(&self.worker_sha256, 64)
             || !hex(&self.profile_manifest_sha256, 64)
-            || !(512..=4096).contains(&self.context_tokens)
+            || !(512..=MAX_PLAY_CONTEXT_TOKENS).contains(&self.context_tokens)
             || self.director_tokens == 0
             || self.director_tokens > 350
             || self.narrator_tokens == 0

@@ -2,7 +2,8 @@
 use crate::{exports, lease::WindowLease};
 use locallore::{host::Host, play::PlayProfile};
 use locallore_local_runtime::{
-    LocalRuntime, OwnedStartFailure, MODEL_BYTES, MODEL_SHA256, PROFILE, RUNTIME_COMMIT,
+    LocalRuntime, OwnedStartFailure, VulkanDevice, MODEL_BYTES, MODEL_SHA256, PROFILE,
+    RUNTIME_COMMIT, VULKAN_PROFILE,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -16,6 +17,19 @@ use std::{
     },
 };
 type SharedRuntime = Arc<Mutex<LocalRuntime>>;
+pub(crate) use crate::model_acceleration::Mode;
+#[path = "dialogue_setup.rs"]
+mod dialogue_setup;
+use crate::model_acceleration::{probe, VULKAN_WORKER_SHA};
+use dialogue_setup::{configured_provider, Setup, Target};
+pub(crate) use dialogue_setup::{optional_model, ContextMode, SetupRequest};
+#[derive(Clone, Copy)]
+pub(crate) enum ModelLoad {
+    Current,
+    SetAcceleration(Mode),
+    RetryAcceleration,
+    Bundled,
+}
 
 /// Native-only acknowledgement, never a renderer value or a cleanup request.
 /// A clone observes the same actual cleanup even after the slot is replaced.
@@ -202,6 +216,13 @@ struct Inner {
     cancel: Arc<AtomicBool>,
     runtime: Option<SharedRuntime>,
     profile: Option<PlayProfile>,
+    cpu_only: bool,
+    skip_acceleration: bool,
+    device: Option<VulkanDevice>,
+    acceleration_status: Option<&'static str>,
+    setup: Setup,
+    verified_target: Option<Target>,
+    operation_detail: Option<&'static str>,
 }
 impl Inner {
     fn cleanup_complete(&self) -> bool {
@@ -217,6 +238,8 @@ impl Inner {
 pub struct ModelManager {
     root: PathBuf,
     resource: PathBuf,
+    preferences: Option<PathBuf>,
+    prefer_bundled: AtomicBool,
     inner: Mutex<Inner>,
     startup_finished: Condvar,
     close_worker: Mutex<()>,
@@ -443,6 +466,8 @@ impl ModelManager {
         Self {
             root,
             resource,
+            preferences: None,
+            prefer_bundled: AtomicBool::new(false),
             close_worker: Mutex::new(()),
             startup_finished: Condvar::new(),
             inner: Mutex::new(Inner {
@@ -462,13 +487,37 @@ impl ModelManager {
                 cancel: Arc::new(AtomicBool::new(false)),
                 runtime: None,
                 profile: None,
+                cpu_only: false,
+                skip_acceleration: false,
+                device: None,
+                acceleration_status: None,
+                setup: Setup::default(),
+                verified_target: None,
+                operation_detail: None,
             }),
         }
+    }
+    pub fn desktop(root: PathBuf, resource: PathBuf, preferences: PathBuf) -> Self {
+        let mut manager = Self::new(root, resource);
+        if !cfg!(windows) {
+            return manager;
+        }
+        let (cpu_only, prefer_bundled) =
+            crate::player_preferences::local_model_preferences(&preferences);
+        let inner = manager.inner.get_mut().expect("new model manager");
+        inner.cpu_only = cpu_only;
+        inner.setup = Setup::read(&preferences);
+        manager.prefer_bundled = AtomicBool::new(prefer_bundled);
+        manager.preferences = Some(preferences);
+        manager
     }
     fn bundled_path(&self) -> PathBuf {
         self.resource.join("models").join(LEGACY_MODEL)
     }
     fn path(&self) -> PathBuf {
+        if self.prefer_bundled.load(Ordering::SeqCst) {
+            return self.bundled_path();
+        }
         let legacy = self.root.join(LEGACY_MODEL);
         if matches!(entry_exists(&legacy), Ok(false)) {
             if fs::symlink_metadata(self.root.join(COMMIT_MARKER))
@@ -490,13 +539,14 @@ impl ModelManager {
     pub fn status(&self) -> Result<Value, String> {
         // Status is polled during operations. Check the on-disk shape here;
         // load verifies the approved digest on the held file.
-        let path = self.path();
-        let imported = fs::symlink_metadata(&path)
-            .is_ok_and(|meta| meta.is_file() && !is_reparse(&meta) && meta.len() == MODEL_BYTES);
         let mut s = self.inner.lock().map_err(|_| "Internal")?;
+        let target = s.setup.target();
+        let path = self.target_path(target);
+        let imported = target.installed(self, &path);
         let failed = s.runtime.as_ref().is_some_and(|owner| {
             owner_failed(owner, |runtime| {
-                matches!(runtime.refresh_status(), locallore_local_runtime::Status::Failed)
+                runtime.accelerator_failed()
+                    || runtime.refresh_status() == locallore_local_runtime::Status::Failed
             })
         });
         if s.cleanup_uncertain {
@@ -504,7 +554,7 @@ impl ModelManager {
                 s.phase = "failed";
             }
             s.error = Some("Cleanup".into());
-        } else if failed && s.phase != "unloading" {
+        } else if failed && s.phase != "unloading" && s.starting.is_none() {
             s.phase = "failed";
             s.error = Some("Runtime".into());
         }
@@ -521,6 +571,25 @@ impl ModelManager {
         };
         let mut status = json!({"operation_id":s.job,"resident":s.runtime.is_some(),"phase":phase,"percent":s.percent,"error":error,"loaded":s.runtime.is_some()&&s.profile.is_some()&&!failed&&!s.cleanup_uncertain&&!external,"imported":imported,"profile":s.profile,"available_profile":{"id":PROFILE,"model_bytes":MODEL_BYTES,"model_sha256":MODEL_SHA256,"runtime_revision":RUNTIME_COMMIT,"device":"CPU: experimental Windows x64","qualification":"Experimental. Narrative quality and offline qualification remain pending."}});
         status["bundled"] = json!(path == self.bundled_path());
+        if let Some(profile) = target.available_profile() {
+            status["available_profile"] = profile;
+        }
+        if self.preferences.is_some() {
+            status["hardware_acceleration"] = json!(if s.cpu_only { "cpu_only" } else { "auto" });
+            status["bundled_available"] =
+                json!(path != self.bundled_path() && approved_shape(&self.bundled_path()));
+            let running = status["loaded"] == true && s.starting.is_none() && s.closing.is_none();
+            if running {
+                status["backend"] = json!(if s.device.is_some() { "vulkan" } else { "cpu" });
+                status["device"] = json!(s.device.as_ref().map(|device| &device.device));
+            } else {
+                status["backend"] = Value::Null;
+                status["device"] = Value::Null;
+            }
+            status["acceleration_status"] = json!(s.acceleration_status);
+            status["context_window"] = self.setup_status(&s, status["loaded"] == true);
+            status["operation_detail"] = json!(s.operation_detail);
+        }
         if let Some(details) = s.import_failure.filter(|_| !external) {
             status["import_failure_stage"] = json!(details.stage);
             if let Some(reason) = details.publication_reason {
@@ -738,60 +807,116 @@ impl ModelManager {
             Err(error) => Err(error.code),
         }
     }
-    pub fn load(&self, host: &Host, lease: &WindowLease, epoch: u64) -> Result<Value, String> {
-        let (job, cancel) = lease.dispatch(epoch, || self.begin("loading"))?;
-        let mut owned = None;
+    pub fn load(
+        self: &Arc<Self>,
+        host: &Host,
+        lease: &Arc<WindowLease>,
+        epoch: u64,
+    ) -> Result<Value, String> {
+        self.load_model(host, lease, epoch, ModelLoad::Current)
+    }
+
+    pub(crate) fn load_model(
+        self: &Arc<Self>,
+        host: &Host,
+        lease: &Arc<WindowLease>,
+        epoch: u64,
+        request: ModelLoad,
+    ) -> Result<Value, String> {
+        let configured = self
+            .inner
+            .lock()
+            .map_err(|_| "Internal")?
+            .setup
+            .target()
+            .configured();
+        if configured {
+            let setup = match request {
+                ModelLoad::Current => SetupRequest::Current,
+                ModelLoad::SetAcceleration(mode) => SetupRequest::Acceleration(Some(mode)),
+                ModelLoad::RetryAcceleration => SetupRequest::Acceleration(None),
+                ModelLoad::Bundled => SetupRequest::Select { optional: false },
+            };
+            return self.configure_dialogue(host, lease, epoch, setup, None);
+        }
+        let (job, cancel, previous) = lease.dispatch(epoch, || {
+            if matches!(request, ModelLoad::Current) {
+                let (job, cancel) = self.begin("loading")?;
+                return Ok((job, cancel, None));
+            }
+            let preferences = self.preferences.as_deref().ok_or("Forbidden")?;
+            let mut s = self.inner.lock().map_err(|_| "Internal")?;
+            if s.starting.is_some()
+                || s.closing.is_some()
+                || s.evaluation.is_some()
+                || s.retained_evaluations > 0
+                || s.cleanup_uncertain
+                || matches!(s.phase, "choosing" | "checking" | "copying")
+            {
+                return Err("Busy".into());
+            }
+            if s.job >= 9_007_199_254_740_991 {
+                return Err("TooLarge".into());
+            }
+            match request {
+                ModelLoad::SetAcceleration(mode) => {
+                    let cpu_only = matches!(mode, Mode::CpuOnly);
+                    crate::player_preferences::set_hardware_acceleration(preferences, cpu_only)?;
+                    s.cpu_only = cpu_only;
+                }
+                ModelLoad::RetryAcceleration if s.cpu_only => return Err("Forbidden".into()),
+                ModelLoad::Bundled => {
+                    let bundled = self.bundled_path();
+                    if s.phase != "failed"
+                        || s.runtime.is_some()
+                        || self.path() == bundled
+                        || !approved_shape(&bundled)
+                    {
+                        return Err("Forbidden".into());
+                    }
+                    crate::player_preferences::prefer_bundled_model(preferences)?;
+                    self.prefer_bundled.store(true, Ordering::SeqCst);
+                }
+                _ => {}
+            }
+            s.skip_acceleration = matches!(request, ModelLoad::Bundled);
+            s.acceleration_status = None;
+            s.job += 1;
+            s.starting = Some(s.job);
+            s.cancel = Arc::new(AtomicBool::new(false));
+            s.phase = "loading";
+            s.percent = 0;
+            s.error = None;
+            s.import_failure = None;
+            s.profile = None;
+            let previous = s.runtime.clone();
+            let job = s.job;
+            let cancel = s.cancel.clone();
+            drop(s);
+            if previous.is_some() {
+                host.disable_local_provider();
+            }
+            Ok((job, cancel, previous))
+        })?;
+        let cancelled = || cancel.load(Ordering::SeqCst) || !lease.valid(epoch);
         let mut configured = false;
-        let mut result = (|| {
+        let mut result: Result<(), String> = (|| {
+            if let Some(previous) = previous {
+                self.discard_startup(job, &previous, "Reconfigure")?;
+            }
             if !lease.valid(epoch) {
                 return Err("Closed".into());
             }
             reap_imports(&self.root)?;
-            let (runtime, startup_error) =
-                match LocalRuntime::spawn_packaged_owned_expected_cancelled(
-                    &self.resource,
-                    &self.path(),
-                    APPROVED_WORKER_SHA256,
-                    || cancel.load(Ordering::SeqCst) || !lease.valid(epoch),
-                ) {
-                    Ok(runtime) => (runtime, None),
-                    Err(OwnedStartFailure::BeforeChild(cause)) => return Err(runtime_error(cause)),
-                    Err(OwnedStartFailure::AfterChild { cause, owner }) => {
-                        (*owner, Some(runtime_error(cause)))
-                    }
-                };
-            let shared = Arc::new(Mutex::new(runtime));
-            {
-                let mut s = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-                // Starting remains reserved through retirement until this exact
-                // callback finishes. No other loader/evaluation can own the slot.
-                assert_eq!(s.starting, Some(job));
-                assert!(s.runtime.is_none());
-                s.runtime = Some(shared.clone());
-            }
-            owned = Some(shared.clone());
-            if let Some(error) = startup_error {
-                return Err(error);
-            }
-            let profile = {
-                let mut runtime = shared.lock().map_err(|_| "Cleanup")?;
-                runtime
-                    .load(|| cancel.load(Ordering::SeqCst) || !lease.valid(epoch))
-                    .map_err(runtime_error)?;
-                PlayProfile {
-                    id: PROFILE.into(),
-                    model_sha256: MODEL_SHA256.into(),
-                    runtime_revision: RUNTIME_COMMIT.into(),
-                    template_sha256:
-                        "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361".into(),
-                    worker_sha256: runtime.worker_sha256().into(),
-                    profile_manifest_sha256: locallore_local_runtime::profile_manifest_sha256(),
-                    context_tokens: 4096,
-                    director_tokens: 350,
-                    narrator_tokens: 350,
-                    deadline_ms: 120000,
-                    repair_limit: 1,
-                }
+            let path = self.path();
+            let shared = self.select_runtime(job, &path, &cancelled)?;
+            let (profile, accelerated) = {
+                let s = self.inner.lock().map_err(|_| "Cleanup")?;
+                let runtime = shared.lock().map_err(|_| "Cleanup")?;
+                (
+                    play_profile(&runtime, s.device.is_some()),
+                    s.device.is_some(),
+                )
             };
             profile.validate().map_err(|e| e.to_string())?;
             lease.dispatch(epoch, || {
@@ -803,15 +928,36 @@ impl ModelManager {
                 }
                 // Never hold metadata needed by synchronous Destroyed retirement while
                 // waiting on the Host state mutex (which may be doing blocking storage I/O).
-                let owner = shared.clone();
-                host.configure_local_provider(
-                    profile.clone(),
-                    Arc::new(move || {
-                        Box::new(locallore_local_runtime::adapter::RuntimeProvider::new(
-                            owner.clone(),
-                        ))
-                    }),
-                )?;
+                if accelerated {
+                    let manager = Arc::downgrade(self);
+                    let failed_owner = Arc::downgrade(&shared);
+                    let lease = lease.clone();
+                    host.configure_local_provider_with_cpu_recovery(
+                        profile.clone(),
+                        Arc::new(move || {
+                            Box::new(
+                                locallore_local_runtime::adapter::RuntimeProvider::new_vulkan(
+                                    shared.clone(),
+                                ),
+                            )
+                        }),
+                        Arc::new(move |turn_cancel| {
+                            let (profile, cpu) = manager.upgrade().ok_or("Closed")?.recover_cpu(
+                                &failed_owner,
+                                &lease,
+                                epoch,
+                                &path,
+                                turn_cancel,
+                            )?;
+                            Ok((profile, provider_factory(cpu)))
+                        }),
+                    )?;
+                } else {
+                    host.configure_local_provider(
+                        profile.clone(),
+                        provider_factory(shared.clone()),
+                    )?;
+                }
                 configured = true;
                 let mut s = self.inner.lock().map_err(|_| "Internal")?;
                 if s.job != job || cancel.load(Ordering::SeqCst) {
@@ -823,41 +969,315 @@ impl ModelManager {
                 Ok(())
             })
         })();
-        if let (Err(cause), Some(owner)) = (&result, owned.as_ref()) {
-            let initial_cause = cause.clone();
+        if let Err(cause) = &result {
             if configured {
                 host.disable_local_provider();
             }
-            let outcome = cleanup_owner(owner, |runtime| {
-                runtime.terminate_and_reap().map_err(runtime_error)
-            });
-            {
-                let mut s = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-                if s.starting == Some(job)
-                    && s.runtime
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, owner))
-                {
-                    s.profile = None;
-                    if outcome.confirmed {
-                        s.runtime = None;
-                        s.cleanup_uncertain = false;
-                        s.cleanup_cause = None;
-                    } else {
-                        s.cleanup_uncertain = true;
-                        s.cleanup_cause = Some(initial_cause);
-                        s.phase = "failed";
-                        s.error = Some("Cleanup".into());
-                    }
-                }
-            }
-            if outcome.result.is_err() {
-                result = Err("Cleanup".into());
+            if let Err(error) = self.clear_failed_startup(job, cause) {
+                result = Err(error);
             }
         }
         self.finish(job, &result);
         result?;
         self.status()
+    }
+
+    fn select_runtime(
+        &self,
+        job: u64,
+        path: &Path,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<SharedRuntime, String> {
+        let auto = {
+            let s = self.inner.lock().map_err(|_| "Internal")?;
+            self.preferences.is_some() && !s.cpu_only && !s.skip_acceleration
+        };
+        let cpu = self.start_runtime(job, path, None, cancel)?.0;
+        if !auto {
+            return Ok(cpu);
+        }
+        let Some(hash) = VULKAN_WORKER_SHA.filter(|_| {
+            self.resource
+                .join("locallore-llama-worker-vulkan.exe")
+                .is_file()
+        }) else {
+            self.inner
+                .lock()
+                .map_err(|_| "Internal")?
+                .acceleration_status = Some("Vulkan worker unavailable. Using CPU.");
+            return Ok(cpu);
+        };
+        let (baseline, cpu_failed) = {
+            let mut runtime = cpu.lock().map_err(|_| "Cleanup")?;
+            (
+                probe(&mut runtime, cancel),
+                runtime.refresh_status() == locallore_local_runtime::Status::Failed,
+            )
+        };
+        let Ok((cpu_ms, cpu_decode)) = baseline else {
+            if cancel() {
+                return Err("Cancelled".into());
+            }
+            self.inner
+                .lock()
+                .map_err(|_| "Internal")?
+                .acceleration_status = Some("Could not verify CPU comparison. Using CPU.");
+            if cpu_failed {
+                self.discard_startup(job, &cpu, "CPU comparison")?;
+                return self
+                    .start_runtime(job, path, None, cancel)
+                    .map(|(cpu, _)| cpu);
+            }
+            return Ok(cpu);
+        };
+        self.discard_startup(job, &cpu, "Acceleration check")?;
+        let checked = (|| {
+            let (gpu, device) = self.start_runtime(job, path, Some(hash), cancel)?;
+            let (gpu_ms, gpu_decode) =
+                probe(&mut *gpu.lock().map_err(|_| "Cleanup")?, cancel).map_err(runtime_error)?;
+            if gpu_ms > cpu_ms * 0.90 || gpu_decode > cpu_decode * 0.90 {
+                return Err("Slower".to_owned());
+            }
+            let mut s = self.inner.lock().map_err(|_| "Internal")?;
+            s.device = device;
+            s.acceleration_status = None;
+            Ok(gpu)
+        })();
+        match checked {
+            Ok(gpu) => Ok(gpu),
+            Err(error) => {
+                self.clear_failed_startup(job, &error)?;
+                if cancel() {
+                    return Err("Cancelled".into());
+                }
+                let mut s = self.inner.lock().map_err(|_| "Internal")?;
+                s.skip_acceleration = true;
+                s.acceleration_status = Some(if error == "Slower" {
+                    "Vulkan did not improve local dialogue. Using CPU."
+                } else {
+                    "Vulkan could not be verified. Using CPU."
+                });
+                drop(s);
+                self.start_runtime(job, path, None, cancel)
+                    .map(|(cpu, _)| cpu)
+            }
+        }
+    }
+
+    fn start_runtime(
+        &self,
+        job: u64,
+        path: &Path,
+        vulkan_hash: Option<&str>,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<(SharedRuntime, Option<VulkanDevice>), String> {
+        let started = if let Some(hash) = vulkan_hash {
+            LocalRuntime::spawn_packaged_vulkan(&self.resource, path, hash, cancel)
+        } else {
+            LocalRuntime::spawn_packaged_owned_expected_cancelled(
+                &self.resource,
+                path,
+                APPROVED_WORKER_SHA256,
+                cancel,
+            )
+        };
+        self.load_started(job, started, vulkan_hash.is_some(), cancel)
+    }
+
+    fn load_started(
+        &self,
+        job: u64,
+        started: Result<LocalRuntime, OwnedStartFailure>,
+        vulkan: bool,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<(SharedRuntime, Option<VulkanDevice>), String> {
+        let (runtime, startup_error) = match started {
+            Ok(runtime) => (runtime, None),
+            Err(OwnedStartFailure::BeforeChild(cause)) => return Err(runtime_error(cause)),
+            Err(OwnedStartFailure::AfterChild { cause, owner }) => {
+                (*owner, Some(runtime_error(cause)))
+            }
+        };
+        let shared = Arc::new(Mutex::new(runtime));
+        {
+            let mut s = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+            // Retirement may precede a child returning from spawn, but the
+            // startup reservation excludes any replacement until it finishes.
+            assert_eq!(s.starting, Some(job));
+            assert!(s.runtime.is_none());
+            s.runtime = Some(shared.clone());
+        }
+        if let Some(error) = startup_error {
+            return Err(error);
+        }
+        let device = {
+            let mut runtime = shared.lock().map_err(|_| "Cleanup")?;
+            if vulkan {
+                Some(runtime.load_vulkan(cancel).map_err(runtime_error)?)
+            } else {
+                runtime.load(cancel).map_err(runtime_error)?;
+                None
+            }
+        };
+        Ok((shared, device))
+    }
+
+    fn clear_failed_startup(&self, job: u64, cause: &str) -> Result<(), String> {
+        let owner = {
+            let s = self.inner.lock().map_err(|_| "Cleanup")?;
+            if s.starting != Some(job) || s.cleanup_uncertain {
+                return Err("Cleanup".into());
+            }
+            s.runtime.clone()
+        };
+        if let Some(owner) = owner {
+            self.discard_startup(job, &owner, cause)?;
+        }
+        Ok(())
+    }
+
+    fn recover_cpu(
+        &self,
+        failed_owner: &Weak<Mutex<LocalRuntime>>,
+        lease: &WindowLease,
+        epoch: u64,
+        path: &Path,
+        turn_cancel: &AtomicBool,
+    ) -> Result<(PlayProfile, SharedRuntime), String> {
+        let (job, operation_cancel, owner, target) = lease.dispatch(epoch, || {
+            let mut s = self.inner.lock().map_err(|_| "Internal")?;
+            let owner = s.runtime.clone().ok_or("Closed")?;
+            if !Weak::ptr_eq(failed_owner, &Arc::downgrade(&owner))
+                || s.starting.is_some()
+                || s.closing.is_some()
+                || s.cleanup_uncertain
+                || s.device.is_none()
+            {
+                return Err("Closed".into());
+            }
+            if turn_cancel.load(Ordering::SeqCst) {
+                return Err("Cancelled".into());
+            }
+            if s.job >= 9_007_199_254_740_991 {
+                return Err("TooLarge".into());
+            }
+            s.job += 1;
+            s.starting = Some(s.job);
+            s.cancel = Arc::new(AtomicBool::new(false));
+            s.phase = "loading";
+            s.percent = 0;
+            s.profile = None;
+            s.skip_acceleration = true;
+            s.acceleration_status = Some("Vulkan stopped. Recovering on CPU.");
+            Ok((s.job, s.cancel.clone(), owner, s.verified_target))
+        })?;
+        let cancelled = || {
+            turn_cancel.load(Ordering::SeqCst)
+                || operation_cancel.load(Ordering::SeqCst)
+                || !lease.valid(epoch)
+        };
+        let mut result: Result<_, String> = (|| {
+            self.discard_startup(job, &owner, "Vulkan failure")?;
+            let (cpu, _) = if let Some(target) = target {
+                self.start_target(job, target, false, &cancelled)?
+            } else {
+                self.start_runtime(job, path, None, &cancelled)?
+            };
+            let profile = {
+                let runtime = cpu.lock().map_err(|_| "Cleanup")?;
+                target.map_or_else(
+                    || play_profile(&runtime, false),
+                    |target| target.profile(&runtime, false),
+                )
+            };
+            lease.dispatch(epoch, || {
+                let mut s = self.inner.lock().map_err(|_| "Internal")?;
+                if s.job != job || cancelled() {
+                    return Err("Cancelled".into());
+                }
+                s.profile = Some(profile.clone());
+                s.verified_target = target;
+                s.acceleration_status = Some("Vulkan stopped. Using CPU.");
+                Ok(())
+            })?;
+            Ok((profile, cpu))
+        })();
+        if let Err(cause) = &result {
+            if let Err(error) = self.clear_failed_startup(job, cause) {
+                result = Err(error);
+            }
+            if let Ok(mut s) = self.inner.lock() {
+                if s.job == job {
+                    s.acceleration_status = Some("Vulkan stopped. CPU recovery did not complete.");
+                }
+            }
+        }
+        self.finish_operation(job, result.as_ref().err().map(String::as_str), None);
+        result
+    }
+
+    pub(crate) fn retry_creator_on_cpu(
+        self: &Arc<Self>,
+        failed: &SharedRuntime,
+        host: &Host,
+        lease: &WindowLease,
+        epoch: u64,
+    ) -> Result<Option<SharedRuntime>, String> {
+        let fault = failed
+            .try_lock()
+            .map(|runtime| runtime.accelerator_failed())
+            .unwrap_or(false);
+        if !fault {
+            return Ok(None);
+        }
+        let (profile, cpu) = self.recover_cpu(
+            &Arc::downgrade(failed),
+            lease,
+            epoch,
+            &self.path(),
+            &AtomicBool::new(false),
+        )?;
+        lease.dispatch(epoch, || {
+            let active = self.inner.lock().map_err(|_| "Internal")?;
+            if active.closing.is_some()
+                || active.starting.is_some()
+                || active.phase != "loaded"
+                || !active
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|owner| Arc::ptr_eq(owner, &cpu))
+            {
+                return Err("Closed".into());
+            }
+            drop(active);
+            host.configure_local_provider(profile.clone(), configured_provider(cpu.clone(), profile.id))
+        })?;
+        Ok(Some(cpu))
+    }
+
+    fn discard_startup(&self, job: u64, owner: &SharedRuntime, cause: &str) -> Result<(), String> {
+        let outcome = cleanup_owner(owner, |runtime| {
+            runtime.terminate_and_reap().map_err(runtime_error)
+        });
+        let mut s = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if s.starting == Some(job)
+            && s.runtime
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, owner))
+        {
+            s.profile = None;
+            s.device = None;
+            s.verified_target = None;
+            if outcome.confirmed {
+                s.runtime = None;
+                s.cleanup_uncertain = false;
+                s.cleanup_cause = None;
+            } else {
+                s.cleanup_uncertain = true;
+                s.cleanup_cause = Some(cause.into());
+            }
+        }
+        outcome.result.map_err(|_| "Cleanup".into())
     }
     pub fn unload(&self, host: &Host, lease: &WindowLease, epoch: u64) -> Result<Value, String> {
         let (job, runtime) = lease.dispatch(epoch, || {
@@ -973,6 +1393,8 @@ impl ModelManager {
                     s.runtime_cleanup_witness = None;
                     s.runtime = None;
                     s.profile = None;
+                    s.verified_target = None;
+                    s.device = None;
                     s.cleanup_uncertain = false;
                     s.cleanup_cause = None;
                     if s.starting.is_none() {
@@ -1055,6 +1477,40 @@ impl ModelManager {
         let _ = self.finish_cleanup(job, runtime.as_ref(), outcome);
     }
 }
+
+fn play_profile(runtime: &LocalRuntime, accelerated: bool) -> PlayProfile {
+    PlayProfile {
+        id: if accelerated { VULKAN_PROFILE } else { PROFILE }.into(),
+        model_sha256: MODEL_SHA256.into(),
+        runtime_revision: RUNTIME_COMMIT.into(),
+        template_sha256: "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361".into(),
+        worker_sha256: runtime.worker_sha256().into(),
+        profile_manifest_sha256: if accelerated {
+            locallore_local_runtime::vulkan_profile_manifest_sha256()
+        } else {
+            locallore_local_runtime::profile_manifest_sha256()
+        },
+        context_tokens: 4096,
+        director_tokens: 350,
+        narrator_tokens: 350,
+        deadline_ms: 120000,
+        repair_limit: 1,
+    }
+}
+
+fn provider_factory(owner: SharedRuntime) -> locallore::host::ProviderFactory {
+    Arc::new(move || {
+        Box::new(locallore_local_runtime::adapter::RuntimeProvider::new(
+            owner.clone(),
+        ))
+    })
+}
+
+fn approved_shape(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && !is_reparse(&meta) && meta.len() == MODEL_BYTES)
+}
+
 fn runtime_error(error: locallore_local_runtime::Error) -> String {
     format!("{error:?}")
 }
@@ -1392,7 +1848,7 @@ mod tests {
             root.0.join("models"),
             root.0.join("missing-worker"),
         ));
-        let lease = WindowLease::default();
+        let lease = Arc::new(WindowLease::default());
         let epoch = lease.begin().unwrap();
         let first = manager.reserve_evaluation().unwrap();
         assert!(matches!(manager.reserve_evaluation(),Err(e) if e=="Busy"));
@@ -1582,9 +2038,12 @@ mod tests {
     #[test]
     fn invalid_sources_cancel_and_missing_worker_are_honest() {
         let root = Root::new();
-        let lease = WindowLease::default();
+        let lease = Arc::new(WindowLease::default());
         let epoch = lease.begin().unwrap();
-        let manager = ModelManager::new(root.0.join("models"), root.0.join("missing-runtime"));
+        let manager = Arc::new(ModelManager::new(
+            root.0.join("models"),
+            root.0.join("missing-runtime"),
+        ));
         let missing = root.0.join("missing.gguf");
         let missing_parent = root.0.join("missing directory").join("model.gguf");
         let corrupt = root.0.join("corrupt model.gguf");
@@ -1697,13 +2156,13 @@ mod tests {
         let root = Root::new();
         let models = root.0.join("models");
         fs::create_dir(&models).unwrap();
-        let manager = ModelManager::new(models, root.0.join("missing-runtime"));
+        let manager = Arc::new(ModelManager::new(models, root.0.join("missing-runtime")));
         let target = manager.path();
         let truncated = b"incomplete model";
         fs::write(&target, truncated).unwrap();
 
         assert_eq!(manager.status().unwrap()["imported"], false);
-        let lease = WindowLease::default();
+        let lease = Arc::new(WindowLease::default());
         let epoch = lease.begin().unwrap();
         assert_eq!(
             manager.load(&Host::new(true), &lease, epoch).unwrap_err(),
@@ -1753,13 +2212,13 @@ mod tests {
         assert_eq!(fs::metadata(manager.path()).unwrap().len(), MODEL_BYTES);
         drop(manager);
 
-        let reopened = ModelManager::new(models.clone(), resource.clone());
+        let reopened = Arc::new(ModelManager::new(models.clone(), resource.clone()));
         let status = reopened.status().unwrap();
         assert_eq!(status["operation_id"], 0);
         assert_eq!(status["phase"], "unloaded");
         assert_eq!(status["imported"], true);
         assert_eq!(status["resident"], false);
-        let lease = WindowLease::default();
+        let lease = Arc::new(WindowLease::default());
         let epoch = lease.begin().unwrap();
         for selected in [source.clone(), reopened.path()] {
             assert_eq!(

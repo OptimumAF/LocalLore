@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build/inspect an unsigned Windows developer folder. Never starts the app/worker.
 
-Provision locked dependencies first. No model downloads, installer, updater,
-signing, arbitrary worker hash override, or release publication is provided.
+Provision locked dependencies first. The CPU worker pin is fixed; the optional
+Vulkan worker requires an independently reviewed local build and SHA-256.
+No model downloads, installer, updater, signing, or release publication.
 """
 from __future__ import annotations
 
@@ -22,6 +23,11 @@ import time
 import uuid
 import zipfile
 
+# The pinned Windows embeddable Python can omit the script directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_configurable_workers as configurable
+import desktop_vulkan_worker as vulkan
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKER_SHA = "b5dd124e484c67c9dda5aebb2cdff1878ccefd0fba99aba4788e00a166f68434"
 NODE_VERSION = "v24.22.1"
@@ -29,7 +35,9 @@ NPM_VERSION = "11.19.1"
 RUNTIME_COMMIT = "620d2225cc436ab0b001e3200e590e3b286ef9ab"
 PROJECT_LICENSE_FILES = {"LICENSE", "LICENSE-APACHE-2.0.txt", "COMMERCIAL_AND_CREATOR_TERMS.md"}
 SOURCE_PATHS = ["apps/desktop", "crates", "native/llama-worker", "Cargo.toml",
-                "Cargo.lock", "rust-toolchain.toml", *sorted(PROJECT_LICENSE_FILES), "licenses/desktop", ".gitattributes"]
+                "Cargo.lock", "rust-toolchain.toml", *sorted(PROJECT_LICENSE_FILES), "licenses/desktop",
+                ".gitattributes", "scripts/desktop_vulkan_worker.py",
+                "scripts/desktop_configurable_workers.py"]
 README = r"""LocalLore for Windows x64
 
 Open LocalLore Desktop.exe, or choose Play in Steam. In Discover, pick a story,
@@ -418,7 +426,8 @@ def require_gui_executable(data: bytes) -> None:
         raise ValueError("LocalLore Desktop.exe must use the Windows GUI subsystem")
 
 
-def validate_files(files: dict[str, bytes], *, require_license_audit: bool = False) -> None:
+def validate_files(files: dict[str, bytes], *, require_license_audit: bool = False,
+                   vulkan_worker_sha256: str | None = None, configurable_workers=None) -> None:
     fixed = {"LocalLore Desktop.exe", "runtime/locallore-llama-worker.exe",
              "runtime/profile-v1.json", "LICENSE", "README.txt", "build-manifest.json"}
     fixed.update(PROJECT_LICENSE_FILES & files.keys())
@@ -428,14 +437,16 @@ def validate_files(files: dict[str, bytes], *, require_license_audit: bool = Fal
         fixed.add("LocalLore.portable")
     if not fixed.issubset(files):
         raise ValueError("Missing package member")
-    if len(files) > 2048 or sum(map(len, files.values())) > 256 * 1024 * 1024:
+    base_bytes = sum(len(data) for name, data in files.items() if name not in configurable.MEMBERS)
+    if len(files) > 2048 or base_bytes > 256 * 1024 * 1024:
         raise ValueError("Package budget")
     source_catalog = license_catalog()[0] if any(p.startswith("SOURCES/") for p in files) else None
     source_names = {p["output"] for p in source_catalog["mpl_sources"]} if source_catalog else set()
+    allowed = fixed | vulkan.MEMBERS | configurable.MEMBERS | source_names
     source_total = 0
     for name, data in files.items():
         parts = name.split("/")
-        if (name not in fixed and not name.startswith("NOTICES/") and name not in source_names) or any(
+        if (name not in allowed and not name.startswith("NOTICES/")) or any(
             p in {"", ".", ".."} or not re.fullmatch(r"[A-Za-z0-9_. +()-]+", p)
             for p in parts
         ):
@@ -463,20 +474,30 @@ def validate_files(files: dict[str, bytes], *, require_license_audit: bool = Fal
     profile = json.loads(files["runtime/profile-v1.json"])
     if profile.get("runtime_commit") != RUNTIME_COMMIT or profile.get("downloads") is not False:
         raise ValueError("Unexpected runtime profile")
-    manifest = json.loads(files["build-manifest.json"])
+    manifest = configurable.read_manifest(files["build-manifest.json"])
     if manifest.get("kind") != "unsigned-windows-x64-developer-folder-v1":
         raise ValueError("Unexpected package kind")
     if manifest.get("model_weights_included") is not False or manifest.get("dev_harness") is not False:
         raise ValueError("Unexpected package policy")
+    vulkan.validate_layout(files, manifest, vulkan_worker_sha256)
+    if vulkan_worker_sha256 is not None:
+        vulkan.validate_payload(files[vulkan.WORKER], files[vulkan.CHECKSUM], vulkan_worker_sha256)
+    configurable.validate_layout(files, manifest, configurable_workers)
     actual = {name: {"sha256": sha(data), "bytes": len(data)}
               for name, data in files.items() if name != "build-manifest.json"}
     if manifest.get("files") != actual:
         raise ValueError("Package inventory mismatch")
+    for backend, approved in (configurable_workers or {}).items():
+        name = configurable.WORKERS[backend]
+        configurable.validate_worker(name, files[name], approved)
+        configurable.validate_inventory(name, files[name], approved, manifest["files"])
     validate_scope_audit(files, manifest, required=require_license_audit)
 
 
-def inspect_archive(path: Path) -> dict:
-    byte_limit = 260 * 1024 * 1024
+def read_archive(path: Path, *, vulkan_worker_sha256: str | None = None, configurable_workers=None) -> tuple[dict, dict[str, bytes]]:
+    configurable_fields = configurable.manifest_fields(configurable_workers)
+    worker_budget = len(configurable_fields) * configurable.MAX_BYTES
+    byte_limit = 260 * 1024 * 1024 + worker_budget
     with path.open("rb") as archive_file:
         if os.fstat(archive_file.fileno()).st_size > byte_limit:
             raise ValueError("Archive byte budget")
@@ -485,7 +506,8 @@ def inspect_archive(path: Path) -> dict:
         raise ValueError("Archive byte budget")
     with BytesIO(archive_bytes) as source, zipfile.ZipFile(source) as archive:
         entries = archive.infolist()
-        if len(entries) > 2048 or sum(e.file_size for e in entries) > 256 * 1024 * 1024:
+        base_bytes = sum(e.file_size for e in entries if e.filename not in configurable.MEMBERS)
+        if len(entries) > 2048 or base_bytes > 256 * 1024 * 1024:
             raise ValueError("Archive budget")
         if any(e.extra for e in entries):
             raise ValueError("Unexpected ZIP member extra field")
@@ -499,6 +521,8 @@ def inspect_archive(path: Path) -> dict:
         # Developer ZIPs omit extra fields. Check the local header as well as
         # the central directory before ZipFile checks each name and reads its payload.
         for entry in entries:
+            if entry.filename in configurable.MEMBERS:
+                configurable.validate_zip_member(entry)
             source.seek(entry.header_offset)
             local_header = source.read(30)
             if len(local_header) != 30 or not local_header.startswith(b"PK\x03\x04"):
@@ -506,11 +530,19 @@ def inspect_archive(path: Path) -> dict:
             if local_header[28:] != b"\0\0":
                 raise ValueError("Unexpected ZIP member extra field")
         files = {e.filename: archive.read(e) for e in entries}
-    validate_files(files)
-    return {"sha256": sha(archive_bytes), "bytes": len(archive_bytes),
-            "members": len(files), "worker_sha256": WORKER_SHA,
-            "source_commit": json.loads(files["build-manifest.json"])["source_commit"],
-            "license_scope_status": validate_scope_audit(files, json.loads(files["build-manifest.json"]))}
+    validate_files(files, vulkan_worker_sha256=vulkan_worker_sha256, configurable_workers=configurable_workers)
+    manifest = json.loads(files["build-manifest.json"])
+    report = {"sha256": sha(archive_bytes), "bytes": len(archive_bytes),
+              "members": len(files), "worker_sha256": WORKER_SHA,
+              "source_commit": manifest["source_commit"],
+              "license_scope_status": validate_scope_audit(files, manifest), **configurable_fields}
+    if vulkan_worker_sha256 is not None:
+        report[vulkan.MANIFEST_KEY] = vulkan_worker_sha256
+    return report, files
+
+
+def inspect_archive(path: Path, *, vulkan_worker_sha256: str | None = None, configurable_workers=None) -> dict:
+    return read_archive(path, vulkan_worker_sha256=vulkan_worker_sha256, configurable_workers=configurable_workers)[0]
 
 
 def build(args: argparse.Namespace) -> None:
@@ -527,8 +559,23 @@ def build(args: argparse.Namespace) -> None:
         if os.environ.get(key):
             raise ValueError(f"Remove build override: {key}")
     worker = validate_worker(args.worker.absolute())  # Before build or output creation.
+    vulkan_path, vulkan_sha = args.vulkan_worker, args.vulkan_worker_sha256
+    if (vulkan_path is None) != (vulkan_sha is None):
+        raise ValueError("Supply --vulkan-worker and --vulkan-worker-sha256 together")
+    companion = {}
+    if vulkan_path is not None:
+        checksum = vulkan.checksum_bytes(vulkan_sha)
+        vulkan_worker = ordinary(vulkan_path.absolute(), vulkan.MAX_BYTES)
+        vulkan.validate_worker(vulkan_worker, vulkan_sha)
+        companion = {vulkan.WORKER: vulkan_worker, vulkan.CHECKSUM: checksum}
+    configurable_approvals = configurable.approvals(args)
+    configurable_paths = configurable.paths_for_build(args, configurable_approvals)
+    configurable_files = configurable.read_artifacts(configurable_paths, configurable_approvals, ordinary)
     commit, inputs = source_inventory()
     env = os.environ.copy()
+    env.pop("LOCALLORE_VULKAN_WORKER_SHA256", None)
+    for backend in configurable.BACKENDS:
+        env.pop(f"LOCALLORE_CONFIGURABLE_{backend.upper()}_SHA256", None)
     cargo_home = (ROOT / (env.get("CARGO_HOME") or Path.home() / ".cargo")).resolve()
     env.update({"PATH": str(args.node.absolute().parent) + os.pathsep + env["PATH"],
                 "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_TEST_DEBUG": "0",
@@ -567,19 +614,38 @@ def build(args: argparse.Namespace) -> None:
     if definition and sha(ordinary(Path(definition), 512 * 1024)) != featured_hash:
         raise ValueError("Featured title changed during build")
     run(["git", "diff", "--exit-code", "--", "apps/desktop/ui/host.generated.ts"], env=env)
+    # Use only the approved artifact digests for compile-time runtime admission.
+    rust_env = {**env}
+    if vulkan_sha is not None:
+        rust_env["LOCALLORE_VULKAN_WORKER_SHA256"] = vulkan_sha
+    for backend, approved in configurable_approvals.items():
+        rust_env[f"LOCALLORE_CONFIGURABLE_{backend.upper()}_SHA256"] = approved
     run(["cargo", "+1.93.1", "rustc", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml",
-         "--bin", "locallore-desktop-spike", "--locked", "--offline", "--no-default-features",
-         "--target-dir", str(target), "--", "-C", "link-arg=/Brepro"], env=env)
+          "--bin", "locallore-desktop-spike", "--locked", "--offline", "--no-default-features",
+          "--target-dir", str(target), "--", "-C", "link-arg=/Brepro"], env=rust_env)
     # Detect source changes during the build; this is source provenance, not publisher authentication.
     after_commit, after_inputs = source_inventory()
     if (commit, inputs) != (after_commit, after_inputs):
         raise ValueError("Build inputs changed during build")
+    readme = README
+    if companion:
+        readme = README.replace(
+            "It runs on your CPU.", "It can run on your CPU or use Vulkan hardware acceleration."
+        )
+    if configurable_files:
+        readme = readme.replace(
+            "\nThis unsigned review build",
+            "\nOptional model weights are separate from the free Windows ZIP and Steam depot.\n"
+            "When offered in Settings, both editions use the same consented publisher HTTPS download.\n"
+            "\nThis unsigned review build",
+        )
     files = {"LocalLore Desktop.exe": ordinary(target / "debug/locallore-desktop-spike.exe", 128 * 1024 * 1024),
              "runtime/locallore-llama-worker.exe": worker,
              "runtime/profile-v1.json": ordinary(ROOT / "native/llama-worker/profile-v1.json", 32768),
-             "LICENSE": ordinary(ROOT / "LICENSE", 32768), "README.txt": README.encode(),
+             "LICENSE": ordinary(ROOT / "LICENSE", 32768), "README.txt": readme.encode(),
              "NOTICES/llama-worker.txt": ordinary(ROOT / "native/llama-worker/NOTICE", 32768),
-             "NOTICES/frontend-bundle.txt": ordinary(ROOT / "apps/desktop/dist/app.js.LEGAL.txt", 65536)}
+             "NOTICES/frontend-bundle.txt": ordinary(ROOT / "apps/desktop/dist/app.js.LEGAL.txt", 65536),
+             **companion, **configurable_files}
     if args.play_build:
         files["LocalLore.portable"] = b""
     notices, _rust_inventory, license_report = rust_notices(env)
@@ -604,8 +670,15 @@ def build(args: argparse.Namespace) -> None:
                 "license_limit": "Exact scoped catalog materials and five MPL source archives included; independent review and distribution approval remain pending.",
                 "files": {name: {"sha256": sha(data), "bytes": len(data)}
                           for name, data in files.items()}}
+    if companion:
+        manifest[vulkan.MANIFEST_KEY] = vulkan_sha
+        manifest["license_limit"] += " The Vulkan companion is outside the existing CPU-focused scope audit."
+    if configurable_files:
+        manifest.update(configurable.manifest_fields(configurable_approvals))
+        manifest["license_limit"] += " Configurable workers are outside the existing CPU-focused scope audit."
     files["build-manifest.json"] = encode(manifest)
-    validate_files(files, require_license_audit=True)
+    validate_files(files, require_license_audit=True, vulkan_worker_sha256=vulkan_sha,
+                   configurable_workers=configurable_approvals)
     output.parent.mkdir(parents=True, exist_ok=True)
     if not args.archive_only:
         staging = output.parent / f".{output.name}.staging-{uuid.uuid4()}"
@@ -630,7 +703,8 @@ def build(args: argparse.Namespace) -> None:
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             package.writestr(info, data)
-    print(json.dumps(inspect_archive(archive), indent=2))
+    print(json.dumps(inspect_archive(archive, vulkan_worker_sha256=vulkan_sha,
+                                    configurable_workers=configurable_approvals), indent=2))
 
 
 def main() -> None:
@@ -641,13 +715,19 @@ def main() -> None:
     create.add_argument("--play-build", action="store_true", help="Build the portable game and type-check its UI for hands-on play")
     for field in ["node", "npm-cli", "target-dir", "worker", "output"]:
         create.add_argument("--" + field, type=Path, required=True)
+    create.add_argument("--vulkan-worker", type=Path, help="Optional reviewed local Windows Vulkan worker")
+    create.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the Vulkan worker")
+    configurable.add_arguments(create, build=True)
     verify = commands.add_parser("verify")
     verify.add_argument("archive", type=Path)
+    verify.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the Vulkan worker")
+    configurable.add_arguments(verify)
     args = parser.parse_args()
     if args.command == "build":
         build(args)
     else:
-        print(json.dumps(inspect_archive(args.archive), indent=2))
+        print(json.dumps(inspect_archive(args.archive, vulkan_worker_sha256=args.vulkan_worker_sha256,
+                                        configurable_workers=configurable.approvals(args)), indent=2))
 
 
 if __name__ == "__main__":

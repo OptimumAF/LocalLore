@@ -44,7 +44,9 @@ class ReproTests(unittest.TestCase):
         if change:
             files.update(change)
         for filename, data in files.items():
-            (directory / filename).write_bytes(data)
+            destination = directory / filename
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
         entries = list(sorted(files.items()))
         if reverse:
             entries.reverse()
@@ -74,6 +76,15 @@ class ReproTests(unittest.TestCase):
         result = repro.compare_packages(self.package("first"), self.package("second", {"build-manifest.json": b'{"fixed":false}'}))
         self.assertFalse(result["equal"])
         self.assertIn("build-manifest.json", result["changed_zip_members_or_metadata"])
+        self.assertTrue(result["executable"]["equal"])
+
+    def test_configurable_worker_difference_cannot_be_excluded(self):
+        name = repro.configurable.WORKERS["cpu"]
+        left = self.package("first", {name: b"MZ first"})
+        right = self.package("second", {name: b"MZ second"})
+        result = repro.compare_packages(left, right, {name})
+        self.assertFalse(result["equal"])
+        self.assertEqual(result["changed_member_payloads"], [name])
         self.assertTrue(result["executable"]["equal"])
 
     def test_zip_timestamp_difference_fails_with_equal_payloads(self):
@@ -184,7 +195,7 @@ class ReproTests(unittest.TestCase):
         worker.write_bytes(b"MZ synthetic never executed")
         args = argparse.Namespace(source_commit="a" * 40, node=self.root / "node.exe",
             npm_cli=self.root / "npm-cli.js", dependencies=self.root / "dependencies",
-            worker=worker, output=self.root / "new output")
+            worker=worker, output=self.root / "new output", vulkan_worker=None, vulkan_worker_sha256=None)
         with patch.object(repro.sys, "platform", "win32"), patch.dict(os.environ, {}, clear=True), \
              patch.object(repro, "command") as child, self.assertRaisesRegex(ValueError, "UnapprovedWorker"):
             repro.run(args)
@@ -201,7 +212,7 @@ class ReproTests(unittest.TestCase):
     def test_packager_maps_checkout_and_resolved_registry_sources(self):
         args = argparse.Namespace(target_dir=self.root / "target", output=self.root / "output",
             worker=self.root / "unused-worker.exe", node=self.root / "Node tools/node.exe",
-            npm_cli=self.root / "npm-cli.js")
+            npm_cli=self.root / "npm-cli.js", vulkan_worker=None, vulkan_worker_sha256=None)
         source = self.root.resolve() / "source with ASCII spaces"
         home = self.root.resolve() / "user home"
         for configured, cargo_home in (({}, home / ".cargo"),

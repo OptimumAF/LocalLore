@@ -31,7 +31,7 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(30));
             return;
         }
-        if mode == "die" {
+        if mode == "die" || (mode == "generation-exit" && req["op"] == "generate") {
             return;
         }
         if mode == "hang" {
@@ -52,7 +52,13 @@ fn main() {
         } else {
             req["id"].clone()
         };
-        let mut reply = json!({"version":1,"id":id,"status":"completed","error":null,"text":"","metrics":{"load_ms":0,"prefill_ms":0,"decode_ms":0,"total_ms":0,"input_tokens":0,"output_tokens":0,"model_loads":1,"contexts_created":0,"abort_callbacks":0}}).to_string();
+        let mut reply = json!({"version":1,"id":id,"status":"completed","error":null,"text":"","metrics":{"load_ms":0,"prefill_ms":0,"decode_ms":0,"total_ms":0,"input_tokens":0,"output_tokens":0,"model_loads":1,"contexts_created":0,"abort_callbacks":0}});
+        if mode == "configured-reference" && req["op"] == "generate" {
+            reply["metrics"]["input_tokens"] = json!(32_667);
+            reply["metrics"]["output_tokens"] = json!(1);
+            reply["metrics"]["contexts_created"] = json!(1);
+        }
+        let mut reply = reply.to_string();
         if mode == "duplicate" {
             reply = reply.replacen("\"id\":", "\"id\":0,\"id\":", 1);
         }

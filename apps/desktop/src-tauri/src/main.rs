@@ -41,6 +41,8 @@ mod generation_admission_review;
 mod lease;
 mod memory_inspection_commands;
 mod memory_maintenance_commands;
+mod model_acceleration;
+mod model_acquisition;
 mod model_commands;
 mod models;
 mod player_preferences;
@@ -650,6 +652,15 @@ fn main() {
             portable_title::portable_title_export,
             portable_title::portable_title_edition_key,
             model_commands::model_load,
+            model_commands::set_hardware_acceleration,
+            model_commands::retry_hardware_acceleration,
+            model_commands::use_bundled_model,
+            model_commands::dialogue_model_catalog,
+            model_commands::install_dialogue_model,
+            model_commands::import_dialogue_model,
+            model_commands::select_dialogue_model,
+            model_commands::remove_dialogue_model,
+            model_commands::set_context_window,
             model_commands::model_unload,
             model_commands::model_cancel,
             export_commands::inspection_preview,
@@ -724,6 +735,15 @@ fn main() {
         portable_title::portable_title_export,
         portable_title::portable_title_edition_key,
         model_commands::model_load,
+        model_commands::set_hardware_acceleration,
+        model_commands::retry_hardware_acceleration,
+        model_commands::use_bundled_model,
+        model_commands::dialogue_model_catalog,
+        model_commands::install_dialogue_model,
+        model_commands::import_dialogue_model,
+        model_commands::select_dialogue_model,
+        model_commands::remove_dialogue_model,
+        model_commands::set_context_window,
         model_commands::model_unload,
         model_commands::model_cancel,
         export_commands::inspection_preview,
@@ -808,9 +828,10 @@ fn main() {
             } else {
                 model_root
             };
-            app.manage(Arc::new(models::ModelManager::new(
+            app.manage(Arc::new(models::ModelManager::desktop(
                 model_root,
                 app.path().resource_dir()?.join("runtime"),
+                path.with_file_name(selected_story_preference::FILE_NAME),
             )));
             app.manage(Arc::new(evaluation::EvaluationManager::new(
                 path.parent()

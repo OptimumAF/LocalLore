@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-dialogue-model"
+description = "Enables the remove_dialogue_model command without any pre-configured scope."
+commands.allow = ["remove_dialogue_model"]
+
+[[permission]]
+identifier = "deny-remove-dialogue-model"
+description = "Denies the remove_dialogue_model command without any pre-configured scope."
+commands.deny = ["remove_dialogue_model"]

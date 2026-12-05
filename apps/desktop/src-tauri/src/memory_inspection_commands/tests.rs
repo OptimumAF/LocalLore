@@ -343,6 +343,7 @@ impl Fixture {
             CoverageRead::Verified(proof) => {
                 proof.packets().iter().map(|p| p.bytes().unwrap()).collect()
             }
+            CoverageRead::VerifiedActor(_) => panic!("legacy fixture produced an actor-only proof"),
             CoverageRead::RawFallback(_) => vec![],
         };
         assert!(

@@ -1069,21 +1069,21 @@
     margin-bottom: 0.56rem;
 }
 
-.shell-reading-settings label {
+:is(.shell-reading-settings, .player-hardware-settings) label {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 0.45rem 0.75rem;
 }
 
-.shell-reading-settings select {
+:is(.shell-reading-settings, .player-hardware-settings) select {
     min-height: 2.75rem;
     color: var(--shell-ink);
     background: var(--shell-bg);
     border-color: var(--shell-line);
 }
 
-.shell-reading-settings select:focus-visible {
+:is(.shell-reading-settings, .player-hardware-settings) select:focus-visible {
     outline-color: var(--shell-gold);
 }
 

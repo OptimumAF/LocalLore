@@ -210,7 +210,7 @@ mod actual_owned_cleanup {
             manager.reserve_evaluation(),
             Err(error) if error == "Busy" || error == "ModelLoaded"
         ));
-        let lease = WindowLease::default();
+        let lease = Arc::new(WindowLease::default());
         let epoch = lease.begin().unwrap();
         assert!(matches!(
             manager.load(&Host::new(true), &lease, epoch),

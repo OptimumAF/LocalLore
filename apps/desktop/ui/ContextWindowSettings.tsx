@@ -6,6 +6,18 @@ const minimum = 4096;
 const initial = 8192;
 const step = 1024;
 const numbers = new Intl.NumberFormat();
+const refusalReasons: Record<string, string> = {
+    Timeout: "The context check took too long.",
+    ModelVerificationTooSlow:
+        "The model did not complete verification within the playback budget.",
+    InsufficientMemory:
+        "Available system memory is too low for this context window.",
+    OffloadMemory: "Available GPU memory is too low for this context window.",
+    ContextLimit:
+        "The worker could not fit the verification prompt in this window.",
+    ContextUnsupported:
+        "The selected model does not support this context window.",
+};
 
 export function ContextWindowSettings({
     controller,
@@ -67,9 +79,8 @@ export function ContextWindowSettings({
                     ? model?.operation_detail
                     : undefined;
             const reason =
-                model?.error === "Timeout" || visibleError === "Timeout"
-                    ? "The context check took too long."
-                    : "The context check did not confirm this setting.";
+                refusalReasons[model?.error ?? visibleError ?? ""] ??
+                "The context check did not confirm this setting.";
             setRefusal(
                 detail ?? `${reason} Try fewer tokens or switch to Auto.`,
             );
@@ -94,25 +105,23 @@ export function ContextWindowSettings({
                 </p>
             )}
             <label>
-                Context mode{" "}
-                <select
-                    value={mode}
+                <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label="Manual context"
+                    checked={mode === "manual"}
+                    disabled={!manualAvailable}
                     onChange={(event) => {
                         setRefusal(null);
                         setDraft({
-                            mode:
-                                event.currentTarget.value === "manual"
-                                    ? "manual"
-                                    : "auto",
+                            mode: event.currentTarget.checked
+                                ? "manual"
+                                : "auto",
                             tokens,
                         });
                     }}
-                >
-                    <option value="auto">Auto</option>
-                    <option value="manual" disabled={!manualAvailable}>
-                        Manual
-                    </option>
-                </select>
+                />{" "}
+                {mode === "manual" ? "Manual" : "Auto"}
             </label>
             {mode === "manual" && manualAvailable && (
                 <div className="player-context-range">

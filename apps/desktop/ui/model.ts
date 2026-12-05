@@ -35,6 +35,9 @@ export interface DialogueModel {
     preview: boolean;
     source: string;
     notice: string;
+    download_bytes?: number;
+    download_space?: number;
+    import_space?: number;
 }
 export interface DialogueModelCatalog {
     models: DialogueModel[];

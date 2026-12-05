@@ -138,7 +138,7 @@ try {
         name: "Import downloaded GGUF…",
     });
     const cancel = page.getByRole("button", { name: "Cancel model operation" });
-    const contextMode = page.getByRole("combobox", { name: "Context mode" });
+    const contextMode = page.getByRole("switch", { name: "Manual context" });
     const slider = page.getByRole("slider");
     const apply = page.getByRole("button", { name: "Apply and test" });
 
@@ -157,6 +157,22 @@ try {
     await gemmaCard.getByText("Not installed · 2,489,757,856 bytes").waitFor();
     await page.getByText("Free space: 100 bytes").waitFor();
     assert.equal(await acquire.isDisabled(), true);
+    await catalog({
+        free_bytes: 80_000_000,
+        models: [
+            bundled,
+            {
+                ...gemma,
+                download_bytes: 4096,
+                download_space: 67_112_960,
+                import_space: 2_556_866_720,
+            },
+        ],
+    });
+    await refresh.click();
+    await page.getByText("Free space: 80,000,000 bytes").waitFor();
+    assert.equal(await acquire.isEnabled(), true);
+    assert.equal(await importFile.isDisabled(), true);
     await current(5000000000);
     await refresh.click();
     await acquire.click();
@@ -312,7 +328,7 @@ try {
     await page
         .getByText("Last verified on this setup: 8,192 tokens.")
         .waitFor();
-    await contextMode.selectOption("manual");
+    await contextMode.check();
     assert.equal(await slider.inputValue(), "8192");
     assert.equal(await slider.getAttribute("min"), "4096");
     assert.equal(await slider.getAttribute("max"), "12288");
@@ -362,7 +378,7 @@ try {
     await page
         .getByText("Requested: 8,192 tokens (Manual). In use: 8,192 tokens.")
         .waitFor();
-    await contextMode.selectOption("auto");
+    await contextMode.uncheck();
     assert.equal(await slider.count(), 0);
     await apply.click();
     await complete({ context_window: auto, operation_id: 13 });
@@ -397,7 +413,7 @@ try {
         await gemmaCard.getByText(gemma.notice, { exact: false }).count(),
         1,
     );
-    await contextMode.selectOption("manual");
+    await contextMode.check();
     assert.equal(
         await slider.inputValue(),
         "4096",

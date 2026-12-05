@@ -172,11 +172,11 @@ impl ModelManager {
         }
     }
 
-    pub(super) fn setup_status(&self, s: &Inner) -> Value {
+    pub(super) fn setup_status(&self, s: &Inner, loaded: bool) -> Value {
         json!({
             "mode": if s.setup.context().is_some() { "manual" } else { "auto" },
             "requested_tokens": s.setup.target().context,
-            "effective_tokens": s.profile.as_ref().map(|profile| profile.context_tokens),
+            "effective_tokens": s.profile.as_ref().filter(|_| loaded).map(|profile| profile.context_tokens),
             "max_tokens": if self.configurable_cpu().is_some() { MAX_CONTEXT } else { MIN_CONTEXT },
         })
     }
@@ -192,10 +192,13 @@ impl ModelManager {
             "source": "Included with the game", "notice": "Runs locally.",
         })];
         if self.configurable_cpu().is_some() || installed(&self.root) || s.setup.optional {
+            let remaining = pack::remaining_download_bytes(&self.root);
             models.push(json!({
                 "id": pack::MODEL_ID, "name": pack::MODEL_NAME, "bytes": pack::MODEL_BYTES,
                 "installed": installed(&self.root), "selected": s.setup.optional, "preview": true,
                 "source": pack::MODEL_SOURCE, "notice": pack::MODEL_NOTICE,
+                "download_bytes": remaining, "download_space": remaining + pack::DISK_RESERVE,
+                "import_space": pack::MODEL_BYTES + pack::DISK_RESERVE,
             }));
         }
         drop(s);

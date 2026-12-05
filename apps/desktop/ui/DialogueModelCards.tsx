@@ -7,6 +7,19 @@ function formatBytes(bytes: number) {
     return `${numbers.format(bytes)} bytes`;
 }
 
+function needsSpace(
+    catalog: DialogueModelCatalog,
+    model: DialogueModel,
+    action: "install" | "import",
+) {
+    const required =
+        action === "install" ? model.download_space : model.import_space;
+    return (
+        catalog.free_bytes != null &&
+        catalog.free_bytes < (required ?? model.bytes)
+    );
+}
+
 function Notice({ notice }: { notice: string }) {
     const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
     if (!notice) return null;
@@ -105,8 +118,9 @@ function InstallConsent({
                     ) : (
                         <>
                             LocalLore will connect to the listed source to
-                            download {formatBytes(model.bytes)}, verify the
-                            file, and try to switch to this model.
+                            download{" "}
+                            {formatBytes(model.download_bytes ?? model.bytes)},
+                            verify the file, and try to switch to this model.
                         </>
                     )}{" "}
                     Your story and messages stay on this device.
@@ -162,11 +176,10 @@ export function DialogueModelCards({
             )}
             {catalog.models.map((model) => {
                 const bundled = model.id === "bundled";
-                const tooLarge =
-                    catalog.free_bytes != null &&
-                    catalog.free_bytes < model.bytes;
+                const downloadTooLarge = needsSpace(catalog, model, "install");
+                const importTooLarge = needsSpace(catalog, model, "import");
                 const acquisitionBlocked =
-                    blocked || tooLarge || !model.notice || !model.source;
+                    blocked || !model.notice || !model.source;
                 return (
                     <article
                         key={model.id}
@@ -201,7 +214,10 @@ export function DialogueModelCards({
                                     <button
                                         type="button"
                                         className="shell-primary"
-                                        disabled={acquisitionBlocked}
+                                        disabled={
+                                            acquisitionBlocked ||
+                                            downloadTooLarge
+                                        }
                                         onClick={() =>
                                             setConsenting({
                                                 model,
@@ -214,7 +230,9 @@ export function DialogueModelCards({
                                     <button
                                         type="button"
                                         className="shell-secondary"
-                                        disabled={acquisitionBlocked}
+                                        disabled={
+                                            acquisitionBlocked || importTooLarge
+                                        }
                                         onClick={() =>
                                             setConsenting({
                                                 model,
@@ -249,12 +267,15 @@ export function DialogueModelCards({
                                 </button>
                             )}
                         </div>
-                        {!bundled && !model.installed && tooLarge && (
-                            <p>
-                                Free up disk space, then refresh status to try
-                                again.
-                            </p>
-                        )}
+                        {!bundled &&
+                            !model.installed &&
+                            downloadTooLarge &&
+                            importTooLarge && (
+                                <p>
+                                    Free up disk space, then refresh status to
+                                    try again.
+                                </p>
+                            )}
                         {!bundled && model.installed && model.selected && (
                             <p>
                                 Switch to the included model before removing
@@ -278,8 +299,7 @@ export function DialogueModelCards({
                                 model.bytes === consenting.model.bytes &&
                                 model.notice === consenting.model.notice,
                         ) ||
-                        (catalog.free_bytes != null &&
-                            catalog.free_bytes < consenting.model.bytes)
+                        needsSpace(catalog, consenting.model, consenting.action)
                     }
                     onDismiss={() => setConsenting(null)}
                     onConfirm={() => {

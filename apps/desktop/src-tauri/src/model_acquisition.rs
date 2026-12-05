@@ -13,9 +13,19 @@ pub(crate) const TEMPLATE_SHA256: &str =
 pub(crate) const MODEL_SOURCE: &str = "https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF/resolve/d0976223747697cb51e056d85c532013931fe52e/gemma-3-4b-it-Q4_K_M.gguf";
 pub(crate) const MODEL_NOTICE: &str =
     include_str!("../../../../licenses/model-delivery/Gemma-3-4B-Instruct-GGUF/Notice.txt");
+const PARTIAL: &str = ".gemma3-4b-preview-d0976223747697cb51e056d85c532013931fe52e.part";
+pub(crate) const DISK_RESERVE: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn installed_path(root: &Path) -> PathBuf {
     root.join("managed-gemma3-4b-preview.gguf")
+}
+
+pub(crate) fn remaining_download_bytes(root: &Path) -> u64 {
+    let existing = std::fs::symlink_metadata(root.join(PARTIAL))
+        .ok()
+        .filter(|meta| meta.is_file() && meta.len() <= MODEL_BYTES)
+        .map_or(0, |meta| meta.len());
+    MODEL_BYTES - existing
 }
 
 pub(crate) fn install(
@@ -65,7 +75,7 @@ pub(crate) fn import(
 
 #[cfg(windows)]
 mod native {
-    use super::{installed_path, MODEL_BYTES, MODEL_SHA256, MODEL_SOURCE};
+    use super::{installed_path, DISK_RESERVE, MODEL_BYTES, MODEL_SHA256, MODEL_SOURCE, PARTIAL};
     use crate::exports::{atomic_finalize_detailed, pin_directory, AtomicFinalizeError};
     use sha2::{Digest, Sha256};
     use std::{
@@ -83,10 +93,8 @@ mod native {
     };
 
     type ModelResult<T> = Result<T, &'static str>;
-    const PARTIAL: &str = ".gemma3-4b-preview-d0976223747697cb51e056d85c532013931fe52e.part";
     const IMPORT_PARTIAL: &str = ".gemma3-4b-preview-import.part";
     const LOCK: &str = ".gemma3-4b-preview.lock";
-    const DISK_RESERVE: u64 = 64 * 1024 * 1024;
     const CHUNK: usize = 256 * 1024;
     const REQUEST_BYTES: u64 = 64 * 1024 * 1024;
     const DOWNLOAD_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);

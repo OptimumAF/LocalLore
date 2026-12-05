@@ -587,7 +587,7 @@ impl ModelManager {
                 status["device"] = Value::Null;
             }
             status["acceleration_status"] = json!(s.acceleration_status);
-            status["context_window"] = self.setup_status(&s);
+            status["context_window"] = self.setup_status(&s, status["loaded"] == true);
             status["operation_detail"] = json!(s.operation_detail);
         }
         if let Some(details) = s.import_failure.filter(|_| !external) {

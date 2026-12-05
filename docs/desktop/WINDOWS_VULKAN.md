@@ -31,4 +31,23 @@ Windows build `26300`, Intel Core Ultra 7 270K Plus, approximately 63.5 GiB visi
 | Vulkan Intel-only repeat | 1,198 ms | 1,082 ms | 1,517 ms | 25.4 ms/token |
 | Vulkan RTX 3080 only, driver `621.40`, 10 GiB, under 1 GiB device memory free during qualification | `offload_memory` | — | — | — |
 
-The Intel worker produced valid replies and completed clean shutdown. The comparison favors CPU here. The RTX path exercised a memory refusal; NVIDIA acceleration, AMD acceleration, a physical no-GPU system, and a larger approved optional model remain unqualified. Packaged saved-scene comparison and Steam-client Offline Mode require separate runs with the approved hardware and build.
+The Intel worker produced valid replies and completed clean shutdown. The RTX path exercised a memory refusal. An earlier package (`d9ed9eed`) selected Intel Vulkan on one Library relaunch; it verified the active device and worker provenance but did not generate a new story reply in that run. Auto can choose differently with load, driver caches and available memory.
+
+The machine also had an Ollama Qwen2.5 3B file (1,929,903,008 bytes, SHA-256 `5ee4f07cdb9beadbbb293e85803c569b01bd37ed059d2715faa7bb405f31caa6`). The isolated CPU worker loaded that file, but a real dialogue request returned `unsupported_template`. It is not a compatible optional model for this worker; it was not packaged.
+
+## Packaged play, 2026-12-04
+
+Tested source `543a0c01150296e5b97bc0f21ad98d886408a69d`, standalone ZIP SHA-256 `47bd265416356123b50233a469d67aebd3f513ba2d66fd38bfd7ed8b55efcc0c`. The 498-file locally staged Steam layout and standalone extraction matched at the application and both worker executables. The Vulkan worker SHA-256 was `8494cb5afcf64feb7adaa1c03005e8ab41661b474fdb560c4373795fd10a05c5`.
+
+Opened the same *The Last Seat Under Saturn* scene in two clean local profiles, sent the same two short lines per profile, left a multiline draft, quit, and reopened through Library. Each database had two distinct committed turn IDs at expected revisions 0 and 3, head revision 6, and two stored local-model responses with CPU profile provenance. Both layouts quit cleanly and restored exactly two responses and the multiline draft. The focus-safe packaged stdio command also loaded the pinned CPU worker and acknowledged shutdown.
+
+| Layout and selection | Ready after opening | Send → first usable reply | Second reply | Ready on Library relaunch |
+| --- | ---: | ---: | ---: | ---: |
+| Standalone, Auto chose CPU | 16.44 s | 5.51 s | 1.36 s | 14.92 s |
+| Local Steam layout, forced CPU | 0.54 s to switch after initial Auto check | 5.00 s | 1.37 s | 0.52 s |
+
+Readiness starts at the first model-status observation in the test WebView. The renderer was limited to local application and IPC traffic in the isolated test desktop. This was a direct launch from the staged Steam layout; it does not qualify Steam installation, account entitlement or Steam-client Offline Mode. The recorded story timings compare the CPU actually selected in both runs, not GPU story throughput.
+
+Verification also included 11 native framing checks per worker, 65 runtime/adapter tests (one privilege-dependent check ignored), seven focused Host policy tests covering a single commit and CPU provenance after synthetic acceleration failure, the Chromium hardware settings and model-controller regressions, and the 41 packaging, 20 reproducibility and 18 license-tool tests. The wider Rust test build still encounters pre-existing non-exhaustive `CoverageRead::VerifiedActor` matches in the core coverage and desktop memory-inspection test sources.
+
+The final package's owned-worker interruption run did not inject a fault because Auto chose CPU. Recovery was exercised by the synthetic Host and abrupt-worker-exit adapter tests. Release qualification still needs a packaged interruption while Vulkan is active, a compatible larger approved model, an RTX 3080 run with sufficient VRAM, a physical no-compatible-GPU system, any available AMD hardware, a sustained saved-scene GPU/CPU comparison, and a real Steam-client Offline Mode run. The local measurements do not establish vendor support.

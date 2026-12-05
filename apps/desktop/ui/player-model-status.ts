@@ -30,3 +30,15 @@ export function modelStatus(
     if (model.imported) return "Installed · Ready to load";
     return "Model not installed";
 }
+
+export function activeModelBackend(model: ModelState | null) {
+    if (!model?.loaded) return;
+    const backend =
+        model.backend === "cpu"
+            ? "CPU"
+            : model.backend === "vulkan"
+              ? "Vulkan"
+              : null;
+    if (!backend) return;
+    return model.device ? `${backend} — ${model.device}` : backend;
+}

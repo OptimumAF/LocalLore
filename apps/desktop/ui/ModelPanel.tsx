@@ -1,5 +1,6 @@
 import type { Controller } from "./controller";
 import type { ModelState, State } from "./model";
+import { activeModelBackend } from "./player-model-status";
 
 export function importFailureMessage(
     model: ModelState,
@@ -47,11 +48,15 @@ export function ModelPanel({
 }) {
     if (!s.modelShown) return null;
     const model = s.model;
+    const loadLabel = model?.hardware_acceleration
+        ? "Load model"
+        : "Load CPU model";
+    const backend = !s.modelBusy && activeModelBackend(model);
     return (
         <section className="model-panel" aria-label="Local model management">
             <h2>Local model</h2>
             <p>
-                Experimental Windows x64 CPU profile. One verified Qwen3-0.6B
+                Experimental Windows x64 profile. One verified Qwen3-0.6B
                 Q8_0 model serves separate director and narrator contexts.
                 Constrained English scene actions only. Quality and offline
                 qualification remain pending. No downloads or cloud fallback.
@@ -72,7 +77,7 @@ export function ModelPanel({
                     disabled={s.modelBusy || !model?.imported || model.resident}
                     onClick={() => void c.modelAction("model_load")}
                 >
-                    Load CPU model
+                    {loadLabel}
                 </button>
                 <button
                     disabled={s.modelBusy || !model?.resident}
@@ -104,6 +109,7 @@ export function ModelPanel({
                     : (model?.phase ?? "Checking status")}
                 {s.modelBusy ? ` - ${model?.percent ?? 0}%` : ""}
             </p>
+            {backend && <p>Active backend: {backend}</p>}
             {s.modelBusy && (
                 <progress
                     max={100}
@@ -120,7 +126,7 @@ export function ModelPanel({
                             model.
                         </>
                     ) : (
-                        (importFailureMessage(model) ?? (
+                        (importFailureMessage(model, undefined, loadLabel) ?? (
                             <>
                                 {model.error}. Choose the approved artifact,
                                 free disk space or retry loading. Real-model

@@ -41,6 +41,7 @@ import type {
     ExportPreview,
     NativeAction,
     ModelState,
+    HardwareAcceleration,
 } from "./model";
 const terminalTurnPhases = ["committed", "cancelled", "failed", "stale"];
 const adventureSeed = "lantern-quay-adventure-v1";
@@ -2091,6 +2092,26 @@ export class Controller {
         await this.modelAction("model_load");
     }
     async modelAction(command: "model_import" | "model_load" | "model_unload") {
+        await this.runModelOperation(() => this.native(command));
+    }
+    async setHardwareAcceleration(mode: HardwareAcceleration) {
+        const current = this.state.model?.hardware_acceleration;
+        if (!current || current === mode || this.state.pending) return;
+        return this.runModelOperation(() =>
+            this.native("set_hardware_acceleration", { mode }),
+        );
+    }
+    async retryHardwareAcceleration() {
+        if (
+            this.state.model?.hardware_acceleration !== "auto" ||
+            this.state.pending
+        )
+            return;
+        return this.runModelOperation(() =>
+            this.native("retry_hardware_acceleration"),
+        );
+    }
+    private async runModelOperation(invoke: () => Promise<unknown>) {
         if (this.state.modelBusy || this.state.disposed) return;
         const operation = {
             baseline: this.state.model?.operation_id ?? 0,
@@ -2113,7 +2134,7 @@ export class Controller {
         }, 150);
         let failure: { error: unknown } | undefined;
         try {
-            await this.native(command);
+            await invoke();
         } catch (error) {
             failure = { error };
         } finally {
@@ -2143,6 +2164,7 @@ export class Controller {
                 }
             }
         }
+        return !failure;
     }
     async cancelModel() {
         if (this.state.disposed || this.modelTerminalRefresh) return;

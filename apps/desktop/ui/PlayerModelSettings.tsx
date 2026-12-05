@@ -7,7 +7,11 @@ import {
 } from "./desktop-preferences";
 import type { Controller } from "./controller";
 import type { ModelState, State } from "./model";
-import { loadOnLaunch, modelStatus } from "./player-model-status";
+import {
+    activeModelBackend,
+    loadOnLaunch,
+    modelStatus,
+} from "./player-model-status";
 import { importFailureMessage } from "./ModelPanel";
 
 const chooseModelLabel = "Choose model file";
@@ -45,6 +49,9 @@ export function PlayerModelSettings({
     state: State;
 }) {
     const [checking, setChecking] = useState(true);
+    const [accelerationError, setAccelerationError] = useState<string | null>(
+        null,
+    );
     const modelOnLaunch = useSyncExternalStore(subscribePlayerPreferences, () =>
         getPlayerPreferenceEdit(modelOnLaunchKey),
     );
@@ -62,19 +69,32 @@ export function PlayerModelSettings({
     const blocked = s.modelBusy || checking || s.disposed || !model;
     const copying = s.modelBusy && model?.phase === "copying";
     const issue = s.modelBusy ? undefined : modelIssue(model, s.visibleError);
+    const acceleration = model?.hardware_acceleration;
+    const backend = !checking && !s.modelBusy && activeModelBackend(model);
+    const offerBundled =
+        !blocked &&
+        model.bundled_available === true &&
+        !model.bundled &&
+        !model.loaded &&
+        !model.resident &&
+        model.phase === "failed" &&
+        Boolean(model.error) &&
+        !model.import_failure_stage;
     return (
         <section className="shell-settings-section player-model-settings">
             <div className="player-model-heading">
                 <h3>Local model</h3>
                 <span className="player-model-status" role="status">
-                    {modelStatus(model, checking, s.modelBusy)}
+                    {backend
+                        ? `Active backend: ${backend}`
+                        : modelStatus(model, checking, s.modelBusy)}
                 </span>
             </div>
             <p>
                 {model?.bundled
-                    ? "Qwen3-0.6B runs on your CPU. Its 640 MB model is included in this installation. Your dialogue stays on this device."
+                    ? "The 640 MB Qwen3-0.6B model is included in this installation. Your dialogue stays on this device."
                     : model?.imported
-                      ? "Your installed Qwen3-0.6B copy runs on this device. You can change when it starts below."
+                      ? "Your installed model runs on this device. You can change when it starts below."
                       : "Choose the approved local model to interpret your actions and voice character replies."}
             </p>
             {model?.bundled && !model.imported && (
@@ -88,6 +108,9 @@ export function PlayerModelSettings({
                 />
             )}
             {issue && <p role="alert">{issue}</p>}
+            {offerBundled && (
+                <p>The included model is still available as a fallback.</p>
+            )}
             {model?.resident && !s.modelBusy ? (
                 <p>Unloading stops model work and keeps the installed copy.</p>
             ) : (
@@ -160,6 +183,68 @@ export function PlayerModelSettings({
                     Refresh status
                 </button>
             </div>
+            {(acceleration === "auto" || acceleration === "cpu_only") && (
+                <>
+                    <div className="shell-actions player-hardware-settings">
+                        <label>
+                            Hardware acceleration{" "}
+                            <select
+                                value={acceleration}
+                                disabled={blocked || s.pending !== null}
+                                onChange={async (event) => {
+                                    const mode = event.currentTarget.value;
+                                    if (mode !== "auto" && mode !== "cpu_only")
+                                        return;
+                                    setAccelerationError(null);
+                                    if (
+                                        (await c.setHardwareAcceleration(mode)) ===
+                                        false
+                                    )
+                                        setAccelerationError(
+                                            "Could not change hardware acceleration. Check the model status and try again.",
+                                        );
+                                }}
+                            >
+                                <option value="auto">Auto</option>
+                                <option value="cpu_only">CPU only</option>
+                            </select>
+                        </label>
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            disabled={
+                                blocked ||
+                                s.pending !== null ||
+                                acceleration !== "auto"
+                            }
+                            onClick={async () => {
+                                setAccelerationError(null);
+                                if (
+                                    (await c.retryHardwareAcceleration()) === false
+                                )
+                                    setAccelerationError(
+                                        "Could not retry hardware acceleration. Check the model status and try again.",
+                                    );
+                            }}
+                        >
+                            Retry acceleration
+                        </button>
+                    </div>
+                    <p>
+                        Auto uses acceleration when available and can fall back
+                        to CPU. Retry after changing your hardware or drivers.
+                    </p>
+                    {!s.modelBusy && accelerationError && (
+                        <p role="alert">{accelerationError}</p>
+                    )}
+                    {model?.acceleration_status && (
+                        <details>
+                            <summary>Acceleration details</summary>
+                            <p>{model.acceleration_status}</p>
+                        </details>
+                    )}
+                </>
+            )}
             {model?.imported && (
                 <label>
                     <input

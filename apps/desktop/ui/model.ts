@@ -15,6 +15,7 @@ export type Action = "give" | "ability" | "wait" | "dialogue";
 export type PlayInterpretation = "model_selected" | "grounded_fallback";
 export type Json =
     null | boolean | number | string | Json[] | { [key: string]: Json };
+export type HardwareAcceleration = "auto" | "cpu_only";
 export interface ModelState {
     operation_id: number;
     resident: boolean;
@@ -22,6 +23,11 @@ export interface ModelState {
     percent: number;
     imported: boolean;
     bundled?: boolean;
+    bundled_available?: boolean;
+    hardware_acceleration?: HardwareAcceleration;
+    backend?: "cpu" | "vulkan" | null;
+    device?: string | null;
+    acceleration_status?: string | null;
     loaded: boolean;
     error: string | null;
     import_failure_stage?:
@@ -336,6 +342,8 @@ export type NativeAction =
     | "model_load"
     | "model_unload"
     | "model_cancel"
+    | "set_hardware_acceleration"
+    | "retry_hardware_acceleration"
     | "inspection_database_preview"
     | "inspection_preview"
     | "inspection_save"

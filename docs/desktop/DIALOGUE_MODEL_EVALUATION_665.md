@@ -18,7 +18,7 @@ python benchmarks/dialogue665/measure.py --models $models --worker "$vulkan/loca
 
 GPU indices refer to llama.cpp's Vulkan enumeration on the current machine. The report records the actual device returned by the isolated worker. A refused offload has no decode rate and must not be recorded as a CPU result. Use `--model` to repeat individual models. Outputs use exclusive creation and contain synthetic final replies; the Castor thinking run records only token/time counters and does not save the reasoning text.
 
-The comparable throughput workload is the same narrative prompt and sampling configuration on each backend, with four CPU threads, 4,096 context tokens and a cap of 128 generated tokens. The first and second calls use separate contexts on the same loaded worker. **Decode tokens/s** is generated tokens divided by decode time; it excludes load, context setup and prefill. Worker load plus first call is a process-cold time to the first complete reply; it does not imply a cold OS file or shader cache. Peak working set is a Windows process lifetime high-water mark, not peak dedicated VRAM. The thinking subtest repeats the two timed prompts with a separate 350-token cap; its decode rate includes thinking tokens.
+The comparable throughput workload is the same narrative prompt and sampling configuration on each backend, with four CPU threads, 4,096 context tokens and a cap of 128 generated tokens. The first and second calls use separate contexts on the same loaded worker. **Decode tokens/s** is generated tokens divided by decode time; it excludes load, context setup and prefill. Worker load plus first call is a process-cold time to the first terminal response; it does not imply a cold OS file or shader cache. The cap can truncate a reply, so a fast terminal response does not establish usefulness. Peak working set is the Windows process lifetime high-water mark, not peak dedicated VRAM. The thinking subtest repeats the two timed prompts with a separate 350-token cap; its decode rate includes thinking tokens.
 
 ## Durable story check
 
@@ -31,3 +31,51 @@ cargo run --release --offline --locked --manifest-path crates/locallore-eval/Car
 ```
 
 Use a different output directory for every invocation. The fixture, starting state and checks are identical; the selected model is the variable. Score model-authored replies separately from grounded fallback. The Host's reopen and retry checks exercise the durable application backend; they do not exercise the Windows Library UI.
+
+### Observed Host results
+
+- Bundled Qwen control, CPU: the `gift-agency` cohort verified three commits, refusal to spend the potion again without inference, and a provider-free reopen and exact retry. All three committed replies used grounded fallback, so zero were credited to the model.
+- Qwen3.5-4B, CPU: the model independently proposed a valid potion gift, and the engine committed one transfer to Mira with no healing effect. The model-authored narration was “You hand the bottle to Mira. It passes from your grip into hers.” Director and narrator took 42.7 and 10.0 seconds respectively. The next dialogue's director timed out after 60 seconds; no additional commit occurred. The saved gift receipt reopened, and its exact retry was idempotent without the provider. The cohort failed its dialogue checks and did not run the remaining two turns.
+- `loan-promise`, CPU: both Qwen profiles correctly rejected the prohibited handoff without starting inference. Both failed the following movement because the worker reported `InvalidRequest`; both remained at revision 32 in the quay. Neither reached the old-promise question or key return. Direct worker promise samples are a separate check and do not establish that this durable memory journey passed.
+- Castor v1a, CPU: the gift director timed out. The Host cancelled the turn and did not reach the rest of the story. The direct worker produced the correct potion proposal in the shorter structured fixture.
+- Castor v1c, CPU: the gift director timed out at 60.0 seconds and no turn committed.
+- Gemma 3 4B, CPU: the director completed in 54.7 seconds; the narrator was cancelled at the 60-second turn limit. No turn committed.
+
+## Measured workstation
+
+Windows build 26300, Intel Core Ultra 7 270K Plus, 63.5 GiB visible system RAM, and NVIDIA GeForce RTX 3080 10 GiB with driver `621.40`. The worker builds used llama.cpp `620d2225cc436ab0b001e3200e590e3b286ef9ab`, MSVC `19.34.31937.0`, CMake `3.22.1`, and Vulkan SDK `1.4.363.1` for the Vulkan build. CPU worker SHA-256: `e5bdcc799c01798be358b581b8845be869003cf7d69a4aba1031793acc5de242`; Vulkan worker SHA-256: `5d631514975d8b4de65565c049898eb154bfd98efdc2885bc5ec50c4ad1b3801`.
+
+Other desktop activity remained in place. The RTX reported roughly 1.6 GiB free to the worker in the Qwen runs and 7.1 GiB on the non-thinking Castor v1a load; memory budget and partial offload can vary. No dedicated VRAM peak, physical 8/16 GiB machine, or sustained thermal rating was measured.
+
+A separate spot check of the unchanged packaged CPU worker completed both control prompts at 12.15 and 14.94 tok/s while other benchmark jobs were active. The worker build and workload differed, so those numbers are not pooled with the comparison table.
+
+| Model | Device | Decode tok/s first / warm | Complete reply seconds first / warm | Peak worker RAM |
+| --- | --- | ---: | ---: | ---: |
+| Qwen3-0.6B Q8_0 | CPU | 47.02 / 52.27 | 4.28 / 3.61 | 1.12 GiB |
+| Qwen3-0.6B Q8_0 | RTX 3080 | 27.76 / 27.68 | 7.45 / 6.19 | 2.08 GiB |
+| Qwen3.5-4B Q4_K_M | CPU | 7.09 / 6.50 | 32.62 / 30.87 | 4.68 GiB |
+| Qwen3.5-4B Q4_K_M | RTX 3080 | 6.70 / 5.73 | 36.83 / 25.60 | 4.66 GiB |
+| Castor E4B v1a Q4_K_M | CPU | 6.31 / 5.36 | 32.93 / 34.74 | 5.07 GiB |
+| Castor E4B v1a Q4_K_M | RTX 3080 | 4.74 / 5.23 | 56.13 / 25.06 | 6.80 GiB |
+| Castor E4B v1c Q4_K_M | CPU | 10.93 / 5.79 | 22.24 / 29.91 | 5.07 GiB |
+| Castor E4B v1c Q4_K_M | RTX 3080 | 8.18 / 8.78 | 23.59 / 16.49 | 4.74 GiB |
+| Gemma 3 4B Instruct Q4_K_M | CPU | 8.23 / 7.38 | 26.13 / 24.85 | 4.41 GiB |
+| Gemma 3 4B Instruct Q4_K_M | RTX 3080 | 11.20 / 11.11 | 16.10 / 12.68 | 4.24 GiB |
+
+On CPU, Castor v1a's first thinking run decoded all 350 allowed tokens at **9.26 tok/s** and spent **37.78 seconds** decoding without completing the thinking channel. The terminal response was `incomplete_thinking` after 50.81 seconds including load and prefill; the warm run reached the 60-second operation deadline. Neither produced a player-visible answer.
+
+## What the models wrote
+
+In the short CPU probes, the bundled control's structured output was JSON but addressed the transfer to `miras`, an invalid actor. Its continuation also lit a lantern that was explicitly unlit and assigned a decision to the player. Qwen3.5-4B gave the exact potion command and grounded Neri's observation in the local waterline, but gave Sable an invented promise despite the out-of-earshot instruction. Castor v1a recalled the blanket, bench and tide bell after the scene gap and gave the exact potion command; it also invented a promise for Sable about keeping secrets. These are observed outputs on the fixed synthetic prompts, not claims about the model's general behavior.
+
+Castor v1c proposed using the scarf as a paperweight while leaving lasting effects for the system to confirm. It correctly distinguished Neri's gauge reading from the runner's guess, but invented a different promise for Sable. Gemma 3 gave Sable a deflection rather than the witnessed details, and both its raw potion command and Castor v1c's were correct. Gemma 3 then incorrectly said the unseen bridge was gone and described a flame in the explicitly unlit lantern. All five completed the seven CPU story prompts at the worker level. Those completions do not count as committed or accepted story turns.
+
+The local GGUF headers confirmed the manifest's architecture and template hashes. The tokenizer records were GPT-2/Qwen2 with 151,936 tokens for the control, GPT-2/Qwen3.5 with 248,320 for Qwen3.5-4B, Gemma 4 with 262,144 for both Castors, and `llama`/`default` with 262,144 for Gemma 3. These different tokenizers also mean that identical token rates need not render identical amounts of text.
+
+## Recommendation
+
+Keep bundled Qwen3-0.6B as the only distributed model for now. The larger files all generated text in the CPU worker, but none completed the durable gift scenario. Qwen3.5-4B is the clearest candidate to revisit: its distribution provenance is documented and it produced one accepted model-authored gift turn. Its dialogue timeout and invented unwitnessed promise still block a pack recommendation. Hold both Castor variants for publisher lineage/terms; keep Gemma 3 import-only pending product compatibility and its distinct distribution review.
+
+The evaluator and evidence are ready for review. Qualification still needs the candidate in normal packaged story play, successful durable witnessed/late-follow-up journeys, the Library UI resume, and real 8/16 GiB CPU and sustained play checks. Fallback is evidence that the engine can retain safe state; it is not credited to a candidate.
+
+Verification: 11 model-free protocol checks per native worker, 65 local runtime tests (one symlink-privilege case ignored), 13 targeted Host evaluation tests, the release evaluation CLI build, and the normal desktop build and binary check. All four candidate downloads passed complete size/SHA-256 verification before use; no weights are included in this branch.

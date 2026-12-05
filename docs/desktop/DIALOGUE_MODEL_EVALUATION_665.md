@@ -42,6 +42,11 @@ Use a different output directory for every invocation. The fixture, starting sta
 - Gemma 3 4B, CPU: the director completed in 54.7 seconds; the narrator was cancelled at the 60-second turn limit. No turn committed.
 - Gemma 3 4B, RTX 3080: passed all 69 `gift-agency` checks. Three turns committed with model-authored narration; attempting to give the spent potion was refused without inference. The gift's director and narrator took 6.16 and 8.12 seconds. The database reopened with the same canon and receipts, and the exact provider-free retry passed. The two later replies noticeably reused “The air hangs heavy” and the pond image. This was the headless Host, and its result did not set overall quality acceptance.
 
+The [4K versus 8K follow-up](CONTEXT_WINDOW_STUDY.md) measured the actual
+formatted `loan-promise` input and confirmed the worker rejection was a
+context-budget overflow. Its raw replay does not change the original
+durable-run result.
+
 ## Measured workstation
 
 Windows build 26300, Intel Core Ultra 7 270K Plus, 63.5 GiB visible system RAM, and NVIDIA GeForce RTX 3080 10 GiB with driver `621.40`. The worker builds used llama.cpp `620d2225cc436ab0b001e3200e590e3b286ef9ab`, MSVC `19.34.31937.0`, CMake `3.22.1`, and Vulkan SDK `1.4.363.1` for the Vulkan build. CPU worker SHA-256: `e5bdcc799c01798be358b581b8845be869003cf7d69a4aba1031793acc5de242`; Vulkan worker SHA-256: `5d631514975d8b4de65565c049898eb154bfd98efdc2885bc5ec50c4ad1b3801`.

@@ -1173,7 +1173,10 @@ pub fn run_builtin(
             "physical_device",
             "offline_observation",
         ],
-        provider_profiles: vec!["deterministic-fake-v1".into(), "eval-scripted-fake-v1".into()],
+        provider_profiles: vec![
+            "deterministic-fake-v1".into(),
+            "eval-scripted-fake-v1".into(),
+        ],
         binding_sha256: binding_sha.clone(),
         provenance: serde_json::to_value(&basis).map_err(|_| "Encoding")?,
         completed: false,

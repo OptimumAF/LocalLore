@@ -89,3 +89,32 @@ These were direct launches of the two local packages with renderer traffic
 restricted to the application and local IPC. They do not qualify a fresh
 full-weight download, the native file-picker journey, a live Steam
 installation or Steam-client Offline Mode, or the low-memory hardware matrix.
+
+## Larger-context verification
+
+Larger-context Windows candidate source `6ca9e85dbea55c40a4c59de945b2e7eafaf4f0fe`.
+Standalone ZIP SHA-256
+`ee223191ce9cd096eb5f220776b3aa1569634ec97812a98ebc8ca573b5a07eee`.
+The local Steam layout has the same app and configurable worker binaries.
+The configured workers accept requests up to 512 KiB and protect the same
+reply and cancellation limits. The legacy worker remains unchanged.
+
+Targeted checks passed: 157 core tests, 24 archive tests, 68 runtime
+tests, the desktop workload test, and TypeScript and Chromium Settings
+regressions. One case each in the core, archive and runtime runs was
+intentionally ignored. The widened Core case forwarded a 165,647-byte 32K
+repair request, committed and reopened it; the 4K and 8K cases retained
+their earlier prompt/schema digests and timing-normalized receipt digests.
+Both configured native backends completed short structured requests with
+32K windows on this PC. Those short requests do not qualify a full 32K turn.
+The unfiltered Core test build still hits the pre-existing non-exhaustive
+`CoverageRead::VerifiedActor` match in `context_compiler_verified.rs:107`.
+
+The standalone Windows player accepted and saved a **12,288-token** window
+for the bundled Qwen on CPU. It started at 4K and used the normal Manual
+slider and **Apply and test** to qualify the larger setting. A 32K request
+then failed the live check with `ModelVerificationTooSlow`; 12K stayed saved
+and active. The app also rejected a request above the 32K application
+ceiling. After clean quit, the same profile reopened with 12K and restored
+the multiline draft through Library. The saved story still contained one
+distinct committed turn.

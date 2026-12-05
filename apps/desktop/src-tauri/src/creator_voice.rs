@@ -473,7 +473,7 @@ pub(crate) async fn creator_turn_voice_for_player(
         }
     }))
     .await
-    .map_err(|_| "Transport".to_owned())
+    .map_err(|_| "Transport".to_owned())?
 }
 
 #[tauri::command]
@@ -1249,7 +1249,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
         }
     }))
     .await
-    .map_err(|_| "Transport".to_owned())
+    .map_err(|_| "Transport".to_owned())?
 }
 
 // Both keys use the reader's exact receipt identity. Only direct, witnessed
@@ -1390,7 +1390,7 @@ fn with_creator_cpu_retry<T>(
     lease: &WindowLease,
     epoch: u64,
     run: impl Fn(&CreatorAttempt<'_>) -> T,
-) -> T {
+) -> Result<T, String> {
     let capture = || CreatorAttempt {
         runtime: model.creator_voice_runtime(),
         generation_failed: Cell::new(false),
@@ -1403,20 +1403,19 @@ fn with_creator_cpu_retry<T>(
     if let Some((owner, _)) = &original.runtime {
         // An interpretation route can swallow a generation error and fall
         // back to authored wording. Check the captured owner before returning.
-        if original.generation_failed.get()
-            && lease.valid(epoch)
-            && matches!(model.retry_creator_on_cpu(owner, host, lease, epoch), Ok(true))
+        if original.generation_failed.get() && lease.valid(epoch)
+            && model.retry_creator_on_cpu(owner, host, lease, epoch)?
         {
             let cpu = capture();
-            // A settings change may replace the recovered worker before capture.
             if cpu.runtime.as_ref().is_some_and(|(_, profile)| profile == PROFILE) {
                 // These calls only preview the draft or read an existing receipt.
                 // Replay the whole call with the CPU profile and the same inputs.
-                return run(&cpu);
+                return Ok(run(&cpu));
             }
+            return Err("Stale".into());
         }
     }
-    result
+    Ok(result)
 }
 
 fn interpretation_generation(context: &CreatorInterpretContext) -> Option<Generation> {

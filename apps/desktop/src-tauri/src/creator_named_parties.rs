@@ -428,5 +428,5 @@ pub(crate) async fn creator_named_parties_for_player(
         })
     }))
     .await
-    .map_err(|_| "Transport".to_owned())
+    .map_err(|_| "Transport".to_owned())?
 }

@@ -532,10 +532,8 @@ impl ModelManager {
         let imported = approved_shape(&path);
         let failed = s.runtime.as_ref().is_some_and(|owner| {
             owner_failed(owner, |runtime| {
-                matches!(
-                    runtime.refresh_status(),
-                    locallore_local_runtime::Status::Failed
-                )
+                runtime.accelerator_failed()
+                    || runtime.refresh_status() == locallore_local_runtime::Status::Failed
             })
         });
         if s.cleanup_uncertain {

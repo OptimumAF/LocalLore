@@ -10,6 +10,7 @@ import { titleCover } from "./title-art";
 import { featuredStory, shelfTitles } from "./featured-story";
 import { EpisodePersonaPicker, type Persona } from "./AuthoredPersona";
 import { OpeningPreview } from "./OpeningPreview";
+import { EarlierCampaignOpening } from "./EndingLinks";
 import {
     authoredSessionLabel,
     cast,
@@ -1402,6 +1403,11 @@ export function AuthoredDetails({
                                     selected={selectedOpening}
                                     onSelect={setSelectedOpening}
                                     disabled={opening}
+                                />
+                                <EarlierCampaignOpening
+                                    title={title}
+                                    disabled={opening}
+                                    onApply={setSelectedOpening}
                                 />
                             </>
                         }

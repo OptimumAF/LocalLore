@@ -1638,6 +1638,57 @@ fn goal_start_for(text: &str, input: &[String], next_job: bool) -> Option<(Strin
     Some((title, prefix.len()))
 }
 
+/// Stage a stated goal and one affirmative checked action in order. Declining
+/// either interpretation leaves the ordinary whole-turn routes untouched.
+fn resolve_goal_checked_action(
+    rules: &crate::story_authoring::CreatorRulesV1,
+    state: &mut CreatorState,
+    origin: &crate::story_authoring::InitialWorldOriginV1,
+    names: &Participants<'_>,
+    world: &SharedWorld<'_>,
+    text: &str,
+    source: u64,
+    turn: &mut GameplayTurn,
+) -> bool {
+    let mut segments = clauses(text).map(str::trim).filter(|part| !part.is_empty());
+    let (Some(goal), Some(action)) = (segments.next(), segments.next()) else {
+        return false;
+    };
+    if segments.next().is_some() || goal.starts_with(['"', '“', '\'', '‘', '(']) {
+        return false;
+    }
+    let goal = goal.trim_end_matches(';');
+    let action = action
+        .split_once(char::is_whitespace)
+        .filter(|(prefix, _)| prefix.trim_end_matches(',').eq_ignore_ascii_case("then"))
+        .map_or(action, |(_, clause)| clause.trim_start());
+    let goal_words = words(goal).collect::<Vec<_>>();
+    let action_words = words(action).collect::<Vec<_>>();
+    if action_words.first().is_none_or(|word| word != "i")
+        || (goal_start_for(goal, &goal_words, names.recipe.open_cooperation()).is_none()
+            && !(names.recipe.directed_scene() && starts(&goal_words, &["my", "goal", "is", "to"])))
+    {
+        return false;
+    }
+
+    let mut next = state.clone();
+    let mut goal_turn = GameplayTurn::dialogue(goal, &goal_words, names.recipe);
+    let mut action_turn = GameplayTurn::dialogue(action, &action_words, names.recipe);
+    if !resolve_player_goal(&mut next, names, world, goal, &goal_words, source, &mut goal_turn)
+        || !resolve_checked_change(rules, &mut next, origin, names, action, source, &mut action_turn)
+        || action_turn.input_kind != CreatorInputKind::Action
+    {
+        return false;
+    }
+    // The action's normal rule flags still decide whether it earns a stat.
+    action_turn.input_kind = CreatorInputKind::Mixed;
+    goal_turn.effects.append(&mut action_turn.effects);
+    action_turn.effects = goal_turn.effects;
+    *state = next;
+    *turn = action_turn;
+    true
+}
+
 fn resolve_player_goal(
     state: &mut CreatorState,
     names: &Participants<'_>,
@@ -3004,8 +3055,19 @@ impl Engine {
         let input = words(text).collect::<Vec<_>>();
         let mut turn = GameplayTurn::dialogue(text, &input, recipe);
 
-        // An explicit change of player goal is its own turn, even when the
-        // wording includes a trigger for a job or a witness's offer to help.
+        let checked_rules = origin.creator_rules.as_ref().filter(|rules| {
+            recipe.goal_checked_actions()
+                && rules.stats.iter().any(|stat| stat.changes.iter().any(|change| change.action.is_some()))
+        });
+        if let Some(rules) = checked_rules {
+            if resolve_goal_checked_action(rules, state, origin, &names, &world, text, source, &mut turn) {
+                if recipe.portable_handoffs() {
+                    handoff::apply(self, speaker, audience, source, &mut turn);
+                }
+                return Ok(turn);
+            }
+        }
+        // Without a separate checked deed, a change of goal has its own turn.
         if recipe.explicit_play_intent()
             && (input.iter().take(4).any(|w| w == "goal")
                 || recipe.open_cooperation() && input.iter().take(3).any(|w| w == "next"))

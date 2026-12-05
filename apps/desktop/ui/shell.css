@@ -892,6 +892,17 @@
     border-top: 1px solid var(--shell-line);
 }
 
+.shell-ending-choice {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.shell-ending-choice select {
+    display: block;
+    max-inline-size: 100%;
+    color: inherit;
+}
+
 .shell-detail-new-opening .opening-excerpt p {
     max-width: 58ch;
     color: var(--shell-soft);

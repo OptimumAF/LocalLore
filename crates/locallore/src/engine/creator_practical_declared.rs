@@ -834,7 +834,14 @@ pub(super) fn resolve(
     let confirmed_scope = latest_handoff.and_then(|(source, strict)| strict.map(|strict| (source, strict)));
     let report_topic = any(&input, "report account handoff findings")
         && any(&input, "share sign carry pass take tell release send");
-    if n.recipe.explicit_handoffs() {
+    let discussing_handoff = n.recipe.deliberative_handoffs()
+        && (question || future_or_conditional(&input)
+            || text.contains(['"', '“', '”'])
+            || input.iter().take(3).any(|word| {
+                matches!(word.as_str(), "said" | "says" | "asked" | "asks" | "told"
+                    | "reported" | "suggested" | "suggests" | "proposed")
+            }));
+    if n.recipe.explicit_handoffs() && !discussing_handoff {
         let refuse = input.first().is_some_and(|w| w == "no")
             || contains(&input, "between us")
             || contains(&input, "keep it private")
@@ -874,7 +881,9 @@ pub(super) fn resolve(
             return true;
         }
     }
-    if n.recipe.trial_follow_through() && !question && !future_or_conditional(&input) {
+    if n.recipe.trial_follow_through() && !question && !discussing_handoff
+        && !future_or_conditional(&input)
+    {
         let assent = any(&input, "yes agreed absolutely")
             || contains(&input, "please do")
             || contains(&input, "go ahead")
@@ -1009,11 +1018,14 @@ pub(super) fn resolve(
         );
         return true;
     }
+    let gratitude = n.recipe.deliberative_handoffs()
+        && !discussing_handoff
+        && starts(&input, &["thank", "you"])
+        && !any(&input, "but instead");
     let small_talk = !question
         && input.len() < 12
-        && input
-            .first()
-            .is_some_and(|w| matches!(w.as_str(), "hello" | "thanks" | "morning" | "cheers"))
+        && (gratitude || input.first()
+            .is_some_and(|w| matches!(w.as_str(), "hello" | "thanks" | "morning" | "cheers")))
         && !any(&input, "please need want");
     let open_question = n.recipe.open_trial_conversation() && pending.is_some() && question;
     // Report what this audience saw in a completed attempt. A different trial

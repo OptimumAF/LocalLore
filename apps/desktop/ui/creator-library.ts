@@ -40,7 +40,40 @@ export type CastDirectoryEntry = {
     role: string;
     portrait?: string;
 };
+export const maxEndingLinks = 8;
+const titleIdPattern = /^[0-9a-f]{32}$/;
+const authoredIdPattern = /^[A-Za-z0-9_-]{1,32}$/;
+
+export type EndingLink = {
+    sourceTitleId?: string;
+    sourceEdition?: number;
+    sourceEditionKey: string;
+    sourceEndingId: string;
+    openingId: string;
+};
+
+function validEndingLinks(value: unknown): value is EndingLink[] {
+    if (!Array.isArray(value) || value.length > maxEndingLinks) return false;
+    const keys = new Set<string>();
+    return value.every((link) => {
+        if (!link || typeof link !== "object"
+            || Object.keys(link).some((key) => !["sourceTitleId", "sourceEdition",
+                "sourceEditionKey", "sourceEndingId", "openingId"].includes(key))
+            || typeof link.sourceEditionKey !== "string" || !titleIdPattern.test(link.sourceEditionKey)
+            || typeof link.sourceEndingId !== "string" || !authoredIdPattern.test(link.sourceEndingId)
+            || typeof link.openingId !== "string" || !authoredIdPattern.test(link.openingId)) return false;
+        if ((link.sourceTitleId !== undefined || link.sourceEdition !== undefined)
+            && (typeof link.sourceTitleId !== "string" || !titleIdPattern.test(link.sourceTitleId)
+                || !Number.isSafeInteger(link.sourceEdition) || link.sourceEdition < 1 || link.sourceEdition > 1_000_000)) return false;
+        const key = `${link.sourceEditionKey}:${link.sourceEndingId}`;
+        if (keys.has(key)) return false;
+        keys.add(key);
+        return true;
+    });
+}
+
 export type CreatorDraft = {
+    endingLinks?: EndingLink[];
     publication?: { titleId: string; edition: number; creator?: string; creatorId?: string; language?: string; genre?: string; advisories?: string; credits?: string };
     ensemble?: CreatorSupportingCharacter[];
     castDirectory?: CastDirectoryEntry[];
@@ -187,6 +220,7 @@ function validCreatorFields(draft: Omit<CreatorDraft, "kind"> | null) {
         ].every((value) => typeof value === "string") &&
         (draft.creator_rules === undefined ||
             isCreatorRulesShape(draft.creator_rules)) &&
+        (draft.endingLinks === undefined || validEndingLinks(draft.endingLinks)) &&
         (draft.confidence === undefined ||
             typeof draft.confidence === "string") &&
         (draft.supportingCharacter?.confidence === undefined ||
@@ -619,6 +653,13 @@ export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
     );
     const place = oneLine(draft.place, "a place name", 48, 192);
     const creator_rules = normalizeCreatorRules(draft.creator_rules);
+    const endingLinks = draft.kind === "story" && draft.endingLinks?.length
+        ? draft.endingLinks : undefined;
+    if (endingLinks && (!publication || !validEndingLinks(endingLinks)
+        || endingLinks.some((link) => link.sourceTitleId === publication.titleId
+            || !creator_rules?.alternate_openings?.some((opening) => opening.id === link.openingId)))) {
+        throw Error("Each earlier-ending link must use a different story and an alternate opening in this title.");
+    }
     const supportingCharacter =
         draft.kind === "story" && draft.supportingCharacter
             ? normalizedSupportingCharacter(
@@ -683,6 +724,7 @@ export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
         );
     return {
         ...draft,
+        endingLinks,
         publication: publication && {
             ...publication,
             creatorId: publication.creatorId || undefined,
@@ -913,7 +955,7 @@ async function rememberAssignments(title: CreatorTitle, rules: CreatorRules) {
 
 // Windows can close after the native commit and before the catalog view is saved.
 // Recover the complete series from the canonical seed even when the first job was cached.
-export async function syncCreatorAssignment(title: CreatorTitle): Promise<CreatorTitle> {
+export async function syncCreatorAssignment(title: CreatorTitle, persist = true): Promise<CreatorTitle> {
     if (!title.creator_rules?.advancement) return title;
     const entries = await window.__TAURI__.core.invoke("recover_creator_titles", { storyIds: [title.scope.story] });
     if (!Array.isArray(entries)) throw Error("The saved title could not be read.");
@@ -922,7 +964,7 @@ export async function syncCreatorAssignment(title: CreatorTitle): Promise<Creato
     if (!validateCreatorRules(saved)) throw Error("The saved assignments could not be read.");
     if (title.creator_rules.follow_on &&
         (title.creator_rules.later_assignments?.length ?? 0) === (saved.later_assignments?.length ?? 0)) return title;
-    await rememberAssignments(title, saved);
+    if (persist) await rememberAssignments(title, saved);
     return { ...title, creator_rules: saved };
 }
 

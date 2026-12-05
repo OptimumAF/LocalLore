@@ -257,10 +257,22 @@ impl ModelManager {
         let attempt = |vulkan| -> Result<_, String> {
             let (owner, device) = self.start_target(job, target, vulkan, cancel)?;
             let mut runtime = owner.lock().map_err(|_| "Cleanup")?;
-            probe(&mut runtime, cancel).map_err(runtime_error)?;
-            if target.context > MIN_CONTEXT {
-                verify_longer_prompt(&mut runtime, cancel)?;
+            let started = std::time::Instant::now();
+            let too_slow = || started.elapsed() >= std::time::Duration::from_secs(60);
+            let stop_probe = || cancel() || too_slow();
+            let verification = (|| {
+                probe(&mut runtime, &stop_probe).map_err(runtime_error)?;
+                if target.context > MIN_CONTEXT {
+                    verify_longer_prompt(&mut runtime, 185, &stop_probe)?;
+                } else if target.optional {
+                    verify_longer_prompt(&mut runtime, 70, &stop_probe)?;
+                }
+                Ok::<(), String>(())
+            })();
+            if too_slow() && !cancel() {
+                return Err("ModelVerificationTooSlow".into());
             }
+            verification?;
             drop(runtime);
             Ok((owner, device))
         };
@@ -583,9 +595,10 @@ pub(super) fn configured_provider(
 
 fn verify_longer_prompt(
     runtime: &mut LocalRuntime,
+    records: usize,
     cancel: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    let clues: String = (0..185)
+    let clues: String = (0..records)
         .map(|row| format!("r{row}:a=Mira;v=bay;n=3;ok=0;phase=ebb.\n"))
         .collect();
     let response = runtime.generate(Generation {

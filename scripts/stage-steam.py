@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path, PureWindowsPath
 
@@ -210,7 +211,16 @@ def stage(args):
             manifest[vulkan.MANIFEST_KEY] = vulkan_sha
         (pending / "depot-manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n",
                                                      encoding="utf-8")
-        pending.rename(output)
+        # Match desktop-package's bounded retry for a scanner or indexer
+        # temporarily holding the freshly staged payload open on Windows.
+        for attempt in range(8):
+            try:
+                pending.rename(output)
+                break
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 32 or attempt == 7:
+                    raise
+                time.sleep(0.15 * (attempt + 1))
     print(f"{commit} | {len(files)} depot files | {manifest['installed_bytes']:,} bytes | {output}")
 
 

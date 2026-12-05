@@ -31,7 +31,7 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(30));
             return;
         }
-        if mode == "die" {
+        if mode == "die" || (mode == "generation-exit" && req["op"] == "generate") {
             return;
         }
         if mode == "hang" {

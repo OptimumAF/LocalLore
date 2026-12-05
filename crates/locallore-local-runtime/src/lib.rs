@@ -32,6 +32,7 @@ use std::{
 };
 
 pub const PROFILE: &str = "qwen3-0.6b-q8-cpu-v1";
+pub const VULKAN_PROFILE: &str = "qwen3-0.6b-q8-vulkan-v1";
 pub const MODEL_BYTES: u64 = 639_446_688;
 pub const MODEL_SHA256: &str = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031";
 pub const RUNTIME_COMMIT: &str = "620d2225cc436ab0b001e3200e590e3b286ef9ab";
@@ -177,6 +178,15 @@ pub struct Metrics {
 pub struct GenerationResult {
     pub text: String,
     pub metrics: Metrics,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VulkanDevice {
+    pub device: String,
+    pub shared: bool,
+    pub free_bytes: u64,
+    pub total_bytes: u64,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -333,6 +343,20 @@ pub fn profile_manifest_sha256() -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+pub fn vulkan_profile_manifest_sha256() -> String {
+    let mut manifest: Value =
+        serde_json::from_str(include_str!("../../../native/llama-worker/profile-v1.json"))
+            .expect("pinned CPU profile manifest");
+    manifest["id"] = json!(VULKAN_PROFILE);
+    manifest["qualification"] = json!("verified_locally_per_device");
+    manifest["gpu_layers"] = json!("fit_to_device_at_4096");
+    manifest["backend"] = json!("vulkan");
+    manifest["offload_kqv"] = json!(true);
+    manifest["op_offload"] = json!(true);
+    let bytes = serde_json::to_vec(&canonical_json(&manifest)).expect("profile manifest");
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 #[derive(Default)]
 struct StartupPipes {
     stdin: Mutex<Option<ChildStdin>>,
@@ -363,6 +387,8 @@ pub struct LocalRuntime {
     status: Status,
     deadline: Duration,
     last_metrics: Option<Metrics>,
+    backend_fault: bool,
+    vulkan: bool,
     author_access: AuthorAccess,
 }
 impl LocalRuntime {
@@ -398,6 +424,42 @@ impl LocalRuntime {
         expected_sha256: &str,
         cancel: impl Fn() -> bool,
     ) -> Result<Self, OwnedStartFailure> {
+        Self::spawn_packaged_worker(
+            "locallore-llama-worker.exe",
+            resource_dir,
+            model,
+            expected_sha256,
+            &cancel,
+        )
+    }
+
+    pub fn spawn_packaged_vulkan(
+        resource_dir: &Path,
+        model: &Path,
+        expected_sha256: &str,
+        cancel: impl Fn() -> bool,
+    ) -> Result<Self, OwnedStartFailure> {
+        Self::spawn_packaged_worker(
+            "locallore-llama-worker-vulkan.exe",
+            resource_dir,
+            model,
+            expected_sha256,
+            &cancel,
+        )
+        .map(|mut worker| {
+            worker.deadline = Duration::from_secs(20);
+            worker.vulkan = true;
+            worker
+        })
+    }
+
+    fn spawn_packaged_worker(
+        filename: &str,
+        resource_dir: &Path,
+        model: &Path,
+        expected_sha256: &str,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<Self, OwnedStartFailure> {
         if expected_sha256.len() != 64
             || !expected_sha256
                 .bytes()
@@ -406,10 +468,10 @@ impl LocalRuntime {
             return Err(OwnedStartFailure::BeforeChild(Error::InvalidRequest));
         }
         Self::spawn_checked_owned_cancelled(
-            &resource_dir.join("locallore-llama-worker.exe"),
+            &resource_dir.join(filename),
             model,
             Some(expected_sha256),
-            &cancel,
+            cancel,
         )
     }
     #[cfg(feature = "development-worker")]
@@ -550,7 +612,7 @@ impl LocalRuntime {
             .stderr(Stdio::piped());
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy().to_uppercase();
-            if ["LLAMA_", "GGML_", "HF_", "HUGGINGFACE_"]
+            if ["LLAMA_", "GGML_", "HF_", "HUGGINGFACE_", "VK_"]
                 .iter()
                 .any(|p| name.starts_with(p))
             {
@@ -597,6 +659,8 @@ impl LocalRuntime {
                 status: Status::Unloaded,
                 deadline: Duration::from_secs(60),
                 last_metrics: None,
+                backend_fault: false,
+                vulkan: false,
                 author_access: AuthorAccess::Disabled,
             },
         );
@@ -726,6 +790,9 @@ impl LocalRuntime {
         }
         self.status()
     }
+    pub fn accelerator_failed(&self) -> bool {
+        self.vulkan && (self.backend_fault || self.status == Status::Failed)
+    }
     pub fn last_metrics(&self) -> Option<&Metrics> {
         self.last_metrics.as_ref()
     }
@@ -822,6 +889,16 @@ impl LocalRuntime {
                         return Err(Error::Timeout);
                     }
                     if reply.status == "error" {
+                        self.backend_fault |= self.vulkan
+                            && matches!(
+                                reply.error.as_deref(),
+                                Some(
+                                    "context_failed"
+                                        | "decode_failed"
+                                        | "offload_failed"
+                                        | "runtime_failed"
+                                )
+                            );
                         return Err(match reply.error.as_deref() {
                             Some("cancelled") => Error::Cancelled,
                             Some("busy") => Error::Busy,
@@ -855,13 +932,32 @@ impl LocalRuntime {
         Err(error)
     }
     pub fn load(&mut self, cancel: impl Fn() -> bool) -> Result<Metrics, Error> {
+        self.load_reply(cancel).map(|r| r.metrics)
+    }
+
+    pub fn load_vulkan(&mut self, cancel: impl Fn() -> bool) -> Result<VulkanDevice, Error> {
+        let reply = self.load_reply(cancel)?;
+        let device: VulkanDevice =
+            serde_json::from_str(&reply.text).map_err(|_| Error::Protocol)?;
+        if device.device.trim().is_empty()
+            || device.device.len() > 192
+            || device.device.chars().any(char::is_control)
+            || device.free_bytes == 0
+            || device.free_bytes > device.total_bytes
+        {
+            return Err(Error::Protocol);
+        }
+        Ok(device)
+    }
+
+    fn load_reply(&mut self, cancel: impl Fn() -> bool) -> Result<GenerationResult, Error> {
         let result = self.call("load", None, cancel);
         // A cancelled load may have completed just before cancellation. Explicit unload is
         // required before claiming a clean unloaded state; discard the owner on uncertainty.
         match result {
             Ok(r) => {
                 self.status = Status::Loaded;
-                Ok(r.metrics)
+                Ok(r)
             }
             Err(e) => {
                 let _ = self.fail::<()>(e);
@@ -919,12 +1015,17 @@ impl LocalRuntime {
         if generation.schema.as_ref().is_some_and(|s| !s.is_object()) {
             return Err(Error::InvalidRequest);
         }
-        self.call_bounded(
+        if self.accelerator_failed() {
+            return Err(Error::WorkerUnavailable);
+        }
+        let result = self.call_bounded(
             "generate",
             Some(&generation),
             if author { bounds } else { PLAY_REPLY_BOUNDS },
             cancel,
-        )
+        );
+        self.backend_fault |= self.vulkan && matches!(result, Err(Error::Timeout));
+        result
     }
     pub fn unload(&mut self) -> Result<(), Error> {
         self.call("unload", None, || false)?;

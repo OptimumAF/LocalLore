@@ -5,36 +5,40 @@ use std::{collections::BTreeMap, path::Path};
 const MAX_KEY_BYTES: usize = 512;
 const MAX_STORE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ENTRIES: usize = 32_768;
+const ACCELERATION_KEY: &str = "locallore.native.hardware-acceleration.v1";
+const BUNDLED_MODEL_KEY: &str = "locallore.native.prefer-bundled-model.v1";
 
 type Snapshot = BTreeMap<String, String>;
 type Changes = BTreeMap<String, Option<String>>;
 
 fn allowed_key(key: &str) -> bool {
     key.len() <= MAX_KEY_BYTES
-        && (matches!(
-            key,
-            "locallore.creator.v1"
-                | "locallore.model-on-launch.v1"
-                | "locallore.reading-size.v1"
-                | "locallore.recent-sessions.v1"
-                | "locallore.session-previews.v1"
-                | "locallore.reader-notes.v1.global"
-        ) || [
-            "locallore.creator.cast-art.v1:",
-            "locallore.reader-notes.v1.story:",
-            "locallore.reader-notes.v1.title:",
-            "locallore.timeline-name.v1:",
-            "locallore.imported-episode.v1:",
-            "locallore.reader.response.v1.",
-            "locallore.reader.persona.v1:",
-            "locallore.reader.draft.v1:",
-            "locallore.reader.bookmark.v1:",
-        ]
-        .iter()
-        .any(|prefix| {
-            key.strip_prefix(prefix)
-                .is_some_and(|suffix| !suffix.is_empty())
-        }))
+        && (matches!(key, ACCELERATION_KEY | BUNDLED_MODEL_KEY)
+            || matches!(
+                key,
+                "locallore.creator.v1"
+                    | "locallore.model-on-launch.v1"
+                    | "locallore.reading-size.v1"
+                    | "locallore.recent-sessions.v1"
+                    | "locallore.session-previews.v1"
+                    | "locallore.reader-notes.v1.global"
+            )
+            || [
+                "locallore.creator.cast-art.v1:",
+                "locallore.reader-notes.v1.story:",
+                "locallore.reader-notes.v1.title:",
+                "locallore.timeline-name.v1:",
+                "locallore.imported-episode.v1:",
+                "locallore.reader.response.v1.",
+                "locallore.reader.persona.v1:",
+                "locallore.reader.draft.v1:",
+                "locallore.reader.bookmark.v1:",
+            ]
+            .iter()
+            .any(|prefix| {
+                key.strip_prefix(prefix)
+                    .is_some_and(|suffix| !suffix.is_empty())
+            }))
 }
 
 fn validate<'a>(
@@ -72,6 +76,37 @@ fn read(connection: &Connection) -> rusqlite::Result<Snapshot> {
 /// The archive subsequently matches each candidate against a verified accepted turn.
 pub(crate) fn archive_snapshot(path: &Path) -> Result<Snapshot, String> {
     exchange(path, Snapshot::new(), Changes::new()).map_err(str::to_owned)
+}
+
+pub(crate) fn local_model_preferences(path: &Path) -> (bool, bool) {
+    let snapshot = archive_snapshot(path).unwrap_or_default();
+    (
+        snapshot
+            .get(ACCELERATION_KEY)
+            .is_some_and(|mode| mode == "cpu_only"),
+        snapshot
+            .get(BUNDLED_MODEL_KEY)
+            .is_some_and(|value| value == "true"),
+    )
+}
+
+pub(crate) fn set_hardware_acceleration(path: &Path, cpu_only: bool) -> Result<(), String> {
+    let mode = if cpu_only { "cpu_only" } else { "auto" };
+    set_local_model_preference(path, ACCELERATION_KEY, mode)
+}
+
+pub(crate) fn prefer_bundled_model(path: &Path) -> Result<(), String> {
+    set_local_model_preference(path, BUNDLED_MODEL_KEY, "true")
+}
+
+fn set_local_model_preference(path: &Path, key: &str, value: &str) -> Result<(), String> {
+    exchange(
+        path,
+        Snapshot::new(),
+        Changes::from([(key.into(), Some(value.into()))]),
+    )
+    .map(|_| ())
+    .map_err(str::to_owned)
 }
 
 fn exchange(path: &Path, seed: Snapshot, changes: Changes) -> Result<Snapshot, &'static str> {
@@ -165,12 +200,7 @@ pub(crate) async fn player_preferences(
     changes: Option<Changes>,
     seed: Option<Snapshot>,
 ) -> Result<Snapshot, String> {
-    player_preferences_for_player(
-        window.label(),
-        workspace.inner(),
-        changes,
-        seed,
-    ).await
+    player_preferences_for_player(window.label(), workspace.inner(), changes, seed).await
 }
 
 pub(crate) async fn player_preferences_for_player(
@@ -179,18 +209,25 @@ pub(crate) async fn player_preferences_for_player(
     changes: Option<Changes>,
     seed: Option<Snapshot>,
 ) -> Result<Snapshot, String> {
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    if [ACCELERATION_KEY, BUNDLED_MODEL_KEY].iter().any(|key| {
+        changes.as_ref().is_some_and(|m| m.contains_key(*key))
+            || seed.as_ref().is_some_and(|m| m.contains_key(*key))
+    }) {
+        return Err("InvalidInput".into());
+    }
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let lease = workspace.lease.clone();
     let path = workspace
         .path
         .with_file_name(selected_story_preference::FILE_NAME);
     tauri::async_runtime::spawn_blocking(move || {
         lease.dispatch(epoch, || {
-            exchange(&path, seed.unwrap_or_default(), changes.unwrap_or_default())
-                .map_err(str::to_owned)
+            let mut snapshot =
+                exchange(&path, seed.unwrap_or_default(), changes.unwrap_or_default())
+                    .map_err(str::to_owned)?;
+            snapshot.remove(ACCELERATION_KEY);
+            snapshot.remove(BUNDLED_MODEL_KEY);
+            Ok(snapshot)
         })
     })
     .await

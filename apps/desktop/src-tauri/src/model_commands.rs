@@ -162,6 +162,54 @@ pub(crate) async fn model_load_for_player(
         .await
         .map_err(|_| "Internal".to_owned())?
 }
+
+#[tauri::command]
+pub async fn set_hardware_acceleration(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, WorkspaceState>,
+    models: tauri::State<'_, Arc<ModelManager>>,
+    mode: crate::models::Mode,
+) -> Result<Value, String> {
+    change_model(window.label(), workspace.inner(), models.inner(), crate::models::ModelLoad::SetAcceleration(mode)).await
+}
+
+#[tauri::command]
+pub async fn retry_hardware_acceleration(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, WorkspaceState>,
+    models: tauri::State<'_, Arc<ModelManager>>,
+) -> Result<Value, String> {
+    change_model(window.label(), workspace.inner(), models.inner(), crate::models::ModelLoad::RetryAcceleration).await
+}
+
+#[tauri::command]
+pub async fn use_bundled_model(
+    window: tauri::WebviewWindow,
+    workspace: tauri::State<'_, WorkspaceState>,
+    models: tauri::State<'_, Arc<ModelManager>>,
+) -> Result<Value, String> {
+    change_model(window.label(), workspace.inner(), models.inner(), crate::models::ModelLoad::Bundled).await
+}
+
+async fn change_model(
+    label: &str,
+    workspace: &WorkspaceState,
+    models: &Arc<ModelManager>,
+    request: crate::models::ModelLoad,
+) -> Result<Value, String> {
+    #[cfg(feature = "dev-harness")]
+    if crate::comparison_run_native_harness::scene_requested() {
+        return Err("Forbidden".into());
+    }
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
+    let host = workspace.get(epoch).await?;
+    let lease = workspace.lease.clone();
+    let manager = models.clone();
+    tauri::async_runtime::spawn_blocking(move || manager.load_model(&host, &lease, epoch, request))
+        .await
+        .map_err(|_| "Internal".to_owned())?
+}
+
 #[tauri::command]
 pub async fn model_unload(
     window: tauri::WebviewWindow,

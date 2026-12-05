@@ -164,9 +164,30 @@ try {
     });
     await recovery.waitFor();
     assert.match(await status.textContent(), /Model needs attention/);
+    await page.getByRole("button", { name: "Use included model" }).click();
+    await complete({
+        bundled: true,
+        loaded: true,
+        resident: true,
+        phase: "loaded",
+        backend: "cpu",
+        error: null,
+    });
+    await status.filter({ hasText: "Active backend: CPU" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.fixture.commands.at(-1)), [
+        "use_bundled_model",
+        {},
+    ]);
     await publish({ bundled: true });
     await recovery.waitFor({ state: "detached" });
-    await publish({ bundled: false, import_failure_stage: "verification" });
+    await publish({
+        bundled: false,
+        loaded: false,
+        resident: false,
+        phase: "failed",
+        error: "ModelInvalid",
+        import_failure_stage: "verification",
+    });
     await page
         .getByText("The selected file did not match", { exact: false })
         .waitFor();

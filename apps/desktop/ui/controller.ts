@@ -2111,6 +2111,10 @@ export class Controller {
             this.native("retry_hardware_acceleration"),
         );
     }
+    async useBundledModel() {
+        if (this.state.pending || !this.state.model?.bundled_available) return;
+        return this.runModelOperation(() => this.native("use_bundled_model"));
+    }
     private async runModelOperation(invoke: () => Promise<unknown>) {
         if (this.state.modelBusy || this.state.disposed) return;
         const operation = {

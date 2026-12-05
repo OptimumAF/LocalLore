@@ -125,6 +125,16 @@ export function PlayerModelSettings({
                 )
             )}
             <div className="shell-actions">
+                {offerBundled && (
+                    <button
+                        type="button"
+                        className="shell-secondary"
+                        disabled={s.pending !== null}
+                        onClick={() => void c.useBundledModel()}
+                    >
+                        Use included model
+                    </button>
+                )}
                 {model?.resident ? (
                     <button
                         type="button"

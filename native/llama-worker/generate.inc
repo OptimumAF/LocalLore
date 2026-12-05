@@ -33,6 +33,9 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
     }
     const int max_tokens = limits.output_tokens;
     if (tokens.empty() || tokens.size() + max_tokens > 4096) throw failure("context_limit");
+#ifdef LOCALLORE_VULKAN_WORKER
+    auto cp = vulkan_context_params();
+#else
     auto cp = llama_context_default_params();
     cp.n_ctx = 4096;
     cp.n_batch = 512;
@@ -42,10 +45,16 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
     cp.offload_kqv = false;
     cp.op_offload = false;
     cp.no_perf = true;
+#endif
     cp.abort_callback = [](void *) { const bool stop=interrupted(); if(stop) ++abort_callbacks; return stop; };
     using context_ptr = std::unique_ptr<llama_context, decltype(&llama_free)>;
     context_ptr ctx(llama_init_from_model(model, cp), llama_free);
     if (!ctx) throw failure("context_failed");
+#ifdef LOCALLORE_VULKAN_WORKER
+    const auto memory = llama_get_memory_breakdown(ctx.get());
+    const auto allocation = memory.find(ggml_backend_dev_buffer_type(running_device));
+    if (allocation == memory.end() || allocation->second.model == 0) throw failure("offload_failed");
+#endif
     common_params_sampling sp;
     sp.seed = 42;
     sp.temp = 0.7f;

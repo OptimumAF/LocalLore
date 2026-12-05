@@ -2,7 +2,7 @@
 //! Optional shared-engine provider. This adapter never validates or commits canonical outcomes.
 use crate::{
     resource_metrics::Sampler, AuthorAccess, Error as RuntimeError, Generation, LocalRuntime,
-    Metrics, ReplyBounds, ResourceMetrics, Role, PLAY_REPLY_BOUNDS, PROFILE,
+    Metrics, ReplyBounds, ResourceMetrics, Role, PLAY_REPLY_BOUNDS, PROFILE, VULKAN_PROFILE,
 };
 use crate::{
     role_metrics::digest, AdapterError, AdapterTerminal, MetricRole, NativeTerminal, RoleMetrics,
@@ -91,7 +91,12 @@ struct CompiledCall {
     lane: Lane,
     reply: ReplyBounds,
 }
+#[cfg(all(test, feature = "development-worker"))]
 fn compile(request: &GenerationRequest) -> Result<CompiledCall, Error> {
+    compile_for_profile(request, PROFILE)
+}
+
+fn compile_for_profile(request: &GenerationRequest, profile: &str) -> Result<CompiledCall, Error> {
     let Input::Structured {
         role,
         prompt,
@@ -113,7 +118,8 @@ fn compile(request: &GenerationRequest) -> Result<CompiledCall, Error> {
     };
     let author = lane == Lane::InitialWorld;
     if request.version != 1
-        || request.model_profile != PROFILE
+        || request.model_profile != profile
+        || (author && profile != PROFILE)
         || prompt.is_empty()
         || prompt.contains('\0')
         || !schema.is_object()
@@ -185,6 +191,7 @@ struct Outcome {
     failure: Option<RuntimeError>,
     native: NativeTerminal,
     resources: Option<ResourceMetrics>,
+    accelerator_failed: bool,
 }
 impl Outcome {
     fn unavailable(failure: RuntimeError, native: NativeTerminal) -> Self {
@@ -198,6 +205,7 @@ impl Outcome {
             failure: Some(failure),
             native,
             resources: None,
+            accelerator_failed: false,
         }
     }
 }
@@ -296,10 +304,12 @@ struct Job {
 /// repeated identical polls are idempotent. A new turn needs a fresh provider from the factory.
 pub struct RuntimeProvider {
     runtime: SharedRuntime,
+    profile: &'static str,
     active: Option<Job>,
     completed: Option<(Identity, Result<Vec<u8>, Error>)>,
     metrics: Option<Metrics>,
     failure: Option<RuntimeError>,
+    accelerator_failed: bool,
     poisoned: bool,
     directors_started: u8,
     log: Option<RoleMetricsLog>,
@@ -311,10 +321,12 @@ impl RuntimeProvider {
     pub fn new(runtime: SharedRuntime) -> Self {
         Self {
             runtime,
+            profile: PROFILE,
             active: None,
             completed: None,
             metrics: None,
             failure: None,
+            accelerator_failed: false,
             poisoned: false,
             directors_started: 0,
             log: None,
@@ -322,6 +334,11 @@ impl RuntimeProvider {
             author_access: AuthorAccess::Disabled,
             lane: None,
         }
+    }
+    pub fn new_vulkan(runtime: SharedRuntime) -> Self {
+        let mut provider = Self::new(runtime);
+        provider.profile = VULKAN_PROFILE;
+        provider
     }
     /// Optional passive per-turn recorder; all log loss is independent of inference results.
     pub fn with_metrics(runtime: SharedRuntime, log: RoleMetricsLog) -> Self {
@@ -402,6 +419,7 @@ impl RuntimeProvider {
         } = call;
         self.metrics = None;
         self.failure = None;
+        self.accelerator_failed = false;
         let observation = if lane == Lane::InitialWorld {
             if let Some(log) = &self.log {
                 log.author_unavailable();
@@ -453,7 +471,11 @@ impl RuntimeProvider {
                 }
                 let sampler = sample_resources.then(|| Sampler::start(&guard.child));
                 let previous = guard.deadline;
-                guard.deadline = deadline;
+                guard.deadline = if guard.vulkan {
+                    deadline.min(previous)
+                } else {
+                    deadline
+                };
                 let result = guard.generate_bounded(generation, reply, || {
                     local.is_cancelled() || external.is_cancelled()
                 });
@@ -466,11 +488,16 @@ impl RuntimeProvider {
                     Err(RuntimeError::Timeout) => NativeTerminal::Timeout,
                     Err(_) => NativeTerminal::Failed,
                 };
+                let accelerator_failed = guard.accelerator_failed()
+                    && result
+                        .as_ref()
+                        .is_err_and(|error| *error != RuntimeError::Cancelled);
                 let (result, failure) = match result {
                     Ok(r) if r.text.len() <= bytes => (Ok(r.text.into_bytes()), None),
                     Ok(_) => (Err(Error::TooLarge), None),
                     Err(e) => (
                         Err(match e {
+                            _ if accelerator_failed => Error::Provider,
                             RuntimeError::Cancelled => Error::Cancelled,
                             RuntimeError::Timeout => Error::Timeout,
                             RuntimeError::InvalidRequest => Error::Rule,
@@ -486,6 +513,7 @@ impl RuntimeProvider {
                     failure,
                     native,
                     resources,
+                    accelerator_failed,
                 });
             });
         let worker = match worker {
@@ -499,6 +527,7 @@ impl RuntimeProvider {
                             failure: None,
                             native: NativeTerminal::NotRun,
                             resources: None,
+                            accelerator_failed: false,
                         },
                         AdapterTerminal::Failed,
                         Some(AdapterError::Provider),
@@ -521,6 +550,10 @@ impl RuntimeProvider {
     }
 }
 impl InferenceProvider for RuntimeProvider {
+    fn accelerator_failed(&self) -> bool {
+        self.accelerator_failed
+    }
+
     fn poll(
         &mut self,
         request: &GenerationRequest,
@@ -530,7 +563,7 @@ impl InferenceProvider for RuntimeProvider {
             self.metrics = None;
             return Poll::Ready(Err(Error::RetryMismatch));
         }
-        let call = match compile(request) {
+        let call = match compile_for_profile(request, self.profile) {
             Ok(value) => value,
             Err(error) => {
                 self.metrics = None;
@@ -636,6 +669,7 @@ impl InferenceProvider for RuntimeProvider {
         }
         self.metrics = result.metrics.clone();
         self.failure = result.failure;
+        self.accelerator_failed = result.accelerator_failed && !cancel.is_cancelled();
         if cancel.is_cancelled() {
             result.result = Err(Error::Cancelled);
         }
@@ -704,6 +738,29 @@ mod tests {
         let (mut runtime, dir) = crate::tests::fixture(mode);
         runtime.load(|| false).unwrap();
         (Arc::new(Mutex::new(runtime)), dir)
+    }
+    #[test]
+    fn worker_exit_signals_recovery_only_for_the_accelerated_profile() {
+        for vulkan in [false, true] {
+            let (owner, directory) = owner("generation-exit");
+            owner.lock().unwrap().vulkan = vulkan;
+            let mut request = request("director");
+            let mut provider = if vulkan {
+                request.model_profile = VULKAN_PROFILE.into();
+                RuntimeProvider::new_vulkan(owner.clone())
+            } else {
+                RuntimeProvider::new(owner.clone())
+            };
+            assert_eq!(
+                poll_to_ready(&mut provider, &request, &Cancellation::default()),
+                Err(Error::Provider)
+            );
+            assert_eq!(provider.accelerator_failed(), vulkan);
+            drop(provider);
+            owner.lock().unwrap().terminate_and_reap().unwrap();
+            drop(owner);
+            std::fs::remove_dir_all(directory).unwrap();
+        }
     }
     #[test]
     fn resource_sampling_is_opt_in_per_role_cached_and_cancellation_drains() {

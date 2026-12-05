@@ -59,9 +59,17 @@ static json parse(const std::string & raw) {
         return true;
     });
 }
+#ifdef LOCALLORE_VULKAN_WORKER
+#include "vulkan.inc"
+#endif
 #include "generate.inc"
 
 static int worker(const std::string & model_path) {
+#ifdef LOCALLORE_VULKAN_WORKER
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    // Resolve the OS loader from System32, with no search of player directories.
+    if (!LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 3;
+#endif
     common_log_pause(common_log_main());
     llama_log_set([](ggml_log_level,const char *,void *){},nullptr);
     llama_backend_init();
@@ -109,7 +117,16 @@ static int worker(const std::string & model_path) {
                     if (op=="load") {
                         if (model) throw failure("busy");
                         const auto started=clock_type::now();
-                        auto mp=llama_model_default_params(); mp.n_gpu_layers=0;
+                        auto mp=llama_model_default_params();
+#ifdef LOCALLORE_VULKAN_WORKER
+                        auto offload = fit_vulkan(model_path, mp);
+                        mp.devices = offload.devices.data();
+                        mp.tensor_split = offload.tensor_split.data();
+                        mp.tensor_buft_overrides = offload.overrides.data();
+                        running_device = offload.devices[0];
+#else
+                        mp.n_gpu_layers=0;
+#endif
                         mp.progress_callback=[](float,void *) { const bool stop=interrupted(); if(stop) ++abort_callbacks; return !stop; };
                         model.reset(llama_model_load_from_file(model_path.c_str(),mp));
                         checkpoint();
@@ -117,6 +134,9 @@ static int worker(const std::string & model_path) {
                         ++model_loads;
                         result=response(nullptr); result["metrics"]["load_ms"]=elapsed(started);
                         result["metrics"]["total_ms"]=elapsed(started);
+#ifdef LOCALLORE_VULKAN_WORKER
+                        result["text"] = offload.details.dump();
+#endif
                     } else result=generate(model.get(),req["generation"],limits);
                 } catch (const failure & e) { result=response(e.what()); }
                   catch (...) { result=response("runtime_failed"); }

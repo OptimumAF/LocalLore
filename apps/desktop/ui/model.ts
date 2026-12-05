@@ -344,6 +344,7 @@ export type NativeAction =
     | "model_cancel"
     | "set_hardware_acceleration"
     | "retry_hardware_acceleration"
+    | "use_bundled_model"
     | "inspection_database_preview"
     | "inspection_preview"
     | "inspection_save"

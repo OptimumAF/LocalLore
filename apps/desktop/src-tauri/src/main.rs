@@ -41,6 +41,7 @@ mod generation_admission_review;
 mod lease;
 mod memory_inspection_commands;
 mod memory_maintenance_commands;
+mod model_acceleration;
 mod model_commands;
 mod models;
 mod player_preferences;
@@ -648,6 +649,9 @@ fn main() {
             portable_title::portable_title_select,
             portable_title::portable_title_export,
             model_commands::model_load,
+            model_commands::set_hardware_acceleration,
+            model_commands::retry_hardware_acceleration,
+            model_commands::use_bundled_model,
             model_commands::model_unload,
             model_commands::model_cancel,
             export_commands::inspection_preview,
@@ -720,6 +724,9 @@ fn main() {
         portable_title::portable_title_select,
         portable_title::portable_title_export,
         model_commands::model_load,
+        model_commands::set_hardware_acceleration,
+        model_commands::retry_hardware_acceleration,
+        model_commands::use_bundled_model,
         model_commands::model_unload,
         model_commands::model_cancel,
         export_commands::inspection_preview,
@@ -804,9 +811,10 @@ fn main() {
             } else {
                 model_root
             };
-            app.manage(Arc::new(models::ModelManager::new(
+            app.manage(Arc::new(models::ModelManager::desktop(
                 model_root,
                 app.path().resource_dir()?.join("runtime"),
+                path.with_file_name(selected_story_preference::FILE_NAME),
             )));
             app.manage(Arc::new(evaluation::EvaluationManager::new(
                 path.parent()

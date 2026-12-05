@@ -29,6 +29,41 @@ fn tokens(s: &str) -> Vec<String> {
         .map(str::to_lowercase)
         .collect()
 }
+/// Keep the current addressee when a question names somebody who might
+/// perform a check. Simultaneous work instructions still go to the helper.
+pub(super) fn inspection_permission<'name, 'draft>(
+    draft: &'draft str,
+    addressee: &'name str,
+    names: impl Iterator<Item = &'name str> + Clone,
+) -> Option<(&'name str, &'draft str)> {
+    let (question, tail) = draft.trim().split_once('?')?;
+    let tail = tail.trim().trim_end_matches('.');
+    if !tail.is_empty() && (!tail.to_ascii_lowercase().starts_with("i can ")
+        || tail.contains(['.', '?', '!', ';', '\n']))
+    {
+        return None;
+    }
+    if question.contains(['.', '!', ';', '"', '“', '”', '\n']) {
+        return None;
+    }
+    let low = question.to_ascii_lowercase();
+    if [" while i ", " while you ", " if i ", " if you ", " and i ", " and you ", " meanwhile i "]
+        .iter().any(|part| low.contains(part))
+    {
+        return None;
+    }
+    let (name, task) = Engine::named_work_actor(question, names.chain(std::iter::once(addressee)))?;
+    let topic = tokens(task);
+    let inspecting = match topic.first()?.as_str() {
+        "inspect" | "examine" => true,
+        "check" => topic.get(1).is_some_and(|word| !matches!(word.as_str(), "with" | "in" | "if" | "whether")),
+        "look" => topic.get(1).is_some_and(|word| matches!(word.as_str(), "at" | "over" | "inside")),
+        "take" => topic.last().is_some_and(|word| word == "look"),
+        _ => false,
+    };
+    (name != addressee && inspecting && task.chars().count() <= 100).then_some((name, task))
+}
+
 fn at(words: &[String], name: &str) -> Option<usize> {
     let n = tokens(name);
     if n.is_empty() {
@@ -251,8 +286,14 @@ pub(crate) async fn creator_named_parties_for_player(
         }) {
             return None;
         }
-        let named_work = Engine::named_work_actor(&draft, people.iter().map(|person| person.name.as_str()))
-            .and_then(|(name, _)| people.iter().find(|person| person.name == name));
+        let other_names = || people.iter().filter(|person| person.id != operator.id)
+            .map(|person| person.name.as_str());
+        let named_work = if inspection_permission(&draft, &operator.name, other_names()).is_some() {
+            None
+        } else {
+            Engine::named_work_actor(&draft, people.iter().map(|person| person.name.as_str()))
+                .and_then(|(name, _)| people.iter().find(|person| person.name == name))
+        };
         let leading = vocative
             .or(trailing)
             .or_else(|| mentions.iter().find(|(i, person)| {

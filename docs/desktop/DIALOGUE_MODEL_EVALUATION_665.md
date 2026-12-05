@@ -63,7 +63,7 @@ A separate spot check of the unchanged packaged CPU worker completed both contro
 | Gemma 3 4B Instruct Q4_K_M | CPU | 8.23 / 7.38 | 26.13 / 24.85 | 4.41 GiB |
 | Gemma 3 4B Instruct Q4_K_M | RTX 3080 | 11.20 / 11.11 | 16.10 / 12.68 | 4.24 GiB |
 
-On CPU, Castor v1a's first thinking run decoded all 350 allowed tokens at **9.26 tok/s** and spent **37.78 seconds** decoding without completing the thinking channel. The terminal response was `incomplete_thinking` after 50.81 seconds including load and prefill; the warm run reached the 60-second operation deadline. Neither produced a player-visible answer.
+Castor v1a's first CPU thinking run decoded all 350 allowed tokens at **9.26 tok/s** and spent **37.78 seconds** decoding without completing the thinking channel. The terminal response was `incomplete_thinking` after 50.81 seconds including load and prefill; the warm run reached the 60-second operation deadline. On the RTX 3080, the two samples used all 350 tokens at **6.28 / 6.48 tok/s**, spent **55.76 / 54.02 seconds** decoding, and returned `incomplete_thinking` after **59.02 / 54.49 seconds** including cold load on the first sample. None of the four runs produced a player-visible answer.
 
 ## What the models wrote
 

@@ -908,13 +908,14 @@ impl ModelManager {
                             )
                         }),
                         Arc::new(move |turn_cancel| {
-                            manager.upgrade().ok_or("Closed")?.recover_cpu(
+                            let (profile, cpu) = manager.upgrade().ok_or("Closed")?.recover_cpu(
                                 &failed_owner,
                                 &lease,
                                 epoch,
                                 &path,
                                 turn_cancel,
-                            )
+                            )?;
+                            Ok((profile, provider_factory(cpu)))
                         }),
                     )?;
                 } else {
@@ -1098,7 +1099,7 @@ impl ModelManager {
         epoch: u64,
         path: &Path,
         turn_cancel: &AtomicBool,
-    ) -> Result<(PlayProfile, locallore::host::ProviderFactory), String> {
+    ) -> Result<(PlayProfile, SharedRuntime), String> {
         let (job, operation_cancel, owner) = lease.dispatch(epoch, || {
             let mut s = self.inner.lock().map_err(|_| "Internal")?;
             let owner = s.runtime.clone().ok_or("Closed")?;
@@ -1147,7 +1148,7 @@ impl ModelManager {
                 s.acceleration_status = Some("Vulkan stopped. Using CPU.");
                 Ok(())
             })?;
-            Ok((profile, provider_factory(cpu)))
+            Ok((profile, cpu))
         })();
         if let Err(cause) = &result {
             if let Err(error) = self.clear_failed_startup(job, cause) {
@@ -1177,7 +1178,7 @@ impl ModelManager {
         if !fault {
             return Ok(false);
         }
-        let (profile, provider) = self.recover_cpu(
+        let (profile, cpu) = self.recover_cpu(
             &Arc::downgrade(failed),
             lease,
             epoch,
@@ -1189,12 +1190,15 @@ impl ModelManager {
             if active.closing.is_some()
                 || active.starting.is_some()
                 || active.phase != "loaded"
-                || active.profile.as_ref() != Some(&profile)
+                || !active
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|owner| Arc::ptr_eq(owner, &cpu))
             {
                 return Err("Closed".into());
             }
             drop(active);
-            host.configure_local_provider(profile, provider)
+            host.configure_local_provider(profile, provider_factory(cpu))
         })?;
         Ok(true)
     }

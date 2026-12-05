@@ -177,7 +177,7 @@ def main():
                 continue
             for thinking in model["thinking_modes"]:
                 selected = cases if not thinking else [
-                    {**test, "max_tokens": 350} for test in cases if test["schema"] is None
+                    {**test, "max_tokens": 350} for test in cases[:2]
                 ]
                 row = measure(args.worker.resolve(), model_path.resolve(), args.adapter, thinking, selected)
                 row.update(

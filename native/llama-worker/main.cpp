@@ -37,6 +37,9 @@ static clock_type::time_point deadline;
 static std::atomic<uint32_t> model_loads{0}, contexts_created{0};
 static std::atomic<uint32_t> abort_callbacks{0};
 static std::mutex output_lock;
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+static bool evaluation_thinking = false;
+#endif
 static bool interrupted() { return cancelled.load() || clock_type::now() >= deadline; }
 static void checkpoint() { if (interrupted()) throw failure("cancelled"); }
 static double elapsed(clock_type::time_point start) { return std::chrono::duration<double,std::milli>(clock_type::now()-start).count(); }
@@ -153,6 +156,9 @@ static int worker(const std::string & model_path) {
 }
 #ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    if (argc==4 && std::wstring(argv[3])==L"--thinking") { evaluation_thinking = true; --argc; }
+#endif
     if (argc!=3 || std::wstring(argv[1])!=L"--model") return 2;
     const int count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[2],-1,nullptr,0,nullptr,nullptr);
     if (!count) return 2;
@@ -161,5 +167,11 @@ int wmain(int argc,wchar_t **argv) {
     return worker(path);
 }
 #else
-int main(int argc,char **argv) { if (argc!=3 || std::string(argv[1])!="--model") return 2; return worker(argv[2]); }
+int main(int argc,char **argv) {
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    if (argc==4 && std::string(argv[3])=="--thinking") { evaluation_thinking = true; --argc; }
+#endif
+    if (argc!=3 || std::string(argv[1])!="--model") return 2;
+    return worker(argv[2]);
+}
 #endif

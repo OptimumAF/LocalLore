@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$CmakePath,
     [string]$VisualStudioPath = 'C:/Program Files/Microsoft Visual Studio/2022/Community',
     [switch]$SchemaTest,
-    [switch]$Vulkan
+    [switch]$Vulkan,
+    [switch]$DialogueEvaluation
 )
 $ErrorActionPreference = 'Stop'
 $taskSource = (Resolve-Path -LiteralPath $SourceDir).Path
@@ -14,7 +15,8 @@ if (-not (Test-Path -LiteralPath $taskNinja)) { throw 'Ninja must accompany CMak
 Import-Module (Join-Path $VisualStudioPath 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
 Enter-VsDevShell -VsInstallPath $VisualStudioPath -SkipAutomaticLocation -Arch amd64 -HostArch amd64
 $vulkanBuild = if ($Vulkan) { 'ON' } else { 'OFF' }
-& $taskCmake -S $PSScriptRoot -B $BuildDir -G Ninja "-DCMAKE_MAKE_PROGRAM=$taskNinja" "-DLLAMA_SOURCE_DIR=$taskSource" -DCMAKE_BUILD_TYPE=Release "-DLOCALLORE_VULKAN_WORKER=$vulkanBuild"
+$dialogueBuild = if ($DialogueEvaluation) { 'ON' } else { 'OFF' }
+& $taskCmake -S $PSScriptRoot -B $BuildDir -G Ninja "-DCMAKE_MAKE_PROGRAM=$taskNinja" "-DLLAMA_SOURCE_DIR=$taskSource" -DCMAKE_BUILD_TYPE=Release "-DLOCALLORE_VULKAN_WORKER=$vulkanBuild" "-DLOCALLORE_DIALOGUE_EVALUATION=$dialogueBuild"
 if ($LASTEXITCODE -ne 0) { throw 'llama worker configuration failed' }
 & $taskCmake --build $BuildDir --target locallore-llama-worker --parallel 4
 if ($LASTEXITCODE -ne 0) { throw 'llama worker build failed' }

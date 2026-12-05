@@ -282,6 +282,15 @@ fn hash_file(file: &mut File, error: Error, cancel: &impl Fn() -> bool) -> Resul
     Ok(format!("{:x}", digest.finalize()))
 }
 fn verified_model(path: &Path, cancel: &impl Fn() -> bool) -> Result<PinnedFile, Error> {
+    verified_model_identity(path, MODEL_BYTES, MODEL_SHA256, cancel)
+}
+
+fn verified_model_identity(
+    path: &Path,
+    bytes: u64,
+    digest: &str,
+    cancel: &impl Fn() -> bool,
+) -> Result<PinnedFile, Error> {
     if cancel() {
         return Err(Error::Cancelled);
     }
@@ -291,8 +300,8 @@ fn verified_model(path: &Path, cancel: &impl Fn() -> bool) -> Result<PinnedFile,
         .metadata()
         .map_err(|_| Error::ModelInvalid)?
         .len()
-        != MODEL_BYTES
-        || hash_file(&mut pinned.file, Error::ModelInvalid, cancel)? != MODEL_SHA256
+        != bytes
+        || hash_file(&mut pinned.file, Error::ModelInvalid, cancel)? != digest
     {
         return Err(Error::ModelInvalid);
     }
@@ -478,6 +487,37 @@ impl LocalRuntime {
     pub fn spawn_development(executable: &Path, model: &Path) -> Result<Self, Error> {
         Self::spawn_cancelled(executable, model, &|| false)
     }
+
+    /// Command-line evaluation only. Production and renderer entry points use
+    /// the fixed packaged methods with the bundled model identity.
+    #[cfg(feature = "development-worker")]
+    pub fn spawn_dialogue_evaluation(
+        executable: &Path,
+        model: &Path,
+        model_sha256: &str,
+        model_bytes: u64,
+        expected_worker_sha256: &str,
+    ) -> Result<Self, Error> {
+        let valid_digest = |hash: &str| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        if !valid_digest(model_sha256)
+            || !valid_digest(expected_worker_sha256)
+            || !(1..=6 * 1024 * 1024 * 1024).contains(&model_bytes)
+            || !matches!(
+                executable.file_name().and_then(|name| name.to_str()),
+                Some("locallore-dialogue-eval-cpu.exe" | "locallore-dialogue-eval-vulkan.exe")
+            )
+        {
+            return Err(Error::InvalidRequest);
+        }
+        let model = verified_model_identity(model, model_bytes, model_sha256, &|| false)?;
+        Self::start_verified_worker(executable, model, Some(expected_worker_sha256), &|| false)
+            .map_err(OwnedStartFailure::legacy)
+    }
     /// Fixed synthetic protocol owner for cross-crate ownership tests only.
     /// No caller path, executable, mode, arguments or model artifact is accepted.
     #[cfg(feature = "development-worker")]
@@ -557,6 +597,15 @@ impl LocalRuntime {
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, OwnedStartFailure> {
         let model = verified_model(model, cancel).map_err(OwnedStartFailure::BeforeChild)?;
+        Self::start_verified_worker(executable, model, expected_sha256, cancel)
+    }
+
+    fn start_verified_worker(
+        executable: &Path,
+        model: PinnedFile,
+        expected_sha256: Option<&str>,
+        cancel: &impl Fn() -> bool,
+    ) -> Result<Self, OwnedStartFailure> {
         if cancel() {
             return Err(OwnedStartFailure::BeforeChild(Error::Cancelled));
         }

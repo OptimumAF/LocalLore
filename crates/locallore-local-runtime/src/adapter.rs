@@ -304,7 +304,7 @@ struct Job {
 /// repeated identical polls are idempotent. A new turn needs a fresh provider from the factory.
 pub struct RuntimeProvider {
     runtime: SharedRuntime,
-    profile: &'static str,
+    profile: std::borrow::Cow<'static, str>,
     active: Option<Job>,
     completed: Option<(Identity, Result<Vec<u8>, Error>)>,
     metrics: Option<Metrics>,
@@ -321,7 +321,7 @@ impl RuntimeProvider {
     pub fn new(runtime: SharedRuntime) -> Self {
         Self {
             runtime,
-            profile: PROFILE,
+            profile: PROFILE.into(),
             active: None,
             completed: None,
             metrics: None,
@@ -337,7 +337,7 @@ impl RuntimeProvider {
     }
     pub fn new_vulkan(runtime: SharedRuntime) -> Self {
         let mut provider = Self::new(runtime);
-        provider.profile = VULKAN_PROFILE;
+        provider.profile = VULKAN_PROFILE.into();
         provider
     }
     /// Optional passive per-turn recorder; all log loss is independent of inference results.
@@ -350,6 +350,16 @@ impl RuntimeProvider {
     pub fn with_resource_metrics(runtime: SharedRuntime, log: RoleMetricsLog) -> Self {
         let mut provider = Self::with_metrics(runtime, log);
         provider.sample_resources = true;
+        provider
+    }
+    #[cfg(feature = "development-worker")]
+    pub fn with_dialogue_metrics(
+        runtime: SharedRuntime,
+        profile_id: String,
+        log: RoleMetricsLog,
+    ) -> Self {
+        let mut provider = Self::with_resource_metrics(runtime, log);
+        provider.profile = profile_id.into();
         provider
     }
     pub fn metrics(&self) -> Option<&Metrics> {
@@ -563,7 +573,7 @@ impl InferenceProvider for RuntimeProvider {
             self.metrics = None;
             return Poll::Ready(Err(Error::RetryMismatch));
         }
-        let call = match compile_for_profile(request, self.profile) {
+        let call = match compile_for_profile(request, &self.profile) {
             Ok(value) => value,
             Err(error) => {
                 self.metrics = None;

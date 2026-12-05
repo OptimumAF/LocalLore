@@ -7,9 +7,9 @@
 
 static ggml_backend_dev_t running_device = nullptr;
 
-static llama_context_params vulkan_context_params() {
+static llama_context_params vulkan_context_params(uint32_t context_tokens) {
     auto cp = llama_context_default_params();
-    cp.n_ctx = 4096;
+    cp.n_ctx = context_tokens;
     cp.n_batch = 512;
     cp.n_ubatch = 512;
     cp.n_threads = 4;
@@ -28,7 +28,7 @@ struct VulkanOffload {
     json details;
 };
 
-static VulkanOffload fit_vulkan(const std::string & path, llama_model_params & params) {
+static VulkanOffload fit_vulkan(const std::string & path, llama_model_params & params, uint32_t context_tokens) {
     constexpr size_t mib = 1024 * 1024;
     constexpr size_t device_reserve = 256 * mib;
     constexpr size_t host_reserve = 1536 * mib;
@@ -57,7 +57,7 @@ static VulkanOffload fit_vulkan(const std::string & path, llama_model_params & p
         if (usable <= device_reserve) continue;
 
         auto mp = params;
-        auto cp = vulkan_context_params();
+        auto cp = vulkan_context_params(context_tokens);
         mp.devices = candidate.devices.data();
         // llama.cpp estimates the weights, KV and graph buffers together at the
         // actual play context, and fits partial layer offload when full won't fit.

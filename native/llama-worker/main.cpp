@@ -9,6 +9,7 @@
 #include "schema_order.h"
 #include "worker_launch.h"
 #include "worker_generation.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -66,8 +67,14 @@ static json parse(const std::string & raw) {
 #include "vulkan.inc"
 #endif
 #include "generate.inc"
+#ifdef LOCALLORE_CONFIGURED_WORKER
+#include "configured_memory.inc"
+static constexpr size_t request_frame_bytes = 65536;
+#else
+static constexpr size_t request_frame_bytes = 32768;
+#endif
 
-static int worker(const std::string & model_path) {
+static int worker(const std::string & model_path, uint32_t context_tokens = 4096) {
 #ifdef LOCALLORE_VULKAN_WORKER
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     // Resolve the OS loader from System32, with no search of player directories.
@@ -84,7 +91,7 @@ static int worker(const std::string & model_path) {
     char byte;
     while (std::cin.get(byte)) {
         if (byte != '\n') {
-            if (raw.size() >= 32768) break;
+            if (raw.size() >= request_frame_bytes) break;
             raw.push_back(byte); continue;
         }
         uint64_t id = 0;
@@ -122,13 +129,16 @@ static int worker(const std::string & model_path) {
                         const auto started=clock_type::now();
                         auto mp=llama_model_default_params();
 #ifdef LOCALLORE_VULKAN_WORKER
-                        auto offload = fit_vulkan(model_path, mp);
+                        auto offload = fit_vulkan(model_path, mp, context_tokens);
                         mp.devices = offload.devices.data();
                         mp.tensor_split = offload.tensor_split.data();
                         mp.tensor_buft_overrides = offload.overrides.data();
                         running_device = offload.devices[0];
 #else
                         mp.n_gpu_layers=0;
+#endif
+#ifdef LOCALLORE_CONFIGURED_WORKER
+                        check_host_memory(model_path, mp, context_tokens);
 #endif
                         mp.progress_callback=[](float,void *) { const bool stop=interrupted(); if(stop) ++abort_callbacks; return !stop; };
                         model.reset(llama_model_load_from_file(model_path.c_str(),mp));
@@ -140,7 +150,7 @@ static int worker(const std::string & model_path) {
 #ifdef LOCALLORE_VULKAN_WORKER
                         result["text"] = offload.details.dump();
 #endif
-                    } else result=generate(model.get(),req["generation"],limits);
+                    } else result=generate(model.get(),req["generation"],limits,context_tokens);
                 } catch (const failure & e) { result=response(e.what()); }
                   catch (...) { result=response("runtime_failed"); }
                 // Publish only after per-call RAII contexts/samplers have been destroyed.
@@ -156,15 +166,28 @@ static int worker(const std::string & model_path) {
 }
 #ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
+#ifdef LOCALLORE_CONFIGURED_WORKER
+    if (argc!=5 || std::wstring(argv[1])!=L"--model" || std::wstring(argv[3])!=L"--context") return 2;
+    const std::wstring context_arg(argv[4]);
+    if (context_arg.size()!=4) return 2;
+    uint32_t context_tokens = 0;
+    for (const wchar_t digit : context_arg) {
+        if (digit < L'0' || digit > L'9') return 2;
+        context_tokens = context_tokens * 10 + (digit - L'0');
+    }
+    if (context_tokens < 4096 || context_tokens > 8192) return 2;
+#else
 #ifdef LOCALLORE_DIALOGUE_EVALUATION
     if (argc==4 && std::wstring(argv[3])==L"--thinking") { evaluation_thinking = true; --argc; }
 #endif
     if (argc!=3 || std::wstring(argv[1])!=L"--model") return 2;
+    constexpr uint32_t context_tokens = 4096;
+#endif
     const int count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[2],-1,nullptr,0,nullptr,nullptr);
     if (!count) return 2;
     std::string path(count,'\0');
     WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[2],-1,&path[0],count,nullptr,nullptr); path.pop_back();
-    return worker(path);
+    return worker(path, context_tokens);
 }
 #else
 int main(int argc,char **argv) {

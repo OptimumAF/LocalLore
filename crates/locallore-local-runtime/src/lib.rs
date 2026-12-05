@@ -37,6 +37,8 @@ pub const MODEL_BYTES: u64 = 639_446_688;
 pub const MODEL_SHA256: &str = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031";
 pub const RUNTIME_COMMIT: &str = "620d2225cc436ab0b001e3200e590e3b286ef9ab";
 const MAX_FRAME: usize = 32_768;
+const MAX_CONFIGURED_REQUEST_FRAME: usize = 65_536;
+const LEGACY_CONTEXT_TOKENS: u32 = 4096;
 const MAX_PIPE: usize = 65_536;
 
 #[cfg(test)]
@@ -85,6 +87,11 @@ pub enum Error {
     Timeout,
     Cleanup,
     Runtime,
+    ContextLimit,
+    ContextUnsupported,
+    InsufficientMemory,
+    OffloadMemory,
+    OffloadUnavailable,
 }
 
 /// Post-spawn failure retains the exact cleanup owner; this is never wire data.
@@ -327,6 +334,12 @@ fn verified_worker(
     }
     Ok((worker, digest))
 }
+fn valid_digest(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 fn canonical_json(value: &Value) -> Value {
     match value {
         Value::Object(object) => {
@@ -398,8 +411,16 @@ pub struct LocalRuntime {
     last_metrics: Option<Metrics>,
     backend_fault: bool,
     vulkan: bool,
+    configured_context: Option<u32>,
     author_access: AuthorAccess,
 }
+
+#[derive(Clone, Copy)]
+struct ConfiguredWorker {
+    context_tokens: u32,
+    vulkan: bool,
+}
+
 impl LocalRuntime {
     pub fn spawn_packaged(resource_dir: &Path, model: &Path) -> Result<Self, Error> {
         Self::spawn_packaged_cancelled(resource_dir, model, || false)
@@ -462,6 +483,49 @@ impl LocalRuntime {
         })
     }
 
+    /// Start a packaged companion with a model identity and context selected by
+    /// the trusted native caller. The returned owner is unloaded, like the pinned
+    /// worker; load or load_vulkan performs live allocation checks.
+    #[allow(clippy::too_many_arguments)] // Keep the native caller's frozen interface.
+    pub fn spawn_configured_owned_cancelled(
+        resource: &Path,
+        model: &Path,
+        expected_worker_sha256: &str,
+        model_sha256: &str,
+        model_bytes: u64,
+        context_tokens: u32,
+        vulkan: bool,
+        cancel: impl Fn() -> bool,
+    ) -> Result<Self, OwnedStartFailure> {
+        if !cfg!(windows) {
+            return Err(OwnedStartFailure::BeforeChild(Error::WorkerUnavailable));
+        }
+        if !valid_digest(expected_worker_sha256)
+            || !valid_digest(model_sha256)
+            || !(1..=6 * 1024 * 1024 * 1024).contains(&model_bytes)
+            || !(LEGACY_CONTEXT_TOKENS..=8192).contains(&context_tokens)
+        {
+            return Err(OwnedStartFailure::BeforeChild(Error::InvalidRequest));
+        }
+        let name = if vulkan {
+            "locallore-model-worker-vulkan.exe"
+        } else {
+            "locallore-model-worker-cpu.exe"
+        };
+        let model = verified_model_identity(model, model_bytes, model_sha256, &cancel)
+            .map_err(OwnedStartFailure::BeforeChild)?;
+        Self::start_verified_worker(
+            &resource.join(name),
+            model,
+            Some(expected_worker_sha256),
+            Some(ConfiguredWorker {
+                context_tokens,
+                vulkan,
+            }),
+            &cancel,
+        )
+    }
+
     fn spawn_packaged_worker(
         filename: &str,
         resource_dir: &Path,
@@ -469,11 +533,7 @@ impl LocalRuntime {
         expected_sha256: &str,
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, OwnedStartFailure> {
-        if expected_sha256.len() != 64
-            || !expected_sha256
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        if !valid_digest(expected_sha256) {
             return Err(OwnedStartFailure::BeforeChild(Error::InvalidRequest));
         }
         Self::spawn_checked_owned_cancelled(
@@ -498,12 +558,6 @@ impl LocalRuntime {
         model_bytes: u64,
         expected_worker_sha256: &str,
     ) -> Result<Self, Error> {
-        let valid_digest = |hash: &str| {
-            hash.len() == 64
-                && hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        };
         if !valid_digest(model_sha256)
             || !valid_digest(expected_worker_sha256)
             || !(1..=6 * 1024 * 1024 * 1024).contains(&model_bytes)
@@ -515,8 +569,14 @@ impl LocalRuntime {
             return Err(Error::InvalidRequest);
         }
         let model = verified_model_identity(model, model_bytes, model_sha256, &|| false)?;
-        Self::start_verified_worker(executable, model, Some(expected_worker_sha256), &|| false)
-            .map_err(OwnedStartFailure::legacy)
+        Self::start_verified_worker(
+            executable,
+            model,
+            Some(expected_worker_sha256),
+            None,
+            &|| false,
+        )
+        .map_err(OwnedStartFailure::legacy)
     }
     /// Fixed synthetic protocol owner for cross-crate ownership tests only.
     /// No caller path, executable, mode, arguments or model artifact is accepted.
@@ -571,7 +631,7 @@ impl LocalRuntime {
             .map_err(|_| OwnedStartFailure::BeforeChild(Error::WorkerUnavailable))?;
         // Artifacts remain local on every failure; caller removes its returned
         // directory only after explicit owner cleanup on success.
-        Self::start_owned_cancelled(&executable, &model, file, &|| false)
+        Self::start_owned_cancelled(&executable, &model, file, None, &|| false)
             .map(|owner| (owner, directory))
     }
     fn spawn_cancelled(
@@ -597,13 +657,14 @@ impl LocalRuntime {
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, OwnedStartFailure> {
         let model = verified_model(model, cancel).map_err(OwnedStartFailure::BeforeChild)?;
-        Self::start_verified_worker(executable, model, expected_sha256, cancel)
+        Self::start_verified_worker(executable, model, expected_sha256, None, cancel)
     }
 
     fn start_verified_worker(
         executable: &Path,
         model: PinnedFile,
         expected_sha256: Option<&str>,
+        configured: Option<ConfiguredWorker>,
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, OwnedStartFailure> {
         if cancel() {
@@ -611,7 +672,8 @@ impl LocalRuntime {
         }
         let (worker, digest) = verified_worker(executable, expected_sha256, cancel)
             .map_err(OwnedStartFailure::BeforeChild)?;
-        let result = Self::start_owned_cancelled(&worker.path, &model.path, model.file, cancel);
+        let result =
+            Self::start_owned_cancelled(&worker.path, &model.path, model.file, configured, cancel);
         // Retain all verified model/worker/ancestor pins on BOTH result paths.
         // Borrow the error's existing box; never unbox/rebox after spawning.
         let retain_pins = move |owner: &mut Self| {
@@ -643,13 +705,14 @@ impl LocalRuntime {
         file: File,
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, Error> {
-        Self::start_owned_cancelled(executable, model, file, cancel)
+        Self::start_owned_cancelled(executable, model, file, None, cancel)
             .map_err(OwnedStartFailure::legacy)
     }
     fn start_owned_cancelled(
         executable: &Path,
         model: &Path,
         file: File,
+        configured: Option<ConfiguredWorker>,
         cancel: &impl Fn() -> bool,
     ) -> Result<Self, OwnedStartFailure> {
         let mut command = Command::new(executable);
@@ -659,6 +722,12 @@ impl LocalRuntime {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(configured) = configured {
+            command
+                .arg("--context")
+                .arg(configured.context_tokens.to_string());
+        }
+        let vulkan = configured.is_some_and(|worker| worker.vulkan);
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy().to_uppercase();
             if ["LLAMA_", "GGML_", "HF_", "HUGGINGFACE_", "VK_"]
@@ -706,10 +775,11 @@ impl LocalRuntime {
                 worker_sha256: String::new(),
                 next_id: 0,
                 status: Status::Unloaded,
-                deadline: Duration::from_secs(60),
+                deadline: Duration::from_secs(if vulkan { 20 } else { 60 }),
                 last_metrics: None,
                 backend_fault: false,
-                vulkan: false,
+                vulkan,
+                configured_context: configured.map(|worker| worker.context_tokens),
                 author_access: AuthorAccess::Disabled,
             },
         );
@@ -847,7 +917,12 @@ impl LocalRuntime {
     }
     fn send(&mut self, value: Value) -> Result<(), Error> {
         let mut bytes = serde_json::to_vec(&value).map_err(|_| Error::InvalidRequest)?;
-        if bytes.len() > MAX_FRAME {
+        let limit = if self.configured_context.is_some() {
+            MAX_CONFIGURED_REQUEST_FRAME
+        } else {
+            MAX_FRAME
+        };
+        if bytes.len() > limit {
             return Err(Error::InvalidRequest);
         }
         bytes.push(b'\n');
@@ -915,7 +990,13 @@ impl LocalRuntime {
             }
             match self.replies.recv_timeout(Duration::from_millis(10)) {
                 Ok(Ok(frame)) => {
-                    let reply = match parse_reply(&frame, id, bounds) {
+                    let reply = match parse_reply(
+                        &frame,
+                        id,
+                        bounds,
+                        self.configured_context,
+                        generation,
+                    ) {
                         Ok(r) => r,
                         Err(e) => return self.fail(e),
                     };
@@ -948,12 +1029,18 @@ impl LocalRuntime {
                                         | "runtime_failed"
                                 )
                             );
+                        let configured = self.configured_context.is_some();
                         return Err(match reply.error.as_deref() {
                             Some("cancelled") => Error::Cancelled,
                             Some("busy") => Error::Busy,
                             Some(
                                 "model_invalid" | "model_load_failed" | "unsupported_template",
                             ) => Error::ModelInvalid,
+                            Some("context_limit") if configured => Error::ContextLimit,
+                            Some("context_unsupported") if configured => Error::ContextUnsupported,
+                            Some("host_memory") if configured => Error::InsufficientMemory,
+                            Some("offload_memory") if configured => Error::OffloadMemory,
+                            Some("offload_unavailable") if configured => Error::OffloadUnavailable,
                             Some("invalid_request" | "context_limit" | "output_limit") => {
                                 Error::InvalidRequest
                             }
@@ -1141,7 +1228,13 @@ impl Drop for LocalRuntime {
         }
     }
 }
-fn parse_reply(frame: &[u8], id: u64, bounds: ReplyBounds) -> Result<Reply, Error> {
+fn parse_reply(
+    frame: &[u8],
+    id: u64,
+    bounds: ReplyBounds,
+    configured_context: Option<u32>,
+    generation: Option<&Generation>,
+) -> Result<Reply, Error> {
     let reply: Reply = serde_json::from_slice(frame).map_err(|_| Error::Protocol)?;
     if reply.version != 1
         || reply.id != id
@@ -1161,10 +1254,19 @@ fn parse_reply(frame: &[u8], id: u64, bounds: ReplyBounds) -> Result<Reply, Erro
     if [m.load_ms, m.prefill_ms, m.decode_ms, m.total_ms]
         .iter()
         .any(|n| !n.is_finite() || *n < 0.0)
-        || m.input_tokens > 4096
+        || m.input_tokens > configured_context.unwrap_or(LEGACY_CONTEXT_TOKENS)
         || m.output_tokens > u32::from(bounds.output_tokens)
     {
         return Err(Error::Protocol);
+    }
+    if let (Some(context), Some(generation), "completed") =
+        (configured_context, generation, reply.status.as_str())
+    {
+        let reserved = u32::from(generation.max_tokens);
+        if m.input_tokens == 0 || m.input_tokens + reserved > context || m.output_tokens > reserved
+        {
+            return Err(Error::Protocol);
+        }
     }
     Ok(reply)
 }
@@ -1668,7 +1770,14 @@ mod tests {
     #[test]
     fn reply_identity_bounds_and_channels() {
         let base = json!({"version":1,"id":1,"status":"completed","error":null,"text":"ok","metrics":{"load_ms":0,"prefill_ms":0,"decode_ms":0,"total_ms":0,"input_tokens":1,"output_tokens":1,"model_loads":1,"contexts_created":1,"abort_callbacks":0}});
-        assert!(parse_reply(&serde_json::to_vec(&base).unwrap(), 1, PLAY_REPLY_BOUNDS).is_ok());
+        assert!(parse_reply(
+            &serde_json::to_vec(&base).unwrap(),
+            1,
+            PLAY_REPLY_BOUNDS,
+            None,
+            None
+        )
+        .is_ok());
         for (key, value) in [
             ("id", json!(2)),
             ("version", json!(2)),
@@ -1679,16 +1788,61 @@ mod tests {
         ] {
             let mut changed = base.clone();
             changed[key] = value;
-            assert!(
-                parse_reply(&serde_json::to_vec(&changed).unwrap(), 1, PLAY_REPLY_BOUNDS).is_err()
-            );
+            assert!(parse_reply(
+                &serde_json::to_vec(&changed).unwrap(),
+                1,
+                PLAY_REPLY_BOUNDS,
+                None,
+                None
+            )
+            .is_err());
         }
         for key in ["input_tokens", "output_tokens"] {
             let mut changed = base.clone();
             changed["metrics"][key] = json!(10000);
-            assert!(
-                parse_reply(&serde_json::to_vec(&changed).unwrap(), 1, PLAY_REPLY_BOUNDS).is_err()
-            );
+            assert!(parse_reply(
+                &serde_json::to_vec(&changed).unwrap(),
+                1,
+                PLAY_REPLY_BOUNDS,
+                None,
+                None
+            )
+            .is_err());
         }
+    }
+
+    #[test]
+    fn configured_metrics_use_exact_context_and_reserved_reply() {
+        let generation = Generation {
+            role: Role::Director,
+            prompt: "synthetic".into(),
+            schema: None,
+            max_tokens: 101,
+        };
+        let reply = |input, output| {
+            serde_json::to_vec(&json!({
+                "version": 1, "id": 1, "status": "completed", "error": null, "text": "ok",
+                "metrics": {
+                    "input_tokens": input, "output_tokens": output,
+                    "load_ms": 0, "prefill_ms": 0, "decode_ms": 0, "total_ms": 0,
+                    "model_loads": 1, "contexts_created": 1, "abort_callbacks": 0,
+                }
+            }))
+            .unwrap()
+        };
+        let parse = |input, output, context| {
+            parse_reply(
+                &reply(input, output),
+                1,
+                PLAY_REPLY_BOUNDS,
+                context,
+                Some(&generation),
+            )
+        };
+        assert!(parse(5000, 101, None).is_err());
+        assert!(parse(5000, 101, Some(5101)).is_ok());
+        assert!(parse(5000, 101, Some(5100)).is_err());
+        assert!(parse(5000, 102, Some(8192)).is_err());
+        assert!(parse(0, 1, Some(8192)).is_err());
     }
 }

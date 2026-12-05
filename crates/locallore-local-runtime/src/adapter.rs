@@ -93,10 +93,14 @@ struct CompiledCall {
 }
 #[cfg(all(test, feature = "development-worker"))]
 fn compile(request: &GenerationRequest) -> Result<CompiledCall, Error> {
-    compile_for_profile(request, PROFILE)
+    compile_for_profile(request, PROFILE, 32_000)
 }
 
-fn compile_for_profile(request: &GenerationRequest, profile: &str) -> Result<CompiledCall, Error> {
+fn compile_for_profile(
+    request: &GenerationRequest,
+    profile: &str,
+    identity_bytes: usize,
+) -> Result<CompiledCall, Error> {
     let Input::Structured {
         role,
         prompt,
@@ -151,7 +155,7 @@ fn compile_for_profile(request: &GenerationRequest, profile: &str) -> Result<Com
         return Err(Error::Rule);
     }
     let full=serde_json::to_vec(&json!({"version":request.version,"scope":request.scope,"turn":request.turn,"revision":request.revision,"profile":request.model_profile,"schema_id":request.schema,"budget":{"bytes":request.budget.max_output_bytes,"tokens":request.budget.max_output_tokens,"polls":request.budget.max_pending_polls,"deadline":request.budget.deadline_ms},"role":role,"prompt":prompt,"schema":schema})).map_err(|_|Error::Malformed)?;
-    if full.len() > 32_000 {
+    if full.len() > identity_bytes {
         return Err(Error::TooLarge);
     }
     Ok(CompiledCall {
@@ -305,6 +309,7 @@ struct Job {
 pub struct RuntimeProvider {
     runtime: SharedRuntime,
     profile: std::borrow::Cow<'static, str>,
+    identity_bytes: usize,
     active: Option<Job>,
     completed: Option<(Identity, Result<Vec<u8>, Error>)>,
     metrics: Option<Metrics>,
@@ -322,6 +327,7 @@ impl RuntimeProvider {
         Self {
             runtime,
             profile: PROFILE.into(),
+            identity_bytes: 32_000,
             active: None,
             completed: None,
             metrics: None,
@@ -338,6 +344,13 @@ impl RuntimeProvider {
     pub fn new_vulkan(runtime: SharedRuntime) -> Self {
         let mut provider = Self::new(runtime);
         provider.profile = VULKAN_PROFILE.into();
+        provider
+    }
+    /// Bind a configured worker to the profile chosen by the trusted native caller.
+    pub fn new_profile(runtime: SharedRuntime, profile_id: String) -> Self {
+        let mut provider = Self::new(runtime);
+        provider.profile = profile_id.into();
+        provider.identity_bytes = crate::MAX_CONFIGURED_REQUEST_FRAME;
         provider
     }
     /// Optional passive per-turn recorder; all log loss is independent of inference results.
@@ -510,7 +523,9 @@ impl RuntimeProvider {
                             _ if accelerator_failed => Error::Provider,
                             RuntimeError::Cancelled => Error::Cancelled,
                             RuntimeError::Timeout => Error::Timeout,
-                            RuntimeError::InvalidRequest => Error::Rule,
+                            RuntimeError::InvalidRequest | RuntimeError::ContextLimit => {
+                                Error::Rule
+                            }
                             _ => Error::Provider,
                         }),
                         Some(e),
@@ -573,7 +588,7 @@ impl InferenceProvider for RuntimeProvider {
             self.metrics = None;
             return Poll::Ready(Err(Error::RetryMismatch));
         }
-        let call = match compile_for_profile(request, &self.profile) {
+        let call = match compile_for_profile(request, &self.profile, self.identity_bytes) {
             Ok(value) => value,
             Err(error) => {
                 self.metrics = None;

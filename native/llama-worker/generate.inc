@@ -1,5 +1,22 @@
 // Adapted from the accepted experiment and pinned llama.cpp MIT API examples. See NOTICE.
-static json generate(llama_model * model, const json & req, GenerationLimits limits) {
+static llama_context_params generation_context_params(uint32_t context_tokens) {
+#ifdef LOCALLORE_VULKAN_WORKER
+    return vulkan_context_params(context_tokens);
+#else
+    auto cp = llama_context_default_params();
+    cp.n_ctx = context_tokens;
+    cp.n_batch = 512;
+    cp.n_ubatch = 512;
+    cp.n_threads = 4;
+    cp.n_threads_batch = 4;
+    cp.offload_kqv = false;
+    cp.op_offload = false;
+    cp.no_perf = true;
+    return cp;
+#endif
+}
+
+static json generate(llama_model * model, const json & req, GenerationLimits limits, uint32_t context_tokens) {
     const auto operation_start=clock_type::now();
     checkpoint();
     const auto vocab = llama_model_get_vocab(model);
@@ -10,6 +27,9 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
     // Castor's thinking mode on the unconstrained replies only.
     const bool thinking = evaluation_thinking && req["schema"].is_null();
     if (!common_chat_templates_was_explicit(templates.get()) || (thinking && !supports_thinking))
+        throw failure("unsupported_template");
+#elif defined(LOCALLORE_CONFIGURED_WORKER)
+    if (!common_chat_templates_was_explicit(templates.get()))
         throw failure("unsupported_template");
 #else
     if (!common_chat_templates_was_explicit(templates.get()) || !supports_thinking)
@@ -27,6 +47,9 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
     inputs.tool_choice = COMMON_CHAT_TOOL_CHOICE_NONE;
     inputs.parallel_tool_calls = false;
     inputs.force_pure_content = true;
+#ifdef LOCALLORE_CONFIGURED_WORKER
+    if (!supports_thinking) inputs.chat_template_kwargs.erase("enable_thinking");
+#endif
 #ifdef LOCALLORE_DIALOGUE_EVALUATION
     if (!supports_thinking) inputs.chat_template_kwargs.erase("enable_thinking");
     if (thinking) {
@@ -50,20 +73,10 @@ static json generate(llama_model * model, const json & req, GenerationLimits lim
         first = false;
     }
     const int max_tokens = limits.output_tokens;
-    if (tokens.empty() || tokens.size() + max_tokens > 4096) throw failure("context_limit");
-#ifdef LOCALLORE_VULKAN_WORKER
-    auto cp = vulkan_context_params();
-#else
-    auto cp = llama_context_default_params();
-    cp.n_ctx = 4096;
-    cp.n_batch = 512;
-    cp.n_ubatch = 512;
-    cp.n_threads = 4;
-    cp.n_threads_batch = 4;
-    cp.offload_kqv = false;
-    cp.op_offload = false;
-    cp.no_perf = true;
-#endif
+    // llama.cpp pads the allocation internally. The trusted ceiling still applies
+    // to the exact configured token count, including the reserved reply.
+    if (tokens.empty() || tokens.size() + max_tokens > context_tokens) throw failure("context_limit");
+    auto cp = generation_context_params(context_tokens);
     cp.abort_callback = [](void *) { const bool stop=interrupted(); if(stop) ++abort_callbacks; return stop; };
     using context_ptr = std::unique_ptr<llama_context, decltype(&llama_free)>;
     context_ptr ctx(llama_init_from_model(model, cp), llama_free);

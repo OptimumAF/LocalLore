@@ -212,6 +212,14 @@ function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
                             {trust?.basis !== undefined &&
                                 ` · Based on event ${trust.basis}`}
                         </small>
+                        {title === "Handoff scope confirmed" && agreement !== undefined &&
+                            agreement < source && (
+                                <EarlierExchange event={agreement} label="Read the handoff offer" />
+                            )}
+                        {title === "Witness signs the handoff" && !handoff &&
+                            conduct?.basis !== undefined && conduct.basis < source && (
+                                <EarlierExchange event={conduct.basis} label="Read the witnessed check" />
+                            )}
                         {trust?.basis !== undefined &&
                             trust.basis !== source && (
                                 <EarlierExchange event={trust.basis} />

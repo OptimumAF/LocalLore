@@ -331,14 +331,21 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                 selected.insert(index);
             }
         }
-        // An ordinary spoken account may refer to an exchange that has just
-        // scrolled out of the reader. Keep those sources within its existing budget.
+        // Keep the original account, handoff offer or signed check available
+        // when it has left the transcript, within the same visibility budget.
         let account_sources = visible[start..].iter().flat_map(|r| r.events).filter_map(|e| {
             if let Effect::CreatorDialogue(turn) = e.outcome() { Some(turn) } else { None }
-        }).flat_map(|turn| &turn.gameplay).filter(|g| {
-            matches!(g.title.as_str(), "Work account" | "Advice about the account" | "Account needs checking" | "Attributed account")
-                || g.division.as_ref().is_some_and(|d| d.relay.is_some())
-        }).filter_map(|g| g.agreement).collect::<BTreeSet<_>>();
+        }).flat_map(|turn| &turn.gameplay).filter_map(|effect| {
+            match effect.title.as_str() {
+                "Handoff scope confirmed" | "Witness signs the handoff" => effect.conduct.as_ref()
+                    .filter(|conduct| conduct.kind == crate::engine::ConductKind::AccountRecalled)
+                    .map(|conduct| conduct.basis),
+                "Work account" | "Advice about the account"
+                | "Account needs checking" | "Attributed account" => effect.agreement,
+                _ if effect.division.as_ref().is_some_and(|d| d.relay.is_some()) => effect.agreement,
+                _ => None,
+            }
+        }).collect::<BTreeSet<_>>();
         for (index, receipt) in earlier.iter().enumerate().rev() {
             if selected.len() >= MAX_CITED_TURNS { break; }
             if receipt.complete() && receipt.events.iter().any(|e| account_sources.contains(&e.sequence())) {

@@ -119,14 +119,20 @@ function matchesSearch(words: string[], ...parts: (string | undefined)[]) {
     return words.every((word) => text.includes(word));
 }
 
-function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft) {
+function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
     const publication = title.publication;
-    return matchesSearch(
-        words, title.title, title.description, title.opening, title.id, title.kind,
-        title.kind === "character" ? "Character chat" : "Interactive story",
+    return [
         publication?.genre, publication?.creator, publication?.creatorId,
         publication?.language, publication?.advisories,
         ...storyFocus(title),
+    ];
+}
+
+function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft) {
+    return matchesSearch(
+        words, title.title, title.description, title.opening, title.id, title.kind,
+        title.kind === "character" ? "Character chat" : "Interactive story",
+        ...titleMetadataSearch(title),
         ...sceneCast(title).map((person) => person.name + " " + person.place),
         ...(title.castDirectory ?? []).map((person) => person.name + " " + person.role),
         ...(title.creator_rules?.alternate_openings ?? []).map((opening) => opening.title),
@@ -930,6 +936,9 @@ export function PersonalLibrary({
             heading,
             context,
             fallback,
+            // Use the edition attached to this episode, not another
+            // listing with the same public title ID.
+            ...(item.title ? titleMetadataSearch(item.title) : []),
             item.title ? (item.recap?.goal ?? "") : "",
             item.title ? (item.recap?.waiting ?? "") : "",
             item.title ? (item.recap?.lead ?? "") : "",

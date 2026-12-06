@@ -337,8 +337,10 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
             if let Effect::CreatorDialogue(turn) = e.outcome() { Some(turn) } else { None }
         }).flat_map(|turn| &turn.gameplay).filter_map(|effect| {
             match effect.title.as_str() {
-                "Witness signs the handoff" => effect.conduct.as_ref().map(|conduct| conduct.basis),
-                "Handoff scope confirmed" | "Work account" | "Advice about the account"
+                "Handoff scope confirmed" | "Witness signs the handoff" => effect.conduct.as_ref()
+                    .filter(|conduct| conduct.kind == crate::engine::ConductKind::AccountRecalled)
+                    .map(|conduct| conduct.basis),
+                "Work account" | "Advice about the account"
                 | "Account needs checking" | "Attributed account" => effect.agreement,
                 _ if effect.division.as_ref().is_some_and(|d| d.relay.is_some()) => effect.agreement,
                 _ => None,

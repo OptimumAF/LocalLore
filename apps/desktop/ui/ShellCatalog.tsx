@@ -110,18 +110,29 @@ function catalogSearchText(value: string) {
 
 function searchWords(query: string) {
     const text = catalogSearchText(query);
-    return text ? text.split(" ") : [];
+    // Keep a visible edition label together so a digit in a different field
+    // does not match a different edition.
+    return text.match(/(?<!\S)edition [0-9]+(?!\S)|\S+/g) ?? [];
 }
 
 function matchesSearch(words: string[], ...parts: (string | undefined)[]) {
     if (!words.length) return true;
     const text = catalogSearchText(parts.join(" "));
-    return words.every((word) => text.includes(word));
+    return words.every((word) =>
+        word.startsWith("edition ")
+            ? ` ${text} `.includes(` ${word} `)
+            : text.includes(word),
+    );
+}
+
+function editionLabel(edition: number) {
+    return `Edition ${edition}`;
 }
 
 function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
     const publication = title.publication;
     return [
+        publication && editionLabel(publication.edition),
         publication?.genre, publication?.creator, publication?.creatorId,
         publication?.language, publication?.advisories,
         ...storyFocus(title),
@@ -257,7 +268,7 @@ function TitleCard({
     const metadata = [category, titleSource(title)];
     if (openingCount > 1) metadata.push(`${openingCount} openings`);
     if (title.publication) {
-        metadata.push(`Edition ${title.publication.edition}`);
+        metadata.push(editionLabel(title.publication.edition));
         if (title.publication.creator) metadata.push(title.publication.creator);
         if (distinguishEdition) metadata.push(title.id.slice(-8));
     } else if (distinguishEdition) metadata.push(`Edition ${title.id.slice(-8)}`);
@@ -302,7 +313,7 @@ function sessionDetails(item: LibraryItem) {
     return {
         title: item.title.title,
         displayTitle: item.title.publication
-            ? `${item.title.title} · Edition ${item.title.publication.edition}`
+            ? `${item.title.title} · ${editionLabel(item.title.publication.edition)}`
             : item.title.title,
         image: titleCover(item.title),
         ...sessionIdentity({

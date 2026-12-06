@@ -676,6 +676,20 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None }
                 } else { fallback(Fallback::Stale) };
             }
+            // An offer about the speaker's own disclosure is not a question
+            // about ending or signing an earlier witness handoff.
+            if !player_moves() && scene.report_reply.is_none()
+                && original.as_ref().is_none_or(|result| !result.earns_ending && !result.practical && !result.witnessed_reply)
+                && choice_question::personal_disclosure_choice(&scene, &draft)
+            {
+                if let Some(answer) = choice_question::offered_preference(
+                    &scene, &draft, &profile, |request| attempt.generate(request),
+                    |text, label| checked_answer(text, label).map(|effect| effect.title),
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+                return if current() { fallback(Fallback::Grounded) } else { fallback(Fallback::Stale) };
+            }
             // A witnessed player report carries an explicit owner. Route
             // questions about it before generic witnessed-dialogue recall.
             if (scene.recent_comparison_account.is_some() || scene.handoff_question.is_some())

@@ -192,6 +192,42 @@ fn alternatives(draft: &str) -> Option<(&str, &str)> {
     (!first.is_empty() && !second.is_empty() && !second.to_ascii_lowercase().contains(" or ")).then_some((first, second))
 }
 
+/// The addressee's choice to share something personal is separate from
+/// deciding whether to sign or seal a witnessed record.
+pub(super) fn personal_disclosure_choice(scene: &WayfindingScene, draft: &str) -> bool {
+    let Some(question) = opening_question::question_for_speaker(&scene.speaker, draft) else {
+        return false;
+    };
+    let lower = question.to_ascii_lowercase();
+    if !["would you ", "do you "].iter().any(|lead| lower.starts_with(lead))
+        || question.contains(['"', '“', '”'])
+    {
+        return false;
+    }
+    let Some((first, second)) = alternatives(draft) else { return false };
+    let first = named_parties::tokens(first);
+    let second = named_parties::tokens(second);
+    fn option(words: &[String]) -> &[String] {
+        if words.first().is_some_and(|word| word == "to") { &words[1..] } else { words }
+    }
+    let privacy = |words: &[String]| {
+        let words = option(words);
+        words.first().is_some_and(|word| matches!(word.as_str(), "keep" | "leave"))
+            && (words.iter().any(|word| word == "private")
+                || words.windows(2).any(|pair| pair == ["between", "us"] || pair == ["to", "yourself"]))
+    };
+    let disclose = |words: &[String]| {
+        let [verb, rest @ ..] = option(words) else { return false };
+        matches!(verb.as_str(), "explain" | "describe" | "show" | "tell" | "share" | "talk")
+            && rest.iter().any(|word| matches!(word.as_str(), "your" | "yourself"))
+    };
+    !first.iter().chain(&second).any(|word| matches!(
+        word.as_str(),
+        "sign" | "signature" | "initial" | "initials" | "report" | "account" | "record"
+            | "trial" | "test" | "check" | "inspection" | "handoff" | "findings" | "results"
+    )) && (disclose(&first) && privacy(&second) || disclose(&second) && privacy(&first))
+}
+
 /// Reflect the visitor's offer back from the speaker's point of view.
 fn as_preference(offer: &str) -> String {
     let mut words = Vec::new();

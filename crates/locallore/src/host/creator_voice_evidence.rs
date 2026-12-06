@@ -258,6 +258,57 @@ pub(super) fn object_perception_evidence(query: &[String], facts: &[&str], scene
 }
 
 
+/// An already described contrast is evidence about a prop, not a request
+/// to operate it. The caller supplies only facts shared with the audience.
+pub(super) fn surface_comparison(
+    draft: &str, speaker: &str, facts: &[&str], opening: Option<&str>,
+) -> Option<Vec<String>> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) {
+        return None;
+    }
+    let question = question.split_once(',').filter(|(name, _)| {
+        name.trim().eq_ignore_ascii_case(speaker) ||
+            speaker.split_whitespace().next().is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
+    }).map_or(question, |(_, body)| body);
+    let terms: Vec<_> = words(question).collect();
+    let asks_contrast = |word: &str| matches!(word, "difference" | "different" | "differ" | "differs");
+    if !terms.first().is_some_and(|word| matches!(word.as_str(), "what" | "how")) ||
+        !terms.iter().any(|word| asks_contrast(word)) ||
+        terms.iter().any(|word| matches!(word.as_str(), "i" | "we" | "you" | "if" | "try" | "test" | "check" | "would"))
+    {
+        return None;
+    }
+    let parts = |word: &str| matches!(word, "side" | "sides" | "face" | "faces" | "surface" | "surfaces" | "end" | "ends");
+    let start = terms.windows(2).position(|part| parts(&part[0]) && part[1] == "of")? + 2;
+    let object: Vec<_> = terms[start..].iter()
+        .take_while(|word| !asks_contrast(word))
+        .filter(|word| voice_keyword(word))
+        .map(|word| noun_key(word)).collect();
+    if object.is_empty() || object.len() > 5 {
+        return None;
+    }
+    let contrasts = facts.iter().copied().chain(opening)
+        .flat_map(|source| source.split(['"', '“', '”']).step_by(2)
+            .flat_map(|part| part.split_inclusive(['.', '!', '?'])))
+        .map(str::trim)
+        .filter(|line| line.ends_with('.') && line.len() <= 210)
+        .filter(|line| {
+            let tokens: Vec<_> = words(line).collect();
+            let Some(predicate) = tokens.iter().position(|word| matches!(word.as_str(), "is" | "has" | "feels" | "reads")) else {
+                return false;
+            };
+            let subject: Vec<_> = tokens[..predicate].iter().map(|word| noun_key(word)).collect();
+            let description = &tokens[predicate + 1..];
+            subject.ends_with(&object) &&
+                description.windows(2).any(|pair| pair[0] == "one" && parts(&pair[1])) &&
+                description.iter().any(|word| word == "other") &&
+                description.iter().any(|word| matches!(word.as_str(), "and" | "but" | "while"))
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    Some(contrasts.into_iter().take(2).map(str::to_owned).collect())
+}
+
 pub(super) fn opposing_effect(
     draft: &str, facts: &[&str], opening: Option<&str>,
 ) -> Option<(String, &'static str, String)> {

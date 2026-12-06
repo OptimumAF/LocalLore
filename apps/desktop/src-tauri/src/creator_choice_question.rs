@@ -340,6 +340,43 @@ fn record_preference(draft: &str, line: &str, profile: &str,
     Some(CreatorInterpretation::LocalModel {candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile.into()})
 }
 
+pub(super) fn surface_answer(
+    scene: &WayfindingScene, draft: &str, profile: &str,
+    generate: impl FnOnce(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let facts = scene.surface_comparison.as_ref()?;
+    let lines = match facts.as_slice() {
+        [fact] => [fact.to_owned(), format!("Here's the difference. {fact}")],
+        [] => [
+            "I don't know how those sides differ.".into(),
+            "I haven't got a description of both sides.".into(),
+        ],
+        _ => [
+            "Which object do you mean? I know more than one description.".into(),
+            "I'd need to check which one you're asking about.".into(),
+        ],
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator, max_tokens: 100,
+        prompt: format!("Speak as {}. The player asks {}. Choose the answer supported by the shared descriptions. No new inspection has happened.", scene.speaker, json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"reply":{"enum":lines}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let result: Value = serde_json::from_str(&raw).ok()?;
+    let line = lines.iter().find(|line| Some(line.as_str()) == result["reply"].as_str())?;
+    let mut wire = json!({"act":"respond","original":draft,"line":line});
+    if let [fact] = facts.as_slice() {
+        wire["basis"] = json!(fact);
+    }
+    let text = format!("Open scene: {wire}");
+    let label = "Ask about the object's surfaces";
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() },
+        model_profile: profile.into(),
+    })
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene, draft: &str, profile: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,

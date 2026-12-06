@@ -552,6 +552,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 ) {
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
+                if let Some(answer) = choice_question::surface_answer(
+                    &scene, &draft, &profile, |request| attempt.generate(request), &checked,
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
                 if let Some(answer) = scoped_question::decision_answer(
                     &scene, &draft, inspection, &profile, |request| attempt.generate(request), checked,
                 ) {

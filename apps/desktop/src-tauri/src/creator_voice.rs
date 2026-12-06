@@ -542,7 +542,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && original.as_ref().is_none_or(|p| {
                     !p.earns_ending && !p.witnessed_reply && (!p.practical || surface_question &&
                         p.last_effect.as_ref().is_some_and(|(effect, checked)| {
-                            !checked && effect.title == "Supervised trial offered"
+                            !checked && matches!(effect.title.as_str(), "Supervised trial offered" | "Available uses")
                         }))
                 })
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()

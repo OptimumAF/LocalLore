@@ -281,6 +281,7 @@ function sessionDetails(item: LibraryItem) {
         const save = item.save;
         return {
             title: save.title,
+            displayTitle: save.title,
             image: isAdventureStory(save.scope) ? lantern.image : undefined,
             ...nativeSessionIdentity(save),
         };
@@ -300,6 +301,9 @@ function sessionDetails(item: LibraryItem) {
         )?.place;
     return {
         title: item.title.title,
+        displayTitle: item.title.publication
+            ? `${item.title.title} · Edition ${item.title.publication.edition}`
+            : item.title.title,
         image: titleCover(item.title),
         ...sessionIdentity({
             ...item,
@@ -320,12 +324,12 @@ function sessionDetails(item: LibraryItem) {
 }
 
 function resumeLabel({
-    title,
+    displayTitle,
     heading,
     context,
     fallback,
 }: ReturnType<typeof sessionDetails>) {
-    return `Resume ${[title, heading, context || (fallback !== heading && fallback)].filter(Boolean).join(", ")}`;
+    return `Resume ${[displayTitle, heading, context || (fallback !== heading && fallback)].filter(Boolean).join(", ")}`;
 }
 
 function EpisodeReturn({
@@ -417,7 +421,7 @@ function SaveList({
         <ul className="shell-saves">
             {items.map((item) => {
                 const details = sessionDetails(item);
-                const { title, image, heading, context, fallback } = details;
+                const { title, displayTitle, image, heading, context, fallback } = details;
                 return (
                     <li key={item.recentKey}>
                         <Cover image={image} title={title} />
@@ -430,12 +434,12 @@ function SaveList({
                                         type="button"
                                         className="shell-session-title"
                                         onClick={() => onDetails(item)}
-                                        aria-label={`View details for ${title}`}
+                                        aria-label={`View details for ${displayTitle}`}
                                     >
-                                        {title}
+                                        {displayTitle}
                                     </button>
                                 ) : (
-                                    <small>{title}</small>
+                                    <small>{displayTitle}</small>
                                 ))}
                             <strong>{heading}</strong>
                             {context && <p>{context}</p>}
@@ -472,7 +476,7 @@ function ResumeCard({
     opening?: boolean;
 }) {
     const details = sessionDetails(item);
-    const { title, image, heading, context } = details;
+    const { title, displayTitle, image, heading, context } = details;
     return (
         <section
             className="shell-resume"
@@ -491,12 +495,12 @@ function ResumeCard({
                         type="button"
                         className="shell-session-title"
                         onClick={() => onDetails(item)}
-                        aria-label={`View details for ${title}`}
+                        aria-label={`View details for ${displayTitle}`}
                     >
-                        {title}
+                        {displayTitle}
                     </button>
                 ) : (
-                    <strong>{title}</strong>
+                    <strong>{displayTitle}</strong>
                 )}
                 <p>{heading}</p>
                 {context && <p>{context}</p>}
@@ -508,7 +512,7 @@ function ResumeCard({
                     type="button"
                     disabled={opening}
                     onClick={() => onResume(item)}
-                    aria-label={`Continue ${title} from ${heading}`}
+                    aria-label={`Continue ${displayTitle} from ${heading}`}
                 >
                     Continue
                 </button>

@@ -103,8 +103,19 @@ function CatalogSearch({
     );
 }
 
+function catalogSearchText(value: string) {
+    return value.normalize("NFC").toLocaleLowerCase()
+        .replace(/[\p{P}\p{Z}\s]+/gu, " ").trim();
+}
+
+function searchWords(query: string) {
+    const text = catalogSearchText(query);
+    return text ? text.split(" ") : [];
+}
+
 function matchesSearch(words: string[], ...parts: (string | undefined)[]) {
-    const text = parts.join(" ").toLocaleLowerCase();
+    if (!words.length) return true;
+    const text = catalogSearchText(parts.join(" "));
     return words.every((word) => text.includes(word));
 }
 
@@ -547,7 +558,7 @@ export function Discover({
     const includeBundled = source !== "local";
     const includeLocal = source !== "included";
     const activeStyle = filter === "characters" ? "" : playStyle;
-    const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const words = searchWords(query);
     const searching = words.length > 0;
     const browsingResults =
         searching || !!activeStyle || source !== "all" || alphabetical;
@@ -905,7 +916,7 @@ export function PersonalLibrary({
     const genres = [...new Set(titles.map((entry) => entry.publication?.genre).filter((entry): entry is string => !!entry))].sort();
     const isConversation = (item: LibraryItem) =>
         item.title?.kind === "character";
-    const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const words = searchWords(query);
     const searching = words.length > 0;
     const showLatest = filter === "all" && !searching && !genre && latest;
     const listed = items.filter((item) => {

@@ -273,17 +273,24 @@ pub(super) fn surface_comparison(
     }).map_or(question, |(_, body)| body);
     let terms: Vec<_> = words(question).collect();
     let asks_contrast = |word: &str| matches!(word, "difference" | "different" | "differ" | "differs");
+    let part_kind = |word: &str| match word {
+        "side" | "sides" | "face" | "faces" | "surface" | "surfaces" => Some("surface"),
+        "end" | "ends" => Some("end"),
+        _ => None,
+    };
+    let (index, part) = terms.windows(2).enumerate().find_map(|(i, pair)| {
+        (pair[1] == "of").then(|| part_kind(&pair[0])).flatten().map(|part| (i, part))
+    })?;
     if !terms.first().is_some_and(|word| matches!(word.as_str(), "what" | "how")) ||
         !terms.iter().any(|word| asks_contrast(word)) ||
-        terms.iter().any(|word| matches!(word.as_str(), "i" | "we" | "you" | "if" | "try" | "test" | "check" | "would"))
+        terms.iter().any(|word| matches!(word.as_str(), "if" | "after" | "once")) ||
+        terms[..index].iter().any(|word| matches!(word.as_str(), "i" | "we" | "you" | "try" | "test" | "check" | "would"))
     {
         return None;
     }
-    let parts = |word: &str| matches!(word, "side" | "sides" | "face" | "faces" | "surface" | "surfaces" | "end" | "ends");
-    let start = terms.windows(2).position(|part| parts(&part[0]) && part[1] == "of")? + 2;
-    let object: Vec<_> = terms[start..].iter()
+    let object: Vec<_> = terms[index + 2..].iter()
+        .skip_while(|word| matches!(word.as_str(), "a" | "an" | "the" | "this" | "that"))
         .take_while(|word| !asks_contrast(word))
-        .filter(|word| voice_keyword(word))
         .map(|word| noun_key(word)).collect();
     if object.is_empty() || object.len() > 5 {
         return None;
@@ -301,7 +308,7 @@ pub(super) fn surface_comparison(
             let subject: Vec<_> = tokens[..predicate].iter().map(|word| noun_key(word)).collect();
             let description = &tokens[predicate + 1..];
             subject.ends_with(&object) &&
-                description.windows(2).any(|pair| pair[0] == "one" && parts(&pair[1])) &&
+                description.windows(2).any(|pair| pair[0] == "one" && part_kind(&pair[1]) == Some(part)) &&
                 description.iter().any(|word| word == "other") &&
                 description.iter().any(|word| matches!(word.as_str(), "and" | "but" | "while"))
         })

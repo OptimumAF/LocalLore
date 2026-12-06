@@ -23,12 +23,50 @@ pub struct Parties {
     label: String,
     profile: Option<String>,
 }
-fn tokens(s: &str) -> Vec<String> {
+pub(super) fn tokens(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase)
         .collect()
 }
+/// The player asks whether to consult someone before disclosure. The named
+/// person is the subject of advice, not another participant in this turn.
+pub(super) fn sharing_consultation_target(draft: &str, speaker: &str) -> Option<Vec<String>> {
+    let question = opening_question::question_for_speaker(speaker, draft)?.to_lowercase();
+    if question.contains(['"', '“', '”']) {
+        return None;
+    }
+    let (request, disclosure) = if let Some(framed) = question.strip_prefix("before ") {
+        let (disclosure, request) = framed.split_once(',')?;
+        (request.trim(), disclosure)
+    } else {
+        question.split_once(" before ")?
+    };
+    let disclosure = tokens(disclosure);
+    if !disclosure.iter().any(|word| matches!(
+        word.as_str(), "share" | "sharing" | "show" | "showing" | "tell" | "telling" | "explain" | "explaining"
+            | "describe" | "describing" | "repeat" | "repeating" | "quote" | "quoting" | "publish" | "publishing"
+    )) {
+        return None;
+    }
+    let request = tokens(request);
+    let [modal, asker, verb, target @ ..] = request.as_slice() else { return None };
+    if !matches!(modal.as_str(), "should" | "would" | "could" | "can" | "may")
+        || !matches!(asker.as_str(), "i" | "we")
+    {
+        return None;
+    }
+    let tail = match verb.as_str() {
+        "ask" | "consult" => target,
+        "check" if target.first().is_some_and(|word| word == "with") => &target[1..],
+        _ => return None,
+    };
+    tail.iter().any(|word| matches!(
+        word.as_str(), "want" | "wants" | "prefer" | "prefers" | "permission"
+            | "consent" | "comfortable" | "mind" | "okay"
+    )).then(|| tail.to_vec())
+}
+
 /// Keep the current addressee when a question names somebody who might
 /// perform a check. Simultaneous work instructions still go to the helper.
 pub(super) fn inspection_permission<'name, 'draft>(
@@ -288,7 +326,10 @@ pub(crate) async fn creator_named_parties_for_player(
         }
         let other_names = || people.iter().filter(|person| person.id != operator.id)
             .map(|person| person.name.as_str());
-        let named_work = if inspection_permission(&draft, &operator.name, other_names()).is_some() {
+        let consultation = sharing_consultation_target(&draft, &operator.name).is_some();
+        let named_work = if consultation
+            || inspection_permission(&draft, &operator.name, other_names()).is_some()
+        {
             None
         } else {
             Engine::named_work_actor(&draft, people.iter().map(|person| person.name.as_str()))
@@ -304,7 +345,7 @@ pub(crate) async fn creator_named_parties_for_player(
             "tell", "explain", "show", "describe", "share", "give", "walk", "talk", "relay",
             "pass", "report", "repeat", "recount", "answer", "speak",
         ];
-        let tell = words.iter().position(|w| handing.contains(&w.as_str()));
+        let tell = (!consultation).then(|| words.iter().position(|w| handing.contains(&w.as_str()))).flatten();
         // Hearing an event in the scene is different from hearing somebody
         // recount it. The former still needs the ordinary scene interpreter.
         let audible_event = words.iter().any(|word| matches!(word.as_str(),
@@ -314,9 +355,9 @@ pub(crate) async fn creator_named_parties_for_player(
         let received_words = words.iter().any(|word| matches!(word.as_str(),
             "told" | "said" | "hearsay" | "secondhand" | "reported"));
         let names_an_account = words.iter().any(|word| matches!(word.as_str(), "account" | "rumor"));
-        let hearsay = (words.iter().any(|w|w=="did")
+        let hearsay = !consultation && ((words.iter().any(|w|w=="did")
             && words.windows(2).any(|pair| matches!((pair[0].as_str(),pair[1].as_str()),("tell","you")|("say","to"))))
-            || received_words || ((!audible_event || names_an_account) && words.iter().any(|word| word == "heard"));
+            || received_words || ((!audible_event || names_an_account) && words.iter().any(|word| word == "heard")));
         // Only an explicitly addressed recipient can gain access beyond the
         // selected audience. References to an absent person confer no access.
         let recipient = mentions
@@ -329,7 +370,7 @@ pub(crate) async fn creator_named_parties_for_player(
                             && words
                                 .get(i - 1)
                                 .is_some_and(|w| w == "to" || w == "for" || w == "with"))
-                }) || words.get(i + 1).is_some_and(|w| w == "listening")
+                }) || !consultation && words.get(i + 1).is_some_and(|w| w == "listening")
             })
             .map(|(_, p)| *p);
         let witness = words.iter().any(|w| {

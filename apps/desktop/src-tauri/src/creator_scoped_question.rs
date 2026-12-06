@@ -37,6 +37,36 @@ fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
             && [" tell ", " guide ", " help ", " prove "].iter().any(|cue| question.contains(cue))))
 }
 
+/// A consultation question names a possible source of consent. Only use
+/// people on the player's current cast and travel menus, and do not add the
+/// person to the turn's audience or infer any preference they haven't voiced.
+fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(&'a str, bool)> {
+    let target = named_parties::sharing_consultation_target(draft, &scene.speaker)?;
+    let visible_names = scene.present_helpers.iter()
+        .chain(scene.exits.iter().flat_map(|(_, residents)| residents))
+        .filter(|name| *name != &scene.speaker)
+        .map(String::as_str);
+    let mut matches = visible_names.filter_map(|name| {
+        let full = named_parties::tokens(name);
+        let first = full.first()?;
+        let length = if target.starts_with(&full) {
+            full.len()
+        } else if target.first() == Some(first) {
+            1
+        } else {
+            return None;
+        };
+        Some((length, name))
+    }).collect::<Vec<_>>();
+    matches.sort_unstable();
+    matches.dedup();
+    match matches.as_slice() {
+        [.., (other_length, _), (length, _)] if other_length == length => None,
+        [.., (_, name)] => Some((name, target.iter().any(|word| word == "who"))),
+        [] => None,
+    }
+}
+
 pub(super) fn decision_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -45,7 +75,8 @@ pub(super) fn decision_answer(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    if inspection.is_none() && !asks_for_decision(scene, draft) {
+    let consultation = sharing_consultation(scene, draft);
+    if inspection.is_none() && consultation.is_none() && !asks_for_decision(scene, draft) {
         return None;
     }
     let scene_facts = scene.current_place.iter().chain(scene.opening_evidence.iter())
@@ -76,6 +107,18 @@ pub(super) fn decision_answer(
             format!("Ask {helper} if they’d like to {task}. We can wait for their answer."),
             format!("I’d check with {helper} first. Ask if they want to {task}."),
         ]
+    } else if let Some((person, asks_who)) = consultation {
+        if asks_who {
+            [
+                format!("Ask {person} who should do the telling. I’d wait for their answer."),
+                format!("Check with {person} first. Let them say who they’d like to speak for them."),
+            ]
+        } else {
+            [
+                format!("Ask {person} what they’re comfortable sharing. I’d wait for their answer."),
+                format!("Check with {person} first. Let them say what they want passed on."),
+            ]
+        }
     } else if personal_choice {
         [
             "I wouldn’t decide for them from this alone. I’d let them see it and choose.".into(),
@@ -109,7 +152,13 @@ pub(super) fn decision_answer(
         return None;
     }
     let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
-    let label = if inspection.is_some() { "Ask about a proposed helper" } else { "Ask for a decision" };
+    let label = if inspection.is_some() {
+        "Ask about a proposed helper"
+    } else if consultation.is_some() {
+        "Ask before sharing"
+    } else {
+        "Ask for a decision"
+    };
     (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
         candidate: CreatorActionCandidate { text, label: label.into() },
         model_profile: profile.into(),

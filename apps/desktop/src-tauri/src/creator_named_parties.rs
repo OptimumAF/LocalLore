@@ -52,7 +52,7 @@ pub(super) fn sharing_consultation_target(draft: &str, speaker: &str) -> Option<
     let request = tokens(request);
     let [modal, asker, verb, target @ ..] = request.as_slice() else { return None };
     if !matches!(modal.as_str(), "should" | "would" | "could" | "can" | "may")
-        || !matches!(asker.as_str(), "i" | "we" | "you")
+        || !matches!(asker.as_str(), "i" | "we")
     {
         return None;
     }

@@ -40,7 +40,7 @@ fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
 /// A consultation question names a possible source of consent. Only use
 /// people on the player's current cast and travel menus, and do not add the
 /// person to the turn's audience or infer any preference they haven't voiced.
-fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<&'a str> {
+fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(&'a str, bool)> {
     let target = named_parties::sharing_consultation_target(draft, &scene.speaker)?;
     let visible_names = scene.present_helpers.iter()
         .chain(scene.exits.iter().flat_map(|(_, residents)| residents))
@@ -62,7 +62,7 @@ fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<&
     matches.dedup();
     match matches.as_slice() {
         [.., (other_length, _), (length, _)] if other_length == length => None,
-        [.., (_, name)] => Some(name),
+        [.., (_, name)] => Some((name, target.iter().any(|word| word == "who"))),
         [] => None,
     }
 }
@@ -107,11 +107,18 @@ pub(super) fn decision_answer(
             format!("Ask {helper} if they’d like to {task}. We can wait for their answer."),
             format!("I’d check with {helper} first. Ask if they want to {task}."),
         ]
-    } else if let Some(person) = consultation {
-        [
-            format!("Ask {person} what they’re comfortable sharing. I’d wait for their answer."),
-            format!("Check with {person} first. Let them say what they want passed on."),
-        ]
+    } else if let Some((person, asks_who)) = consultation {
+        if asks_who {
+            [
+                format!("Ask {person} who should do the telling. I’d wait for their answer."),
+                format!("Check with {person} first. Let them say who they’d like to speak for them."),
+            ]
+        } else {
+            [
+                format!("Ask {person} what they’re comfortable sharing. I’d wait for their answer."),
+                format!("Check with {person} first. Let them say what they want passed on."),
+            ]
+        }
     } else if personal_choice {
         [
             "I wouldn’t decide for them from this alone. I’d let them see it and choose.".into(),

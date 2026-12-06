@@ -1177,6 +1177,7 @@ struct SharedCharacterContext {
     #[serde(skip)]
     perception_limits: Vec<String>,
     object_observations: Vec<String>,
+    surface_comparison: Option<Vec<String>>,
     marking_observation: bool,
     opposing_effect: Option<(String, &'static str, String)>,
     #[serde(skip)]
@@ -2413,6 +2414,7 @@ fn shared_character_context(
             eligible_facts.push(description.strip_prefix(&label).unwrap_or(description));
         }
     }
+    let surface_comparison = evidence::surface_comparison(draft, &actor.name, &eligible_facts, opening_scene.as_deref());
     let opposing_effect = evidence::opposing_effect(draft, &eligible_facts, opening_scene.as_deref());
     let declared_cost = evidence::declared_cost(&topic, &eligible_facts);
     let situated_account = evidence::situated_account(&topic, &eligible_facts);
@@ -2624,6 +2626,7 @@ fn shared_character_context(
         shared_given_name: engine.state().actors.iter().any(|(id,other)|id!=speaker && other.name.split_whitespace().next()==actor.name.split_whitespace().next()),
         perception_limits,
         object_observations,
+        surface_comparison,
         marking_observation,
         opposing_effect,
         situated_account,

@@ -85,6 +85,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub object_observations: Vec<String>,
     #[serde(skip)]
+    pub surface_comparison: Option<Vec<String>>,
+    #[serde(skip)]
     pub marking_observation: bool,
     #[serde(skip)]
     pub opposing_effect: Option<(String, &'static str, String)>,
@@ -462,6 +464,7 @@ impl Host {
             own_scene_statements,
             perception_limits: character.perception_limits,
             object_observations: character.object_observations,
+            surface_comparison: character.surface_comparison,
             marking_observation: character.marking_observation,
             opposing_effect: character.opposing_effect,
             situated_account: character.situated_account,

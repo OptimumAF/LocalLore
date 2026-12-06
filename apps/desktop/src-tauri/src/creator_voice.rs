@@ -536,9 +536,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let inspection = named_parties::inspection_permission(
                 &draft, &scene.speaker, scene.present_helpers.iter().map(String::as_str),
             );
-            if (inspection.is_some() || scene.inquiry.is_none() && scene.position_question.is_none())
+            let surface_question = scene.surface_comparison.is_some();
+            if (surface_question || inspection.is_some() || scene.inquiry.is_none() && scene.position_question.is_none())
                 && scene.report_reply.is_none()
-                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.witnessed_reply)
+                && original.as_ref().is_none_or(|p| {
+                    !p.earns_ending && !p.witnessed_reply && (!p.practical || surface_question &&
+                        p.last_effect.as_ref().is_some_and(|(effect, checked)| {
+                            !checked && matches!(effect.title.as_str(), "Supervised trial offered" | "Available uses")
+                        }))
+                })
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
                 let checked = |text: &str, label: &str| host.creator_checked_dialogue_record(
@@ -551,6 +557,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     &scene, &draft, &profile, |request| attempt.generate(request), &checked,
                 ) {
                     return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+                if surface_question {
+                    let answer = choice_question::surface_answer(
+                        &scene, &draft, &profile, |request| attempt.generate(request), &checked,
+                    );
+                    // A failed reply must not commit the proposed trial that
+                    // this read-only question displaced.
+                    return if current() {
+                        answer.unwrap_or(CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None })
+                    } else { fallback(Fallback::Stale) };
                 }
                 if let Some(answer) = scoped_question::decision_answer(
                     &scene, &draft, inspection, &profile, |request| attempt.generate(request), checked,

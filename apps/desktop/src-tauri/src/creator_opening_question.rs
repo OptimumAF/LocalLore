@@ -400,7 +400,7 @@ pub(super) fn scene_choices<'a>(scene: &'a WayfindingScene, draft: &str) -> Opti
     choices(prose, &scene.speaker, draft, scene.recent.is_empty())
 }
 
-fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
+pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
     let question = draft.trim().strip_suffix('?')?;
     if question.contains(['?', '!', '.', ';', '\n']) {
         return None;

@@ -215,11 +215,70 @@ const OPENING_LOOKBACK: &[&str] = &[
     "when i arrived", "when i came in",
 ];
 
+fn sound_source_question(question: &str) -> Option<(&'static str, &'static str, Vec<&str>)> {
+    let question = OPENING_LOOKBACK.iter().find_map(|cue| {
+        question.strip_suffix(cue).filter(|head| head.ends_with(char::is_whitespace))
+            .or_else(|| question.strip_prefix(cue).and_then(|tail| tail.trim_start().strip_prefix(',')))
+    }).unwrap_or(question);
+    let mut words = tokens(question);
+    if words.next()? != "who" {
+        return None;
+    }
+    let verb = match words.next()? {
+        "was" | "were" => words.next()?,
+        verb => verb,
+    };
+    let (present, past) = match verb {
+        "clapped" | "clapping" => ("claps", "clapped"),
+        "applauded" | "applauding" => ("applauds", "applauded"),
+        "knocked" | "knocking" => ("knocks", "knocked"),
+        "laughed" | "laughing" => ("laughs", "laughed"),
+        "cried" | "crying" => ("cries", "cried"),
+        "shouted" | "shouting" => ("shouts", "shouted"),
+        "whistled" | "whistling" => ("whistles", "whistled"),
+        "rang" | "ringing" => ("rings", "rang"),
+        "sang" | "singing" => ("sings", "sang"),
+        _ => return None,
+    };
+    let qualifier: Vec<_> = words.skip_while(|word| matches!(*word, "the" | "a" | "an")).collect();
+    (!qualifier.iter().any(|word| matches!(*word,
+        "now" | "later" | "if" | "would" | "might" | "again" | "after" | "before" | "today"
+    ))).then_some((present, past, qualifier))
+}
+
 pub(super) fn explicitly_recalls_opening_sound(draft: &str) -> bool {
     let lower = draft.to_lowercase();
-    draft.trim_end().ends_with('?')
-        && OPENING_LOOKBACK.iter().any(|cue| lower.contains(cue))
-        && tokens(&lower).any(|word| matches!(word, "hear" | "heard" | "hearing"))
+    let question = lower.trim_end().strip_suffix('?');
+    question.is_some_and(|question| OPENING_LOOKBACK.iter().any(|cue| question.contains(cue))
+        && (tokens(question).any(|word| matches!(word, "hear" | "heard" | "hearing"))
+            || sound_source_question(question.rsplit(',').next().unwrap_or(question)).is_some()))
+}
+
+/// The opening identifies only what its unquoted shared account establishes.
+/// The action can be placed in the past without inventing who witnessed it.
+fn opening_sound_source<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    let (present, past, qualifier) = sound_source_question(question)?;
+    let mut candidates = opening_sentences(opening).filter_map(|fact| {
+        let lower = fact.to_lowercase();
+        let fact_words: Vec<_> = tokens(&lower).collect();
+        if fact_words.iter().any(|word| matches!(*word,
+            "not" | "never" | "might" | "could" | "would" | "if" | "hears" | "heard" | "says" | "said"
+        )) || !qualifier.is_empty() && !fact_words.windows(qualifier.len()).any(|terms| terms == qualifier.as_slice()) {
+            return None;
+        }
+        let verb = tokens(fact).find(|word| word.eq_ignore_ascii_case(present) || word.eq_ignore_ascii_case(past))?;
+        let start = verb.as_ptr() as usize - fact.as_ptr() as usize;
+        let subject = tokens(&fact[..start]).last()?.to_ascii_lowercase();
+        let spoken = format!("{}{}{}", &fact[..start], past, &fact[start + verb.len()..]);
+        let opening = format!("At the start: {spoken}");
+        let options = if matches!(subject.as_str(), "someone" | "somebody" | "something" | "bell" | "chime") {
+            [format!("{opening} I don't know who it was."), format!("I don't know who it was. {opening}")]
+        } else {
+            [opening, format!("{spoken} That was at the start.")]
+        };
+        Some(OpeningAnswer { fact, options })
+    });
+    candidates.next().filter(|_| candidates.next().is_none())
 }
 
 /// A question about other sounds asks for the limit of the account. An
@@ -573,6 +632,11 @@ pub(super) fn choices<'a>(
         (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
     });
     let normalized = framed.unwrap_or(&normalized);
+    if let Some(answer) = (at_opening || asks_at_start)
+        .then(|| opening_sound_source(opening, normalized)).flatten()
+    {
+        return Some(answer);
+    }
     if let Some((fact, asks_beyond)) = (at_opening || asks_at_start)
         .then(|| opening_sound(opening, normalized)).flatten()
     {

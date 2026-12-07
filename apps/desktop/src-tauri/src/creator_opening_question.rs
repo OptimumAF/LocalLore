@@ -456,7 +456,7 @@ pub(super) fn scene_choices<'a>(scene: &'a WayfindingScene, draft: &str) -> Opti
     let opening = scene.opening_evidence.as_deref()?;
     // The location label is not a second observation about a named object.
     let prose = opening.strip_prefix(&scene.here).and_then(|rest| rest.strip_prefix(". ")).unwrap_or(opening);
-    choices(prose, &scene.speaker, draft, scene.recent.is_empty())
+    choices(prose, &scene.speaker, draft, scene.recent.is_empty(), scene.opening_belongs_to_speaker)
 }
 
 pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
@@ -609,10 +609,12 @@ fn without_determiner(phrase: &str) -> &str {
         .unwrap_or(phrase)
 }
 
-fn location_target(question: &str) -> Option<&str> {
-    let target = ["where is ", "where's ", "where’s ", "where was "]
-        .iter()
-        .find_map(|prefix| question.strip_prefix(prefix))?;
+fn location_target(question: &str) -> Option<(&str, bool)> {
+    let placement = question.strip_prefix("where did you ")
+        .and_then(|rest| ["leave ", "put ", "set ", "place ", "lay "]
+            .iter().find_map(|verb| rest.strip_prefix(verb)));
+    let target = placement.or_else(|| ["where is ", "where's ", "where’s ", "where was "]
+        .iter().find_map(|prefix| question.strip_prefix(prefix)))?;
     let target = [" now", " at the start", " when we arrived"]
         .iter()
         .find_map(|suffix| target.strip_suffix(suffix))
@@ -623,7 +625,7 @@ fn location_target(question: &str) -> Option<&str> {
         && !tokens(target).any(|word| matches!(word,
             "i" | "you" | "we" | "it" | "he" | "she" | "they"
                 | "and" | "or" | "if" | "not" | "going" | "would" | "could")))
-        .then_some(target)
+        .then_some((target, placement.is_some()))
 }
 
 pub(super) fn direct_location_question(speaker: &str, draft: &str) -> bool {
@@ -637,14 +639,37 @@ fn opening_location<'a>(
     opening: &'a str,
     question: &str,
     at_opening: bool,
+    belongs_to_speaker: bool,
 ) -> Option<OpeningAnswer<'a>> {
-    let target = location_target(question)?;
+    let (target, asks_about_placement) = location_target(question)?;
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
-        let (subject, placement) = fact.strip_suffix('.')?.split_once(" is ")?;
-        if !tokens(without_determiner(&subject.to_lowercase())).eq(tokens(target)) {
-            return None;
-        }
-        let placement = placement.strip_prefix("still ").unwrap_or(placement);
+        let sentence = fact.strip_suffix('.')?;
+        let first_person_placement = (belongs_to_speaker || asks_about_placement).then(|| {
+            let action = sentence.strip_prefix("I ")?;
+            let (verb, rest) = action.split_once(' ')?;
+            if !matches!(verb, "left" | "put" | "set" | "placed" | "laid") {
+                return None;
+            }
+            let object = ["the ", "a ", "an "].iter().find_map(|article| rest.strip_prefix(article))?;
+            let name = object.get(..target.len())?;
+            if !name.eq_ignore_ascii_case(target) {
+                return None;
+            }
+            let location = object.get(name.len()..)?.strip_prefix(' ')?;
+            let location = location.split_once(" for ").map_or(location, |(place, _)| place);
+            Some((verb, location))
+        }).flatten();
+        let (verb, placement) = match first_person_placement {
+            Some((verb, placement)) => (Some(verb), placement),
+            None if !asks_about_placement => {
+                let (subject, placement) = sentence.split_once(" is ")?;
+                if !tokens(without_determiner(&subject.to_lowercase())).eq(tokens(target)) {
+                    return None;
+                }
+                (None, placement.strip_prefix("still ").unwrap_or(placement))
+            }
+            None => return None,
+        };
         let (relation, place) = placement.split_once(' ')?;
         if !matches!(relation, "on" | "in" | "under" | "beside" | "behind" | "by" | "at")
             || !["the ", "a ", "an "].iter().any(|prefix| place.starts_with(prefix))
@@ -655,14 +680,23 @@ fn opening_location<'a>(
         {
             return None;
         }
-        let options = if at_opening {
-            [fact.to_owned(), format!("It's {placement}.")]
-        } else {
-            let earlier = format!("At the start, the {target} was {placement}.");
-            [
-                format!("{earlier} I don't know if it's still there."),
-                format!("I can't confirm where it is now. {earlier}"),
-            ]
+        let options = match (verb, at_opening || asks_about_placement) {
+            (Some(_), _) if !belongs_to_speaker => [
+                format!("I can't confirm that I handled the {target}."),
+                format!("I can't say who put the {target} there."),
+            ],
+            (Some(verb), true) => [format!("I {verb} the {target} {placement}."), format!("I {verb} it {placement}.")],
+            (None, true) => [fact.to_owned(), format!("It's {placement}.")],
+            (verb, false) => {
+                let earlier = match verb {
+                    Some(verb) => format!("At the start, I {verb} the {target} {placement}."),
+                    None => format!("At the start, the {target} was {placement}."),
+                };
+                [
+                    format!("{earlier} I don't know if it's still there."),
+                    format!("I can't confirm where it is now. {earlier}"),
+                ]
+            }
         };
         Some(OpeningAnswer { fact, options })
     });
@@ -676,6 +710,7 @@ pub(super) fn choices<'a>(
     speaker: &str,
     draft: &str,
     at_opening: bool,
+    belongs_to_speaker: bool,
 ) -> Option<OpeningAnswer<'a>> {
     let question = question_for_speaker(speaker, draft)?;
     let name = speaker.split_whitespace().next().unwrap_or(speaker);
@@ -699,7 +734,7 @@ pub(super) fn choices<'a>(
         (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
     });
     let normalized = framed.unwrap_or(&normalized);
-    if let Some(answer) = opening_location(opening, normalized, at_opening) {
+    if let Some(answer) = opening_location(opening, normalized, at_opening, belongs_to_speaker) {
         return Some(answer);
     }
     if let Some(answer) = (at_opening || asks_at_start)

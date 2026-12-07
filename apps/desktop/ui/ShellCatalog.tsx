@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { TitleReport } from "./TitleReport";
-import { ListingMetadata, storyFocus } from "./ListingMetadata";
+import { editionLabel, ListingMetadata, storyFocus, titleWithEdition } from "./ListingMetadata";
 import { creatorCast } from "./creator-play";
 import { creatorOpenings, creatorSessionOpening } from "./authored-sessions";
 import type { CreatorDraft, CreatorTitle } from "./creator-library";
@@ -135,10 +135,6 @@ function matchesSearch(words: string[], ...parts: (string | undefined)[]) {
             ? ` ${text} `.includes(` ${word} `)
             : text.includes(word),
     );
-}
-
-function editionLabel(edition: number) {
-    return `Edition ${edition}`;
 }
 
 function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
@@ -350,9 +346,7 @@ function sessionDetails(item: LibraryItem) {
         )?.place;
     return {
         title: item.title.title,
-        displayTitle: item.title.publication
-            ? `${item.title.title} · ${editionLabel(item.title.publication.edition)}`
-            : item.title.title,
+        displayTitle: titleWithEdition(item.title),
         image: titleCover(item.title),
         ...sessionIdentity({
             ...item,

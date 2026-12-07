@@ -1,5 +1,5 @@
 import { TitleReport } from "./TitleReport";
-import { ListingMetadata } from "./ListingMetadata";
+import { ListingMetadata, titleWithEdition } from "./ListingMetadata";
 import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import {
     creatorLibrary,
@@ -212,10 +212,8 @@ function ImportPreview({ definition, heading }: {
                         {definition.kind === "story" ? "Story" : "Character"} ·{" "}
                         {definition.place}
                     </small>
-                    <h3 ref={heading} tabIndex={-1}>{definition.title}</h3>
-                    {definition.publication && <p>
-                        Edition {definition.publication.edition}{definition.publication.creator ? ` · ${definition.publication.creator}` : ""}
-                    </p>}
+                    <h3 ref={heading} tabIndex={-1}>{titleWithEdition(definition)}</h3>
+                    {definition.publication?.creator && <p>{definition.publication.creator}</p>}
                     <p>{definition.description}</p>
                 {!!definition.endingLinks?.length && (
                     <p>Offers alternate openings from an earlier local campaign if you choose one.</p>
@@ -323,7 +321,7 @@ export function PortableTitleImport({
             const existing = existingTitle(picked.key);
             if (existing) {
                 setNotice(
-                    `${picked.definition.title} is already in My Titles.`,
+                    `${titleWithEdition(existing)} is already in My Titles.`,
                 );
                 nextFocus.current = "open";
                 setReady(existing);
@@ -353,7 +351,7 @@ export function PortableTitleImport({
                 title = await publishCreatorTitle(draft, review);
             }
             setSelection(undefined);
-            setNotice(`${title.title} is ready to play in My Titles.`);
+            setNotice(`${titleWithEdition(title)} is ready to play in My Titles.`);
             nextFocus.current = "open";
             setReady(title);
             onImported?.(title);
@@ -436,7 +434,7 @@ export function PortableTitleImport({
                     ref={openImported}
                     onClick={() => onOpenTitle(ready)}
                 >
-                    Open {ready.title}
+                    Open {titleWithEdition(ready)}
                 </button>
             )}
             {failure && <p role="alert">{failure}</p>}

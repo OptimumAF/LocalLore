@@ -118,6 +118,36 @@ function CatalogSearch({
     );
 }
 
+function CatalogEmptyResults({
+    section,
+    message,
+    onClearSearch,
+    onClearFilters,
+}: {
+    section: "Discover" | "library";
+    message: string;
+    onClearSearch?: () => void;
+    onClearFilters?: () => void;
+}) {
+    return (
+        <div className="shell-empty">
+            <p role="status">{message}</p>
+            <div className="shell-actions">
+                {onClearSearch && (
+                    <button type="button" className="shell-secondary" onClick={onClearSearch}>
+                        Clear {section} search
+                    </button>
+                )}
+                {onClearFilters && (
+                    <button type="button" className="shell-secondary" onClick={onClearFilters}>
+                        Clear {section} filters
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+}
+
 function catalogSearchText(value: string) {
     return value.normalize("NFC").toLocaleLowerCase()
         .replace(/[\p{P}\p{Z}\s]+/gu, " ").trim();
@@ -616,6 +646,7 @@ export function Discover({
     opening: boolean;
 }) {
     const { playStyle, genre, source, alphabetical } = options;
+    const searchInput = useRef<HTMLInputElement>(null);
     const genres = titleGenres([featuredStory, ...shelfTitles,
         ...titles.filter((title) => !title.id.startsWith("cast-"))]);
     const matchesGenre = (title: Pick<CreatorDraft, "publication">) =>
@@ -623,6 +654,7 @@ export function Discover({
     const includeBundled = source !== "local";
     const includeLocal = source !== "included";
     const activeStyle = filter === "characters" ? "" : playStyle;
+    const filtering = filter !== "all" || Boolean(activeStyle || genre) || source !== "all";
     const words = searchWords(query);
     const searching = words.length > 0;
     const browsingResults =
@@ -791,6 +823,7 @@ export function Discover({
                     label="Search stories and characters"
                     query={query}
                     onSearch={onSearch}
+                    inputRef={searchInput}
                 />
             </header>
             <div className="shell-library-browse">
@@ -846,7 +879,7 @@ export function Discover({
                 </label>
             </div>
             <div className="sr-only" role="status">
-                {browsingResults &&
+                {browsingResults && resultCount > 0 &&
                     `${resultCount} ${resultCount === 1 ? "result" : "results"}`}
             </div>
             {latest && !browsingResults && filter === "all" && (
@@ -914,48 +947,21 @@ export function Discover({
                 </Gallery>
             )}
             {resultCount === 0 && (
-                <div className="shell-empty">
-                    <p>
-                        {activeStyle
-                            ? `No ${activeStyle.toLowerCase()} stories match these filters.`
-                            : genre || source !== "all"
-                              ? "No stories or characters match these filters."
-                              : "No stories or characters match your search."}
-                    </p>
-                    {source !== "all" ? (
-                        <button
-                            type="button"
-                            className="shell-secondary"
-                            onClick={() => onOptionsChange({ source: "all" })}
-                        >
-                            Show all sources
-                        </button>
-                    ) : genre ? (
-                        <button
-                            type="button"
-                            className="shell-secondary"
-                            onClick={() => onOptionsChange({ genre: "" })}
-                        >
-                            Show all genres
-                        </button>
-                    ) : activeStyle ? (
-                        <button
-                            type="button"
-                            className="shell-secondary"
-                            onClick={() => onOptionsChange({ playStyle: "" })}
-                        >
-                            Show all play styles
-                        </button>
-                    ) : filter !== "all" && (
-                        <button
-                            type="button"
-                            className="shell-secondary"
-                            onClick={() => onFilter("all")}
-                        >
-                            Search all categories
-                        </button>
-                    )}
-                </div>
+                <CatalogEmptyResults
+                    section="Discover"
+                    message={filtering
+                        ? "No stories or characters match these filters."
+                        : "No stories or characters match your search."}
+                    onClearSearch={searching ? () => {
+                        onSearch("");
+                        searchInput.current?.focus();
+                    } : undefined}
+                    onClearFilters={filtering ? () => {
+                        onFilter("all");
+                        onOptionsChange({ genre: "", playStyle: "", source: "all" });
+                        searchInput.current?.focus();
+                    } : undefined}
+                />
             )}
         </div>
     );
@@ -1136,40 +1142,21 @@ export function PersonalLibrary({
                 !showLatest &&
                 !published.length &&
                 (searching || (hasEntries && filtering) ? (
-                    <div className="shell-empty">
-                        <p role="status">
-                            {filtering
-                                ? "No titles or saved sessions match these filters."
-                                : "No matching titles or saved sessions."}
-                        </p>
-                        <div className="shell-actions">
-                            {searching && (
-                                <button
-                                    type="button"
-                                    className="shell-secondary"
-                                    onClick={() => {
-                                        onSearch("");
-                                        (hasEntries ? searchInput.current : heading.current)?.focus();
-                                    }}
-                                >
-                                    Clear library search
-                                </button>
-                            )}
-                            {hasEntries && filtering && (
-                                <button
-                                    type="button"
-                                    className="shell-secondary"
-                                    onClick={() => {
-                                        onFilter("all");
-                                        onOptionsChange({ genre: "" });
-                                        searchInput.current?.focus();
-                                    }}
-                                >
-                                    Clear library filters
-                                </button>
-                            )}
-                        </div>
-                    </div>
+                    <CatalogEmptyResults
+                        section="library"
+                        message={filtering
+                            ? "No titles or saved sessions match these filters."
+                            : "No matching titles or saved sessions."}
+                        onClearSearch={searching ? () => {
+                            onSearch("");
+                            (hasEntries ? searchInput.current : heading.current)?.focus();
+                        } : undefined}
+                        onClearFilters={hasEntries && filtering ? () => {
+                            onFilter("all");
+                            onOptionsChange({ genre: "" });
+                            searchInput.current?.focus();
+                        } : undefined}
+                    />
                 ) : (
                     <div className="shell-empty shell-empty-library">
                         <img src={lantern.image} alt="" />

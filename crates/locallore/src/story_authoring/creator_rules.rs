@@ -405,6 +405,23 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_lowercase)
 }
 
+// In `the next watch` and `your watch`, watch names a shift or object.
+// A modal or subject before `watch for` can still introduce an observation.
+fn watch_used_as_noun(prefix: &[String]) -> bool {
+    let introduces_noun = |word: &str| {
+        matches!(word,
+            "a" | "an" | "the" | "this" | "that" | "my" | "your" | "our" | "their"
+                | "his" | "her" | "its" | "about" | "during" | "after" | "before")
+    };
+    match prefix {
+        [] => true,
+        [.., before, modifier] if matches!(modifier.as_str(),
+            "next" | "last" | "first" | "second" | "previous" | "night" | "day"
+                | "morning" | "evening") => introduces_noun(before),
+        [.., before] => introduces_noun(before),
+    }
+}
+
 /// A question about what someone looks or listens for may follow a setting clause.
 pub(crate) fn asks_about_observation(query: &[String], include_possessives: bool) -> bool {
     query
@@ -412,20 +429,11 @@ pub(crate) fn asks_about_observation(query: &[String], include_possessives: bool
         .position(|word| matches!(word.as_str(), "what" | "which"))
         .is_some_and(|at| {
             let question = &query[at + 1..];
-            question.iter().any(|word| {
-                matches!(
-                    word.as_str(),
-                    "look"
-                        | "notice"
-                        | "check"
-                        | "compare"
-                        | "measure"
-                        | "listen"
-                        | "watch"
-                        | "examine"
-                        | "try"
-                        | "test"
-                )
+            question.iter().enumerate().any(|(at, word)| match word.as_str() {
+                "watch" => !watch_used_as_noun(&question[..at]),
+                "look" | "notice" | "check" | "compare" | "measure" | "listen"
+                | "examine" | "try" | "test" => true,
+                _ => false,
             }) && question.iter().any(|word| {
                 matches!(word.as_str(), "you" | "i" | "we")
                     || include_possessives && matches!(word.as_str(), "your" | "my" | "our")

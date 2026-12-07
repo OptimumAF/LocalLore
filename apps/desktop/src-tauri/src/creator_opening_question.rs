@@ -634,7 +634,7 @@ fn bounded_location_target(target: &str) -> bool {
 pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) -> bool {
     question_for_speaker(speaker, draft).is_some_and(|question| {
         let question = question.to_lowercase();
-        location_target(&question).is_some() || placement_actor_target(&question).is_some()
+        location_target(&question).is_some() || placement_question(&question).is_some()
     })
 }
 
@@ -669,25 +669,35 @@ fn first_person_placement<'a>(sentence: &'a str, target: &str) -> Option<(&'a st
     Some((verb, bounded_placement(location)?))
 }
 
-fn placement_actor_target(question: &str) -> Option<(&str, Option<&str>)> {
-    let (verb, phrase) = question.strip_prefix("who ")?.split_once(' ')?;
-    if !matches!(verb, "left" | "put" | "set" | "placed" | "laid") {
+fn placement_question(question: &str) -> Option<(&str, Option<&str>, bool)> {
+    let (phrase, confirming) = if let Some(phrase) = question.strip_prefix("who ") {
+        (phrase, false)
+    } else {
+        (question.strip_prefix("did you ")?, true)
+    };
+    let (verb, phrase) = phrase.split_once(' ')?;
+    let placement_verb = if confirming {
+        matches!(verb, "leave" | "put" | "set" | "place" | "lay")
+    } else {
+        matches!(verb, "left" | "put" | "set" | "placed" | "laid")
+    };
+    if !placement_verb {
         return None;
     }
     let phrase = without_determiner(phrase.strip_suffix(" at the start").unwrap_or(phrase));
     let (target, place) = phrase.match_indices(' ').find_map(|(split, _)| {
         bounded_placement(&phrase[split + 1..]).map(|place| (&phrase[..split], Some(place)))
     }).unwrap_or((phrase.strip_suffix(" there").unwrap_or(phrase), None));
-    bounded_location_target(target).then_some((target, place))
+    bounded_location_target(target).then_some((target, place, confirming))
 }
 
-fn opening_placement_actor<'a>(
+fn opening_placement_account<'a>(
     opening: &'a str,
     question: &str,
     at_opening: bool,
     belongs_to_speaker: bool,
 ) -> Option<OpeningAnswer<'a>> {
-    let (target, asked_place) = placement_actor_target(question)?;
+    let (target, asked_place, confirming) = placement_question(question)?;
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
         let (verb, placement) = first_person_placement(fact.strip_suffix('.')?, target)?;
         let options = if !belongs_to_speaker {
@@ -700,6 +710,10 @@ fn opening_placement_actor<'a>(
             };
             if asked_place.is_some_and(|place| !place.eq_ignore_ascii_case(placement)) {
                 [format!("{account} I can't confirm the location you're asking about."), account]
+            } else if confirming {
+                // An omitted or deictic location cannot support an unqualified yes.
+                let confirm = if asked_place.is_some() { "Yes." } else { "Here is what I did." };
+                [account.clone(), format!("{confirm} {account}")]
             } else {
                 [account.clone(), format!("That was me. {account}")]
             }
@@ -787,7 +801,7 @@ pub(super) fn choices<'a>(
         (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
     });
     let normalized = framed.unwrap_or(&normalized);
-    if let Some(answer) = opening_placement_actor(opening, normalized, at_opening, belongs_to_speaker)
+    if let Some(answer) = opening_placement_account(opening, normalized, at_opening, belongs_to_speaker)
         .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
     {
         return Some(answer);

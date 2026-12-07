@@ -150,7 +150,7 @@ function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft) {
     );
 }
 
-function titleGenres(titles: readonly CreatorTitle[]) {
+function titleGenres(titles: readonly Pick<CreatorDraft, "publication">[]) {
     return [...new Set(titles.map((title) => title.publication?.genre)
         .filter((genre): genre is string => Boolean(genre)))].sort();
 }
@@ -601,7 +601,7 @@ export function Discover({
     const [alphabetical, setAlphabetical] = useState(false);
     const genres = titleGenres([featuredStory, ...shelfTitles,
         ...titles.filter((title) => !title.id.startsWith("cast-"))]);
-    const matchesGenre = (title: CreatorTitle) =>
+    const matchesGenre = (title: Pick<CreatorDraft, "publication">) =>
         !genre || title.publication?.genre === genre;
     const includeBundled = source !== "local";
     const includeLocal = source !== "included";

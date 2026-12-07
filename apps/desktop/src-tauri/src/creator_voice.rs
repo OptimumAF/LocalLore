@@ -1063,6 +1063,20 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if wayfinding::explicit_outcome(direct.as_deref()) {
                 return fallback(Fallback::Grounded);
             }
+            // A direct stakes question can be answered through the speaker's
+            // agenda after ordinary speech. Keep the original turn instead of
+            // letting a speculative observation supply an unrelated reply.
+            if locallore::host::creator_voice::asks_about_speaker_stakes(&draft)
+                && !player_moves()
+                && original.as_ref().is_some_and(|result| {
+                    !result.earns_ending && !result.practical && !result.witnessed_reply
+                        && result.last_effect.as_ref().is_none_or(|(effect, checked)| {
+                            !checked && effect.kind == locallore::engine::CreatorGameplayKind::Lead
+                        })
+                })
+            {
+                return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
+            }
             if let Some(kind)=spoken_question::advice_kind(&scene,&draft) {
                 if let Some((text,label))=spoken_question::practical_advice(&scene,&draft,kind,|r| attempt.generate(r)) {
                     let reading=locallore::contracts::DialogueInterpretation{original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())};

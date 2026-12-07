@@ -150,6 +150,28 @@ function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft) {
     );
 }
 
+function titleGenres(titles: readonly Pick<CreatorDraft, "publication">[]) {
+    return [...new Set(titles.map((title) => title.publication?.genre)
+        .filter((genre): genre is string => Boolean(genre)))].sort();
+}
+
+function GenrePicker({ value, genres, onChange }: {
+    value: string;
+    genres: readonly string[];
+    onChange: (genre: string) => void;
+}) {
+    if (!value && genres.length === 0) return null;
+    return (
+        <label className="shell-genre-picker">
+            Genre{" "}
+            <select value={value} onChange={(event) => onChange(event.target.value)}>
+                <option value="">All genres</option>
+                {genres.map((genre) => <option key={genre}>{genre}</option>)}
+            </select>
+        </label>
+    );
+}
+
 function Gallery({
     heading,
     children,
@@ -574,15 +596,20 @@ export function Discover({
     opening: boolean;
 }) {
     const [playStyle, setPlayStyle] = useState("");
+    const [genre, setGenre] = useState("");
     const [source, setSource] = useState<CatalogSource>("all");
     const [alphabetical, setAlphabetical] = useState(false);
+    const genres = titleGenres([featuredStory, ...shelfTitles,
+        ...titles.filter((title) => !title.id.startsWith("cast-"))]);
+    const matchesGenre = (title: Pick<CreatorDraft, "publication">) =>
+        !genre || title.publication?.genre === genre;
     const includeBundled = source !== "local";
     const includeLocal = source !== "included";
     const activeStyle = filter === "characters" ? "" : playStyle;
     const words = searchWords(query);
     const searching = words.length > 0;
     const browsingResults =
-        searching || !!activeStyle || source !== "all" || alphabetical;
+        searching || !!activeStyle || !!genre || source !== "all" || alphabetical;
     const sourceLabel =
         source === "included"
             ? "Included with LocalLore"
@@ -594,6 +621,7 @@ export function Discover({
         !activeStyle || storyFocus(title).includes(activeStyle);
     const showFeatured =
         includeBundled &&
+        !genre &&
         filter !== "characters" &&
         (!activeStyle || activeStyle === "Narrative") &&
         matches(
@@ -602,7 +630,7 @@ export function Discover({
             "interactive story fantasy harbor",
         );
     const members =
-        includeBundled && filter !== "stories" && !activeStyle
+        includeBundled && filter !== "stories" && !activeStyle && !genre
             ? cast.filter(({ name, role, description }) =>
                   matches(name, role, description, "Lantern Quay cast"),
               )
@@ -616,6 +644,7 @@ export function Discover({
             (filter === "stories" && entry.kind !== "character") ||
             (filter === "characters" && entry.kind === "character")) &&
         matchesStyle(entry) &&
+        matchesGenre(entry) &&
         matchesTitle(words, entry)
     );
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
@@ -627,6 +656,7 @@ export function Discover({
         filter !== "characters" &&
         !shelfTitles.some(({ id }) => id === feature.id) &&
         matchesStyle(feature) &&
+        matchesGenre(feature) &&
         matchesTitle(words, feature);
     const lanternCard = (
         <CatalogCard
@@ -655,6 +685,7 @@ export function Discover({
                 (filter === "all" ||
                     (filter === "stories") === (entry.kind === "story")) &&
                 matchesStyle(entry) &&
+                matchesGenre(entry) &&
                 matchesTitle(words, entry),
         )
         .map((entry) => {
@@ -764,6 +795,7 @@ export function Discover({
                         </select>
                     </label>
                 )}
+                <GenrePicker value={genre} genres={genres} onChange={setGenre} />
                 <label>
                     Title source{" "}
                     <select
@@ -829,7 +861,7 @@ export function Discover({
             {browsingResults && resultCount > 0 && (
                 <Gallery
                     heading={
-                        searching ? "Search results" : activeStyle || sourceLabel
+                        searching ? "Search results" : genre || activeStyle || sourceLabel
                     }
                     covers
                 >
@@ -864,7 +896,7 @@ export function Discover({
                     <p>
                         {activeStyle
                             ? `No ${activeStyle.toLowerCase()} stories match these filters.`
-                            : source !== "all"
+                            : genre || source !== "all"
                               ? "No stories or characters match these filters."
                               : "No stories or characters match your search."}
                     </p>
@@ -875,6 +907,14 @@ export function Discover({
                             onClick={() => setSource("all")}
                         >
                             Show all sources
+                        </button>
+                    ) : genre ? (
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            onClick={() => setGenre("")}
+                        >
+                            Show all genres
                         </button>
                     ) : activeStyle ? (
                         <button
@@ -934,7 +974,7 @@ export function PersonalLibrary({
 }) {
     const [genre, setGenre] = useState("");
     const [titleOrder, setTitleOrder] = useState("library");
-    const genres = [...new Set(titles.map((entry) => entry.publication?.genre).filter((entry): entry is string => !!entry))].sort();
+    const genres = titleGenres(titles);
     const isConversation = (item: LibraryItem) =>
         item.title?.kind === "character";
     const words = searchWords(query);
@@ -1005,12 +1045,7 @@ export function PersonalLibrary({
                         </select>
                     </label>
                 )}
-                {genres.length > 0 && <label>Genre
-                    <select value={genre} onChange={(event) => setGenre(event.target.value)}>
-                        <option value="">All genres</option>
-                        {genres.map((value) => <option key={value}>{value}</option>)}
-                    </select>
-                </label>}
+                <GenrePicker value={genre} genres={genres} onChange={setGenre} />
                 <FilterTabs<LibraryFilter>
                     name="Library categories"
                     choices={[

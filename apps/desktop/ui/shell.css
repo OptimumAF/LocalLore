@@ -1345,6 +1345,17 @@
     margin: 0;
 }
 
+.shell-genre-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+}
+
+.shell-genre-picker select {
+    min-width: 0;
+}
+
 .shell-card-description {
     display: -webkit-box;
     margin-top: 0.25rem;

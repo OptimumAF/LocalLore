@@ -1,5 +1,15 @@
 import type { CreatorDraft } from "./creator-library";
 
+export function editionLabel(edition: number) {
+    return `Edition ${edition}`;
+}
+
+export function titleWithEdition(title: Pick<CreatorDraft, "title" | "publication">) {
+    return title.publication
+        ? `${title.title} · ${editionLabel(title.publication.edition)}`
+        : title.title;
+}
+
 type Listing = Pick<CreatorDraft, "publication" | "creator_rules"> & {
     kind?: CreatorDraft["kind"];
 };

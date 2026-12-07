@@ -66,7 +66,7 @@ Check the assembled package against its documented hash before transferring it. 
 For a candidate with Vulkan hardware acceleration, build and approve the separate worker before packaging. See [Windows Vulkan build and verification](../desktop/WINDOWS_VULKAN.md) for the exact flags and measured hardware coverage.
 # Studio title import limits
 
-Library’s **Import title file** previews a `.locallore-title` before you add it. The 512 KiB file contains the authored beginning. To move an ongoing branch, use the private adventure export in Settings and its separate import preview.
+Library’s **Import title file** previews a `.locallore-title` before you add it. The preview, confirmation and **Open** action identify the published edition when the file supplies one. The 512 KiB file contains the authored beginning. To move an ongoing branch, use the private adventure export in Settings and its separate import preview.
 
 | Studio field | Accepted limit |
 | --- | --- |

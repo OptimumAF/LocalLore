@@ -215,6 +215,10 @@ fn example_style(lines: &[String]) -> Option<String> {
 }
 
 impl CreatorVoiceContext {
+    pub fn opening_belongs_to_speaker(&self) -> bool {
+        self.character.opening_belongs_to_speaker
+    }
+
     pub fn first_turn_opening(&self) -> Option<&str> {
         if !self.opening_voice_eligible {
             return None;
@@ -1186,6 +1190,8 @@ struct SharedCharacterContext {
     // into the normal character prompt.
     #[serde(skip)]
     opening_evidence: Option<String>,
+    #[serde(skip)]
+    opening_belongs_to_speaker: bool,
     #[serde(skip)]
     observation_under_constraint: Option<String>,
     #[serde(skip)]
@@ -2364,7 +2370,7 @@ fn shared_character_context(
         let label = format!("Character {}: ", actor.name);
         bounded(value.strip_prefix(&label).unwrap_or(value), 280)
     });
-    let (opening_scene, opening_evidence) =
+    let (opening_scene, opening_evidence, opening_belongs_to_speaker) =
         actor
             .location
             .strip_prefix(&format!("l-{prefix}-"))
@@ -2394,24 +2400,32 @@ fn shared_character_context(
                             .is_some_and(|view| view.proposition == original.proposition)))
                         .then_some(original.proposition.as_str())
                 })?;
-                let selected = (slot == usize::from(origin.accepted.player_location)
-                    && seed
-                        .facts
-                        .get(&fact)
-                        .is_some_and(|initial| initial.proposition == observed))
+                let original = seed.facts.get(&fact)
+                    .is_some_and(|initial| initial.proposition == observed);
+                let selected = (slot == usize::from(origin.accepted.player_location) && original)
                 .then(|| alternate_scene(origin, &engine.scope().branch, slot))
                 .flatten();
+                // A shared room description or alternate opening cannot establish
+                // which character the first person in the prose refers to.
+                let belongs_to_speaker = original && selected.is_none()
+                    && seed.actors.get(speaker).is_some_and(|resident| resident.location == actor.location)
+                    && seed.actors.iter().filter(|(id, resident)| {
+                        *id != player && resident.location == actor.location
+                    }).count() == 1;
                 let label = format!("Location {} is named ", actor.location);
                 let observed = observed.strip_prefix(&label).unwrap_or(observed);
                 Some(match selected {
                     Some((place, opening)) => (
                         format!("{}. {}", bounded(place, 48), bounded(opening, 310)),
                         format!("{place}. {opening}"),
+                        false,
                     ),
-                    None => (bounded(observed, 340), observed.to_owned()),
+                    None => (bounded(observed, 340), observed.to_owned(), belongs_to_speaker),
                 })
             })
-            .map_or((None, None), |(context, full)| (Some(context), Some(full)));
+            .map_or((None, None, false), |(context, full, belongs_to_speaker)| {
+                (Some(context), Some(full), belongs_to_speaker)
+            });
     let draft = topic;
     let topic = words(topic).collect::<Vec<_>>();
     let mut eligible_facts: Vec<_> = player_facts
@@ -2638,6 +2652,7 @@ fn shared_character_context(
     Some(SharedCharacterContext {
         current_place: opening_scene,
         opening_evidence,
+        opening_belongs_to_speaker,
         observation_under_constraint,
         shared_given_name: engine.state().actors.iter().any(|(id,other)|id!=speaker && other.name.split_whitespace().next()==actor.name.split_whitespace().next()),
         perception_limits,

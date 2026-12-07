@@ -267,7 +267,10 @@ pub(crate) async fn creator_turn_voice_for_player(
                 presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
         }
         if let Some(opening) = context.first_turn_opening().and_then(|place| {
-            opening_question::choices(place, context.speaker(), context.player_words(), true)
+            opening_question::choices(
+                place, context.speaker(), context.player_words(), true,
+                context.opening_belongs_to_speaker(),
+            )
                 .or_else(|| opening_question::readable_status(place, context.speaker(), context.player_words()))
         })
         {

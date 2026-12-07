@@ -24,6 +24,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub opening_evidence: Option<String>,
     #[serde(skip)]
+    pub opening_belongs_to_speaker: bool,
+    #[serde(skip)]
     pub last_shared_movement: Option<String>,
     #[serde(skip)]
     pub surface_contact: Option<String>,
@@ -502,6 +504,7 @@ impl Host {
                 .map(|goal| goal.title.clone()),
             current_place: character.current_place,
             opening_evidence: character.opening_evidence,
+            opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,
             surface_contact: engine.creator_surface_contact(speaker, draft)
                 .map(|action| action.replace(" with my ", " with your ")),

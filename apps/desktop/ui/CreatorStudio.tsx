@@ -47,7 +47,11 @@ import { OpeningPreview } from "./OpeningPreview";
 
 type TitleAction = (title: CreatorTitle) => void;
 type Preview = { draft: CreatorDraft; review: ManualReview };
-type Step = "opening" | "details" | "preview";
+type EditStep = "opening" | "details";
+type Step = EditStep | "preview";
+
+export type StudioRehearsalReturn = { draftId: string; editStep: EditStep };
+export const studioEditHeadingId = "studio-edit-heading";
 
 function authorError(error: unknown) {
     const message = error instanceof Error ? error.message : "";
@@ -280,7 +284,7 @@ function OpeningFields({
     const [identityError, setIdentityError] = useState("");
     return (
         <section className="creator-panel creator-fields">
-            <h2 ref={headingRef} tabIndex={-1}>
+            <h2 id={studioEditHeadingId} ref={headingRef} tabIndex={-1}>
                 Create an opening
             </h2>
             <div className="creator-type">
@@ -782,7 +786,7 @@ function DetailFields({
     return (
         <>
             <section className="creator-panel creator-fields">
-                <h2 ref={headingRef} tabIndex={-1}>
+                <h2 id={studioEditHeadingId} ref={headingRef} tabIndex={-1}>
                     Details and rules
                 </h2>
                 <nav className="creator-field-nav" aria-label="Detail sections">
@@ -1326,21 +1330,26 @@ function DetailFields({
 }
 
 export function CreatorStudio({
+    rehearsalReturn,
     onPlay,
     onRehearse,
     onLibrary,
     onViewTitle,
 }: {
+    rehearsalReturn?: StudioRehearsalReturn;
     onPlay: TitleAction;
-    onRehearse: TitleAction;
+    onRehearse: (title: CreatorTitle, returnTo: StudioRehearsalReturn) => void;
     onLibrary: () => void;
     onViewTitle: TitleAction;
 }) {
     const [draft, setDraft] = useState(
         () => currentCreatorDraft() ?? newCreatorDraft(),
     );
-    const [step, setStep] = useState<Step>("opening");
-    const [editStep, setEditStep] = useState<"opening" | "details">("opening");
+    const initialStep = draft.id === rehearsalReturn?.draftId
+        ? rehearsalReturn.editStep
+        : "opening";
+    const [step, setStep] = useState<Step>(initialStep);
+    const [editStep, setEditStep] = useState<EditStep>(initialStep);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [published, setPublished] = useState<CreatorTitle | null>(null);
     const [busy, setBusy] = useState(false);
@@ -1538,7 +1547,7 @@ export function CreatorStudio({
         setError("");
         try {
             const title = await rehearseCreatorDraft(preview.draft, preview.review);
-            onRehearse(title);
+            onRehearse(title, { draftId: preview.draft.id, editStep });
         } catch (cause) {
             setError(authorError(cause));
         } finally {

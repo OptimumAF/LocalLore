@@ -759,7 +759,14 @@ impl CreatorVoiceContext {
         let risk_words = [
             "risk", "risks", "danger", "worry", "worries", "worried", "afraid", "lose", "stakes",
         ];
-        let asks_risk = query.iter().any(|word| risk_words.contains(&word.as_str()));
+        // The idiom can ask for the speaker's risk even without a risk noun.
+        // Do not treat a physical stake or an explicitly different subject that way.
+        let at_stake = query.windows(2).enumerate().any(|(at, pair)| {
+            pair[0] == "at" && pair[1] == "stake"
+                && (query.get(at + 2).is_none_or(|word| word != "for")
+                    || query.get(at + 3).is_some_and(|word| word == "you"))
+        });
+        let asks_risk = at_stake || query.iter().any(|word| risk_words.contains(&word.as_str()));
         if !asks
             || !asks_risk
                 && !query

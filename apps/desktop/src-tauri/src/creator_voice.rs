@@ -592,11 +592,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return if current() { fallback(Fallback::Grounded) } else { fallback(Fallback::Stale) };
             }
-            // An opening sound or an explicit recollection has an authored
-            // source. A later question about a new sound keeps its own route.
+            // An opening observation or placement has an authored source.
+            // A later question about a new observation keeps its own route.
             let opening_question = scene.recent.is_empty()
                 || opening_question::explicitly_recalls_opening_sound(&draft)
-                || opening_question::direct_location_question(&scene.speaker, &draft);
+                || opening_question::direct_location_or_placement_question(&scene.speaker, &draft);
             if scene.position_question.is_none() && scene.inquiry.is_none() && opening_question && original.as_ref().is_none_or(|result| {
                 !result.earns_ending && result.last_effect.as_ref().is_none_or(|(effect, checked)| {
                     !checked && matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead)

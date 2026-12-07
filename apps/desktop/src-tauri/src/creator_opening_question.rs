@@ -620,17 +620,93 @@ fn location_target(question: &str) -> Option<(&str, bool)> {
         .find_map(|suffix| target.strip_suffix(suffix))
         .unwrap_or(target);
     let target = without_determiner(target);
-    ((1..=6).contains(&tokens(target).count())
+    bounded_location_target(target).then_some((target, placement.is_some()))
+}
+
+fn bounded_location_target(target: &str) -> bool {
+    (1..=6).contains(&tokens(target).count())
         && !target.contains([',', ':', '"', '“', '”'])
         && !tokens(target).any(|word| matches!(word,
             "i" | "you" | "we" | "it" | "he" | "she" | "they"
-                | "and" | "or" | "if" | "not" | "going" | "would" | "could")))
-        .then_some((target, placement.is_some()))
+                | "and" | "or" | "if" | "not" | "going" | "would" | "could"))
 }
 
-pub(super) fn direct_location_question(speaker: &str, draft: &str) -> bool {
-    question_for_speaker(speaker, draft)
-        .is_some_and(|question| location_target(&question.to_lowercase()).is_some())
+pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) -> bool {
+    question_for_speaker(speaker, draft).is_some_and(|question| {
+        let question = question.to_lowercase();
+        location_target(&question).is_some() || placement_actor_target(&question).is_some()
+    })
+}
+
+const PLACEMENT_RELATIONS: &[&str] = &["on", "in", "under", "beside", "behind", "by", "at"];
+
+fn bounded_placement(placement: &str) -> Option<&str> {
+    let (relation, place) = placement.split_once(' ')?;
+    if !PLACEMENT_RELATIONS.contains(&relation)
+        || !["the ", "a ", "an "].iter().any(|prefix| place.starts_with(prefix))
+        || !(2..=8).contains(&tokens(place).count())
+        || !place.chars().all(|ch| ch.is_alphanumeric() || ch.is_whitespace() || ch == '-')
+        || tokens(place).any(|word| matches!(word,
+            "and" | "or" | "if" | "unless" | "was" | "were" | "not" | "would" | "could" | "might"))
+    {
+        return None;
+    }
+    Some(placement)
+}
+
+fn first_person_placement<'a>(sentence: &'a str, target: &str) -> Option<(&'a str, &'a str)> {
+    let (verb, rest) = sentence.strip_prefix("I ")?.split_once(' ')?;
+    if !matches!(verb, "left" | "put" | "set" | "placed" | "laid") {
+        return None;
+    }
+    let object = ["the ", "a ", "an "].iter().find_map(|article| rest.strip_prefix(article))?;
+    let name = object.get(..target.len())?;
+    if !name.eq_ignore_ascii_case(target) {
+        return None;
+    }
+    let location = object.get(name.len()..)?.strip_prefix(' ')?;
+    let location = location.split_once(" for ").map_or(location, |(place, _)| place);
+    Some((verb, bounded_placement(location)?))
+}
+
+fn placement_actor_target(question: &str) -> Option<(&str, Option<&str>)> {
+    let (verb, phrase) = question.strip_prefix("who ")?.split_once(' ')?;
+    if !matches!(verb, "left" | "put" | "set" | "placed" | "laid") {
+        return None;
+    }
+    let phrase = without_determiner(phrase.strip_suffix(" at the start").unwrap_or(phrase));
+    let (target, place) = phrase.match_indices(' ').find_map(|(split, _)| {
+        bounded_placement(&phrase[split + 1..]).map(|place| (&phrase[..split], Some(place)))
+    }).unwrap_or((phrase.strip_suffix(" there").unwrap_or(phrase), None));
+    bounded_location_target(target).then_some((target, place))
+}
+
+fn opening_placement_actor<'a>(
+    opening: &'a str,
+    question: &str,
+    at_opening: bool,
+    belongs_to_speaker: bool,
+) -> Option<OpeningAnswer<'a>> {
+    let (target, asked_place) = placement_actor_target(question)?;
+    let mut candidates = opening_sentences(opening).filter_map(|fact| {
+        let (verb, placement) = first_person_placement(fact.strip_suffix('.')?, target)?;
+        let options = if !belongs_to_speaker {
+            ["I can't say who put it there.".to_owned(), format!("I don't know who handled the {target}.")]
+        } else {
+            let account = if at_opening {
+                format!("I {verb} it {placement}.")
+            } else {
+                format!("At the start, I {verb} it {placement}.")
+            };
+            if asked_place.is_some_and(|place| !place.eq_ignore_ascii_case(placement)) {
+                [format!("{account} I can't confirm the location you're asking about."), account]
+            } else {
+                [account.clone(), format!("That was me. {account}")]
+            }
+        };
+        Some(OpeningAnswer { fact, options })
+    });
+    candidates.next().filter(|_| candidates.next().is_none())
 }
 
 /// Recover the location of a named subject from an explicit opening snapshot.
@@ -644,42 +720,19 @@ fn opening_location<'a>(
     let (target, asks_about_placement) = location_target(question)?;
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
         let sentence = fact.strip_suffix('.')?;
-        let first_person_placement = (belongs_to_speaker || asks_about_placement).then(|| {
-            let action = sentence.strip_prefix("I ")?;
-            let (verb, rest) = action.split_once(' ')?;
-            if !matches!(verb, "left" | "put" | "set" | "placed" | "laid") {
-                return None;
-            }
-            let object = ["the ", "a ", "an "].iter().find_map(|article| rest.strip_prefix(article))?;
-            let name = object.get(..target.len())?;
-            if !name.eq_ignore_ascii_case(target) {
-                return None;
-            }
-            let location = object.get(name.len()..)?.strip_prefix(' ')?;
-            let location = location.split_once(" for ").map_or(location, |(place, _)| place);
-            Some((verb, location))
-        }).flatten();
-        let (verb, placement) = match first_person_placement {
+        let first_person = (belongs_to_speaker || asks_about_placement)
+            .then(|| first_person_placement(sentence, target)).flatten();
+        let (verb, placement) = match first_person {
             Some((verb, placement)) => (Some(verb), placement),
             None if !asks_about_placement => {
                 let (subject, placement) = sentence.split_once(" is ")?;
                 if !tokens(without_determiner(&subject.to_lowercase())).eq(tokens(target)) {
                     return None;
                 }
-                (None, placement.strip_prefix("still ").unwrap_or(placement))
+                (None, bounded_placement(placement.strip_prefix("still ").unwrap_or(placement))?)
             }
             None => return None,
         };
-        let (relation, place) = placement.split_once(' ')?;
-        if !matches!(relation, "on" | "in" | "under" | "beside" | "behind" | "by" | "at")
-            || !["the ", "a ", "an "].iter().any(|prefix| place.starts_with(prefix))
-            || !(2..=8).contains(&tokens(place).count())
-            || !place.chars().all(|ch| ch.is_alphanumeric() || ch.is_whitespace() || ch == '-')
-            || tokens(place).any(|word| matches!(word,
-                "and" | "or" | "if" | "unless" | "was" | "were" | "not" | "would" | "could" | "might"))
-        {
-            return None;
-        }
         let options = match (verb, at_opening || asks_about_placement) {
             (Some(_), _) if !belongs_to_speaker => [
                 format!("I can't confirm that I handled the {target}."),
@@ -734,7 +787,9 @@ pub(super) fn choices<'a>(
         (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
     });
     let normalized = framed.unwrap_or(&normalized);
-    if let Some(answer) = opening_location(opening, normalized, at_opening, belongs_to_speaker) {
+    if let Some(answer) = opening_placement_actor(opening, normalized, at_opening, belongs_to_speaker)
+        .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
+    {
         return Some(answer);
     }
     if let Some(answer) = (at_opening || asks_at_start)

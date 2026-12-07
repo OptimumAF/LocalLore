@@ -602,6 +602,73 @@ fn opening_placement<'a>(opening: &'a str, question: &str) -> Option<OpeningAnsw
     matches.next().filter(|_| matches.next().is_none())
 }
 
+fn without_determiner(phrase: &str) -> &str {
+    ["the ", "a ", "an ", "my ", "our ", "your ", "his ", "her ", "their ", "its "]
+        .iter()
+        .find_map(|prefix| phrase.strip_prefix(prefix))
+        .unwrap_or(phrase)
+}
+
+fn location_target(question: &str) -> Option<&str> {
+    let target = ["where is ", "where's ", "where’s ", "where was "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))?;
+    let target = [" now", " at the start", " when we arrived"]
+        .iter()
+        .find_map(|suffix| target.strip_suffix(suffix))
+        .unwrap_or(target);
+    let target = without_determiner(target);
+    ((1..=6).contains(&tokens(target).count())
+        && !target.contains([',', ':', '"', '“', '”'])
+        && !tokens(target).any(|word| matches!(word,
+            "i" | "you" | "we" | "it" | "he" | "she" | "they"
+                | "and" | "or" | "if" | "not" | "going" | "would" | "could")))
+        .then_some(target)
+}
+
+pub(super) fn direct_location_question(speaker: &str, draft: &str) -> bool {
+    question_for_speaker(speaker, draft)
+        .is_some_and(|question| location_target(&question.to_lowercase()).is_some())
+}
+
+/// Recover the location of a named subject from an explicit opening snapshot.
+/// Later dialogue may have changed the location, so time-bound this answer.
+fn opening_location<'a>(
+    opening: &'a str,
+    question: &str,
+    at_opening: bool,
+) -> Option<OpeningAnswer<'a>> {
+    let target = location_target(question)?;
+    let mut candidates = opening_sentences(opening).filter_map(|fact| {
+        let (subject, placement) = fact.strip_suffix('.')?.split_once(" is ")?;
+        if !tokens(without_determiner(&subject.to_lowercase())).eq(tokens(target)) {
+            return None;
+        }
+        let placement = placement.strip_prefix("still ").unwrap_or(placement);
+        let (relation, place) = placement.split_once(' ')?;
+        if !matches!(relation, "on" | "in" | "under" | "beside" | "behind" | "by" | "at")
+            || !["the ", "a ", "an "].iter().any(|prefix| place.starts_with(prefix))
+            || !(2..=8).contains(&tokens(place).count())
+            || !place.chars().all(|ch| ch.is_alphanumeric() || ch.is_whitespace() || ch == '-')
+            || tokens(place).any(|word| matches!(word,
+                "and" | "or" | "if" | "unless" | "was" | "were" | "not" | "would" | "could" | "might"))
+        {
+            return None;
+        }
+        let options = if at_opening {
+            [fact.to_owned(), format!("It's {placement}.")]
+        } else {
+            let earlier = format!("At the start, the {target} was {placement}.");
+            [
+                format!("{earlier} I don't know if it's still there."),
+                format!("I can't confirm where it is now. {earlier}"),
+            ]
+        };
+        Some(OpeningAnswer { fact, options })
+    });
+    candidates.next().filter(|_| candidates.next().is_none())
+}
+
 /// Both interpretation and recovery use the same authored words. A late model
 /// can select delivery, but cannot replace the visible opening fact.
 pub(super) fn choices<'a>(
@@ -632,6 +699,9 @@ pub(super) fn choices<'a>(
         (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
     });
     let normalized = framed.unwrap_or(&normalized);
+    if let Some(answer) = opening_location(opening, normalized, at_opening) {
+        return Some(answer);
+    }
     if let Some(answer) = (at_opening || asks_at_start)
         .then(|| opening_sound_source(opening, normalized)).flatten()
     {

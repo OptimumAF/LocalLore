@@ -715,6 +715,57 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
     bounded_location_target(target).then_some((target, place, kind))
 }
 
+// A name and placement must occur in the same unquoted sentence. A shorter
+// question can omit modifiers, but it cannot combine parts of two actions.
+fn placement_phrase_matches(known: &str, asked: &str) -> bool {
+    let known = known.to_lowercase();
+    let known: Vec<_> = tokens(without_determiner(&known)).collect();
+    let asked: Vec<_> = tokens(without_determiner(asked)).collect();
+    !asked.is_empty() && known.ends_with(&asked)
+}
+
+fn named_opening_placement<'a>(
+    sentence: &'a str,
+    target: &str,
+    asked_place: Option<&str>,
+) -> Option<(&'a str, &'static str, &'a str)> {
+    sentence.match_indices(' ').take(3).find_map(|(split, _)| {
+        let actor = &sentence[..split];
+        let (verb, rest) = sentence[split + 1..].split_once(' ')?;
+        let past = match verb {
+            "leaves" | "left" => "left",
+            "puts" | "put" => "put",
+            "sets" | "set" => "set",
+            "places" | "placed" => "placed",
+            "lays" | "laid" => "laid",
+            _ => return None,
+        };
+        if subject_in(sentence, &[verb]) != Some(actor)
+            || !actor.split_whitespace().all(|word| word.starts_with(char::is_uppercase))
+            || matches!(actor, "Someone" | "Anyone" | "Nobody" | "Everybody" | "No One")
+        {
+            return None;
+        }
+        let location = rest.match_indices(' ').find_map(|(split, _)| {
+            if !placement_phrase_matches(&rest[..split], target) {
+                return None;
+            }
+            let query = &rest[split + 1..];
+            let location = [" for ", " so ", " because "].iter()
+                .filter_map(|tail| query.find(tail)).min().map_or(query, |end| &query[..end]);
+            bounded_placement(location)
+        })?;
+        if let Some(asked) = asked_place {
+            let (relation, known) = location.split_once(' ')?;
+            let (asked_relation, asked) = asked.split_once(' ')?;
+            if relation != asked_relation || !placement_phrase_matches(known, asked) {
+                return None;
+            }
+        }
+        Some((actor, past, location))
+    })
+}
+
 fn opening_placement_account<'a>(
     opening: &'a str,
     question: &str,
@@ -723,7 +774,18 @@ fn opening_placement_account<'a>(
 ) -> Option<OpeningAnswer<'a>> {
     let (target, asked_place, kind) = placement_question(question)?;
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
-        let OpeningPlacement { verb, location, purpose } = first_person_placement(fact.strip_suffix('.')?, target)?;
+        let sentence = fact.strip_suffix('.')?;
+        if matches!(kind, PlacementQuestionKind::Actor) {
+            if let Some((actor, verb, location)) = named_opening_placement(sentence, target, asked_place) {
+                let options = if at_opening {
+                    [format!("{actor} {verb} it {location}."), format!("That was {actor}.")]
+                } else {
+                    [format!("At the start, {actor} {verb} it {location}."), format!("That was {actor} at the start.")]
+                };
+                return Some(OpeningAnswer { fact, options });
+            }
+        }
+        let OpeningPlacement { verb, location, purpose } = first_person_placement(sentence, target)?;
         let options = if !belongs_to_speaker {
             ["I can't say who put it there.".to_owned(), format!("I don't know who handled the {target}.")]
         } else {

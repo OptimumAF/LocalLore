@@ -53,6 +53,14 @@ type Step = EditStep | "preview";
 export type StudioRehearsalReturn = { draftId: string; editStep: EditStep };
 export const studioEditHeadingId = "studio-edit-heading";
 
+const openingErrorId = "studio-opening-required";
+const requiredOpeningFields = [
+    { name: "title", label: "Story title" },
+    { name: "characterName", label: "Character name" },
+    { name: "opening", label: "Opening message" },
+] as const;
+type OpeningField = (typeof requiredOpeningFields)[number];
+
 function authorError(error: unknown) {
     const message = error instanceof Error ? error.message : "";
     const messages: Record<string, string> = {
@@ -272,16 +280,26 @@ function defaultsFor(draft: CreatorDraft) {
 
 function OpeningFields({
     draft,
+    missingField,
     change,
     headingRef,
     onPickPortrait,
 }: {
     draft: CreatorDraft;
+    missingField?: OpeningField["name"];
     change: (fields: Partial<CreatorDraft>) => void;
     headingRef: Ref<HTMLHeadingElement>;
     onPickPortrait: (file?: File) => void;
 }) {
     const [identityError, setIdentityError] = useState("");
+    function requiredField(name: OpeningField["name"]) {
+        return {
+            name,
+            required: true,
+            "aria-invalid": missingField === name || undefined,
+            "aria-describedby": missingField === name ? openingErrorId : undefined,
+        };
+    }
     return (
         <section className="creator-panel creator-fields">
             <h2 id={studioEditHeadingId} ref={headingRef} tabIndex={-1}>
@@ -310,7 +328,7 @@ function OpeningFields({
                 <label>
                     Story title
                     <input
-                        required
+                        {...requiredField("title")}
                         value={draft.title}
                         maxLength={80}
                         onChange={(event) =>
@@ -352,7 +370,7 @@ function OpeningFields({
             <label>
                 Character name
                 <input
-                    required
+                    {...requiredField("characterName")}
                     value={draft.characterName}
                     maxLength={40}
                     onChange={(event) =>
@@ -363,7 +381,7 @@ function OpeningFields({
             <label>
                 Opening message
                 <textarea
-                    required
+                    {...requiredField("opening")}
                     rows={4}
                     value={draft.opening}
                     maxLength={400}
@@ -1355,7 +1373,9 @@ export function CreatorStudio({
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
+    const [missingOpening, setMissingOpening] = useState<OpeningField | null>(null);
     const latestDraft = useRef(draft);
+    const form = useRef<HTMLFormElement>(null);
     const stepHeading = useRef<HTMLHeadingElement>(null);
     const focusStep = useRef(false);
 
@@ -1364,11 +1384,19 @@ export function CreatorStudio({
     }, []);
 
     useEffect(() => {
+        if (step === "opening" && missingOpening) {
+            const input = form.current?.elements.namedItem(missingOpening.name);
+            if (input instanceof HTMLElement) {
+                focusStep.current = false;
+                input.focus();
+                return;
+            }
+        }
         if (focusStep.current) {
             focusStep.current = false;
             stepHeading.current?.focus();
         }
-    }, [step, published]);
+    }, [step, published, missingOpening]);
 
     function show(next: Step) {
         if (step !== next) {
@@ -1387,6 +1415,7 @@ export function CreatorStudio({
         setPreview(null);
         setNotice("");
         setError("");
+        setMissingOpening(null);
     }
 
     async function saveDraft() {
@@ -1394,6 +1423,7 @@ export function CreatorStudio({
         setBusy(true);
         setNotice("Saving draft.");
         setError("");
+        setMissingOpening(null);
         try {
             await saveCreatorDraft(draft);
             setNotice("Draft saved on this device.");
@@ -1505,15 +1535,15 @@ export function CreatorStudio({
         if (busy || step === "preview") return;
         setError("");
         setNotice("");
-        if (
-            !draft.characterName.trim() ||
-            !draft.opening.trim() ||
-            (draft.kind === "story" && !draft.title.trim())
-        ) {
+        const missing = requiredOpeningFields.find(({ name }) =>
+            (name !== "title" || draft.kind === "story") && !draft[name].trim(),
+        );
+        if (missing) {
+            setMissingOpening({ ...missing });
             show("opening");
-            setError("Fill in the required fields to preview the opening.");
             return;
         }
+        setMissingOpening(null);
 
         setBusy(true);
         setNotice("Preparing preview.");
@@ -1597,12 +1627,14 @@ export function CreatorStudio({
         setStep("opening");
         setNotice("");
         setError("");
+        setMissingOpening(null);
     }
 
     function navigate(next: Step) {
         setPreview(null);
         setNotice("");
         setError("");
+        setMissingOpening(null);
         show(next);
     }
 
@@ -1666,12 +1698,17 @@ export function CreatorStudio({
                     </button>
                 </div>
             ) : (
-                <form className="creator-form" onSubmit={reviewDraft}>
+                <form ref={form} className="creator-form" onSubmit={reviewDraft}>
                     <fieldset disabled={busy} aria-label="Title draft">
                         <div className="creator-feedback">
                             <p className="creator-message" role="status">
                                 {notice}
                             </p>
+                            {missingOpening && (
+                                <p id={openingErrorId} className="creator-message creator-error" role="alert">
+                                    Fill in {missingOpening.label} to preview the opening.
+                                </p>
+                            )}
                             {error && (
                                 <p
                                     className="creator-message creator-error"
@@ -1751,6 +1788,7 @@ export function CreatorStudio({
                         {step === "opening" && (
                             <OpeningFields
                                 draft={draft}
+                                missingField={missingOpening?.name}
                                 change={change}
                                 headingRef={stepHeading}
                                 onPickPortrait={(file) =>

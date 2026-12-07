@@ -10,7 +10,7 @@ import {
 } from "react";
 import { featuredStory } from "./featured-story";
 import { CreatorEndingCollection } from "./CreatorEndingCollection";
-import { CreatorPlay, CreatorStudio } from "./CreatorStudio";
+import { CreatorPlay, CreatorStudio, studioEditHeadingId, type StudioRehearsalReturn } from "./CreatorStudio";
 import { closeCreator, resumeCreator } from "./creator-play";
 import { ArchivePanel } from "./ArchivePanel";
 import { archiveContextKey } from "./archive-model";
@@ -100,7 +100,8 @@ import type { TimelineCatalog } from "./timeline-model";
 type Destination = "discover" | "library" | "create";
 type BrowseRoute =
     | { page: "assignment-studio"; id: string }
-    | { page: Destination; focusId?: string }
+    | { page: Exclude<Destination, "create">; focusId?: string }
+    | { page: "create"; rehearsalReturn?: StudioRehearsalReturn }
     | { page: "lantern"; back: BrowseRoute }
     | { page: "cast"; member: CastMember; back: BrowseRoute }
     | {
@@ -776,8 +777,11 @@ export function ProductionShell({
     useEffect(() => {
         if (oldRoute.current === route) return;
         oldRoute.current = route;
-        if ((route.page === "discover" || route.page === "library") && route.focusId) {
-            const target = document.getElementById(route.focusId);
+        const focusId = route.page === "create" && route.rehearsalReturn
+            ? studioEditHeadingId
+            : "focusId" in route ? route.focusId : undefined;
+        if (focusId) {
+            const target = document.getElementById(focusId);
             if (target && content.current?.contains(target)) {
                 target.focus();
                 if (document.activeElement === target) return;
@@ -1238,8 +1242,11 @@ export function ProductionShell({
                 return (
                     <div className="shell-page shell-creator-page">
                         <CreatorStudio
-                            onPlay={(title) => playTitle(title, route)}
-                            onRehearse={(title) => void newTitleSession(title, route)}
+                            rehearsalReturn={route.rehearsalReturn}
+                            onPlay={(title) => playTitle(title, { page: "create" })}
+                            onRehearse={(title, rehearsalReturn) =>
+                                void newTitleSession(title, { page: "create", rehearsalReturn })
+                            }
                             onViewTitle={(title) =>
                                 navigate({
                                     page: "title",

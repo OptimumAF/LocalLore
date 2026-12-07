@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { TitleReport } from "./TitleReport";
 import { editionLabel, ListingMetadata, storyFocus, titleWithEdition } from "./ListingMetadata";
 import { creatorCast } from "./creator-play";
@@ -70,12 +70,15 @@ function CatalogSearch({
     label,
     query,
     onSearch,
+    inputRef,
 }: {
     label: string;
     query: string;
     onSearch: (value: string) => void;
+    inputRef?: RefObject<HTMLInputElement | null>;
 }) {
-    const input = useRef<HTMLInputElement>(null);
+    const ownInput = useRef<HTMLInputElement>(null);
+    const input = inputRef ?? ownInput;
     const clear = () => {
         onSearch("");
         input.current?.focus();
@@ -996,6 +999,10 @@ export function PersonalLibrary({
     transfer?: ReactNode;
 }) {
     const { genre, titleOrder } = options;
+    const searchInput = useRef<HTMLInputElement>(null);
+    const heading = useRef<HTMLHeadingElement>(null);
+    const hasEntries = items.length > 0 || titles.some((title) => !title.id.startsWith("cast-"));
+    const filtering = filter !== "all" || Boolean(genre);
     const genres = titleGenres(titles);
     const isConversation = (item: LibraryItem) =>
         item.title?.kind === "character";
@@ -1046,7 +1053,7 @@ export function PersonalLibrary({
     return (
         <div className="shell-page shell-library">
             <header className="shell-page-header">
-                <h1>Your library</h1>
+                <h1 ref={heading} tabIndex={-1}>Your library</h1>
                 <div className="shell-actions">
                     {transfer}
                     <button
@@ -1080,11 +1087,12 @@ export function PersonalLibrary({
                     current={filter}
                     onChange={onFilter}
                 />
-                {(items.length > 0 || titles.length > 0 || searching) && (
+                {(hasEntries || searching) && (
                     <CatalogSearch
                         label="Search your library"
                         query={query}
                         onSearch={onSearch}
+                        inputRef={searchInput}
                     />
                 )}
             </div>
@@ -1127,16 +1135,40 @@ export function PersonalLibrary({
                 !showConversations &&
                 !showLatest &&
                 !published.length &&
-                (searching ? (
-                    <div className="shell-empty" role="status">
-                        <p>No matching titles or saved sessions.</p>
-                        <button
-                            type="button"
-                            className="shell-secondary"
-                            onClick={() => onSearch("")}
-                        >
-                            Clear library search
-                        </button>
+                (searching || (hasEntries && filtering) ? (
+                    <div className="shell-empty">
+                        <p role="status">
+                            {filtering
+                                ? "No titles or saved sessions match these filters."
+                                : "No matching titles or saved sessions."}
+                        </p>
+                        <div className="shell-actions">
+                            {searching && (
+                                <button
+                                    type="button"
+                                    className="shell-secondary"
+                                    onClick={() => {
+                                        onSearch("");
+                                        (hasEntries ? searchInput.current : heading.current)?.focus();
+                                    }}
+                                >
+                                    Clear library search
+                                </button>
+                            )}
+                            {hasEntries && filtering && (
+                                <button
+                                    type="button"
+                                    className="shell-secondary"
+                                    onClick={() => {
+                                        onFilter("all");
+                                        onOptionsChange({ genre: "" });
+                                        searchInput.current?.focus();
+                                    }}
+                                >
+                                    Clear library filters
+                                </button>
+                            )}
+                        </div>
                     </div>
                 ) : (
                     <div className="shell-empty shell-empty-library">

@@ -236,12 +236,14 @@ function Cover({ image, title }: { image?: string; title: string }) {
 }
 
 function CatalogCard({
+    id,
     title,
     category,
     description,
     image,
     onClick,
 }: {
+    id?: string;
     title: string;
     category: string;
     description?: string;
@@ -249,7 +251,7 @@ function CatalogCard({
     onClick: () => void;
 }) {
     return (
-        <button className="shell-card" type="button" onClick={onClick}>
+        <button id={id} className="shell-card" type="button" onClick={onClick}>
             <Cover image={image} title={title} />
             <span className="shell-card-copy">
                 <strong>{title}</strong>
@@ -293,8 +295,9 @@ function TitleCard({
     savedEdition?: boolean;
     distinguishEdition?: boolean;
     title: CreatorTitle;
-    onClick: () => void;
+    onClick: (returnFocusId: string) => void;
 }) {
+    const returnFocusId = `catalog-title-${title.id}`;
     const category = savedEdition
         ? "Your edition · " + titleCategory(title)
         : titleCategory(title);
@@ -308,13 +311,14 @@ function TitleCard({
     } else if (distinguishEdition) metadata.push(`Edition ${title.id.slice(-8)}`);
     return (
         <CatalogCard
+            id={returnFocusId}
             title={title.title}
             category={metadata.join(" · ")}
             image={titleCover(title)}
             description={
                 distinguishEdition && title.opening ? title.opening : title.description
             }
-            onClick={onClick}
+            onClick={() => onClick(returnFocusId)}
         />
     );
 }
@@ -458,7 +462,7 @@ function SaveList({
 }: {
     items: readonly LibraryItem[];
     onResume: Resume;
-    onDetails?: (item: LibraryItem) => void;
+    onDetails?: (item: LibraryItem, returnFocusId: string) => void;
     showTitle?: boolean;
     opening?: boolean;
 }) {
@@ -478,7 +482,8 @@ function SaveList({
                                     <button
                                         type="button"
                                         className="shell-session-title"
-                                        onClick={() => onDetails(item)}
+                                        id={`catalog-save-${item.recentKey}`}
+                                        onClick={(event) => onDetails(item, event.currentTarget.id)}
                                         aria-label={`View details for ${displayTitle}`}
                                     >
                                         {displayTitle}
@@ -516,8 +521,8 @@ function ResumeCard({
 }: {
     item: LibraryItem;
     onResume: Resume;
-    onDetails?: (item: LibraryItem) => void;
-    onNew?: () => void;
+    onDetails?: (item: LibraryItem, returnFocusId: string) => void;
+    onNew?: (returnFocusId: string) => void;
     opening?: boolean;
 }) {
     const details = sessionDetails(item);
@@ -539,7 +544,8 @@ function ResumeCard({
                     <button
                         type="button"
                         className="shell-session-title"
-                        onClick={() => onDetails(item)}
+                        id={`catalog-save-${item.recentKey}`}
+                        onClick={(event) => onDetails(item, event.currentTarget.id)}
                         aria-label={`View details for ${displayTitle}`}
                     >
                         {displayTitle}
@@ -566,7 +572,8 @@ function ResumeCard({
                         type="button"
                         className="shell-secondary"
                         disabled={opening}
-                        onClick={onNew}
+                        id={`catalog-new-${item.recentKey}`}
+                        onClick={(event) => onNew(event.currentTarget.id)}
                     >
                         New episode
                     </button>
@@ -603,12 +610,12 @@ export function Discover({
     titles: readonly CreatorTitle[];
     latest?: LibraryItem;
     onLantern: () => void;
-    onFeaturedStory: (draft?: CreatorDraft) => void;
+    onFeaturedStory: (draft: CreatorDraft | undefined, returnFocusId: string) => void;
     modelSetup?: string;
     onModelSettings: () => void;
     onResume: Resume;
     onCast: (member: CastMember) => void;
-    onTitle: (title: CreatorTitle) => void;
+    onTitle: (title: CreatorTitle, returnFocusId: string) => void;
     opening: boolean;
 }) {
     const { playStyle, genre, source, alphabetical } = options;
@@ -662,8 +669,11 @@ export function Discover({
     );
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
     const feature = installedFeature ?? featuredStory;
+    const featuredFocusId = "catalog-featured-title";
     const openFeature = () =>
-        installedFeature ? onTitle(installedFeature) : onFeaturedStory();
+        installedFeature
+            ? onTitle(installedFeature, featuredFocusId)
+            : onFeaturedStory(undefined, featuredFocusId);
     const showStory =
         includeBundled &&
         filter !== "characters" &&
@@ -684,6 +694,7 @@ export function Discover({
     const sampleCard = (
         <CatalogCard
             key={feature.id}
+            id={featuredFocusId}
             title={feature.title}
             category="Featured in this edition"
             description={feature.description}
@@ -703,11 +714,13 @@ export function Discover({
         )
         .map((entry) => {
             const installed = titles.find((title) => title.id === entry.id);
+            const returnFocusId = `catalog-title-${entry.id}`;
             return {
                 name: entry.title,
                 card: (
                     <CatalogCard
                         key={entry.id}
+                        id={returnFocusId}
                         title={entry.title}
                         description={entry.description}
                         image={titleCover(entry)}
@@ -718,8 +731,8 @@ export function Discover({
                         }
                         onClick={() =>
                             installed
-                                ? onTitle(installed)
-                                : onFeaturedStory(entry)
+                                ? onTitle(installed, returnFocusId)
+                                : onFeaturedStory(entry, returnFocusId)
                         }
                     />
                 ),
@@ -737,7 +750,7 @@ export function Discover({
                         bundled.id !== title.id &&
                         bundled.title === title.title,
                 )}
-                onClick={() => onTitle(title)}
+                onClick={(returnFocusId) => onTitle(title, returnFocusId)}
             />
         ),
     }));
@@ -860,6 +873,7 @@ export function Discover({
                             <button
                                 className="shell-primary"
                                 type="button"
+                                id={featuredFocusId}
                                 onClick={openFeature}
                                 disabled={opening}
                             >
@@ -979,8 +993,8 @@ export function PersonalLibrary({
     latest?: LibraryItem;
     titles: readonly CreatorTitle[];
     onResume: Resume;
-    onDetails: (item: LibraryItem) => void;
-    onTitle: (title: CreatorTitle, fresh?: boolean) => void;
+    onDetails: (item: LibraryItem, returnFocusId: string) => void;
+    onTitle: (title: CreatorTitle, options: { returnFocusId: string; setup?: boolean }) => void;
     onDiscover: () => void;
     onCreate: () => void;
     hasDraft: boolean;
@@ -1085,7 +1099,7 @@ export function PersonalLibrary({
                     item={latest}
                     onNew={
                         latest.title && !latest.title.id.startsWith("cast-")
-                            ? () => onTitle(latest.title!, true)
+                            ? (returnFocusId) => onTitle(latest.title!, { returnFocusId, setup: true })
                             : undefined
                     }
                     onResume={onResume}
@@ -1161,7 +1175,7 @@ export function PersonalLibrary({
                             key={title.id}
                             title={title}
                             distinguishEdition={hasOtherEdition(title, titles)}
-                            onClick={() => onTitle(title)}
+                            onClick={(returnFocusId) => onTitle(title, { returnFocusId })}
                         />
                     ))}
                 </Gallery>

@@ -100,13 +100,14 @@ import type { TimelineCatalog } from "./timeline-model";
 type Destination = "discover" | "library" | "create";
 type BrowseRoute =
     | { page: "assignment-studio"; id: string }
-    | { page: Destination }
+    | { page: Destination; focusId?: string }
     | { page: "lantern"; back: BrowseRoute }
     | { page: "cast"; member: CastMember; back: BrowseRoute }
     | {
           page: "title";
           id: string;
           back: "discover" | "library";
+          returnFocusId?: string;
           setup?: boolean;
       };
 type Route =
@@ -775,6 +776,13 @@ export function ProductionShell({
     useEffect(() => {
         if (oldRoute.current === route) return;
         oldRoute.current = route;
+        if ((route.page === "discover" || route.page === "library") && route.focusId) {
+            const target = document.getElementById(route.focusId);
+            if (target && content.current?.contains(target)) {
+                target.focus();
+                if (document.activeElement === target) return;
+            }
+        }
         content.current?.scrollTo(0, 0);
         content.current?.focus({ preventScroll: true });
     }, [route]);
@@ -1010,12 +1018,12 @@ export function ProductionShell({
         }
     }
 
-    async function openFeaturedStory(draft: CreatorDraft = featuredStory) {
+    async function openFeaturedStory(draft: CreatorDraft = featuredStory, returnFocusId?: string) {
         if (!startOpen()) return;
         try {
             const review = await previewCreatorDraft(draft);
             const title = await publishCreatorTitle(draft, review);
-            setRoute({ page: "title", id: title.id, back: "discover" });
+            setRoute({ page: "title", id: title.id, back: "discover", returnFocusId });
         } catch {
             setFailure(
                 "Could not open this story. Try opening it again from Discover.",
@@ -1137,8 +1145,8 @@ export function ProductionShell({
                             ? s.model.imported ? "Load your local model" : "Set up local dialogue"
                             : undefined}
                         onModelSettings={openSettings}
-                        onFeaturedStory={(draft) =>
-                            void openFeaturedStory(draft)
+                        onFeaturedStory={(draft, returnFocusId) =>
+                            void openFeaturedStory(draft, returnFocusId)
                         }
                         onLantern={() =>
                             navigate({ page: "lantern", back: route })
@@ -1147,11 +1155,12 @@ export function ProductionShell({
                         onCast={(member) =>
                             navigate({ page: "cast", member, back: route })
                         }
-                        onTitle={(title) =>
+                        onTitle={(title, returnFocusId) =>
                             navigate({
                                 page: "title",
                                 id: title.id,
                                 back: "discover",
+                                returnFocusId,
                             })
                         }
                         opening={opening}
@@ -1172,9 +1181,10 @@ export function ProductionShell({
                         latest={latest}
                         titles={publishedTitles}
                         onResume={(item) => resume(item, route)}
-                        onDetails={(item) => {
+                        onDetails={(item, returnFocusId) => {
+                            const back = { ...route, focusId: returnFocusId };
                             if (item.save) {
-                                navigate({ page: "lantern", back: route });
+                                navigate({ page: "lantern", back });
                                 return;
                             }
                             const member = cast.find(
@@ -1182,20 +1192,21 @@ export function ProductionShell({
                             );
                             navigate(
                                 member
-                                    ? { page: "cast", member, back: route }
+                                    ? { page: "cast", member, back }
                                     : {
                                           page: "title",
                                           id: item.title.id,
                                           back: "library",
+                                          returnFocusId,
                                       },
                             );
                         }}
-                        onTitle={(title, setup) =>
+                        onTitle={(title, options) =>
                             navigate({
                                 page: "title",
                                 id: title.id,
                                 back: "library",
-                                setup,
+                                ...options,
                             })
                         }
                         onDiscover={() => navigate({ page: "discover" })}
@@ -1321,7 +1332,7 @@ export function ProductionShell({
                         items={items.filter(
                             (item) => item.title?.id === currentTitle.id,
                         )}
-                        onBack={() => navigate({ page: route.back })}
+                        onBack={() => navigate({ page: route.back, focusId: route.returnFocusId })}
                         onResume={(item) => resume(item, route)}
                         onFirst={(persona) =>
                             void firstEpisode(currentTitle, route, persona)

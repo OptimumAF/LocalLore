@@ -654,7 +654,13 @@ fn bounded_placement(placement: &str) -> Option<&str> {
     Some(placement)
 }
 
-fn first_person_placement<'a>(sentence: &'a str, target: &str) -> Option<(&'a str, &'a str)> {
+struct OpeningPlacement<'a> {
+    verb: &'a str,
+    location: &'a str,
+    purpose: Option<&'a str>,
+}
+
+fn first_person_placement<'a>(sentence: &'a str, target: &str) -> Option<OpeningPlacement<'a>> {
     let (verb, rest) = sentence.strip_prefix("I ")?.split_once(' ')?;
     if !matches!(verb, "left" | "put" | "set" | "placed" | "laid") {
         return None;
@@ -665,21 +671,39 @@ fn first_person_placement<'a>(sentence: &'a str, target: &str) -> Option<(&'a st
         return None;
     }
     let location = object.get(name.len()..)?.strip_prefix(' ')?;
-    let location = location.split_once(" for ").map_or(location, |(place, _)| place);
-    Some((verb, bounded_placement(location)?))
+    let (location, purpose) = location.match_indices(' ').find_map(|(split, _)| {
+        let tail = &location[split + 1..];
+        ["for ", "so ", "because "].iter().any(|prefix| tail.starts_with(prefix))
+            .then_some((&location[..split], tail))
+    }).map_or((location, None), |(place, purpose)| {
+        let purpose = (tokens(purpose).count() >= 2 && !purpose.contains([';', ':', ','])).then_some(purpose);
+        (place, purpose)
+    });
+    Some(OpeningPlacement { verb, location: bounded_placement(location)?, purpose })
 }
 
-fn placement_question(question: &str) -> Option<(&str, Option<&str>, bool)> {
-    let (phrase, confirming) = if let Some(phrase) = question.strip_prefix("who ") {
-        (phrase, false)
+#[derive(Clone, Copy)]
+enum PlacementQuestionKind {
+    Actor,
+    Confirmation,
+    Purpose,
+}
+
+fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQuestionKind)> {
+    let (phrase, kind) = if let Some(phrase) = question.strip_prefix("who ") {
+        (phrase, PlacementQuestionKind::Actor)
+    } else if let Some(phrase) = question.strip_prefix("did you ") {
+        (phrase, PlacementQuestionKind::Confirmation)
     } else {
-        (question.strip_prefix("did you ")?, true)
+        let phrase = question.strip_prefix("why did you ").or_else(|| {
+            question.strip_prefix("what did you ")?.strip_suffix(" for")
+        })?;
+        (phrase, PlacementQuestionKind::Purpose)
     };
     let (verb, phrase) = phrase.split_once(' ')?;
-    let placement_verb = if confirming {
-        matches!(verb, "leave" | "put" | "set" | "place" | "lay")
-    } else {
-        matches!(verb, "left" | "put" | "set" | "placed" | "laid")
+    let placement_verb = match kind {
+        PlacementQuestionKind::Actor => matches!(verb, "left" | "put" | "set" | "placed" | "laid"),
+        _ => matches!(verb, "leave" | "put" | "set" | "place" | "lay"),
     };
     if !placement_verb {
         return None;
@@ -688,7 +712,7 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, bool)> {
     let (target, place) = phrase.match_indices(' ').find_map(|(split, _)| {
         bounded_placement(&phrase[split + 1..]).map(|place| (&phrase[..split], Some(place)))
     }).unwrap_or((phrase.strip_suffix(" there").unwrap_or(phrase), None));
-    bounded_location_target(target).then_some((target, place, confirming))
+    bounded_location_target(target).then_some((target, place, kind))
 }
 
 fn opening_placement_account<'a>(
@@ -697,25 +721,35 @@ fn opening_placement_account<'a>(
     at_opening: bool,
     belongs_to_speaker: bool,
 ) -> Option<OpeningAnswer<'a>> {
-    let (target, asked_place, confirming) = placement_question(question)?;
+    let (target, asked_place, kind) = placement_question(question)?;
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
-        let (verb, placement) = first_person_placement(fact.strip_suffix('.')?, target)?;
+        let OpeningPlacement { verb, location, purpose } = first_person_placement(fact.strip_suffix('.')?, target)?;
         let options = if !belongs_to_speaker {
             ["I can't say who put it there.".to_owned(), format!("I don't know who handled the {target}.")]
         } else {
-            let account = if at_opening {
-                format!("I {verb} it {placement}.")
-            } else {
-                format!("At the start, I {verb} it {placement}.")
-            };
-            if asked_place.is_some_and(|place| !place.eq_ignore_ascii_case(placement)) {
+            let time = if at_opening { "" } else { "At the start, " };
+            let account = format!("{time}I {verb} it {location}.");
+            if asked_place.is_some_and(|place| !place.eq_ignore_ascii_case(location)) {
                 [format!("{account} I can't confirm the location you're asking about."), account]
-            } else if confirming {
-                // An omitted or deictic location cannot support an unqualified yes.
-                let confirm = if asked_place.is_some() { "Yes." } else { "Here is what I did." };
-                [account.clone(), format!("{confirm} {account}")]
             } else {
-                [account.clone(), format!("That was me. {account}")]
+                match kind {
+                    PlacementQuestionKind::Actor => [account.clone(), format!("That was me. {account}")],
+                    PlacementQuestionKind::Confirmation => {
+                        // An omitted or deictic location cannot support an unqualified yes.
+                        let confirm = if asked_place.is_some() { "Yes." } else { "Here is what I did." };
+                        [account.clone(), format!("{confirm} {account}")]
+                    }
+                    PlacementQuestionKind::Purpose => match purpose {
+                        Some(purpose) => [
+                            format!("{time}I {verb} it {location} {purpose}."),
+                            format!("{time}I {verb} the {target} {location} {purpose}."),
+                        ],
+                        None => [
+                            format!("{account} I haven't said why."),
+                            format!("{account} I can't tell you more about why."),
+                        ],
+                    },
+                }
             }
         };
         Some(OpeningAnswer { fact, options })
@@ -737,7 +771,7 @@ fn opening_location<'a>(
         let first_person = (belongs_to_speaker || asks_about_placement)
             .then(|| first_person_placement(sentence, target)).flatten();
         let (verb, placement) = match first_person {
-            Some((verb, placement)) => (Some(verb), placement),
+            Some(placement) => (Some(placement.verb), placement.location),
             None if !asks_about_placement => {
                 let (subject, placement) = sentence.split_once(" is ")?;
                 if !tokens(without_determiner(&subject.to_lowercase())).eq(tokens(target)) {

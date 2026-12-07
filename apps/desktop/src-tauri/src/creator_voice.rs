@@ -728,6 +728,20 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if original.as_ref().is_some_and(|preview| preview.earns_ending || preview.witnessed_reply) {
                 return fallback(Fallback::Grounded);
             }
+            // A direct stakes question can be answered through the speaker's
+            // agenda after ordinary speech. Keep the original turn instead of
+            // letting a speculative observation supply an unrelated reply.
+            if locallore::host::creator_voice::asks_about_speaker_stakes(&draft)
+                && !player_moves()
+                && original.as_ref().is_some_and(|result| {
+                    !result.earns_ending && !result.practical && !result.witnessed_reply
+                        && result.last_effect.as_ref().is_none_or(|(effect, checked)| {
+                            !checked && effect.kind == locallore::engine::CreatorGameplayKind::Lead
+                        })
+                })
+            {
+                return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
+            }
             let raw_summary = original.and_then(|preview| preview.last_effect);
             if raw_summary.as_ref().is_some_and(|(effect, _)| effect.title == "Supervised trial offered")
                 && !player_moves() && scoped_question::asks_for_separate_check(&scene, &draft)

@@ -41,6 +41,21 @@ mod evidence;
 mod wayfinding;
 pub use wayfinding::{WayfindingScene, WayfindingReading, WayfindingIntent};
 
+/// A standalone question about the speaker's stake can use their known agenda.
+/// A different person's stake stays with the ordinary evidence and dialogue paths.
+pub fn asks_about_speaker_stakes(text: &str) -> bool {
+    let Some(question) = text.trim_end().strip_suffix('?') else { return false; };
+    if question.contains(['?', '.', '!', '\n']) {
+        return false;
+    }
+    let query: Vec<_> = words(question).collect();
+    query.windows(2).enumerate().any(|(at, pair)| {
+        pair[0] == "at" && pair[1] == "stake"
+            && (query.get(at + 2).is_none_or(|word| word != "for")
+                || query.get(at + 3).is_some_and(|word| word == "you"))
+    })
+}
+
 /// A comma-delimited address belongs to the listener. A mention in a
 /// quoted account or a reference such as “I spoke to Alex” remains valid.
 fn uses_own_vocative(text: &str, name: &str) -> bool {
@@ -759,7 +774,8 @@ impl CreatorVoiceContext {
         let risk_words = [
             "risk", "risks", "danger", "worry", "worries", "worried", "afraid", "lose", "stakes",
         ];
-        let asks_risk = query.iter().any(|word| risk_words.contains(&word.as_str()));
+        let asks_risk = asks_about_speaker_stakes(&self.player_words)
+            || query.iter().any(|word| risk_words.contains(&word.as_str()));
         if !asks
             || !asks_risk
                 && !query

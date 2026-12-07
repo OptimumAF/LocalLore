@@ -522,7 +522,7 @@ function ResumeCard({
     item: LibraryItem;
     onResume: Resume;
     onDetails?: (item: LibraryItem, returnFocusId: string) => void;
-    onNew?: () => void;
+    onNew?: (returnFocusId: string) => void;
     opening?: boolean;
 }) {
     const details = sessionDetails(item);
@@ -572,7 +572,8 @@ function ResumeCard({
                         type="button"
                         className="shell-secondary"
                         disabled={opening}
-                        onClick={onNew}
+                        id={`catalog-new-${item.recentKey}`}
+                        onClick={(event) => onNew(event.currentTarget.id)}
                     >
                         New episode
                     </button>
@@ -993,7 +994,7 @@ export function PersonalLibrary({
     titles: readonly CreatorTitle[];
     onResume: Resume;
     onDetails: (item: LibraryItem, returnFocusId: string) => void;
-    onTitle: (title: CreatorTitle, returnFocusId: string) => void;
+    onTitle: (title: CreatorTitle, options: { returnFocusId: string; setup?: boolean }) => void;
     onDiscover: () => void;
     onCreate: () => void;
     hasDraft: boolean;
@@ -1098,7 +1099,7 @@ export function PersonalLibrary({
                     item={latest}
                     onNew={
                         latest.title && !latest.title.id.startsWith("cast-")
-                            ? () => onTitle(latest.title!, true)
+                            ? (returnFocusId) => onTitle(latest.title!, { returnFocusId, setup: true })
                             : undefined
                     }
                     onResume={onResume}
@@ -1174,7 +1175,7 @@ export function PersonalLibrary({
                             key={title.id}
                             title={title}
                             distinguishEdition={hasOtherEdition(title, titles)}
-                            onClick={(returnFocusId) => onTitle(title, returnFocusId)}
+                            onClick={(returnFocusId) => onTitle(title, { returnFocusId })}
                         />
                     ))}
                 </Gallery>

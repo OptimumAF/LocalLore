@@ -1201,12 +1201,12 @@ export function ProductionShell({
                                       },
                             );
                         }}
-                        onTitle={(title, returnFocusId) =>
+                        onTitle={(title, options) =>
                             navigate({
                                 page: "title",
                                 id: title.id,
                                 back: "library",
-                                returnFocusId,
+                                ...options,
                             })
                         }
                         onDiscover={() => navigate({ page: "discover" })}

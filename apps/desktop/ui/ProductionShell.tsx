@@ -30,6 +30,8 @@ import {
     PersonalLibrary,
     ProfileDetails,
     type CatalogFilter,
+    type DiscoverOptions,
+    type LibraryOptions,
 } from "./ShellCatalog";
 import { saveEpisodePersona, type Persona } from "./AuthoredPersona";
 import { readEpisodeRecaps, useEpisodeRecaps } from "./episode-recaps";
@@ -546,6 +548,12 @@ export function ProductionShell({
     >("all");
     const [query, setQuery] = useState("");
     const [libraryQuery, setLibraryQuery] = useState("");
+    const [discoverOptions, setDiscoverOptions] = useState<DiscoverOptions>({
+        playStyle: "", genre: "", source: "all", alphabetical: false,
+    });
+    const [libraryOptions, setLibraryOptions] = useState<LibraryOptions>({
+        genre: "", titleOrder: "library",
+    });
     const { value: recentPreference } = useSyncExternalStore(
         subscribePlayerPreferences,
         () => getPlayerPreferenceEdit(recentStorageKey),
@@ -1115,6 +1123,10 @@ export function ProductionShell({
             case "discover":
                 return (
                     <Discover
+                        options={discoverOptions}
+                        onOptionsChange={(change) =>
+                            setDiscoverOptions((current) => ({ ...current, ...change }))
+                        }
                         filter={filter}
                         onFilter={setFilter}
                         query={query}
@@ -1148,6 +1160,10 @@ export function ProductionShell({
             case "library":
                 return (
                     <PersonalLibrary
+                        options={libraryOptions}
+                        onOptionsChange={(change) =>
+                            setLibraryOptions((current) => ({ ...current, ...change }))
+                        }
                         query={libraryQuery}
                         onSearch={setLibraryQuery}
                         filter={libraryFilter}
@@ -1190,6 +1206,7 @@ export function ProductionShell({
                                 onImported={() => {
                                     setLibraryFilter("all");
                                     setLibraryQuery("");
+                                    setLibraryOptions((current) => ({ ...current, genre: "" }));
                                 }}
                                 onOpenTitle={(title) =>
                                     navigate({

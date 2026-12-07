@@ -27,6 +27,18 @@ export type CatalogFilter = "all" | "stories" | "characters";
 type CatalogSource = "all" | "included" | "local";
 type LibraryFilter = "all" | "stories" | "conversations";
 
+export type DiscoverOptions = {
+    playStyle: string;
+    genre: string;
+    source: CatalogSource;
+    alphabetical: boolean;
+};
+
+export type LibraryOptions = {
+    genre: string;
+    titleOrder: "library" | "alphabetical";
+};
+
 function FilterTabs<T extends string>({
     name,
     choices,
@@ -565,6 +577,8 @@ function ResumeCard({
 }
 
 export function Discover({
+    options,
+    onOptionsChange,
     filter,
     onFilter,
     query,
@@ -580,6 +594,8 @@ export function Discover({
     onTitle,
     opening,
 }: {
+    options: DiscoverOptions;
+    onOptionsChange: (change: Partial<DiscoverOptions>) => void;
     filter: CatalogFilter;
     onFilter: (value: CatalogFilter) => void;
     query: string;
@@ -595,10 +611,7 @@ export function Discover({
     onTitle: (title: CreatorTitle) => void;
     opening: boolean;
 }) {
-    const [playStyle, setPlayStyle] = useState("");
-    const [genre, setGenre] = useState("");
-    const [source, setSource] = useState<CatalogSource>("all");
-    const [alphabetical, setAlphabetical] = useState(false);
+    const { playStyle, genre, source, alphabetical } = options;
     const genres = titleGenres([featuredStory, ...shelfTitles,
         ...titles.filter((title) => !title.id.startsWith("cast-"))]);
     const matchesGenre = (title: Pick<CreatorDraft, "publication">) =>
@@ -786,7 +799,7 @@ export function Discover({
                         Play style{" "}
                         <select
                             value={playStyle}
-                            onChange={(event) => setPlayStyle(event.target.value)}
+                            onChange={(event) => onOptionsChange({ playStyle: event.target.value })}
                         >
                             <option value="">All play styles</option>
                             <option>Narrative</option>
@@ -795,13 +808,13 @@ export function Discover({
                         </select>
                     </label>
                 )}
-                <GenrePicker value={genre} genres={genres} onChange={setGenre} />
+                <GenrePicker value={genre} genres={genres} onChange={(genre) => onOptionsChange({ genre })} />
                 <label>
                     Title source{" "}
                     <select
                         value={source}
                         onChange={(event) =>
-                            setSource(event.target.value as CatalogSource)
+                            onOptionsChange({ source: event.target.value as CatalogSource })
                         }
                     >
                         <option value="all">All sources</option>
@@ -814,9 +827,7 @@ export function Discover({
                     <select
                         value={alphabetical ? "alphabetical" : "default"}
                         onChange={(event) =>
-                            setAlphabetical(
-                                event.target.value === "alphabetical",
-                            )
+                            onOptionsChange({ alphabetical: event.target.value === "alphabetical" })
                         }
                     >
                         <option value="default">Default order</option>
@@ -904,7 +915,7 @@ export function Discover({
                         <button
                             type="button"
                             className="shell-secondary"
-                            onClick={() => setSource("all")}
+                            onClick={() => onOptionsChange({ source: "all" })}
                         >
                             Show all sources
                         </button>
@@ -912,7 +923,7 @@ export function Discover({
                         <button
                             type="button"
                             className="shell-secondary"
-                            onClick={() => setGenre("")}
+                            onClick={() => onOptionsChange({ genre: "" })}
                         >
                             Show all genres
                         </button>
@@ -920,7 +931,7 @@ export function Discover({
                         <button
                             type="button"
                             className="shell-secondary"
-                            onClick={() => setPlayStyle("")}
+                            onClick={() => onOptionsChange({ playStyle: "" })}
                         >
                             Show all play styles
                         </button>
@@ -940,6 +951,8 @@ export function Discover({
 }
 
 export function PersonalLibrary({
+    options,
+    onOptionsChange,
     query,
     onSearch,
     filter,
@@ -958,6 +971,8 @@ export function PersonalLibrary({
 }: {
     query: string;
     onSearch: (value: string) => void;
+    options: LibraryOptions;
+    onOptionsChange: (change: Partial<LibraryOptions>) => void;
     filter: LibraryFilter;
     onFilter: (value: LibraryFilter) => void;
     items: readonly LibraryItem[];
@@ -972,8 +987,7 @@ export function PersonalLibrary({
     opening: boolean;
     transfer?: ReactNode;
 }) {
-    const [genre, setGenre] = useState("");
-    const [titleOrder, setTitleOrder] = useState("library");
+    const { genre, titleOrder } = options;
     const genres = titleGenres(titles);
     const isConversation = (item: LibraryItem) =>
         item.title?.kind === "character";
@@ -1039,13 +1053,15 @@ export function PersonalLibrary({
             <div className="shell-library-browse">
                 {titles.filter((title) => !title.id.startsWith("cast-")).length > 1 && (
                     <label>Title order
-                        <select value={titleOrder} onChange={(event) => setTitleOrder(event.target.value)}>
+                        <select value={titleOrder} onChange={(event) => onOptionsChange({
+                            titleOrder: event.target.value === "alphabetical" ? "alphabetical" : "library",
+                        })}>
                             <option value="library">Library order</option>
                             <option value="alphabetical">Title A–Z</option>
                         </select>
                     </label>
                 )}
-                <GenrePicker value={genre} genres={genres} onChange={setGenre} />
+                <GenrePicker value={genre} genres={genres} onChange={(genre) => onOptionsChange({ genre })} />
                 <FilterTabs<LibraryFilter>
                     name="Library categories"
                     choices={[

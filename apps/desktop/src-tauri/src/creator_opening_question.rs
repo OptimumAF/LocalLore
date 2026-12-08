@@ -884,9 +884,9 @@ fn opening_location<'a>(
     let (target, asks_about_placement) = location_target(question)?;
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
         let sentence = fact.strip_suffix('.')?;
-        if !asks_about_placement
-            && let Some((_, _, placement)) = named_opening_placement(sentence, target, None)
-        {
+        let named = (!asks_about_placement)
+            .then(|| named_opening_placement(sentence, target, None)).flatten();
+        if let Some((_, _, placement)) = named {
             // An observed placement establishes where the object was put,
             // without proving that it stayed there.
             let earlier = format!("At the start, it was {placement}.");

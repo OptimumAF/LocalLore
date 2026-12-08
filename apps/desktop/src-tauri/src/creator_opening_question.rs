@@ -628,14 +628,21 @@ fn named_location_target(question: &str) -> Option<(&str, &str)> {
     let phrase = [" at the start", " when we arrived"].iter()
         .find_map(|suffix| phrase.strip_suffix(suffix))
         .unwrap_or(phrase);
+    let (actor, clause) = named_placement_clause(phrase)?;
+    let object = without_determiner(clause.split_once(' ')?.1);
+    bounded_location_target(object).then_some((actor, object))
+}
+
+fn placement_infinitive(word: &str) -> bool {
+    matches!(word, "leave" | "put" | "set" | "place" | "lay")
+}
+
+fn named_placement_clause(phrase: &str) -> Option<(&str, &str)> {
     phrase.match_indices(' ').take(3).find_map(|(split, _)| {
         let actor = &phrase[..split];
-        let (verb, object) = phrase[split + 1..].split_once(' ')?;
-        let object = without_determiner(object);
-        (matches!(verb, "leave" | "put" | "set" | "place" | "lay")
-            && bounded_location_target(actor)
-            && bounded_location_target(object))
-            .then_some((actor, object))
+        let clause = &phrase[split + 1..];
+        let verb = clause.split_once(' ')?.0;
+        (placement_infinitive(verb) && bounded_location_target(actor)).then_some((actor, clause))
     })
 }
 
@@ -701,17 +708,21 @@ fn first_person_placement<'a>(sentence: &'a str, target: &str) -> Option<Opening
 }
 
 #[derive(Clone, Copy)]
-enum PlacementQuestionKind {
+enum PlacementQuestionKind<'a> {
     Actor,
     Confirmation,
+    NamedConfirmation(&'a str),
     Purpose,
 }
 
-fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQuestionKind)> {
+fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQuestionKind<'_>)> {
     let (phrase, kind) = if let Some(phrase) = question.strip_prefix("who ") {
         (phrase, PlacementQuestionKind::Actor)
     } else if let Some(phrase) = question.strip_prefix("did you ") {
         (phrase, PlacementQuestionKind::Confirmation)
+    } else if let Some(phrase) = question.strip_prefix("did ") {
+        let (actor, clause) = named_placement_clause(phrase)?;
+        (clause, PlacementQuestionKind::NamedConfirmation(actor))
     } else {
         let phrase = question.strip_prefix("why did you ").or_else(|| {
             question.strip_prefix("what did you ")?.strip_suffix(" for")
@@ -721,7 +732,7 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
     let (verb, phrase) = phrase.split_once(' ')?;
     let placement_verb = match kind {
         PlacementQuestionKind::Actor => matches!(verb, "left" | "put" | "set" | "placed" | "laid"),
-        _ => matches!(verb, "leave" | "put" | "set" | "place" | "lay"),
+        _ => placement_infinitive(verb),
     };
     if !placement_verb {
         return None;
@@ -730,6 +741,9 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
     let (target, place) = phrase.match_indices(' ').find_map(|(split, _)| {
         bounded_placement(&phrase[split + 1..]).map(|place| (&phrase[..split], Some(place)))
     }).unwrap_or((phrase.strip_suffix(" there").unwrap_or(phrase), None));
+    if matches!(kind, PlacementQuestionKind::NamedConfirmation(_)) && place.is_none() {
+        return None;
+    }
     bounded_location_target(target).then_some((target, place, kind))
 }
 
@@ -773,15 +787,49 @@ fn named_opening_placement<'a>(
                 .filter_map(|tail| query.find(tail)).min().map_or(query, |end| &query[..end]);
             bounded_placement(location)
         })?;
-        if let Some(asked) = asked_place {
-            let (relation, known) = location.split_once(' ')?;
-            let (asked_relation, asked) = asked.split_once(' ')?;
-            if relation != asked_relation || !placement_phrase_matches(known, asked) {
-                return None;
-            }
+        if asked_place.is_some_and(|asked| !placement_matches(location, asked)) {
+            return None;
         }
         Some((actor, past, location))
     })
+}
+
+fn placement_matches(known: &str, asked: &str) -> bool {
+    let (Some((relation, known)), Some((asked_relation, asked))) =
+        (known.split_once(' '), asked.split_once(' ')) else { return false; };
+    relation == asked_relation && placement_phrase_matches(known, asked)
+}
+
+fn placement_actor_matches(known: &str, asked: &str) -> bool {
+    known.eq_ignore_ascii_case(asked)
+        || known.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(asked))
+}
+
+fn named_placement_confirmation<'a>(
+    opening: &'a str,
+    speaker: &str,
+    asked_actor: &str,
+    target: &str,
+    asked_place: &str,
+) -> Option<OpeningAnswer<'a>> {
+    let mut placements = opening_sentences(opening).filter_map(|fact| {
+        let (actor, verb, location) = named_opening_placement(fact.strip_suffix('.')?, target, None)?;
+        Some((fact, actor, verb, location))
+    });
+    let first = placements.next()?;
+    let confirms = |(_, actor, _, location): &(&str, &str, &str, &str)| {
+        placement_actor_matches(actor, asked_actor) && placement_matches(location, asked_place)
+    };
+    let confirmed = if confirms(&first) { Some(first) } else { placements.find(confirms) };
+    let (fact, actor, verb, location) = confirmed.unwrap_or(first);
+    let subject = if placement_actor_matches(speaker, actor) { "I" } else { actor };
+    let account = format!("At the start, {subject} {verb} it {location}.");
+    let options = if confirmed.is_some() {
+        [format!("Yes. {account}"), format!("That's right. {account}")]
+    } else {
+        [format!("I can't confirm that. {account}"), format!("{account} That's the placement I can confirm.")]
+    };
+    Some(OpeningAnswer { fact, options })
 }
 
 // The named actor and object must match one visible sentence. This is a
@@ -794,9 +842,7 @@ fn named_opening_location<'a>(
     let (asked, target) = named_location_target(question)?;
     let mut placements = opening_sentences(opening).filter_map(|fact| {
         let (actor, verb, location) = named_opening_placement(fact.strip_suffix('.')?, target, None)?;
-        if !actor.eq_ignore_ascii_case(asked)
-            && !actor.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(asked))
-        {
+        if !placement_actor_matches(actor, asked) {
             return None;
         }
         Some((fact, actor, verb, location))
@@ -822,11 +868,15 @@ fn named_opening_location<'a>(
 
 fn opening_placement_account<'a>(
     opening: &'a str,
+    speaker: &str,
     question: &str,
     at_opening: bool,
     belongs_to_speaker: bool,
 ) -> Option<OpeningAnswer<'a>> {
     let (target, asked_place, kind) = placement_question(question)?;
+    if let PlacementQuestionKind::NamedConfirmation(actor) = kind {
+        return named_placement_confirmation(opening, speaker, actor, target, asked_place?);
+    }
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
         let sentence = fact.strip_suffix('.')?;
         if matches!(kind, PlacementQuestionKind::Actor) {
@@ -855,6 +905,7 @@ fn opening_placement_account<'a>(
                         let confirm = if asked_place.is_some() { "Yes." } else { "Here is what I did." };
                         [account.clone(), format!("{confirm} {account}")]
                     }
+                    PlacementQuestionKind::NamedConfirmation(_) => return None,
                     PlacementQuestionKind::Purpose => match purpose {
                         Some(purpose) => [
                             format!("{time}I {verb} it {location} {purpose}."),
@@ -965,7 +1016,7 @@ pub(super) fn choices<'a>(
         (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
     });
     let normalized = framed.unwrap_or(&normalized);
-    if let Some(answer) = opening_placement_account(opening, normalized, at_opening, belongs_to_speaker)
+    if let Some(answer) = opening_placement_account(opening, speaker, normalized, at_opening, belongs_to_speaker)
         .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
         .or_else(|| named_opening_location(opening, normalized, at_opening))
     {

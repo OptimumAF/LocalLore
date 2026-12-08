@@ -7,7 +7,7 @@ type ReportTarget = {
     item?: string;
     problem?: never;
 } | {
-    item: string;
+    item?: string;
     problem: string;
     title?: never;
     localReference?: never;
@@ -19,8 +19,13 @@ export function TitleReport({ title, localReference, publicEdition, item, proble
     const [description, setDescription] = useState("");
     return (
         <details className="shell-title-report">
-            <summary>{item ? `Prepare a report for item ${item}` : "Prepare a title report"}</summary>
-            <p>Prepare this edition’s details for support. You decide whether to share the preview.</p>
+            <summary>
+                {item ? `Prepare a report for item ${item}` : problem ? "Prepare an import report" : "Prepare a title report"}
+            </summary>
+            <p>
+                {problem ? "Prepare details about the failed import for support." : "Prepare this edition’s details for support."}
+                {" "}You decide whether to share the preview.
+            </p>
             <label>
                 Reason
                 <select value={category} onChange={event => setCategory(event.target.value)}>

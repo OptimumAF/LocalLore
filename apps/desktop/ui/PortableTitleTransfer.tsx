@@ -273,7 +273,7 @@ export function PortableTitleImport({
     const [ready, setReady] = useState<{ title: CreatorTitle; label: string }>();
     const [pending, setPending] = useState(false);
     const [notice, setNotice] = useState("");
-    const [failure, setFailure] = useState("");
+    const [failure, setFailure] = useState<{ message: string; reportMessage?: string }>();
     const [downloads, setDownloads] = useState<CachePage>();
     const panel = useRef<HTMLDivElement>(null);
     const importFile = useRef<HTMLButtonElement>(null);
@@ -302,12 +302,12 @@ export function PortableTitleImport({
 
     async function scanDownloads(after?: string) {
         setPending(true);
-        setFailure("");
+        setFailure(undefined);
         try {
             const page = await window.__TAURI__.core.invoke("portable_workshop_list", { after }) as CachePage;
             setDownloads(prev => ({ items: after ? [...(prev?.items ?? []), ...page.items] : page.items, more: page.more }));
         } catch (error) {
-            setFailure(presentFailure(error, "import"));
+            setFailure({ message: presentFailure(error, "import") });
         } finally { setPending(false); }
     }
 
@@ -319,7 +319,7 @@ export function PortableTitleImport({
         nextFocus.current = "trigger";
         setSelection(undefined);
         setReady(undefined);
-        setFailure("");
+        setFailure(undefined);
         setNotice("");
         setPending(true);
         try {
@@ -343,7 +343,13 @@ export function PortableTitleImport({
             nextFocus.current = "review";
             setSelection({ ...picked, separateCopy: hasInstalledEdition(picked) });
         } catch (error) {
-            setFailure(presentFailure(error, "import"));
+            const message = presentFailure(error, "import");
+            const code = error instanceof Error ? error.message : error;
+            // Field diagnostics can quote an unknown key supplied by the file.
+            const reportMessage = typeof code === "string" && code.startsWith("TitleField: ")
+                ? "The selected title file failed field validation."
+                : message;
+            setFailure({ message, reportMessage: workshop ? undefined : reportMessage });
         } finally {
             setPending(false);
         }
@@ -354,7 +360,7 @@ export function PortableTitleImport({
         const { definition, key } = selection;
         nextFocus.current = "confirm";
         setPending(true);
-        setFailure("");
+        setFailure(undefined);
         try {
             await recoverCreatorTitles();
             let title = existingTitle(key);
@@ -379,7 +385,7 @@ export function PortableTitleImport({
             setReady({ title, label });
             onImported?.(title);
         } catch (error) {
-            setFailure(presentFailure(error, "import"));
+            setFailure({ message: presentFailure(error, "import") });
         } finally {
             setPending(false);
         }
@@ -417,7 +423,7 @@ export function PortableTitleImport({
                             onClick={() => {
                                 nextFocus.current = "trigger";
                                 setSelection(undefined);
-                                setFailure("");
+                                setFailure(undefined);
                             }}
                             disabled={pending}
                         >
@@ -471,7 +477,8 @@ export function PortableTitleImport({
                     Open {ready.label}
                 </button>
             )}
-            {failure && <p role="alert">{failure}</p>}
+            {failure && <p role="alert">{failure.message}</p>}
+            {failure?.reportMessage && <TitleReport problem={failure.reportMessage} />}
         </div>
     );
 }

@@ -1,5 +1,5 @@
 import { creatorStarters } from "./creator-starters";
-import { ListingMetadata } from "./ListingMetadata";
+import { ListingMetadata, titleWithEdition } from "./ListingMetadata";
 import { castRoles, type CreatorRole } from "./creator-rules";
 import {
     useEffect,
@@ -20,6 +20,7 @@ import {
     maxCastDirectoryEntries,
     maxCastDirectoryArt,
     newCreatorDraft,
+    nextLocalTitleEdition,
     normalizedDraft,
     previewCreatorDraft,
     publicCreatorIdError,
@@ -79,6 +80,7 @@ function authorError(error: unknown) {
         Unsupported: "The local story store is unavailable.",
         NotFound: "The preview has expired. Preview your draft again.",
         Stale: "The preview has changed. Preview your draft again.",
+        EditionChanged: "A newer edition of this title is in My Titles. Preview your draft again to review its new edition number.",
         SessionLimit: "Close another open title before publishing this one.",
         Transport: "The local story store could not be reached. Try again.",
         Wire: "The local story store returned an incomplete reply. Try again.",
@@ -150,7 +152,7 @@ function PreviewCard({
                                 : "Character preview"}
                         </span>
                         <h2 ref={headingRef} tabIndex={-1}>
-                            {draft.title}
+                            {titleWithEdition(draft)}
                         </h2>
                     </div>
                 </div>
@@ -1574,8 +1576,13 @@ export function CreatorStudio({
         setNotice("Preparing preview.");
         try {
             const defaults = defaultsFor(draft);
+            const publication = draft.publication;
             const ready: CreatorDraft = {
                 ...draft,
+                publication: publication && {
+                    ...publication,
+                    edition: nextLocalTitleEdition(publication.titleId, publication.edition - 1),
+                },
                 description: draft.description.trim() || defaults.description,
                 persona: draft.persona.trim() || defaults.persona,
                 place: draft.place.trim() || defaults.place,
@@ -1619,6 +1626,7 @@ export function CreatorStudio({
             const title = await publishCreatorTitle(
                 preview.draft,
                 preview.review,
+                { source: "studio" },
             );
             focusStep.current = true;
             setPublished(title);
@@ -1628,7 +1636,7 @@ export function CreatorStudio({
             setError(authorError(failure));
             if (
                 failure instanceof Error &&
-                ["Stale", "NotFound"].includes(failure.message)
+                ["Stale", "NotFound", "EditionChanged"].includes(failure.message)
             ) {
                 setPreview(null);
                 show(editStep);

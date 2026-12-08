@@ -475,6 +475,17 @@ export const creatorLibrary = {
     },
 };
 
+export function nextLocalTitleEdition(titleId: string, afterEdition: number) {
+    let latest = afterEdition;
+    for (const title of catalog.titles) {
+        const publication = title.publication;
+        if (!title.rehearsalFor && publication?.titleId === titleId) {
+            latest = Math.max(latest, publication.edition);
+        }
+    }
+    return latest + 1;
+}
+
 export async function publicStudioCreatorId() {
     await save((current) => current.localPublicCreatorId ? current : {
         ...current, localPublicCreatorId: crypto.randomUUID().replaceAll("-", ""),
@@ -1103,7 +1114,7 @@ export function rememberCreatorEnding(
 export async function publishCreatorTitle(
     draft: CreatorDraft,
     review: ManualReview,
-    rehearsalFor?: string,
+    options?: { source: "studio" } | { source: "rehearsal"; draftId: string },
 ): Promise<CreatorTitle> {
     if (publishInFlight) throw new Error("A title is already being published.");
     // Reconcile any acknowledged native creation before replacing its pending entry.
@@ -1113,11 +1124,16 @@ export async function publishCreatorTitle(
     if (publishInFlight) throw new Error("A title is already being published.");
     publishInFlight = true;
     try {
-        const id = await creationId(draft.id);
         const checked = normalizedDraft(draft);
+        const publication = checked.publication;
+        if (options?.source === "studio" && publication
+            && nextLocalTitleEdition(publication.titleId, publication.edition - 1) !== publication.edition) {
+            throw Error("EditionChanged");
+        }
+        const id = await creationId(draft.id);
         const title: CreatorTitle = {
             ...checked,
-            rehearsalFor,
+            rehearsalFor: options?.source === "rehearsal" ? options.draftId : undefined,
             scope: { story: `original-${id}`, branch: "main" },
             ...reviewedCast(checked, review),
             revision: 0,
@@ -1160,7 +1176,7 @@ export async function publishCreatorTitle(
 export async function rehearseCreatorDraft(draft: CreatorDraft, review: ManualReview) {
     // One private seed per edited definition. Restarting a rehearsal forks its original opening.
     const id = await creationId("studio-rehearsal/" + JSON.stringify(draft));
-    return publishCreatorTitle({ ...draft, id }, review, draft.id);
+    return publishCreatorTitle({ ...draft, id }, review, { source: "rehearsal", draftId: draft.id });
 }
 
 export function recordCreatorRevision(title: CreatorTitle, revision: number) {

@@ -6,6 +6,7 @@ import {
     CreatorCatalogWriteError,
     currentCreatorDraft,
     newCreatorDraft,
+    nextLocalTitleEdition,
     saveCreatorDraft,
     normalizedDraft,
     previewCreatorDraft,
@@ -471,9 +472,9 @@ export function PortableTitleExport({
             }
             const fresh = newCreatorDraft();
             const previous = definition.publication;
+            const titleId = previous?.titleId ?? (/^[0-9a-f]{32}$/.test(title.id) ? title.id : fresh.id);
             const publication = revise
-                ? { ...previous, titleId: previous?.titleId ?? (/^[0-9a-f]{32}$/.test(title.id) ? title.id : fresh.id),
-                    edition: (previous?.edition ?? 1) + 1, creator: previous?.creator }
+                ? { ...previous, titleId, edition: nextLocalTitleEdition(titleId, previous?.edition ?? 1) }
                 : { ...previous, ...fresh.publication!, creator: undefined, creatorId: undefined };
             await saveCreatorDraft({ ...definition, id: fresh.id, publication });
             onOpenStudio();

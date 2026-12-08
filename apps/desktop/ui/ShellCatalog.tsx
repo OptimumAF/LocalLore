@@ -158,19 +158,24 @@ function catalogSearchText(value: string) {
 
 function searchWords(query: string) {
     const text = catalogSearchText(query);
-    // Keep a visible edition label together so a digit in a different field
-    // does not match a different edition.
-    return text.match(/(?<!\S)edition [0-9]+(?!\S)|\S+/g) ?? [];
+    // Keep displayed edition and copy labels together so they match identity.
+    return text.match(/(?<!\S)(?:edition [0-9]+|copy [0-9a-f]{8})(?!\S)|\S+/g) ?? [];
 }
 
-function matchesSearch(words: string[], edition: number | undefined, ...parts: (string | undefined)[]) {
+function matchesSearch(
+    words: string[],
+    { edition, copy }: { edition?: number; copy?: string },
+    ...parts: (string | undefined)[]
+) {
     if (!words.length) return true;
     const text = catalogSearchText(parts.join(" "));
-    return words.every((word) =>
-        word.startsWith("edition ")
-            ? edition !== undefined && word === catalogSearchText(editionLabel(edition))
-            : text.includes(word),
-    );
+    return words.every((word) => {
+        if (word.startsWith("edition "))
+            return edition !== undefined && word === catalogSearchText(editionLabel(edition));
+        if (word.startsWith("copy "))
+            return copy !== undefined && word === catalogSearchText(copy);
+        return text.includes(word);
+    });
 }
 
 function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
@@ -185,7 +190,8 @@ function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
 
 function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyLabel?: string) {
     return matchesSearch(
-        words, title.publication?.edition, title.title, title.description, title.opening, title.id, title.kind,
+        words, { edition: title.publication?.edition, copy: copyLabel },
+        title.title, title.description, title.opening, title.id, title.kind,
         title.kind === "character" ? "Character chat" : "Interactive story",
         ...titleMetadataSearch(title),
         copyLabel,
@@ -668,7 +674,7 @@ export function Discover({
             : source === "local"
               ? "Added to My Titles"
               : "Titles A–Z";
-    const matches = (...parts: string[]) => matchesSearch(words, undefined, ...parts);
+    const matches = (...parts: string[]) => matchesSearch(words, {}, ...parts);
     const matchesStyle = (title: CreatorTitle | CreatorDraft) =>
         !activeStyle || storyFocus(title).includes(activeStyle);
     const showFeatured =
@@ -697,7 +703,7 @@ export function Discover({
             (filter === "characters" && entry.kind === "character")) &&
         matchesStyle(entry) &&
         matchesGenre(entry) &&
-        matchesTitle(words, entry)
+        matchesTitle(words, entry, titleCopyLabel(entry, titles))
     );
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
     const feature = installedFeature ?? featuredStory;
@@ -1026,7 +1032,10 @@ export function PersonalLibrary({
         const { displayTitle, heading, context, fallback } = sessionDetails(item, titles);
         return matchesSearch(
             words,
-            item.title?.publication?.edition,
+            {
+                edition: item.title?.publication?.edition,
+                copy: item.title ? titleCopyLabel(item.title, titles) : undefined,
+            },
             displayTitle,
             heading,
             context,

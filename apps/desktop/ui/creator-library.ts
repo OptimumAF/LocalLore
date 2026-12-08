@@ -520,6 +520,15 @@ export async function saveCreatorDraft(draft: CreatorDraft) {
         pendingDraft = undefined;
 }
 
+export async function discardCreatorDraft(draft: CreatorDraft) {
+    // The same write queue orders outstanding autosaves before the discard.
+    await save((current) => {
+        if ((pendingDraft ?? current.draft) !== draft) throw Error("Conflict");
+        return current.draft?.id === draft.id ? { ...current, draft: null } : current;
+    });
+    if (pendingDraft === draft) pendingDraft = undefined;
+}
+
 const shape = /^[^\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]*$/u;
 function oneLine(
     value: string,

@@ -1,6 +1,6 @@
 import { TitleReport } from "./TitleReport";
 import { ListingMetadata, titleWithEdition } from "./ListingMetadata";
-import { useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useId, useLayoutEffect, useRef, useState, type Ref } from "react";
 import {
     creatorLibrary,
     CreatorCatalogWriteError,
@@ -23,6 +23,7 @@ import { normalizeCreatorRules } from "./creator-rules";
 
 type Definition = Omit<CreatorDraft, "id">;
 type SelectedTitle = { definition: Definition; key: string };
+type TitleImportReview = SelectedTitle & { separateCopy: boolean };
 type CachedItem = { id: string; title?: string; edition?: string; editionNumber?: number | null; error?: string };
 type CachePage = { items: CachedItem[]; more: boolean };
 
@@ -194,9 +195,10 @@ export async function portableEditionKey(title: CreatorTitle): Promise<string> {
     return key;
 }
 
-function ImportPreview({ definition, heading }: {
+function ImportPreview({ definition, heading, editionNotice }: {
     definition: Definition;
     heading: Ref<HTMLHeadingElement>;
+    editionNotice?: string;
 }) {
     const [selected, setSelected] = useState("");
     return (
@@ -213,7 +215,7 @@ function ImportPreview({ definition, heading }: {
                         {definition.kind === "story" ? "Story" : "Character"} ·{" "}
                         {definition.place}
                     </small>
-                    <h3 ref={heading} tabIndex={-1}>{titleWithEdition(definition)}</h3>
+                    <h3 ref={heading} tabIndex={-1} aria-describedby={editionNotice}>{titleWithEdition(definition)}</h3>
                     {definition.publication?.creator && <p>{definition.publication.creator}</p>}
                     <p>{definition.description}</p>
                 {!!definition.endingLinks?.length && (
@@ -249,6 +251,15 @@ function existingTitle(key: string) {
     return creatorLibrary.get().titles.find((title) => title.id === key);
 }
 
+function hasInstalledEdition({ definition, key }: SelectedTitle) {
+    const publication = definition.publication;
+    return Boolean(publication && creatorLibrary.get().titles.some((title) =>
+        !title.rehearsalFor && title.id !== key &&
+        title.publication?.titleId === publication.titleId &&
+        title.publication.edition === publication.edition
+    ));
+}
+
 export function PortableTitleImport({
     onImported,
     onOpenTitle,
@@ -256,7 +267,8 @@ export function PortableTitleImport({
     onImported?: (title: CreatorTitle) => void;
     onOpenTitle: (title: CreatorTitle) => void;
 }) {
-    const [selection, setSelection] = useState<SelectedTitle>();
+    const [selection, setSelection] = useState<TitleImportReview>();
+    const editionNoticeId = useId();
     const [ready, setReady] = useState<CreatorTitle>();
     const [pending, setPending] = useState(false);
     const [notice, setNotice] = useState("");
@@ -329,7 +341,7 @@ export function PortableTitleImport({
                 return;
             }
             nextFocus.current = "review";
-            setSelection(picked);
+            setSelection({ ...picked, separateCopy: hasInstalledEdition(picked) });
         } catch (error) {
             setFailure(presentFailure(error, "import"));
         } finally {
@@ -346,13 +358,22 @@ export function PortableTitleImport({
         try {
             await recoverCreatorTitles();
             let title = existingTitle(key);
+            const separateCopy = !title && hasInstalledEdition(selection);
+            if (separateCopy && !selection.separateCopy) {
+                // If the edition appeared after the preview, ask again before installing.
+                setSelection({ ...selection, separateCopy: true });
+                nextFocus.current = "review";
+                return;
+            }
             if (!title) {
                 const draft = normalizedDraft({ ...definition, id: key });
                 const review = await previewCreatorDraft(draft);
                 title = await publishCreatorTitle(draft, review);
             }
             setSelection(undefined);
-            setNotice(`${titleWithEdition(title)} is ready to play in My Titles.`);
+            setNotice(separateCopy
+                ? `Added ${titleWithEdition(title)} as a separate copy. Existing campaigns keep their own copy.`
+                : `${titleWithEdition(title)} is ready to play in My Titles.`);
             nextFocus.current = "open";
             setReady(title);
             onImported?.(title);
@@ -367,16 +388,26 @@ export function PortableTitleImport({
         <div className="portable-title-transfer" ref={panel}>
             {selection ? (
                 <>
-                    <ImportPreview definition={selection.definition} heading={reviewHeading} />
+                    <ImportPreview
+                        definition={selection.definition}
+                        heading={reviewHeading}
+                        editionNotice={selection.separateCopy ? editionNoticeId : undefined}
+                    />
+                    {selection.separateCopy && (
+                        <p id={editionNoticeId}>
+                            An installed title uses the same title ID and edition. Add this file as a separate copy to keep both. Existing campaigns stay with their original copy.
+                        </p>
+                    )}
                     <div className="portable-title-actions">
                         <button
                             type="button"
                             className="shell-secondary"
                             ref={confirmImport}
+                            aria-describedby={selection.separateCopy ? editionNoticeId : undefined}
                             onClick={() => void importSelected()}
                             disabled={pending}
                         >
-                            {pending ? "Importing title" : "Add to My Titles"}
+                            {pending ? "Importing title" : selection.separateCopy ? "Add as separate copy" : "Add to My Titles"}
                         </button>
                         <button
                             type="button"

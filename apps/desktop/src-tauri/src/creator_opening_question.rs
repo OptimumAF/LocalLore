@@ -792,22 +792,31 @@ fn named_opening_location<'a>(
     at_opening: bool,
 ) -> Option<OpeningAnswer<'a>> {
     let (asked, target) = named_location_target(question)?;
-    let mut matches = opening_sentences(opening).filter_map(|fact| {
+    let mut placements = opening_sentences(opening).filter_map(|fact| {
         let (actor, verb, location) = named_opening_placement(fact.strip_suffix('.')?, target, None)?;
         if !actor.eq_ignore_ascii_case(asked)
             && !actor.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(asked))
         {
             return None;
         }
-        let account = format!("{actor} {verb} it {location}");
-        let options = if at_opening {
-            [format!("{account}."), format!("At the start, {account}.")]
-        } else {
-            [format!("At the start, {account}."), format!("{account} at the start.")]
-        };
-        Some(OpeningAnswer { fact, options })
+        Some((fact, actor, verb, location))
     });
-    matches.next().filter(|_| matches.next().is_none())
+    let (fact, actor, verb, location) = placements.next()?;
+    let ambiguous = placements.any(|(_, other_actor, _, other_location)| {
+        !actor.eq_ignore_ascii_case(other_actor) || !location.eq_ignore_ascii_case(other_location)
+    });
+    let account = format!("{actor} {verb} it {location}");
+    let options = if ambiguous {
+        [
+            "I remember more than one placement. Which time do you mean?".into(),
+            "Which placement are you asking about? There was more than one.".into(),
+        ]
+    } else if at_opening {
+        [format!("{account}."), format!("At the start, {account}.")]
+    } else {
+        [format!("At the start, {account}."), format!("{account} at the start.")]
+    };
+    Some(OpeningAnswer { fact, options })
 }
 
 fn opening_placement_account<'a>(

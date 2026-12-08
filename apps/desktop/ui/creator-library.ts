@@ -634,11 +634,16 @@ function validSceneImages(
     }
 }
 
+export function publicCreatorIdError(creatorId?: string): string | undefined {
+    if (creatorId && !/^[0-9a-f]{32}$/.test(creatorId)) {
+        return "The optional public creator ID must have 32 lowercase hexadecimal digits.";
+    }
+}
+
 export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
     const publication = draft.publication;
-    if (publication?.creatorId && !/^[0-9a-f]{32}$/.test(publication.creatorId)) {
-        throw Error("The optional public creator ID must have 32 lowercase hexadecimal digits.");
-    }
+    const creatorIdError = publicCreatorIdError(publication?.creatorId);
+    if (creatorIdError) throw Error(creatorIdError);
     const publicText = (value: string | undefined, label: string, chars: number, bytes: number) =>
         value?.trim() ? oneLine(value, label, chars, bytes) : undefined;
     if (publication && (!/^[0-9a-f]{32}$/.test(publication.titleId)

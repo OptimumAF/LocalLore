@@ -465,7 +465,7 @@ export function PortableTitleExport({
             if (existing) {
                 setDraftInUse(true);
                 setNotice(
-                    `Finish your Studio draft �${existing.title || existing.characterName || "Untitled"}� to start a copy.`,
+                    `Resume or discard “${existing.title || existing.characterName || "Untitled"}” in Studio before starting another draft.`,
                 );
                 return;
             }

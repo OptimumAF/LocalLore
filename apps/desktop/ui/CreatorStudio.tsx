@@ -14,6 +14,7 @@ import {
 import {
     creatorLibrary,
     currentCreatorDraft,
+    discardCreatorDraft,
     maxCreatorSceneImageCharacters,
     maxCreatorSceneImages,
     maxCastDirectoryEntries,
@@ -1383,6 +1384,10 @@ export function CreatorStudio({
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
     const [openingError, setOpeningError] = useState<OpeningError | null>(null);
+    const [confirmDiscard, setConfirmDiscard] = useState(false);
+    const discardHeadingId = useId();
+    const discardTrigger = useRef<HTMLButtonElement>(null);
+    const keepDraftButton = useRef<HTMLButtonElement>(null);
     const latestDraft = useRef(draft);
     const form = useRef<HTMLFormElement>(null);
     const stepHeading = useRef<HTMLHeadingElement>(null);
@@ -1407,7 +1412,11 @@ export function CreatorStudio({
             focusStep.current = false;
             stepHeading.current?.focus();
         }
-    }, [step, published, openingError]);
+    }, [step, published, openingError, draft.id]);
+
+    useEffect(() => {
+        if (confirmDiscard) keepDraftButton.current?.focus();
+    }, [confirmDiscard]);
 
     function show(next: Step) {
         if (step !== next) {
@@ -1420,6 +1429,7 @@ export function CreatorStudio({
         const edited = { ...latestDraft.current, ...next };
         latestDraft.current = edited;
         setDraft(edited);
+        setConfirmDiscard(false);
         void saveCreatorDraft(edited).catch((failure) => {
             if (latestDraft.current === edited) setError(authorError(failure));
         });
@@ -1633,6 +1643,7 @@ export function CreatorStudio({
         && !draft.creator_rules && !draft.supportingCharacter && !draft.portrait;
 
     function startDraft() {
+        setConfirmDiscard(false);
         const blank = newCreatorDraft();
         latestDraft.current = blank;
         setDraft(blank);
@@ -1645,7 +1656,25 @@ export function CreatorStudio({
         setOpeningError(null);
     }
 
+    async function discardDraft() {
+        if (busy) return;
+        setBusy(true);
+        setError("");
+        try {
+            await discardCreatorDraft(draft);
+            startDraft();
+            setNotice("Draft discarded.");
+        } catch (failure) {
+            setError(failure instanceof Error && failure.message === "Conflict"
+                ? "The active draft changed. Reopen Studio to review it."
+                : "The draft could not be discarded. Try again.");
+        } finally {
+            setBusy(false);
+        }
+    }
+
     function navigate(next: Step) {
+        setConfirmDiscard(false);
         setPreview(null);
         setNotice("");
         setError("");
@@ -1781,7 +1810,40 @@ export function CreatorStudio({
                                     </button>
                                 </>
                             )}
+                            {currentCreatorDraft()?.id === draft.id && (
+                                <button
+                                    ref={discardTrigger}
+                                    type="button"
+                                    className="creator-button"
+                                    aria-expanded={confirmDiscard}
+                                    onClick={() => setConfirmDiscard(true)}
+                                >
+                                    Discard draft
+                                </button>
+                            )}
                         </div>
+                        {confirmDiscard && (
+                            <section className="creator-panel" aria-labelledby={discardHeadingId}>
+                                <h3 id={discardHeadingId}>Discard this draft?</h3>
+                                <p>Your draft edits will be lost. Published titles and played stories will stay in Library.</p>
+                                <div className="creator-actions">
+                                    <button
+                                        ref={keepDraftButton}
+                                        type="button"
+                                        className="creator-button"
+                                        onClick={() => {
+                                            setConfirmDiscard(false);
+                                            discardTrigger.current?.focus();
+                                        }}
+                                    >
+                                        Keep draft
+                                    </button>
+                                    <button type="button" className="creator-button" onClick={() => void discardDraft()}>
+                                        Discard this draft
+                                    </button>
+                                </div>
+                            </section>
+                        )}
                         {step === "opening" && canStartFromExample && (
                             <details>
                                 <summary>Start with an example</summary>

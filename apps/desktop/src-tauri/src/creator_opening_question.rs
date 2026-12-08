@@ -623,6 +623,22 @@ fn location_target(question: &str) -> Option<(&str, bool)> {
     bounded_location_target(target).then_some((target, placement.is_some()))
 }
 
+fn named_location_target(question: &str) -> Option<(&str, &str)> {
+    let phrase = question.strip_prefix("where did ")?;
+    let phrase = [" at the start", " when we arrived"].iter()
+        .find_map(|suffix| phrase.strip_suffix(suffix))
+        .unwrap_or(phrase);
+    phrase.match_indices(' ').take(3).find_map(|(split, _)| {
+        let actor = &phrase[..split];
+        let (verb, object) = phrase[split + 1..].split_once(' ')?;
+        let object = without_determiner(object);
+        (matches!(verb, "leave" | "put" | "set" | "place" | "lay")
+            && bounded_location_target(actor)
+            && bounded_location_target(object))
+            .then_some((actor, object))
+    })
+}
+
 fn bounded_location_target(target: &str) -> bool {
     (1..=6).contains(&tokens(target).count())
         && !target.contains([',', ':', '"', '“', '”'])
@@ -634,7 +650,9 @@ fn bounded_location_target(target: &str) -> bool {
 pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) -> bool {
     question_for_speaker(speaker, draft).is_some_and(|question| {
         let question = question.to_lowercase();
-        location_target(&question).is_some() || placement_question(&question).is_some()
+        location_target(&question).is_some()
+            || named_location_target(&question).is_some()
+            || placement_question(&question).is_some()
     })
 }
 
@@ -764,6 +782,42 @@ fn named_opening_placement<'a>(
         }
         Some((actor, past, location))
     })
+}
+
+// The named actor and object must match one visible sentence. This is a
+// report about the original placement, even if the object has since moved.
+fn named_opening_location<'a>(
+    opening: &'a str,
+    question: &str,
+    at_opening: bool,
+) -> Option<OpeningAnswer<'a>> {
+    let (asked, target) = named_location_target(question)?;
+    let mut placements = opening_sentences(opening).filter_map(|fact| {
+        let (actor, verb, location) = named_opening_placement(fact.strip_suffix('.')?, target, None)?;
+        if !actor.eq_ignore_ascii_case(asked)
+            && !actor.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(asked))
+        {
+            return None;
+        }
+        Some((fact, actor, verb, location))
+    });
+    let (fact, actor, verb, location) = placements.next()?;
+    let other = placements.find(|(_, other_actor, _, other_location)| {
+        !actor.eq_ignore_ascii_case(other_actor) || !location.eq_ignore_ascii_case(other_location)
+    });
+    let account = format!("{actor} {verb} it {location}");
+    let options = if let Some((_, other_actor, other_verb, other_location)) = other {
+        let other_account = format!("{other_actor} {other_verb} it {other_location}");
+        [
+            format!("At the start, {account}, and {other_account}. Which placement do you mean?"),
+            format!("{account}. {other_account}. Which placement are you asking about?"),
+        ]
+    } else if at_opening {
+        [format!("{account}."), format!("At the start, {account}.")]
+    } else {
+        [format!("At the start, {account}."), format!("{account} at the start.")]
+    };
+    Some(OpeningAnswer { fact, options })
 }
 
 fn opening_placement_account<'a>(
@@ -899,6 +953,7 @@ pub(super) fn choices<'a>(
     let normalized = framed.unwrap_or(&normalized);
     if let Some(answer) = opening_placement_account(opening, normalized, at_opening, belongs_to_speaker)
         .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
+        .or_else(|| named_opening_location(opening, normalized, at_opening))
     {
         return Some(answer);
     }

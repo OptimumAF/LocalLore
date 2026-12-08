@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { TitleReport } from "./TitleReport";
-import { editionLabel, ListingMetadata, storyFocus, titleWithEdition } from "./ListingMetadata";
+import { editionLabel, ListingMetadata, sharesListingName, storyFocus, titleCopyLabel, titleWithCopy } from "./ListingMetadata";
 import { creatorCast } from "./creator-play";
 import { creatorOpenings, creatorSessionOpening } from "./authored-sessions";
 import type { CreatorDraft, CreatorTitle } from "./creator-library";
@@ -311,23 +311,6 @@ function titleSource(title: CreatorTitle) {
     return "Local creator title";
 }
 
-function otherEditions(title: CreatorTitle, catalog: readonly CreatorTitle[]) {
-    const name = title.title.trim().toLowerCase();
-    return catalog.filter((other) =>
-        other.id !== title.id &&
-        !other.id.startsWith("cast-") &&
-        other.title.trim().toLowerCase() === name
-    );
-}
-
-function titleCopyLabel(title: CreatorTitle, editions: readonly CreatorTitle[]) {
-    if (title.id.startsWith("cast-") || title.rehearsalFor) return undefined;
-    const sameEdition = editions.some((other) =>
-        other.publication?.edition === title.publication?.edition
-    );
-    return sameEdition ? "Copy " + title.id.slice(-8) : undefined;
-}
-
 function TitleCard({
     title,
     savedEdition = false,
@@ -343,9 +326,8 @@ function TitleCard({
     const category = savedEdition
         ? "Your edition · " + titleCategory(title)
         : titleCategory(title);
-    const editions = otherEditions(title, catalog);
-    const distinguishEdition = editions.length > 0;
-    const copyLabel = titleCopyLabel(title, editions);
+    const distinguishEdition = catalog.some((other) => sharesListingName(title, other));
+    const copyLabel = titleCopyLabel(title, catalog);
     const openingCount = creatorOpenings(title).length + 1;
     const metadata = [category, titleSource(title)];
     if (openingCount > 1) metadata.push(`${openingCount} openings`);
@@ -382,7 +364,6 @@ function sessionDetails(item: LibraryItem, catalog: readonly CreatorTitle[] = []
         };
     }
     const opening = creatorSessionOpening(item.title, item.branch);
-    const copyLabel = titleCopyLabel(item.title, otherEditions(item.title, catalog));
     const preview = item.preview;
     const repeatsGoal =
         !!item.recap?.lead_speaker &&
@@ -397,7 +378,7 @@ function sessionDetails(item: LibraryItem, catalog: readonly CreatorTitle[] = []
         )?.place;
     return {
         title: item.title.title,
-        displayTitle: [titleWithEdition(item.title), copyLabel].filter(Boolean).join(" · "),
+        displayTitle: titleWithCopy(item.title, catalog),
         image: titleCover(item.title),
         ...sessionIdentity({
             ...item,
@@ -1067,7 +1048,7 @@ export function PersonalLibrary({
     const published = titles.filter((entry) =>
         !entry.id.startsWith("cast-") &&
         (!genre || entry.publication?.genre === genre) &&
-        matchesTitle(words, entry, titleCopyLabel(entry, otherEditions(entry, titles))) &&
+        matchesTitle(words, entry, titleCopyLabel(entry, titles)) &&
         (filter === "all" ||
             (filter === "conversations" && entry.kind === "character") ||
             (filter === "stories" && entry.kind !== "character"))
@@ -1494,7 +1475,7 @@ export function AuthoredDetails({
         titleSource(title),
         title.publication && `Edition ${title.publication.edition}`,
         title.publication?.creator,
-        titleCopyLabel(title, otherEditions(title, catalog)),
+        titleCopyLabel(title, catalog),
     ]
         .filter(Boolean)
         .join(" · ");

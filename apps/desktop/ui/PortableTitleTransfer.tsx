@@ -1,5 +1,5 @@
 import { TitleReport } from "./TitleReport";
-import { ListingMetadata, titleWithEdition } from "./ListingMetadata";
+import { ListingMetadata, titleWithCopy } from "./ListingMetadata";
 import { useId, useLayoutEffect, useRef, useState, type Ref } from "react";
 import {
     creatorLibrary,
@@ -195,8 +195,9 @@ export async function portableEditionKey(title: CreatorTitle): Promise<string> {
     return key;
 }
 
-function ImportPreview({ definition, heading, editionNotice }: {
+function ImportPreview({ definition, titleLabel, heading, editionNotice }: {
     definition: Definition;
+    titleLabel: string;
     heading: Ref<HTMLHeadingElement>;
     editionNotice?: string;
 }) {
@@ -215,7 +216,7 @@ function ImportPreview({ definition, heading, editionNotice }: {
                         {definition.kind === "story" ? "Story" : "Character"} ·{" "}
                         {definition.place}
                     </small>
-                    <h3 ref={heading} tabIndex={-1} aria-describedby={editionNotice}>{titleWithEdition(definition)}</h3>
+                    <h3 ref={heading} tabIndex={-1} aria-describedby={editionNotice}>{titleLabel}</h3>
                     {definition.publication?.creator && <p>{definition.publication.creator}</p>}
                     <p>{definition.description}</p>
                 {!!definition.endingLinks?.length && (
@@ -269,7 +270,7 @@ export function PortableTitleImport({
 }) {
     const [selection, setSelection] = useState<TitleImportReview>();
     const editionNoticeId = useId();
-    const [ready, setReady] = useState<CreatorTitle>();
+    const [ready, setReady] = useState<{ title: CreatorTitle; label: string }>();
     const [pending, setPending] = useState(false);
     const [notice, setNotice] = useState("");
     const [failure, setFailure] = useState("");
@@ -333,11 +334,10 @@ export function PortableTitleImport({
             await recoverCreatorTitles();
             const existing = existingTitle(picked.key);
             if (existing) {
-                setNotice(
-                    `${titleWithEdition(existing)} is already in My Titles.`,
-                );
+                const label = titleWithCopy(existing, creatorLibrary.get().titles);
+                setNotice(label + " is already in My Titles.");
                 nextFocus.current = "open";
-                setReady(existing);
+                setReady({ title: existing, label });
                 return;
             }
             nextFocus.current = "review";
@@ -370,12 +370,13 @@ export function PortableTitleImport({
                 const review = await previewCreatorDraft(draft);
                 title = await publishCreatorTitle(draft, review);
             }
+            const label = titleWithCopy(title, creatorLibrary.get().titles);
             setSelection(undefined);
             setNotice(separateCopy
-                ? `Added ${titleWithEdition(title)} as a separate copy. Existing campaigns keep their own copy.`
-                : `${titleWithEdition(title)} is ready to play in My Titles.`);
+                ? `Added ${label} as a separate copy. Existing campaigns keep their own copy.`
+                : `${label} is ready to play in My Titles.`);
             nextFocus.current = "open";
-            setReady(title);
+            setReady({ title, label });
             onImported?.(title);
         } catch (error) {
             setFailure(presentFailure(error, "import"));
@@ -390,6 +391,7 @@ export function PortableTitleImport({
                 <>
                     <ImportPreview
                         definition={selection.definition}
+                        titleLabel={titleWithCopy({ ...selection.definition, id: selection.key }, creatorLibrary.get().titles)}
                         heading={reviewHeading}
                         editionNotice={selection.separateCopy ? editionNoticeId : undefined}
                     />
@@ -464,9 +466,9 @@ export function PortableTitleImport({
                     type="button"
                     className="shell-secondary"
                     ref={openImported}
-                    onClick={() => onOpenTitle(ready)}
+                    onClick={() => onOpenTitle(ready.title)}
                 >
-                    Open {titleWithEdition(ready)}
+                    Open {ready.label}
                 </button>
             )}
             {failure && <p role="alert">{failure}</p>}

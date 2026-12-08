@@ -647,6 +647,16 @@ fn bounded_location_target(target: &str) -> bool {
                 | "and" | "or" | "if" | "not" | "going" | "would" | "could"))
 }
 
+pub(super) fn has_named_opening_location(scene: &WayfindingScene, draft: &str) -> bool {
+    scene.opening_evidence.as_deref().is_some_and(|opening| {
+        question_for_speaker(&scene.speaker, draft).is_some_and(|question| {
+            let prose = opening.strip_prefix(&scene.here)
+                .and_then(|rest| rest.strip_prefix(". ")).unwrap_or(opening);
+            named_opening_location(prose, &question.to_lowercase(), scene.recent.is_empty()).is_some()
+        })
+    })
+}
+
 pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) -> bool {
     question_for_speaker(speaker, draft).is_some_and(|question| {
         let question = question.to_lowercase();
@@ -802,14 +812,15 @@ fn named_opening_location<'a>(
         Some((fact, actor, verb, location))
     });
     let (fact, actor, verb, location) = placements.next()?;
-    let ambiguous = placements.any(|(_, other_actor, _, other_location)| {
+    let other = placements.find(|(_, other_actor, _, other_location)| {
         !actor.eq_ignore_ascii_case(other_actor) || !location.eq_ignore_ascii_case(other_location)
     });
     let account = format!("{actor} {verb} it {location}");
-    let options = if ambiguous {
+    let options = if let Some((_, other_actor, other_verb, other_location)) = other {
+        let other_account = format!("{other_actor} {other_verb} it {other_location}");
         [
-            "I remember more than one placement. Which time do you mean?".into(),
-            "Which placement are you asking about? There was more than one.".into(),
+            format!("At the start, {account}, and {other_account}. Which placement do you mean?"),
+            format!("{account}. {other_account}. Which placement are you asking about?"),
         ]
     } else if at_opening {
         [format!("{account}."), format!("At the start, {account}.")]

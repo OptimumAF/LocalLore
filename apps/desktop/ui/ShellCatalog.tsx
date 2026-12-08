@@ -163,12 +163,12 @@ function searchWords(query: string) {
     return text.match(/(?<!\S)edition [0-9]+(?!\S)|\S+/g) ?? [];
 }
 
-function matchesSearch(words: string[], ...parts: (string | undefined)[]) {
+function matchesSearch(words: string[], edition: number | undefined, ...parts: (string | undefined)[]) {
     if (!words.length) return true;
     const text = catalogSearchText(parts.join(" "));
     return words.every((word) =>
         word.startsWith("edition ")
-            ? ` ${text} `.includes(` ${word} `)
+            ? edition !== undefined && word === catalogSearchText(editionLabel(edition))
             : text.includes(word),
     );
 }
@@ -185,7 +185,7 @@ function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
 
 function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft) {
     return matchesSearch(
-        words, title.title, title.description, title.opening, title.id, title.kind,
+        words, title.publication?.edition, title.title, title.description, title.opening, title.id, title.kind,
         title.kind === "character" ? "Character chat" : "Interactive story",
         ...titleMetadataSearch(title),
         ...sceneCast(title).map((person) => person.name + " " + person.place),
@@ -668,7 +668,7 @@ export function Discover({
             : source === "local"
               ? "Added to My Titles"
               : "Titles A–Z";
-    const matches = (...parts: string[]) => matchesSearch(words, ...parts);
+    const matches = (...parts: string[]) => matchesSearch(words, undefined, ...parts);
     const matchesStyle = (title: CreatorTitle | CreatorDraft) =>
         !activeStyle || storyFocus(title).includes(activeStyle);
     const showFeatured =
@@ -1025,6 +1025,7 @@ export function PersonalLibrary({
         const { title, heading, context, fallback } = sessionDetails(item);
         return matchesSearch(
             words,
+            item.title?.publication?.edition,
             title,
             heading,
             context,

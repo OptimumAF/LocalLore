@@ -275,6 +275,7 @@ export function PortableTitleImport({
     const [notice, setNotice] = useState("");
     const [failure, setFailure] = useState<{ message: string; reportMessage?: string }>();
     const [downloads, setDownloads] = useState<CachePage>();
+    const [downloadFailure, setDownloadFailure] = useState("");
     const panel = useRef<HTMLDivElement>(null);
     const importFile = useRef<HTMLButtonElement>(null);
     const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -302,12 +303,12 @@ export function PortableTitleImport({
 
     async function scanDownloads(after?: string) {
         setPending(true);
-        setFailure(undefined);
+        setDownloadFailure("");
         try {
             const page = await window.__TAURI__.core.invoke("portable_workshop_list", { after }) as CachePage;
             setDownloads(prev => ({ items: after ? [...(prev?.items ?? []), ...page.items] : page.items, more: page.more }));
         } catch (error) {
-            setFailure({ message: presentFailure(error, "import") });
+            setDownloadFailure(presentFailure(error, "import"));
         } finally { setPending(false); }
     }
 
@@ -447,7 +448,8 @@ export function PortableTitleImport({
                 <summary>Downloaded Workshop titles</summary>
                 <p>Find title files already on this computer. Preview an edition before adding it to your library. Existing episodes keep their own copy.</p>
                 <button type="button" className="shell-secondary" disabled={pending} onClick={() => void scanDownloads()}>Check downloads</button>
-                {downloads && !downloads.items.length && <p role="status">No downloaded LocalLore Workshop title files were found.</p>}
+                {downloadFailure && <p role="alert">{downloadFailure}</p>}
+                {!downloadFailure && downloads && !downloads.items.length && <p role="status">No downloaded LocalLore Workshop title files were found.</p>}
                 {!!downloads?.items.length && <ul>{downloads.items.map(({ id, title, edition, editionNumber, error }) =>
                     <li key={id}>{title && edition ? <>
                         <button type="button" className="shell-secondary" disabled={pending} onClick={(event) => void select(event.currentTarget, { id, editionKey: edition })}>

@@ -320,7 +320,8 @@ export function PortableTitleImport({
         nextFocus.current = "trigger";
         setSelection(undefined);
         setReady(undefined);
-        setFailure(undefined);
+        if (workshop) setDownloadFailure("");
+        else setFailure(undefined);
         setNotice("");
         setPending(true);
         try {
@@ -333,6 +334,7 @@ export function PortableTitleImport({
                 throw new Error("InvalidTitleFile");
             await checkDefinitionImages(picked.definition);
             await recoverCreatorTitles();
+            setFailure(undefined);
             const existing = existingTitle(picked.key);
             if (existing) {
                 const label = titleWithCopy(existing, creatorLibrary.get().titles);
@@ -345,12 +347,16 @@ export function PortableTitleImport({
             setSelection({ ...picked, separateCopy: hasInstalledEdition(picked) });
         } catch (error) {
             const message = presentFailure(error, "import");
+            if (workshop) {
+                setDownloadFailure(message);
+                return;
+            }
             const code = error instanceof Error ? error.message : error;
             // Field diagnostics can quote an unknown key supplied by the file.
             const reportMessage = typeof code === "string" && code.startsWith("TitleField: ")
                 ? "The selected title file failed field validation."
                 : message;
-            setFailure({ message, reportMessage: workshop ? undefined : reportMessage });
+            setFailure({ message, reportMessage });
         } finally {
             setPending(false);
         }

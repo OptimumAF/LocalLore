@@ -149,7 +149,10 @@ function CatalogEmptyResults({
 }
 
 function catalogSearchText(value: string) {
-    return value.normalize("NFC").toLocaleLowerCase()
+    // Fold Latin accents for search. Marks in other scripts can be letters or vowels.
+    return value.normalize("NFD")
+        .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+        .normalize("NFC").toLocaleLowerCase()
         .replace(/[\p{P}\p{Z}\s]+/gu, " ").trim();
 }
 

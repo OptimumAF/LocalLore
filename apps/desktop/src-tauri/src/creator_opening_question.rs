@@ -647,16 +647,6 @@ fn bounded_location_target(target: &str) -> bool {
                 | "and" | "or" | "if" | "not" | "going" | "would" | "could"))
 }
 
-pub(super) fn has_named_opening_location(scene: &WayfindingScene, draft: &str) -> bool {
-    scene.opening_evidence.as_deref().is_some_and(|opening| {
-        question_for_speaker(&scene.speaker, draft).is_some_and(|question| {
-            let prose = opening.strip_prefix(&scene.here)
-                .and_then(|rest| rest.strip_prefix(". ")).unwrap_or(opening);
-            named_opening_location(prose, &question.to_lowercase(), scene.recent.is_empty()).is_some()
-        })
-    })
-}
-
 pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) -> bool {
     question_for_speaker(speaker, draft).is_some_and(|question| {
         let question = question.to_lowercase();

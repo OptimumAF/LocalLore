@@ -534,15 +534,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            let named_opening_location = opening_question::has_named_opening_location(&scene, &draft);
             // Give a decision question priority over a keyword's evidence
             // excerpt. The checked response only contributes speech.
             let inspection = named_parties::inspection_permission(
                 &draft, &scene.speaker, scene.present_helpers.iter().map(String::as_str),
             );
             let surface_question = scene.surface_comparison.is_some();
-            if !named_opening_location
-                && (surface_question || inspection.is_some() || scene.inquiry.is_none() && scene.position_question.is_none())
+            if (surface_question || inspection.is_some() || scene.inquiry.is_none() && scene.position_question.is_none())
                 && scene.report_reply.is_none()
                 && original.as_ref().is_none_or(|p| {
                     !p.earns_ending && !p.witnessed_reply && (!p.practical || surface_question &&
@@ -582,7 +580,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // Keep the original receipt (including any keyword note). Let the
             // voice pass answer this verified opening question once, directly.
             if original.as_ref().is_some_and(|preview| preview.opening_voice_eligible)
-                && (named_opening_location || scene.position_question.is_none() && scene.inquiry.is_none())
+                && scene.position_question.is_none() && scene.inquiry.is_none()
                 && opening_question::scene_choices(&scene, &draft).is_some()
             {
                 return if current() { fallback(Fallback::Grounded) } else { fallback(Fallback::Stale) };
@@ -599,8 +597,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let opening_question = scene.recent.is_empty()
                 || opening_question::explicitly_recalls_opening_sound(&draft)
                 || opening_question::direct_location_or_placement_question(&scene.speaker, &draft);
-            if (named_opening_location || scene.position_question.is_none() && scene.inquiry.is_none() && opening_question)
-                && original.as_ref().is_none_or(|result| {
+            if scene.position_question.is_none() && scene.inquiry.is_none() && opening_question && original.as_ref().is_none_or(|result| {
                 !result.earns_ending && result.last_effect.as_ref().is_none_or(|(effect, checked)| {
                     !checked && matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead)
                 })

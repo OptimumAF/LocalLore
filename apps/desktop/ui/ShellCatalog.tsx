@@ -183,11 +183,12 @@ function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
     ];
 }
 
-function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft) {
+function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyLabel?: string) {
     return matchesSearch(
         words, title.publication?.edition, title.title, title.description, title.opening, title.id, title.kind,
         title.kind === "character" ? "Character chat" : "Interactive story",
         ...titleMetadataSearch(title),
+        copyLabel,
         ...sceneCast(title).map((person) => person.name + " " + person.place),
         ...(title.castDirectory ?? []).map((person) => person.name + " " + person.role),
         ...(title.creator_rules?.alternate_openings ?? []).map((opening) => opening.title),
@@ -310,22 +311,31 @@ function titleSource(title: CreatorTitle) {
     return "Local creator title";
 }
 
-function hasOtherEdition(title: CreatorTitle, catalog: readonly CreatorTitle[]) {
-    return catalog.some((other) =>
+function otherEditions(title: CreatorTitle, catalog: readonly CreatorTitle[]) {
+    const name = title.title.trim().toLowerCase();
+    return catalog.filter((other) =>
         other.id !== title.id &&
         !other.id.startsWith("cast-") &&
-        other.title.trim().toLowerCase() === title.title.trim().toLowerCase()
+        other.title.trim().toLowerCase() === name
     );
+}
+
+function titleCopyLabel(title: CreatorTitle, editions: readonly CreatorTitle[]) {
+    if (title.id.startsWith("cast-") || title.rehearsalFor) return undefined;
+    const sameEdition = editions.some((other) =>
+        other.publication?.edition === title.publication?.edition
+    );
+    return sameEdition ? "Copy " + title.id.slice(-8) : undefined;
 }
 
 function TitleCard({
     title,
     savedEdition = false,
-    distinguishEdition = false,
+    catalog,
     onClick,
 }: {
     savedEdition?: boolean;
-    distinguishEdition?: boolean;
+    catalog: readonly CreatorTitle[];
     title: CreatorTitle;
     onClick: (returnFocusId: string) => void;
 }) {
@@ -333,14 +343,18 @@ function TitleCard({
     const category = savedEdition
         ? "Your edition · " + titleCategory(title)
         : titleCategory(title);
+    const editions = otherEditions(title, catalog);
+    const distinguishEdition = editions.length > 0;
+    const copyLabel = titleCopyLabel(title, editions);
     const openingCount = creatorOpenings(title).length + 1;
     const metadata = [category, titleSource(title)];
     if (openingCount > 1) metadata.push(`${openingCount} openings`);
     if (title.publication) {
         metadata.push(editionLabel(title.publication.edition));
         if (title.publication.creator) metadata.push(title.publication.creator);
-        if (distinguishEdition) metadata.push(title.id.slice(-8));
-    } else if (distinguishEdition) metadata.push(`Edition ${title.id.slice(-8)}`);
+        if (distinguishEdition && !copyLabel) metadata.push(title.id.slice(-8));
+    } else if (distinguishEdition && !copyLabel) metadata.push(`Edition ${title.id.slice(-8)}`);
+    if (copyLabel) metadata.push(copyLabel);
     return (
         <CatalogCard
             id={returnFocusId}
@@ -357,7 +371,7 @@ function TitleCard({
 
 type Resume = (item: LibraryItem) => void;
 
-function sessionDetails(item: LibraryItem) {
+function sessionDetails(item: LibraryItem, catalog: readonly CreatorTitle[] = []) {
     if (item.save) {
         const save = item.save;
         return {
@@ -368,6 +382,7 @@ function sessionDetails(item: LibraryItem) {
         };
     }
     const opening = creatorSessionOpening(item.title, item.branch);
+    const copyLabel = titleCopyLabel(item.title, otherEditions(item.title, catalog));
     const preview = item.preview;
     const repeatsGoal =
         !!item.recap?.lead_speaker &&
@@ -382,7 +397,7 @@ function sessionDetails(item: LibraryItem) {
         )?.place;
     return {
         title: item.title.title,
-        displayTitle: titleWithEdition(item.title),
+        displayTitle: [titleWithEdition(item.title), copyLabel].filter(Boolean).join(" · "),
         image: titleCover(item.title),
         ...sessionIdentity({
             ...item,
@@ -485,12 +500,14 @@ function EpisodeReturn({
 
 function SaveList({
     items,
+    catalog,
     onResume,
     onDetails,
     showTitle = true,
     opening,
 }: {
     items: readonly LibraryItem[];
+    catalog?: readonly CreatorTitle[];
     onResume: Resume;
     onDetails?: (item: LibraryItem, returnFocusId: string) => void;
     showTitle?: boolean;
@@ -499,7 +516,7 @@ function SaveList({
     return (
         <ul className="shell-saves">
             {items.map((item) => {
-                const details = sessionDetails(item);
+                const details = sessionDetails(item, catalog);
                 const { title, displayTitle, image, heading, context, fallback } = details;
                 return (
                     <li key={item.recentKey}>
@@ -544,18 +561,20 @@ function SaveList({
 
 function ResumeCard({
     item,
+    catalog,
     onResume,
     onDetails,
     onNew,
     opening,
 }: {
     item: LibraryItem;
+    catalog?: readonly CreatorTitle[];
     onResume: Resume;
     onDetails?: (item: LibraryItem, returnFocusId: string) => void;
     onNew?: (returnFocusId: string) => void;
     opening?: boolean;
 }) {
-    const details = sessionDetails(item);
+    const details = sessionDetails(item, catalog);
     const { title, displayTitle, image, heading, context } = details;
     return (
         <section
@@ -776,7 +795,7 @@ export function Discover({
             <TitleCard
                 key={title.id}
                 title={title}
-                distinguishEdition={hasOtherEdition(title, titles)}
+                catalog={titles}
                 savedEdition={[featuredStory, ...shelfTitles].some(
                     (bundled) =>
                         bundled.id !== title.id &&
@@ -888,6 +907,7 @@ export function Discover({
             {latest && !browsingResults && filter === "all" && (
                 <ResumeCard
                     item={latest}
+                    catalog={titles}
                     onResume={onResume}
                     opening={opening}
                 />
@@ -1022,11 +1042,11 @@ export function PersonalLibrary({
         if (genre && item.title?.publication?.genre !== genre) return false;
         if (showLatest && item.recentKey === latest.recentKey) return false;
         if (!searching) return true;
-        const { title, heading, context, fallback } = sessionDetails(item);
+        const { displayTitle, heading, context, fallback } = sessionDetails(item, titles);
         return matchesSearch(
             words,
             item.title?.publication?.edition,
-            title,
+            displayTitle,
             heading,
             context,
             fallback,
@@ -1047,7 +1067,7 @@ export function PersonalLibrary({
     const published = titles.filter((entry) =>
         !entry.id.startsWith("cast-") &&
         (!genre || entry.publication?.genre === genre) &&
-        matchesTitle(words, entry) &&
+        matchesTitle(words, entry, titleCopyLabel(entry, otherEditions(entry, titles))) &&
         (filter === "all" ||
             (filter === "conversations" && entry.kind === "character") ||
             (filter === "stories" && entry.kind !== "character"))
@@ -1109,6 +1129,7 @@ export function PersonalLibrary({
             {showLatest && (
                 <ResumeCard
                     item={latest}
+                    catalog={titles}
                     onNew={
                         latest.title && !latest.title.id.startsWith("cast-")
                             ? (returnFocusId) => onTitle(latest.title!, { returnFocusId, setup: true })
@@ -1124,6 +1145,7 @@ export function PersonalLibrary({
                     <h2>Saved stories</h2>
                     <SaveList
                         items={stories}
+                        catalog={titles}
                         onResume={onResume}
                         onDetails={onDetails}
                         opening={opening}
@@ -1135,6 +1157,7 @@ export function PersonalLibrary({
                     <h2>Saved conversations</h2>
                     <SaveList
                         items={conversations}
+                        catalog={titles}
                         onResume={onResume}
                         onDetails={onDetails}
                         opening={opening}
@@ -1191,7 +1214,7 @@ export function PersonalLibrary({
                         <TitleCard
                             key={title.id}
                             title={title}
-                            distinguishEdition={hasOtherEdition(title, titles)}
+                            catalog={titles}
                             onClick={(returnFocusId) => onTitle(title, { returnFocusId })}
                         />
                     ))}
@@ -1203,6 +1226,7 @@ export function PersonalLibrary({
 
 function DetailSessions({
     resume,
+    catalog,
     onResume,
     onNew,
     newLabel,
@@ -1213,6 +1237,7 @@ function DetailSessions({
     showSetup = false,
 }: {
     resume?: LibraryItem;
+    catalog?: readonly CreatorTitle[];
     onResume: Resume;
     onNew: () => void;
     newLabel: string;
@@ -1223,7 +1248,7 @@ function DetailSessions({
     showSetup?: boolean;
 }) {
     const [settingUp, setSettingUp] = useState(showSetup);
-    const primary = resume ? sessionDetails(resume) : undefined;
+    const primary = resume ? sessionDetails(resume, catalog) : undefined;
     const newButton = (
         <button
             className={
@@ -1298,11 +1323,13 @@ function DetailSessions({
 
 function OtherSessions({
     items,
+    catalog,
     primary,
     onResume,
     opening,
 }: {
     items: readonly LibraryItem[];
+    catalog?: readonly CreatorTitle[];
     primary?: LibraryItem;
     onResume: Resume;
     opening: boolean;
@@ -1319,6 +1346,7 @@ function OtherSessions({
             <h2 id="shell-details-sessions">Other saved sessions</h2>
             <SaveList
                 items={alternatives}
+                catalog={catalog}
                 onResume={onResume}
                 showTitle={false}
                 opening={opening}
@@ -1434,6 +1462,7 @@ export function LanternDetails({
 
 export function AuthoredDetails({
     title,
+    catalog,
     items,
     onBack,
     onResume,
@@ -1445,6 +1474,7 @@ export function AuthoredDetails({
     setup = false,
 }: {
     title: CreatorTitle;
+    catalog: readonly CreatorTitle[];
     items: readonly LibraryItem[];
     onBack: () => void;
     onResume: Resume;
@@ -1464,6 +1494,7 @@ export function AuthoredDetails({
         titleSource(title),
         title.publication && `Edition ${title.publication.edition}`,
         title.publication?.creator,
+        titleCopyLabel(title, otherEditions(title, catalog)),
     ]
         .filter(Boolean)
         .join(" · ");
@@ -1488,6 +1519,7 @@ export function AuthoredDetails({
                     <ListingMetadata title={title} />
                     <DetailSessions
                         resume={resume}
+                        catalog={catalog}
                         onResume={onResume}
                         onNew={() => {
                             if (selectedOpening || defaultStarted)
@@ -1559,6 +1591,7 @@ export function AuthoredDetails({
             </section>
             <OtherSessions
                 items={items}
+                catalog={catalog}
                 primary={resume}
                 onResume={onResume}
                 opening={opening}

@@ -1335,6 +1335,7 @@ export function ProductionShell({
                             <CreatorEndingCollection title={currentTitle} />
                         }
                         title={currentTitle}
+                        catalog={publishedTitles}
                         setup={route.setup}
                         items={items.filter(
                             (item) => item.title?.id === currentTitle.id,

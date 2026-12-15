@@ -128,11 +128,42 @@ fn viewed_surface(question: &str) -> Option<&str> {
         .then_some(medium)
 }
 
+fn depiction_forms(noun: &str) -> Option<&'static [&'static str]> {
+    Some(match noun {
+        "drawing" => &["drew", "drawn", "draws"],
+        "sketch" => &["sketched", "sketches"],
+        "painting" => &["painted", "paints"],
+        "illustration" | "picture" => &["drew", "drawn", "sketched", "painted", "depicts", "shows"],
+        "inscription" | "writing" => &["wrote", "written", "writes", "inscribed"],
+        _ => return None,
+    })
+}
+
+fn knowledge_of_depiction(question: &str) -> Option<(&'static [&'static str], Option<&str>)> {
+    let topic = ["what do you know about ", "what can you tell me about "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))?;
+    // The timing of the conversation does not supply a second observation
+    // or ask the speaker to perform the action in the subordinate clause.
+    let topic = [" before you ", " before we "]
+        .iter()
+        .find_map(|cue| topic.split_once(cue).map(|(topic, _)| topic))
+        .unwrap_or(topic);
+    let (noun, medium) = topic.split_once(" on ").map_or((topic, None), |(noun, medium)| {
+        (noun, Some(medium.strip_prefix("the ").unwrap_or(medium)))
+    });
+    let noun = ["the ", "this ", "that "]
+        .iter()
+        .find_map(|article| noun.strip_prefix(article))?;
+    Some((depiction_forms(noun)?, medium))
+}
+
 /// A literal opening detail can answer a question about what was depicted or
 /// written. The shared snapshot identifies the object; it does not identify
 /// an author when the prose leaves that person unnamed.
 fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a str)> {
     let visible_medium = viewed_surface(question);
+    let knowledge = knowledge_of_depiction(question);
     let depicted_on = ["what do ", "what does "]
         .iter()
         .find_map(|prefix| question.strip_prefix(prefix))
@@ -146,8 +177,10 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
             (matches!(subject, "lines" | "marks" | "drawing" | "sketch" | "picture" | "illustration")
                 && !medium.is_empty())
                 .then_some(medium)
-        }).or(visible_medium);
-    let forms: &[&str] = if visible_medium.is_some() {
+        }).or(visible_medium).or(knowledge.and_then(|(_, medium)| medium));
+    let forms: &[&str] = if let Some((forms, _)) = knowledge {
+        forms
+    } else if visible_medium.is_some() {
         &["drew", "drawn", "draws", "sketched", "painted", "depicts", "shows", "reads", "wrote", "written", "stamped", "inscribed"]
     } else if depicted_on.is_some() {
         &["drew", "drawn", "draws", "sketched", "painted", "depicts", "shows"]
@@ -171,13 +204,7 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
             .find_map(|prefix| question.strip_prefix(prefix))?
             .strip_prefix("on ")
             .or_else(|| question.split_once(" you see in ").map(|(_, medium)| medium))?;
-        match tokens(medium).last()? {
-            "drawing" => &["drew", "drawn", "draws"],
-            "sketch" => &["sketched", "sketches"],
-            "painting" => &["painted", "paints"],
-            "illustration" | "picture" => &["drew", "drawn", "sketched", "painted", "depicts", "shows"],
-            _ => return None,
-        }
+        depiction_forms(tokens(medium).last()?)?
     };
     let mut previous = None;
     let mut matches = opening_sentences(opening).filter_map(|line| {
@@ -1089,4 +1116,39 @@ pub(super) fn choices<'a>(
         ],
     };
     Some(OpeningAnswer { fact, options })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{choices, opening_object};
+
+    #[test]
+    fn knowledge_question_uses_visible_depiction_instead_of_its_timing_clause() {
+        let opening = "A postcard lies face down. On the back someone has drawn a blue heron.";
+        let question = "Tess, what do you know about the drawing before you leave the room?";
+        let answer = choices(opening, "Tess Lorne", question, true, false).unwrap();
+        assert_eq!(answer.grounded_line(), "a blue heron.");
+    }
+
+    #[test]
+    fn knowledge_question_uses_the_requested_visible_medium() {
+        let opening = concat!(
+            "A brass plate hangs above the latch. On the front someone inscribed KEEP CLEAR. ",
+            "On a wooden sign another person inscribed EXIT.",
+        );
+        let question = "what can you tell me about the inscription on the brass plate before we leave";
+        assert_eq!(
+            opening_object(opening, question),
+            Some(("On the front someone inscribed KEEP CLEAR.", "KEEP CLEAR")),
+        );
+    }
+
+    #[test]
+    fn knowledge_question_ignores_quoted_or_ambiguous_depictions() {
+        let question = "what do you know about the drawing before you leave";
+        let quoted = "Tess says, “Someone has drawn a blue heron.”";
+        let ambiguous = "Someone has drawn a blue heron. Next to it someone has drawn a red wren.";
+        assert!(opening_object(quoted, question).is_none());
+        assert!(opening_object(ambiguous, question).is_none());
+    }
 }

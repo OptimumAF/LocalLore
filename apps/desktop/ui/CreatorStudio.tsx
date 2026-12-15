@@ -1,6 +1,11 @@
 import { creatorStarters } from "./creator-starters";
 import { ListingMetadata, titleWithEdition } from "./ListingMetadata";
-import { castRoles, type CreatorRole } from "./creator-rules";
+import {
+    castRoles,
+    DuplicateStatNameError,
+    emptyCreatorRules,
+    type CreatorRole,
+} from "./creator-rules";
 import {
     useEffect,
     useId,
@@ -41,8 +46,11 @@ import {
     usesNativePortraitPicker,
 } from "./creator-portrait";
 import { CreatorPortraitPicker } from "./CreatorPortraitPicker";
-import { emptyCreatorRules } from "./creator-rules";
-import { CreatorRulesEditor, CreatorRulesPreview } from "./CreatorRulesEditor";
+import {
+    CreatorRulesEditor,
+    CreatorRulesPreview,
+    invalidStatNameId,
+} from "./CreatorRulesEditor";
 import { EndingLinksEditor } from "./EndingLinks";
 import { CastDirectory } from "./CastDirectory";
 import { titleCover } from "./title-art";
@@ -64,6 +72,9 @@ const requiredOpeningFields = [
 ] as const;
 type OpeningFieldName = (typeof requiredOpeningFields)[number]["name"] | "creatorId";
 type OpeningError = { name: OpeningFieldName; message: string };
+type FieldError =
+    | { step: "opening"; issue: OpeningError }
+    | { step: "details"; issue: DuplicateStatNameError };
 
 function authorError(error: unknown) {
     const message = error instanceof Error ? error.message : "";
@@ -669,6 +680,7 @@ function SupportingCharacterFields({
 
 function DetailFields({
     draft,
+    statNameError,
     change,
     headingRef,
     onPickPortrait,
@@ -678,6 +690,7 @@ function DetailFields({
     onPickEnsemblePortrait,
 }: {
     draft: CreatorDraft;
+    statNameError?: DuplicateStatNameError;
     change: (fields: Partial<CreatorDraft>) => void;
     headingRef: Ref<HTMLHeadingElement>;
     onPickPortrait: (file?: File) => void;
@@ -1340,6 +1353,7 @@ function DetailFields({
             <CreatorRulesEditor
                 ensembleNames={draft.ensemble?.map((person) => person.name)}
                 value={draft.creator_rules}
+                statNameError={statNameError}
                 sceneImages={images}
                 fieldId={section}
                 goToImages={() => goToField("images")}
@@ -1385,7 +1399,8 @@ export function CreatorStudio({
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
-    const [openingError, setOpeningError] = useState<OpeningError | null>(null);
+    const [fieldError, setFieldError] = useState<FieldError | null>(null);
+    const openingError = fieldError?.step === "opening" ? fieldError.issue : null;
     const [confirmDiscard, setConfirmDiscard] = useState(false);
     const discardHeadingId = useId();
     const discardTrigger = useRef<HTMLButtonElement>(null);
@@ -1400,8 +1415,11 @@ export function CreatorStudio({
     }, []);
 
     useEffect(() => {
-        if (step === "opening" && openingError) {
-            const input = form.current?.elements.namedItem(openingError.name);
+        if (busy) return;
+        if (step === fieldError?.step) {
+            const input = fieldError.step === "opening"
+                ? form.current?.elements.namedItem(fieldError.issue.name)
+                : document.getElementById(invalidStatNameId);
             if (input instanceof HTMLElement) {
                 const disclosure = input.closest("details");
                 if (disclosure) disclosure.open = true;
@@ -1414,7 +1432,7 @@ export function CreatorStudio({
             focusStep.current = false;
             stepHeading.current?.focus();
         }
-    }, [step, published, openingError, draft.id]);
+    }, [step, published, fieldError, busy, draft.id]);
 
     useEffect(() => {
         if (confirmDiscard) keepDraftButton.current?.focus();
@@ -1438,7 +1456,7 @@ export function CreatorStudio({
         setPreview(null);
         setNotice("");
         setError("");
-        setOpeningError(null);
+        setFieldError(null);
     }
 
     async function saveDraft() {
@@ -1446,7 +1464,7 @@ export function CreatorStudio({
         setBusy(true);
         setNotice("Saving draft.");
         setError("");
-        setOpeningError(null);
+        setFieldError(null);
         try {
             await saveCreatorDraft(draft);
             setNotice("Draft saved on this device.");
@@ -1566,11 +1584,11 @@ export function CreatorStudio({
             ? { name: missing.name, message: "Fill in " + missing.label + " to preview the opening." }
             : creatorIdError ? { name: "creatorId", message: creatorIdError } : undefined;
         if (issue) {
-            setOpeningError(issue);
+            setFieldError({ step: "opening", issue });
             show("opening");
             return;
         }
-        setOpeningError(null);
+        setFieldError(null);
 
         setBusy(true);
         setNotice("Preparing preview.");
@@ -1597,7 +1615,12 @@ export function CreatorStudio({
             show("preview");
         } catch (failure) {
             setNotice("");
-            setError(authorError(failure));
+            if (failure instanceof DuplicateStatNameError) {
+                setFieldError({ step: "details", issue: failure });
+                show("details");
+            } else {
+                setError(authorError(failure));
+            }
         } finally {
             setBusy(false);
         }
@@ -1661,7 +1684,7 @@ export function CreatorStudio({
         setStep("opening");
         setNotice("");
         setError("");
-        setOpeningError(null);
+        setFieldError(null);
     }
 
     async function discardDraft() {
@@ -1686,7 +1709,7 @@ export function CreatorStudio({
         setPreview(null);
         setNotice("");
         setError("");
-        setOpeningError(null);
+        setFieldError(null);
         show(next);
     }
 
@@ -1884,6 +1907,7 @@ export function CreatorStudio({
                         {step === "details" && (
                             <DetailFields
                                 draft={draft}
+                                statNameError={fieldError?.step === "details" ? fieldError.issue : undefined}
                                 change={change}
                                 headingRef={stepHeading}
                                 onPickPortrait={(file) =>

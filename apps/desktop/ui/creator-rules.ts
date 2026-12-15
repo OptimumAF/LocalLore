@@ -516,6 +516,12 @@ function loanObjectKey(label: string) {
         : word;
 }
 
+export class DuplicateStatNameError extends Error {
+    constructor(readonly statId: string) {
+        super("Give each stat a different name.");
+    }
+}
+
 export function normalizeCreatorRules(
     rules: CreatorRules | undefined,
 ): CreatorRules | undefined {
@@ -623,7 +629,7 @@ export function normalizeCreatorRules(
     const stats = rules.stats.map((stat) => {
         const name = checkText(line(stat.name), "a stat name", 20, 80);
         if (names.has(name.toLowerCase()))
-            throw new Error("Give each stat a different name.");
+            throw new DuplicateStatNameError(stat.id);
         names.add(name.toLowerCase());
         if (
             stat.min < -99_999 ||

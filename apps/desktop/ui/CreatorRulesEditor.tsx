@@ -17,7 +17,11 @@ import {
     type CreatorSpeakerAgenda,
     type CreatorSpeakerAgendas,
     type CreatorStat,
+    type DuplicateStatNameError,
 } from "./creator-rules";
+
+export const invalidStatNameId = "studio-stat-name-invalid";
+const statNameErrorId = "studio-stat-name-error";
 
 const newId = () => crypto.randomUUID().replaceAll("-", "");
 
@@ -875,6 +879,7 @@ export function CreatorRulesEditor({
     fieldId,
     goToImages,
     goToStats,
+    statNameError,
 }: {
     value?: CreatorRules;
     sceneImages: CreatorSceneImage[];
@@ -885,6 +890,7 @@ export function CreatorRulesEditor({
     fieldId: (name: string) => string;
     goToImages: () => void;
     goToStats: () => void;
+    statNameError?: DuplicateStatNameError;
 }) {
     const {
         keyword_book,
@@ -1430,6 +1436,9 @@ export function CreatorRulesEditor({
                         onChange={(advancement) => change({ advancement })}
                     />
                     {stats.map((stat, index) => {
+                        const nameError = statNameError?.statId === stat.id
+                            ? statNameError.message
+                            : undefined;
                         const dependents = [
                             ...(value.advancement &&
                             [
@@ -1473,12 +1482,24 @@ export function CreatorRulesEditor({
                                 }
                             >
                                 <div className="creator-rule-columns">
-                                    <TextField
-                                        label="Stat name"
-                                        value={stat.name}
-                                        limit={20}
-                                        onChange={(name) => edit({ name })}
-                                    />
+                                    <div>
+                                        <label>
+                                            Stat name
+                                            <input
+                                                id={nameError ? invalidStatNameId : undefined}
+                                                value={stat.name}
+                                                maxLength={20}
+                                                aria-invalid={nameError ? true : undefined}
+                                                aria-describedby={nameError ? statNameErrorId : undefined}
+                                                onChange={(event) => edit({ name: event.target.value })}
+                                            />
+                                        </label>
+                                        {nameError && (
+                                            <p id={statNameErrorId} className="creator-message creator-error" role="alert">
+                                                {nameError}
+                                            </p>
+                                        )}
+                                    </div>
                                     <TextField
                                         label="Unit (optional)"
                                         value={stat.unit}

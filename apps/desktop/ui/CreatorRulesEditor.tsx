@@ -1482,30 +1482,33 @@ export function CreatorRulesEditor({
                                 }
                             >
                                 <div className="creator-rule-columns">
-                                    <div>
-                                        <label>
-                                            Stat name
-                                            <input
-                                                id={nameError ? invalidStatNameId : undefined}
-                                                value={stat.name}
-                                                maxLength={20}
-                                                aria-invalid={nameError ? true : undefined}
-                                                aria-describedby={nameError ? statNameErrorId : undefined}
-                                                onChange={(event) => edit({ name: event.target.value })}
-                                            />
-                                        </label>
-                                        {nameError && (
-                                            <p id={statNameErrorId} className="creator-message creator-error" role="alert">
-                                                {nameError}
-                                            </p>
-                                        )}
-                                    </div>
+                                    <label>
+                                        Stat name
+                                        <input
+                                            id={nameError ? invalidStatNameId : undefined}
+                                            value={stat.name}
+                                            maxLength={20}
+                                            aria-invalid={nameError ? true : undefined}
+                                            aria-describedby={nameError ? statNameErrorId : undefined}
+                                            onChange={(event) => edit({ name: event.target.value })}
+                                        />
+                                    </label>
                                     <TextField
                                         label="Unit (optional)"
                                         value={stat.unit}
                                         limit={6}
                                         onChange={(unit) => edit({ unit })}
                                     />
+                                    {nameError && (
+                                        <p
+                                            id={statNameErrorId}
+                                            className="creator-message creator-error"
+                                            role="alert"
+                                            style={{ gridColumn: "1 / -1" }}
+                                        >
+                                            {nameError}
+                                        </p>
+                                    )}
                                     <NumberField
                                         label="Minimum"
                                         value={stat.min}

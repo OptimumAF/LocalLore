@@ -23,9 +23,9 @@ const CANARY: &str = "ARCHIVE_INTERRUPTION_SIBLING_CANARY";
 const ARCHIVE_LIMIT: usize = 128 * 1024;
 const LOG_LIMIT: usize = 4096;
 // Frozen fixture/import shape: start + story + 3 branches + 18 entities +
-// (3 branch starts + 4 receipts + 4 events) + 3 strict replays + final check.
+// (3 branch starts + 4 receipts + 4 events) + 3 strict replays + checks before and after optional reader restoration.
 // The postcommit worker asserts this count too, so checkpoint drift fails the cohort.
-const FINAL_POLL: u32 = 38;
+const FINAL_POLL: u32 = 39;
 const OWNER: &str = "locallore-archive-interruption-v1";
 static NEXT: AtomicU64 = AtomicU64::new(0);
 static OWNERSHIP_CLEAN: AtomicBool = AtomicBool::new(true);

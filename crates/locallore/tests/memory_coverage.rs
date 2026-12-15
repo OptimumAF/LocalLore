@@ -67,6 +67,7 @@ fn verify(e: &Engine, actor: &str, packets: &[TypedPacket]) -> VerifiedCoverage 
     let borrowed = bytes.iter().map(Vec::as_slice).collect::<Vec<_>>();
     match verify_coverage(e, &request(e, actor), &borrowed, &|| false).unwrap() {
         CoverageRead::Verified(v) => v,
+        CoverageRead::VerifiedActor(_) => panic!("unexpected verified actor coverage"),
         CoverageRead::RawFallback(reason) => panic!("unexpected fallback {reason:?}"),
     }
 }
@@ -78,7 +79,9 @@ fn fallback(e: &Engine, actor: &str, values: &[Value]) -> FallbackReason {
     let borrowed = bytes.iter().map(Vec::as_slice).collect::<Vec<_>>();
     match verify_coverage(e, &request(e, actor), &borrowed, &|| false).unwrap() {
         CoverageRead::RawFallback(reason) => reason,
-        CoverageRead::Verified(_) => panic!("untrusted modification was accepted"),
+        CoverageRead::Verified(_) | CoverageRead::VerifiedActor(_) => {
+            panic!("untrusted modification was accepted")
+        }
     }
 }
 

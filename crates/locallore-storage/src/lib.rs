@@ -77,8 +77,7 @@ const MIGRATIONS: [(u32, &str, &str); 5] = [
 /// Workspace protocols and portable archive compatibility are checked separately.
 pub fn is_known_schema_version(version: u32) -> bool {
     version == 1
-        || (version <= SCHEMA_VERSION
-            && MIGRATIONS.iter().any(|(step, _, _)| *step == version))
+        || (version <= SCHEMA_VERSION && MIGRATIONS.iter().any(|(step, _, _)| *step == version))
 }
 
 /// Fixed categories deliberately omit paths, SQL, seed text and native error messages.
@@ -129,7 +128,10 @@ pub struct StoreInfo {
 #[serde(untagged, deny_unknown_fields)]
 pub enum AssignmentPublication {
     First(locallore::story_authoring::CreatorFollowOnRule),
-    Later { index: usize, rule: locallore::story_authoring::CreatorLaterAssignmentRule },
+    Later {
+        index: usize,
+        rule: locallore::story_authoring::CreatorLaterAssignmentRule,
+    },
 }
 
 /// No connection, SQL executor or deserializer for accepted events crosses this boundary.
@@ -778,28 +780,50 @@ impl Store {
         assignment: AssignmentPublication,
         backup: Option<&mut dyn FnMut(PlayableArchive, &Seed) -> Result<()>>,
     ) -> Result<()> {
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (title, raw): (String, String) = tx.query_row(
-            "SELECT title, seed_json FROM stories WHERE story_id=?1 AND root_branch=?2",
-            (&scope.story, &scope.branch), |row| Ok((row.get(0)?, row.get(1)?))
-        ).optional()?.ok_or(StorageError::NotFound)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (title, raw): (String, String) = tx
+            .query_row(
+                "SELECT title, seed_json FROM stories WHERE story_id=?1 AND root_branch=?2",
+                (&scope.story, &scope.branch),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StorageError::NotFound)?;
         let mut seed: Seed = serde_json::from_str(&raw).map_err(|_| StorageError::Integrity)?;
-        if seed.scope != *scope { return Err(StorageError::Integrity); }
-        let origin = seed.initial_world.as_mut().ok_or(StorageError::InvalidInput)?;
+        if seed.scope != *scope {
+            return Err(StorageError::Integrity);
+        }
+        let origin = seed
+            .initial_world
+            .as_mut()
+            .ok_or(StorageError::InvalidInput)?;
         if origin.creator_kind != Some(locallore::story_authoring::CreatorKindV1::Story) {
             return Err(StorageError::InvalidInput);
         }
-        let rules = origin.creator_rules.as_mut().ok_or(StorageError::InvalidInput)?;
+        let rules = origin
+            .creator_rules
+            .as_mut()
+            .ok_or(StorageError::InvalidInput)?;
         match assignment {
             AssignmentPublication::First(rule) => {
                 if let Some(installed) = &rules.follow_on {
-                    return if installed == &rule { Ok(()) } else { Err(StorageError::DuplicateStory) };
+                    return if installed == &rule {
+                        Ok(())
+                    } else {
+                        Err(StorageError::DuplicateStory)
+                    };
                 }
                 rules.follow_on = Some(rule);
             }
             AssignmentPublication::Later { index, rule } => {
                 if let Some(installed) = rules.later_assignments.get(index) {
-                    return if installed == &rule { Ok(()) } else { Err(StorageError::DuplicateStory) };
+                    return if installed == &rule {
+                        Ok(())
+                    } else {
+                        Err(StorageError::DuplicateStory)
+                    };
                 }
                 if rules.follow_on.is_none() || rules.later_assignments.len() != index {
                     return Err(StorageError::InvalidInput);
@@ -809,17 +833,31 @@ impl Store {
         }
         let (_, updated) = Self::validated_story_input(&title, seed)?;
         let original = if backup.is_some() {
-            Some(Self::archive_snapshot(&tx, &scope.story, &|| false).map_err(|_| StorageError::BackupRequired)?)
-        } else { None };
-        tx.execute("UPDATE stories SET seed_json=?2 WHERE story_id=?1", (&scope.story, updated))?;
+            Some(
+                Self::archive_snapshot(&tx, &scope.story, &|| false)
+                    .map_err(|_| StorageError::BackupRequired)?,
+            )
+        } else {
+            None
+        };
+        tx.execute(
+            "UPDATE stories SET seed_json=?2 WHERE story_id=?1",
+            (&scope.story, updated),
+        )?;
         {
             let mut branches = tx.prepare("SELECT branch_id FROM branches WHERE story_id=?1")?;
-            let rows = branches.query_map([&scope.story], |r| r.get::<_,String>(0))?;
+            let rows = branches.query_map([&scope.story], |r| r.get::<_, String>(0))?;
             for branch in rows {
                 // Replay each retained history against the supplemented seed before publishing.
                 // A change that invalidates even one recorded decision rolls back the update.
-                turns::read_engine_retained(&tx, &Scope { story: scope.story.clone(), branch: branch? })
-                    .map_err(|_| StorageError::Integrity)?;
+                turns::read_engine_retained(
+                    &tx,
+                    &Scope {
+                        story: scope.story.clone(),
+                        branch: branch?,
+                    },
+                )
+                .map_err(|_| StorageError::Integrity)?;
             }
         }
         if let (Some(write), Some(archive)) = (backup, original) {

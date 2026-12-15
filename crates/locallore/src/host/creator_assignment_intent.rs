@@ -45,7 +45,10 @@ pub(super) fn readings(
             fx.gameplay.iter().any(|e| {
                 matches!(
                     e.title.as_str(),
-                    "Signal proposed" | "Signal observed" | "Signal arrangement" | "Signal recorded"
+                    "Signal proposed"
+                        | "Signal observed"
+                        | "Signal arrangement"
+                        | "Signal recorded"
                         | "Method proposed"
                         | "Loan terms offered"
                         | "Assignment finding"

@@ -1,7 +1,7 @@
 //! Invite the person in front of the player to speak for themselves, or
 //! answer something everyone in this conversation actually heard.
-use super::*;
 use super::opening_question::opening_sentences;
+use super::*;
 use locallore::host::creator_voice::WayfindingScene;
 #[path = "creator_witness_voice.rs"]
 mod witness_voice;
@@ -18,23 +18,85 @@ pub(super) fn interpret(
     {
         return accepted_words(draft, line, None, profile, &checked);
     }
-    let tokens: Vec<_> = draft.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty()).map(str::to_lowercase).collect();
+    let tokens: Vec<_> = draft
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
     let has = |set: &[&str]| tokens.iter().any(|word| set.contains(&word.as_str()));
     let asks = has(&["you", "your", "yourself"]) || tokens.first().is_some_and(|w| w == "please");
-    let expresses = has(&["word", "words", "mean", "meant", "choose", "choice", "rather",
-        "prefer", "name", "call", "title", "describe", "explain", "yourself", "speak", "label",
-        "caption", "like", "say", "tell", "think", "draw", "drew", "introduce", "read", "repeat", "quote"]);
+    let expresses = has(&[
+        "word",
+        "words",
+        "mean",
+        "meant",
+        "choose",
+        "choice",
+        "rather",
+        "prefer",
+        "name",
+        "call",
+        "title",
+        "describe",
+        "explain",
+        "yourself",
+        "speak",
+        "label",
+        "caption",
+        "like",
+        "say",
+        "tell",
+        "think",
+        "draw",
+        "drew",
+        "introduce",
+        "read",
+        "repeat",
+        "quote",
+    ]);
     // The player can propose a job and offer to be the messenger themselves.
     // Their own later speech clause does not ask this witness to repeat anyone.
     let lower = draft.to_lowercase();
-    if let Some(split) = [" while i ", " and i ", " so i ", " while i'll ", " then i'll "].iter()
-        .filter_map(|s| lower.find(s)).min() {
+    if let Some(split) = [
+        " while i ",
+        " and i ",
+        " so i ",
+        " while i'll ",
+        " then i'll ",
+    ]
+    .iter()
+    .filter_map(|s| lower.find(s))
+    .min()
+    {
         let request = &lower[..split];
         let player_part = &lower[split..];
-        if ["would you", "could you", "will you", "can you"].iter().any(|s|request.contains(s))
-            && ![" tell ", " say ", " repeat ", " explain ", " describe ", " choose ", " prefer ", " rather "].iter().any(|s|request.contains(s))
-            && [" tell ", " ask ", " let ", " say ", " explain ", " share ", " report "].iter().any(|s|player_part.contains(s)) {
+        if ["would you", "could you", "will you", "can you"]
+            .iter()
+            .any(|s| request.contains(s))
+            && ![
+                " tell ",
+                " say ",
+                " repeat ",
+                " explain ",
+                " describe ",
+                " choose ",
+                " prefer ",
+                " rather ",
+            ]
+            .iter()
+            .any(|s| request.contains(s))
+            && [
+                " tell ",
+                " ask ",
+                " let ",
+                " say ",
+                " explain ",
+                " share ",
+                " report ",
+            ]
+            .iter()
+            .any(|s| player_part.contains(s))
+        {
             return None;
         }
     }
@@ -44,22 +106,53 @@ pub(super) fn interpret(
     }
     // A word such as "say" may instead be part of a proposed job, movement
     // or question about evidence. Preserve the other interpreters in that case.
-    let context = heard.map(|(_, who, words)| format!("{who} said: {words}")).unwrap_or_default();
-    let modes = if heard.is_some() { vec!["own", "answer", "other"] } else { vec!["own", "other"] };
+    let context = heard
+        .map(|(_, who, words)| format!("{who} said: {words}"))
+        .unwrap_or_default();
+    let modes = if heard.is_some() {
+        vec!["own", "answer", "other"]
+    } else {
+        vec!["own", "other"]
+    };
     let classify = Generation {
         role: Role::Director,
         prompt: format!("Choose the visitor's intention. Own = asks THIS speaker to express their own meaning, name or preference. Answer = asks this speaker to respond to another person's earlier words. Other = practical advice, a physical job, another person's intentions or unrelated discussion. Speaker: {}. Earlier words shared here: {}. Visitor: {}", scene.speaker, context, json!(draft)),
         max_tokens: 25,
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":modes}},"required":["kind"]})),
     };
-    let direct_meaning = tokens.windows(2).any(|pair| matches!(
-        (pair[0].as_str(),pair[1].as_str()), ("you","mean")|("you","meant")|("your","interpretation")|("your","preference")));
-    let asks_to_revoice = heard.is_some_and(|(_,name,_)|name!=&scene.speaker)
-        && has(&["introduce","repeat","recount","quote","read","announce","say","tell"])
-        && has(&["she","he","they","their","her","his","heard","earlier","words","choice","chose","picked"]);
-    let kind = if direct_meaning { "own".into() } else if asks_to_revoice { "answer".into() } else {
+    let direct_meaning = tokens.windows(2).any(|pair| {
+        matches!(
+            (pair[0].as_str(), pair[1].as_str()),
+            ("you", "mean")
+                | ("you", "meant")
+                | ("your", "interpretation")
+                | ("your", "preference")
+        )
+    });
+    let asks_to_revoice = heard.is_some_and(|(_, name, _)| name != &scene.speaker)
+        && has(&[
+            "introduce",
+            "repeat",
+            "recount",
+            "quote",
+            "read",
+            "announce",
+            "say",
+            "tell",
+        ])
+        && has(&[
+            "she", "he", "they", "their", "her", "his", "heard", "earlier", "words", "choice",
+            "chose", "picked",
+        ]);
+    let kind = if direct_meaning {
+        "own".into()
+    } else if asks_to_revoice {
+        "answer".into()
+    } else {
         let raw = generate(classify).ok()?;
-        serde_json::from_str::<Value>(&raw).ok()?["kind"].as_str()?.to_owned()
+        serde_json::from_str::<Value>(&raw).ok()?["kind"]
+            .as_str()?
+            .to_owned()
     };
     let basis = match kind.as_str() {
         "own" => None,
@@ -78,7 +171,9 @@ pub(super) fn interpret(
     // The opening constraint discourages narrator stage directions; the content
     // and even whether to voice a preference remain the speaker's choices.
     let generation = Generation {
-        role: Role::Narrator, prompt, max_tokens: 80,
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 80,
         schema: Some(json!({"type":"object","additionalProperties":false,
             "properties":{"text":{"type":"string","pattern":r"^(I |My |It |To me, |For me, |The |I'd |I'll |I'm |I'd rather |She |He |They |That's |Let |We |Maybe |Please |No, |Yes, )[A-Za-z][^.!?\n]{4,123}[.!?]$"}},
             "required":["text"]})),
@@ -89,7 +184,9 @@ pub(super) fn interpret(
     } else {
         let raw = generate(generation).ok()?;
         let first = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
-        if let Some((_, who, words)) = other.filter(|(_, _, words)| witness_voice::same_statement(words, &first)) {
+        if let Some((_, who, words)) =
+            other.filter(|(_, _, words)| witness_voice::same_statement(words, &first))
+        {
             witness_voice::answer(scene, draft, who, words, &mut generate)?
         } else {
             first
@@ -111,13 +208,30 @@ pub(super) fn scheduled_arrival_answer(
         return None;
     }
     let lower = question.to_lowercase();
-    let query = lower.split_once(',').filter(|(prefix, _)| {
-        prefix.eq_ignore_ascii_case(&scene.speaker) || scene.speaker.split_whitespace().next().is_some_and(|name| prefix.eq_ignore_ascii_case(name))
-    }).map_or(lower.as_str(), |(_, tail)| tail.trim());
-    let words: Vec<_> = query.split(|ch: char| !ch.is_alphabetic()).filter(|part| !part.is_empty()).collect();
-    if !matches!(words.first().copied(), Some("who" | "what" | "did" | "can" | "could" | "were"))
-        || !words.iter().any(|word| matches!(*word, "arrive" | "arrived" | "arrival" | "reach" | "reached"))
-    {
+    let query = lower
+        .split_once(',')
+        .filter(|(prefix, _)| {
+            prefix.eq_ignore_ascii_case(&scene.speaker)
+                || scene
+                    .speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|name| prefix.eq_ignore_ascii_case(name))
+        })
+        .map_or(lower.as_str(), |(_, tail)| tail.trim());
+    let words: Vec<_> = query
+        .split(|ch: char| !ch.is_alphabetic())
+        .filter(|part| !part.is_empty())
+        .collect();
+    if !matches!(
+        words.first().copied(),
+        Some("who" | "what" | "did" | "can" | "could" | "were")
+    ) || !words.iter().any(|word| {
+        matches!(
+            *word,
+            "arrive" | "arrived" | "arrival" | "reach" | "reached"
+        )
+    }) {
         return None;
     }
     let options = if *is_traveler {
@@ -151,18 +265,25 @@ fn accepted_words(
     } else {
         ("Give them the floor", "In their own words")
     };
-    let text = format!("Open scene: {}", json!({
-        "act":"respond","original":draft,"line":line,"personal_words":{"answering":basis}
-    }));
-    if text.len() > locallore::contracts::MAX_TEXT_BYTES || checked(&text, label).as_deref() != Some(expected) {
+    let text = format!(
+        "Open scene: {}",
+        json!({
+            "act":"respond","original":draft,"line":line,"personal_words":{"answering":basis}
+        })
+    );
+    if text.len() > locallore::contracts::MAX_TEXT_BYTES
+        || checked(&text, label).as_deref() != Some(expected)
+    {
         return None;
     }
     Some(CreatorInterpretation::LocalModel {
-        candidate: CreatorActionCandidate { text, label: label.into() },
+        candidate: CreatorActionCandidate {
+            text,
+            label: label.into(),
+        },
         model_profile: profile.into(),
     })
 }
-
 
 fn describe_tool_use(
     scene: &WayfindingScene,
@@ -174,9 +295,11 @@ fn describe_tool_use(
         .split_once(',')
         .filter(|(name, _)| {
             *name == scene.speaker.to_lowercase()
-                || scene.speaker.split_whitespace().next().is_some_and(|first| {
-                    *name == first.to_lowercase()
-                })
+                || scene
+                    .speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| *name == first.to_lowercase())
         })
         .map_or(question.as_str(), |(_, text)| text)
         .trim();
@@ -189,8 +312,13 @@ fn describe_tool_use(
         .collect();
     if !matches!(
         terms.as_slice(),
-        ["how" | "what", "can" | "could" | "would", "i" | "we" | "you", "use", ..]
-            | ["what", "can" | "could", "i" | "we", "do", "with", ..]
+        [
+            "how" | "what",
+            "can" | "could" | "would",
+            "i" | "we" | "you",
+            "use",
+            ..
+        ] | ["what", "can" | "could", "i" | "we", "do", "with", ..]
     ) {
         return None;
     }
@@ -202,9 +330,14 @@ fn describe_tool_use(
             .filter(|term| !term.is_empty())
             .map(str::to_lowercase)
             .collect();
-        if !name_words.is_empty() && terms.windows(name_words.len()).any(|words| {
-            words.iter().copied().eq(name_words.iter().map(String::as_str))
-        }) {
+        if !name_words.is_empty()
+            && terms.windows(name_words.len()).any(|words| {
+                words
+                    .iter()
+                    .copied()
+                    .eq(name_words.iter().map(String::as_str))
+            })
+        {
             facts.extend(tool_facts(name, uses));
         }
     }
@@ -341,14 +474,18 @@ fn select_scene_fact<'a>(
         .collect::<Vec<_>>();
     let generated = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("{prompt} {}. Return only a choice number in JSON.", json!(choices)),
+        prompt: format!(
+            "{prompt} {}. Return only a choice number in JSON.",
+            json!(choices)
+        ),
         max_tokens: 24,
         schema: Some(json!({
             "type": "object", "additionalProperties": false,
             "properties": { "choice": { "enum": (0..facts.len()).collect::<Vec<_>>() } },
             "required": ["choice"],
         })),
-    }).ok()?;
+    })
+    .ok()?;
     let chosen = serde_json::from_str::<Value>(&generated).ok()?["choice"].as_u64()?;
     facts.get(usize::try_from(chosen).ok()?)
 }

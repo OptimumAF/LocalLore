@@ -2294,7 +2294,8 @@ impl Host {
                     .collect();
                 // The legacy format has no mixed receipt projection. Preserve
                 // the canonical revision and let context retain visible events.
-                let receipts: Vec<_> = s.engine
+                let receipts: Vec<_> = s
+                    .engine
                     .receipts()
                     .iter()
                     .filter(|receipt| {
@@ -2887,9 +2888,12 @@ impl Host {
             Ok(work) => work,
             Err(value) => return value,
         };
-        let real_model = work.local_play.as_ref().is_some_and(|local| local.real_model);
-        let scoped_dialogue = real_model
-            && crate::play::scoped_dialogue::applies(&work.engine, &work.request);
+        let real_model = work
+            .local_play
+            .as_ref()
+            .is_some_and(|local| local.real_model);
+        let scoped_dialogue =
+            real_model && crate::play::scoped_dialogue::applies(&work.engine, &work.request);
         let lesson = !scoped_dialogue
             && real_model
             && crate::play::lesson_action::applies(&work.engine, &work.request);
@@ -4034,7 +4038,9 @@ mod tests {
                 };
                 let result = match role.as_str() {
                     "director" => json!({"commands":[{"op":"wait","ticks":1}]}),
-                    "narrator" => json!({"text":"Time passes.","event_ids":[1],"speaker":"narrator"}),
+                    "narrator" => {
+                        json!({"text":"Time passes.","event_ids":[1],"speaker":"narrator"})
+                    }
                     _ => panic!("unexpected role: {role}"),
                 };
                 Poll::Ready(Ok(serde_json::to_vec(&result).unwrap()))

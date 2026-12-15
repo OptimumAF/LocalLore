@@ -2,7 +2,8 @@
 //! Verification currently rebuilds packets; no performance improvement is claimed.
 use super::*;
 use crate::memory_coverage::{
-    CoverageError, CoverageRead, CoverageRequest, Entry, FallbackReason, VerifiedActorCoverage, VerifiedCoverage,
+    CoverageError, CoverageRead, CoverageRequest, Entry, FallbackReason, VerifiedActorCoverage,
+    VerifiedCoverage,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -240,7 +241,10 @@ fn collect_actor(
         expected_head: engine.revision(),
         observer: request.observer.clone(),
     };
-    if !proof.matches(engine, &binding).map_err(|_| CompileError::Source)? {
+    if !proof
+        .matches(engine, &binding)
+        .map_err(|_| CompileError::Source)?
+    {
         return Ok(None);
     }
     let mut state = ObservationInput::raw(MemoryFallbackReason::Missing, 0);

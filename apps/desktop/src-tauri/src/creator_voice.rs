@@ -20,30 +20,30 @@ use std::{
 use tauri::{State, WebviewWindow};
 use tokio::sync::Semaphore;
 
-#[path = "creator_visit_voice.rs"]
-mod visit_voice;
-#[path = "creator_task_scope.rs"]
-mod task_scope;
-#[path = "creator_named_parties.rs"]
-pub mod named_parties;
-#[path = "creator_social_intent.rs"]
-mod social_intent;
 #[path = "creator_choice_question.rs"]
 mod choice_question;
-#[path = "creator_spoken_question.rs"]
-mod spoken_question;
 #[path = "creator_division.rs"]
 mod division;
-#[path = "creator_scoped_question.rs"]
-mod scoped_question;
-#[path = "creator_two_part_question.rs"]
-mod two_part_question;
+#[path = "creator_named_parties.rs"]
+pub mod named_parties;
+#[path = "creator_open_scene.rs"]
+mod open_scene;
 #[path = "creator_opening_question.rs"]
 mod opening_question;
 #[path = "creator_personal_voice.rs"]
 mod personal_voice;
-#[path = "creator_open_scene.rs"]
-mod open_scene;
+#[path = "creator_scoped_question.rs"]
+mod scoped_question;
+#[path = "creator_social_intent.rs"]
+mod social_intent;
+#[path = "creator_spoken_question.rs"]
+mod spoken_question;
+#[path = "creator_task_scope.rs"]
+mod task_scope;
+#[path = "creator_two_part_question.rs"]
+mod two_part_question;
+#[path = "creator_visit_voice.rs"]
+mod visit_voice;
 #[path = "creator_wayfinding.rs"]
 mod wayfinding;
 
@@ -152,7 +152,8 @@ pub async fn creator_turn_voice(
         turn,
         direction,
         brief,
-    ).await
+    )
+    .await
 }
 
 pub(crate) async fn creator_turn_voice_for_player(
@@ -504,7 +505,8 @@ pub async fn creator_turn_interpret(
         speaker,
         draft,
         listeners,
-    ).await
+    )
+    .await
 }
 
 pub(crate) async fn creator_turn_interpret_for_player(
@@ -1365,18 +1367,27 @@ fn read_heard_wording(
     wording(&selected_voice(db, scope, turn)?)
 }
 
-pub(crate) fn heard_suggestion(db: &Connection, scope: &Scope, turn: &WitnessedTurn) -> Option<String> {
+pub(crate) fn heard_suggestion(
+    db: &Connection,
+    scope: &Scope,
+    turn: &WitnessedTurn,
+) -> Option<String> {
     let voice = selected_voice(db, scope, turn)?;
     if voice.get("provenance")?.as_str()? != "local_model" {
         return None;
     }
     voice.get("suggested_lead")?.as_str()?;
     let text = voice.get("text")?.as_str()?.trim();
-    (!text.is_empty() && text.chars().count() <= 300 && !text.chars().any(char::is_control)).then(|| text.to_owned())
+    (!text.is_empty() && text.chars().count() <= 300 && !text.chars().any(char::is_control))
+        .then(|| text.to_owned())
 }
 
 fn fallback(reason: Fallback, text: Option<String>) -> CreatorVoice {
-    CreatorVoice::AuthoredFallback { reason, text, witnessed_event:None }
+    CreatorVoice::AuthoredFallback {
+        reason,
+        text,
+        witnessed_event: None,
+    }
 }
 
 fn source_fallback(error: CreatorVoiceSourceError) -> Fallback {
@@ -1401,9 +1412,10 @@ impl CreatorAttempt<'_> {
 
     fn current(&self) -> bool {
         self.lease.valid(self.epoch)
-            && self.runtime.as_ref().is_some_and(|(owner, _)| {
-                self.model.creator_voice_runtime_is_current(owner)
-            })
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|(owner, _)| self.model.creator_voice_runtime_is_current(owner))
     }
 
     fn generate(&self, request: Generation) -> Result<String, Fallback> {
@@ -1460,7 +1472,11 @@ fn with_creator_cpu_retry<T>(
                 return Ok(result);
             };
             let cpu = capture();
-            if cpu.runtime.as_ref().is_some_and(|(current, _)| Arc::ptr_eq(current, &recovered)) {
+            if cpu
+                .runtime
+                .as_ref()
+                .is_some_and(|(current, _)| Arc::ptr_eq(current, &recovered))
+            {
                 // These calls only preview the draft or read an existing receipt.
                 // Replay the whole call with the CPU profile and the same inputs.
                 return Ok(run(&cpu));
@@ -1572,7 +1588,9 @@ fn move_generation(proposal: &ConversationMove<'_>, context: &CreatorVoiceContex
         };
     }
     let direction = proposal.direction();
-    let fallback = if proposal.requires_lead() { "" } else {
+    let fallback = if proposal.requires_lead() {
+        ""
+    } else {
         "If the player is declining, changing the subject, or making a personal remark, set lead to 0 and reply to them naturally instead."
     };
     let min_lead = i32::from(proposal.requires_lead());
@@ -1606,7 +1624,7 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
     } else if let Some(history) = context.personal_checkin() {
-        let data=json!({"speaker":context.speaker(),"question":context.player_words(),"feeling":history.stance});
+        let data = json!({"speaker":context.speaker(),"question":context.player_words(),"feeling":history.stance});
         format!("Write the speaker's reply in this exchange: {data}. Put this specific feeling into first person. Address the person asking as you. Name only the kind of exchange that affected you. Do not invent other events or give new permissions. Keep it to one short spoken sentence. {focus} Return JSON with one field named text.")
     } else if let Some(limit) = context.limiting_fact() {
         let data = json!({"speaker":context.speaker(), "proposal":context.player_words(), "constraint":limit});
@@ -1636,7 +1654,8 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         };
         if data.len() > 6500 {
             context.retry_voice_prompt(direction)
-        } else { format!(
+        } else {
+            format!(
             concat!(
                 "You are {speaker}, speaking in a roleplaying story. Here is the exchange: {data}\n",
                 "{instruction} {focus} Use only this scene, witnessed history, and your own priorities. ",
@@ -1645,7 +1664,8 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
                 "Return the words you say aloud as JSON with one field named text."
             ),
             speaker = context.speaker(), data = data, instruction = instruction, focus = focus,
-        ) }
+        )
+        }
     };
     Some(Generation {
         role: Role::Narrator,
@@ -1663,10 +1683,11 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
 }
 
 fn require_complete_wording(text: &str) -> Result<(), String> {
-    let tail = text.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '?' | '!' | '…'));
+    let tail =
+        text.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '?' | '!' | '…'));
     let opening_quote = tail.ends_with(['‘', '“'])
         || tail
-             .strip_suffix(['\'', '"'])
+            .strip_suffix(['\'', '"'])
             .and_then(|prefix| prefix.chars().next_back())
             .is_some_and(char::is_whitespace);
     if opening_quote {
@@ -1706,8 +1727,12 @@ fn read_reply(raw: &str, context: &CreatorVoiceContext) -> Option<String> {
     let spoken = text.to_lowercase().replace('\u{2019}', "'");
     // Spoken presentation cannot volunteer the player, certify an agreement,
     // or turn a proposed joint action into a scheduled deed.
-    if context.followup_brief().is_some() && (spoken.contains("we'll ") || spoken.contains("we will ")
-        || spoken.contains("you'll ") || spoken.contains("you will ")) {
+    if context.followup_brief().is_some()
+        && (spoken.contains("we'll ")
+            || spoken.contains("we will ")
+            || spoken.contains("you'll ")
+            || spoken.contains("you will "))
+    {
         return None;
     }
     if spoken.contains('_')

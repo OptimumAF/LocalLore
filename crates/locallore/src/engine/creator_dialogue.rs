@@ -17,7 +17,7 @@ pub struct CreatorState {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub open_scenes: Vec<super::creator_gameplay::open_episode::SceneBeat>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub responsibilities: BTreeMap<String,super::creator_gameplay::open_episode::Responsibility>,
+    pub responsibilities: BTreeMap<String, super::creator_gameplay::open_episode::Responsibility>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watch: Option<super::creator_gameplay::watch::Watch>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,7 +145,9 @@ impl CreatorState {
             turns: 0,
             watch: None,
             follow_on: None,
-            advancement: rules.and_then(|r| r.advancement.as_ref()).map(super::creator_gameplay::advancement::Advancement::new),
+            advancement: rules
+                .and_then(|r| r.advancement.as_ref())
+                .map(super::creator_gameplay::advancement::Advancement::new),
             direction: None,
             open_scenes: Vec::new(),
             responsibilities: BTreeMap::new(),
@@ -240,11 +242,21 @@ impl CreatorState {
             });
         }
         if let Some((id, delta, reason)) = gameplay.and_then(|t| t.course_delta.as_ref()) {
-            let stat = self.stats.iter_mut().find(|s| s.id == *id).ok_or(Error::Rule)?;
+            let stat = self
+                .stats
+                .iter_mut()
+                .find(|s| s.id == *id)
+                .ok_or(Error::Rule)?;
             let previous = stat.value;
             stat.value = (stat.value + delta).clamp(stat.min, stat.max);
             stat.source = Some(source);
-            effects.stats.push(CreatorStatEffect { id: id.clone(), name: stat.name.clone(), previous, value: stat.value, phrase: reason.clone() });
+            effects.stats.push(CreatorStatEffect {
+                id: id.clone(),
+                name: stat.name.clone(),
+                previous,
+                value: stat.value,
+                phrase: reason.clone(),
+            });
         }
         let mut lines = vec![];
         let Some(rules) = rules else {
@@ -349,7 +361,10 @@ impl CreatorState {
         let ending = rules.endings.iter().find(|ending| {
             if self.ending.is_some()
                 || self.turns < ending.min_turns
-                || ending.condition.as_ref().is_some_and(|guard| !condition_met(&self.stats, guard))
+                || ending
+                    .condition
+                    .as_ref()
+                    .is_some_and(|guard| !condition_met(&self.stats, guard))
             {
                 return false;
             }

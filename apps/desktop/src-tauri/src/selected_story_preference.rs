@@ -69,11 +69,7 @@ pub(crate) async fn selected_story_preference(
     workspace: tauri::State<'_, WorkspaceState>,
     selection: Option<Selection>,
 ) -> Result<Option<Scope>, String> {
-    selected_story_preference_for_player(
-        window.label(),
-        workspace.inner(),
-        selection,
-    ).await
+    selected_story_preference_for_player(window.label(), workspace.inner(), selection).await
 }
 
 pub(crate) async fn selected_story_preference_for_player(
@@ -85,10 +81,7 @@ pub(crate) async fn selected_story_preference_for_player(
     if crate::harness::active() {
         return Ok(None);
     }
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let lease = workspace.lease.clone();
     let path = workspace.path.with_file_name(FILE_NAME);
     let host = workspace.ready().ok_or("StorageUnavailable")?;

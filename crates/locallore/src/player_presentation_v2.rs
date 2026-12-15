@@ -156,7 +156,10 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
         "narration":shown.partial_narration.unwrap_or_else(|| receipt.narration())
     });
     if let Intent::Actions(actions) = &receipt.request().intent {
-        if matches!(actions.as_slice(), [Command::Move { .. } | Command::MoveAlone { .. }]) {
+        if matches!(
+            actions.as_slice(),
+            [Command::Move { .. } | Command::MoveAlone { .. }]
+        ) {
             let mut arrivals = Vec::new();
             for event in shown.events {
                 if let Effect::Said(claim) = event.outcome() {
@@ -182,19 +185,15 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
     } else if let Some(answer) = engine.witnessed_answer(receipt.request()) {
         turn["witnessed_answer"] = json!(answer);
     }
-    if let Some(effects) = shown
-        .events
-        .iter()
-        .find_map(|event| match event.outcome() {
-            Effect::CreatorDialogue(effects) => Some(effects),
-            _ => None,
-        })
-    {
+    if let Some(effects) = shown.events.iter().find_map(|event| match event.outcome() {
+        Effect::CreatorDialogue(effects) => Some(effects),
+        _ => None,
+    }) {
         turn["creator"] = json!(effects);
         // Label the attributed claim in the reader without changing the
         // accepted receipt that existing saves and replays depend on.
-        let player_claim = shown.complete()
-            && Engine::is_player_scene_claim(&receipt.request().intent);
+        let player_claim =
+            shown.complete() && Engine::is_player_scene_claim(&receipt.request().intent);
         // The spoken report and its public agreement are the reader's sources.
         // The keeper's private checkpoint id is only for validating that report.
         if let Some(rows) = turn["creator"]
@@ -210,7 +209,8 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
                 }
             }
         }
-        if shown.complete() && effects.ending.is_some()
+        if shown.complete()
+            && effects.ending.is_some()
             && effects.notes.is_empty()
             && engine.terminal_continuation_prompt(receipt)
         {
@@ -252,7 +252,10 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         .and_then(|origin| origin.creator_rules.as_ref())
         .and_then(|rules| rules.timed_arrival());
     if let Some((id, _, _)) = arrival_rule.and_then(|_| {
-        visible.iter().rev().find_map(|turn| timed_arrival(turn.events))
+        visible
+            .iter()
+            .rev()
+            .find_map(|turn| timed_arrival(turn.events))
     }) {
         // Use the latest location witnessed on this branch, including
         // subsequent moves with the player.
@@ -269,20 +272,27 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         }
     }
     if let Some((actor, _)) = engine.unseen_arrival_actor() {
-        let present = state.actors.get(&actor).is_some_and(|visitor|
-            visitor.alive && visitor.location == self_state.location);
+        let present = state
+            .actors
+            .get(&actor)
+            .is_some_and(|visitor| visitor.alive && visitor.location == self_state.location);
         view["player"]["scheduled_actor_presence"] = json!({"id": actor, "present": present});
         if present {
             // Co-location can establish where the visitor is now. Use the
             // player's own visible arrival as its source, never the hidden move.
-            if let Some(source) = visible.iter().rev().flat_map(|turn| turn.events.iter().rev())
+            if let Some(source) = visible
+                .iter()
+                .rev()
+                .flat_map(|turn| turn.events.iter().rev())
                 .find_map(|event| match event.outcome() {
-                    Effect::Moved { actor: visitor, to, .. }
-                        if visitor == player && to == &self_state.location => Some(event.sequence()),
+                    Effect::Moved {
+                        actor: visitor, to, ..
+                    } if visitor == player && to == &self_state.location => Some(event.sequence()),
                     _ => None,
                 })
             {
-                view["player"]["timed_visitor"] = json!({"id": actor, "place": self_state.location, "source": source});
+                view["player"]["timed_visitor"] =
+                    json!({"id": actor, "place": self_state.location, "source": source});
             }
         }
     }
@@ -326,33 +336,57 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         let earlier = &visible[..start];
         let mut selected = BTreeSet::new();
         for (index, receipt) in earlier.iter().enumerate().rev() {
-            if selected.len() >= MAX_CITED_TURNS { break; }
+            if selected.len() >= MAX_CITED_TURNS {
+                break;
+            }
             if receipt.complete() && receipt.events.iter().any(|e| cited.contains(&e.sequence())) {
                 selected.insert(index);
             }
         }
         // Keep the original account, handoff offer or signed check available
         // when it has left the transcript, within the same visibility budget.
-        let account_sources = visible[start..].iter().flat_map(|r| r.events).filter_map(|e| {
-            if let Effect::CreatorDialogue(turn) = e.outcome() { Some(turn) } else { None }
-        }).flat_map(|turn| &turn.gameplay).filter_map(|effect| {
-            match effect.title.as_str() {
-                "Handoff scope confirmed" | "Witness signs the handoff" => effect.conduct.as_ref()
+        let account_sources = visible[start..]
+            .iter()
+            .flat_map(|r| r.events)
+            .filter_map(|e| {
+                if let Effect::CreatorDialogue(turn) = e.outcome() {
+                    Some(turn)
+                } else {
+                    None
+                }
+            })
+            .flat_map(|turn| &turn.gameplay)
+            .filter_map(|effect| match effect.title.as_str() {
+                "Handoff scope confirmed" | "Witness signs the handoff" => effect
+                    .conduct
+                    .as_ref()
                     .filter(|conduct| conduct.kind == crate::engine::ConductKind::AccountRecalled)
                     .map(|conduct| conduct.basis),
-                "Work account" | "Advice about the account"
-                | "Account needs checking" | "Attributed account" => effect.agreement,
-                _ if effect.division.as_ref().is_some_and(|d| d.relay.is_some()) => effect.agreement,
+                "Work account"
+                | "Advice about the account"
+                | "Account needs checking"
+                | "Attributed account" => effect.agreement,
+                _ if effect.division.as_ref().is_some_and(|d| d.relay.is_some()) => {
+                    effect.agreement
+                }
                 _ => None,
-            }
-        }).collect::<BTreeSet<_>>();
+            })
+            .collect::<BTreeSet<_>>();
         for (index, receipt) in earlier.iter().enumerate().rev() {
-            if selected.len() >= MAX_CITED_TURNS { break; }
-            if receipt.complete() && receipt.events.iter().any(|e| account_sources.contains(&e.sequence())) {
+            if selected.len() >= MAX_CITED_TURNS {
+                break;
+            }
+            if receipt.complete()
+                && receipt
+                    .events
+                    .iter()
+                    .any(|e| account_sources.contains(&e.sequence()))
+            {
                 selected.insert(index);
             }
         }
-        let older = selected.into_iter()
+        let older = selected
+            .into_iter()
             .map(|index| display_turn(engine, &earlier[index]))
             .collect::<Result<Vec<_>, _>>()?;
         if !older.is_empty() {

@@ -100,7 +100,8 @@ pub(super) fn resolve(
         .filter(|p| p.method == Method::Illuminate && p_is_known(p, n))
     {
         let revised = revision(&p, &input);
-        let go = !states_intention(&input) && input.first().is_some_and(|s| s == "i" || s == "we")
+        let go = !states_intention(&input)
+            && input.first().is_some_and(|s| s == "i" || s == "we")
             && any(
                 &input,
                 "make run take sweep try perform start carry do examine",

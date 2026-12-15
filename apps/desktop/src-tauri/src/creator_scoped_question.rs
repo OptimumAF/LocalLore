@@ -21,20 +21,42 @@ fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
             name == speaker || speaker.split_whitespace().next() == Some(name)
         })
         .map_or(question.as_str(), |(_, words)| words.trim());
-    let decision = question.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
-        matches!(word, "choose" | "chooses" | "choice" | "decide" | "decision"
-            | "pick" | "guide" | "trust" | "rely" | "recommend")
-    });
+    let decision = question
+        .split(|ch: char| !ch.is_alphanumeric())
+        .any(|word| {
+            matches!(
+                word,
+                "choose"
+                    | "chooses"
+                    | "choice"
+                    | "decide"
+                    | "decision"
+                    | "pick"
+                    | "guide"
+                    | "trust"
+                    | "rely"
+                    | "recommend"
+            )
+        });
     let indirect_choice = question.contains(" tell ")
-        && [" where to ", " whether to ", " which to "].iter().any(|cue| question.contains(cue));
-    (decision || indirect_choice) && (question.starts_with("should ")
-        || question.starts_with("would you rely ")
-        || question.starts_with("would you trust ")
-        || question.starts_with("would you recommend ")
-        || question.contains(" enough to ")
-        || (["could ", "can ", "does ", "would "].iter().any(|lead| question.starts_with(lead))
-            && !["could you ", "can you ", "would you "].iter().any(|lead| question.starts_with(lead))
-            && [" tell ", " guide ", " help ", " prove "].iter().any(|cue| question.contains(cue))))
+        && [" where to ", " whether to ", " which to "]
+            .iter()
+            .any(|cue| question.contains(cue));
+    (decision || indirect_choice)
+        && (question.starts_with("should ")
+            || question.starts_with("would you rely ")
+            || question.starts_with("would you trust ")
+            || question.starts_with("would you recommend ")
+            || question.contains(" enough to ")
+            || (["could ", "can ", "does ", "would "]
+                .iter()
+                .any(|lead| question.starts_with(lead))
+                && !["could you ", "can you ", "would you "]
+                    .iter()
+                    .any(|lead| question.starts_with(lead))
+                && [" tell ", " guide ", " help ", " prove "]
+                    .iter()
+                    .any(|cue| question.contains(cue))))
 }
 
 /// A consultation question names a possible source of consent. Only use
@@ -42,22 +64,26 @@ fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
 /// person to the turn's audience or infer any preference they haven't voiced.
 fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(&'a str, bool)> {
     let target = named_parties::sharing_consultation_target(draft, &scene.speaker)?;
-    let visible_names = scene.present_helpers.iter()
+    let visible_names = scene
+        .present_helpers
+        .iter()
         .chain(scene.exits.iter().flat_map(|(_, residents)| residents))
         .filter(|name| *name != &scene.speaker)
         .map(String::as_str);
-    let mut matches = visible_names.filter_map(|name| {
-        let full = named_parties::tokens(name);
-        let first = full.first()?;
-        let length = if target.starts_with(&full) {
-            full.len()
-        } else if target.first() == Some(first) {
-            1
-        } else {
-            return None;
-        };
-        Some((length, name))
-    }).collect::<Vec<_>>();
+    let mut matches = visible_names
+        .filter_map(|name| {
+            let full = named_parties::tokens(name);
+            let first = full.first()?;
+            let length = if target.starts_with(&full) {
+                full.len()
+            } else if target.first() == Some(first) {
+                1
+            } else {
+                return None;
+            };
+            Some((length, name))
+        })
+        .collect::<Vec<_>>();
     matches.sort_unstable();
     matches.dedup();
     match matches.as_slice() {
@@ -79,27 +105,67 @@ pub(super) fn decision_answer(
     if inspection.is_none() && consultation.is_none() && !asks_for_decision(scene, draft) {
         return None;
     }
-    let scene_facts = scene.current_place.iter().chain(scene.opening_evidence.iter())
+    let scene_facts = scene
+        .current_place
+        .iter()
+        .chain(scene.opening_evidence.iter())
         .flat_map(|text| opening_question::opening_sentences(text))
         .take(8)
         .collect::<Vec<_>>();
     let evidence = scene.evidence.iter().take(5).collect::<Vec<_>>();
     let recent = scene.recent.iter().take(3).collect::<Vec<_>>();
     let question = draft.to_lowercase();
-    let personal_choice = [" for them", " for her", " for him", " for someone", " let them ",
-        " let her ", " let him ", " for themselves"].iter().any(|cue| question.contains(cue))
+    let personal_choice = [
+        " for them",
+        " for her",
+        " for him",
+        " for someone",
+        " let them ",
+        " let her ",
+        " let him ",
+        " for themselves",
+    ]
+    .iter()
+    .any(|cue| question.contains(cue))
         || (question.contains(" tell ") && question.contains(" where to "));
-    let relevant_limit = scene_facts.iter().copied().chain(
-        evidence.iter().flat_map(|text| opening_question::opening_sentences(text)),
-    ).find(|fact| {
-        let fact = fact.to_lowercase();
-        let has_limit = [" cannot ", " can't ", " not ", " only "]
-            .iter().any(|cue| fact.contains(cue));
-        has_limit && fact.split(|ch: char| !ch.is_alphanumeric())
-            .filter(|word| word.len() >= 4 && !matches!(*word, "that" | "this" | "there"
-                | "what" | "which" | "could" | "would" | "should" | "only" | "does"))
-            .any(|word| question.split(|ch: char| !ch.is_alphanumeric()).any(|term| term == word))
-    });
+    let relevant_limit = scene_facts
+        .iter()
+        .copied()
+        .chain(
+            evidence
+                .iter()
+                .flat_map(|text| opening_question::opening_sentences(text)),
+        )
+        .find(|fact| {
+            let fact = fact.to_lowercase();
+            let has_limit = [" cannot ", " can't ", " not ", " only "]
+                .iter()
+                .any(|cue| fact.contains(cue));
+            has_limit
+                && fact
+                    .split(|ch: char| !ch.is_alphanumeric())
+                    .filter(|word| {
+                        word.len() >= 4
+                            && !matches!(
+                                *word,
+                                "that"
+                                    | "this"
+                                    | "there"
+                                    | "what"
+                                    | "which"
+                                    | "could"
+                                    | "would"
+                                    | "should"
+                                    | "only"
+                                    | "does"
+                            )
+                    })
+                    .any(|word| {
+                        question
+                            .split(|ch: char| !ch.is_alphanumeric())
+                            .any(|term| term == word)
+                    })
+        });
     // Each line stays advisory. A choice belonging to a person calls for
     // their input. A factual threshold calls for an observation, not consent.
     let lines = if let Some((helper, task)) = inspection {
@@ -111,11 +177,15 @@ pub(super) fn decision_answer(
         if asks_who {
             [
                 format!("Ask {person} who should do the telling. I’d wait for their answer."),
-                format!("Check with {person} first. Let them say who they’d like to speak for them."),
+                format!(
+                    "Check with {person} first. Let them say who they’d like to speak for them."
+                ),
             ]
         } else {
             [
-                format!("Ask {person} what they’re comfortable sharing. I’d wait for their answer."),
+                format!(
+                    "Ask {person} what they’re comfortable sharing. I’d wait for their answer."
+                ),
                 format!("Check with {person} first. Let them say what they want passed on."),
             ]
         }
@@ -151,7 +221,10 @@ pub(super) fn decision_answer(
     if !lines.iter().any(|candidate| candidate == line) {
         return None;
     }
-    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
     let label = if inspection.is_some() {
         "Ask about a proposed helper"
     } else if consultation.is_some() {
@@ -159,17 +232,29 @@ pub(super) fn decision_answer(
     } else {
         "Ask for a decision"
     };
-    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
-        candidate: CreatorActionCandidate { text, label: label.into() },
-        model_profile: profile.into(),
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
     })
 }
 
-pub(super) fn observation_for_question<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<&'a str> {
+pub(super) fn observation_for_question<'a>(
+    scene: &'a WayfindingScene,
+    draft: &str,
+) -> Option<&'a str> {
     let question = draft.trim().strip_suffix('?')?;
     let first = question.split_whitespace().next()?.to_ascii_lowercase();
     if question.contains(['.', '?', '!', ';'])
-        || !matches!(first.as_str(), "what" | "which" | "how" | "can" | "could" | "do" | "does" | "would") {
+        || !matches!(
+            first.as_str(),
+            "what" | "which" | "how" | "can" | "could" | "do" | "does" | "would"
+        )
+    {
         return None;
     }
     scene.observation_under_constraint.as_deref()
@@ -182,16 +267,33 @@ pub(super) fn practical_account(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let (source, evidence) = scene.completed_duty_account.as_ref()
-        .or(scene.listening_duty_account.as_ref()).or(scene.handoff_question.as_ref())
-        .or(scene.recent_comparison_account.as_ref()).or(scene.recent_duty_account.as_ref())
-        .or(scene.practical_account.as_ref()).or(scene.coordinated_account.as_ref())?;
+    let (source, evidence) = scene
+        .completed_duty_account
+        .as_ref()
+        .or(scene.listening_duty_account.as_ref())
+        .or(scene.handoff_question.as_ref())
+        .or(scene.recent_comparison_account.as_ref())
+        .or(scene.recent_duty_account.as_ref())
+        .or(scene.practical_account.as_ref())
+        .or(scene.coordinated_account.as_ref())?;
     let completed_duty = scene.completed_duty_account.is_some();
     let listening_duty = !completed_duty && scene.listening_duty_account.is_some();
     let handoff_question = !completed_duty && !listening_duty && scene.handoff_question.is_some();
-    let comparison_report = !completed_duty && !listening_duty && !handoff_question && scene.recent_comparison_account.is_some();
-    let recent_duty = !completed_duty && !listening_duty && !handoff_question && !comparison_report && scene.recent_duty_account.is_some();
-    let coordinated = !completed_duty && !listening_duty && !handoff_question && !comparison_report && !recent_duty && scene.practical_account.is_none();
+    let comparison_report = !completed_duty
+        && !listening_duty
+        && !handoff_question
+        && scene.recent_comparison_account.is_some();
+    let recent_duty = !completed_duty
+        && !listening_duty
+        && !handoff_question
+        && !comparison_report
+        && scene.recent_duty_account.is_some();
+    let coordinated = !completed_duty
+        && !listening_duty
+        && !handoff_question
+        && !comparison_report
+        && !recent_duty
+        && scene.practical_account.is_none();
     let raw = generate(Generation {
         role: Role::Narrator,
         prompt: format!(
@@ -224,39 +326,65 @@ pub(super) fn practical_account(
         (Some(_), false) => "Witness recalls trial",
         (None, _) => "Firsthand account unavailable",
     };
-    (text.len() <= locallore::contracts::MAX_TEXT_BYTES && checked(&text, label).as_deref() == Some(expected))
-        .then(|| CreatorInterpretation::LocalModel {
-            candidate: CreatorActionCandidate { text, label: label.into() },
-            model_profile: profile.into(),
-        })
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES
+        && checked(&text, label).as_deref() == Some(expected))
+    .then(|| CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate {
+            text,
+            label: label.into(),
+        },
+        model_profile: profile.into(),
+    })
 }
 
 pub(super) fn cost_answer(
-    scene: &WayfindingScene, draft: &str, profile: &str,
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let question=draft.trim().strip_suffix('?')?;
-    if question.contains(['.','!','?',';','\n']) { return None; }
-    let facts=scene.declared_cost.as_ref()?;
-    let lines=match facts.as_slice() {
-        [fact] => vec![fact.to_owned(),format!("Here's what it would mean. {fact}")],
-        [] => vec!["I can't say what that would cost from what I know.".into(),
-            "I don't know what would happen under those terms.".into()],
-        _ => vec!["I know more than one arrangement. Which do you mean?".into(),
-            "Which of the proposed terms do you mean?".into()],
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['.', '!', '?', ';', '\n']) {
+        return None;
+    }
+    let facts = scene.declared_cost.as_ref()?;
+    let lines = match facts.as_slice() {
+        [fact] => vec![
+            fact.to_owned(),
+            format!("Here's what it would mean. {fact}"),
+        ],
+        [] => vec![
+            "I can't say what that would cost from what I know.".into(),
+            "I don't know what would happen under those terms.".into(),
+        ],
+        _ => vec![
+            "I know more than one arrangement. Which do you mean?".into(),
+            "Which of the proposed terms do you mean?".into(),
+        ],
     };
     let raw=generate(Generation{role:Role::Narrator,max_tokens:100,
         prompt:format!("Speak as {}. The visitor asks {}. This is a discussion before anyone acts. Give the known trade-off, say what you don't know, or ask which of several terms they mean.",scene.speaker,json!(draft)),
         schema:Some(json!({"type":"object","properties":{"line":{"enum":lines}},"required":["line"],"additionalProperties":false}))}).ok()?;
-    let chosen:Value=serde_json::from_str(&raw).ok()?;
-    let line=lines.iter().find(|s|Some(s.as_str())==chosen["line"].as_str())?;
-    let mut wire=json!({"act":"respond","original":draft,"line":line});
-    if let [source]=facts.as_slice() {wire["basis"]=json!(source);}
-    let text=format!("Open scene: {wire}");
-    let label="Ask about a possible cost";
-    (checked(&text,label).as_deref()==Some("Scene conversation")).then(||
-        CreatorInterpretation::LocalModel{candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile.into()})
+    let chosen: Value = serde_json::from_str(&raw).ok()?;
+    let line = lines
+        .iter()
+        .find(|s| Some(s.as_str()) == chosen["line"].as_str())?;
+    let mut wire = json!({"act":"respond","original":draft,"line":line});
+    if let [source] = facts.as_slice() {
+        wire["basis"] = json!(source);
+    }
+    let text = format!("Open scene: {wire}");
+    let label = "Ask about a possible cost";
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
+    })
 }
 
 pub(super) fn own_suggestion(
@@ -286,11 +414,15 @@ pub(super) fn own_suggestion(
     let wire = json!({"act":"respond","original":draft,"line":line,"own_suggestion":source});
     let text = format!("Open scene: {wire}");
     let label = "Ask about the speaker's suggestion";
-    (checked(&text, label).as_deref() == Some("Own suggestion recalled")).then(||
+    (checked(&text, label).as_deref() == Some("Own suggestion recalled")).then(|| {
         CreatorInterpretation::LocalModel {
-            candidate: CreatorActionCandidate { text, label: label.into() },
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
             model_profile: profile.into(),
-        })
+        }
+    })
 }
 
 pub(super) fn inquiry(
@@ -300,13 +432,19 @@ pub(super) fn inquiry(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let (title, answers) = scene.position_question.as_ref().or(scene.inquiry.as_ref())?;
+    let (title, answers) = scene
+        .position_question
+        .as_ref()
+        .or(scene.inquiry.as_ref())?;
     let scope = if scene.position_question.is_some() {
         "The player may move within this room. Choose only your own response. Honor any specific agreement that already exists. Never assert the result of an observation."
     } else {
         "Leave decisions with each person. Do not start work or promise an outcome."
     };
-    let choices = answers.iter().enumerate().map(|(index, line)| (index.to_string(), line))
+    let choices = answers
+        .iter()
+        .enumerate()
+        .map(|(index, line)| (index.to_string(), line))
         .collect::<Vec<_>>();
     let keys = choices.iter().map(|(key, _)| key).collect::<Vec<_>>();
     let prompt = format!(
@@ -320,9 +458,18 @@ pub(super) fn inquiry(
     let key = selected["answer"].as_str()?;
     let (_, answer) = choices.iter().find(|(choice, _)| choice == key)?;
     let label = "Answer the open question";
-    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":answer}));
-    (checked(&text, label).as_deref() == Some(title.as_str())).then(|| CreatorInterpretation::LocalModel {
-        candidate: CreatorActionCandidate {text, label:label.into()}, model_profile:profile.into(),
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","original":draft,"line":answer})
+    );
+    (checked(&text, label).as_deref() == Some(title.as_str())).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
     })
 }
 
@@ -338,37 +485,66 @@ pub(super) fn capability(
         return None;
     }
     let lower = question.to_lowercase();
-    let question = lower.split_once(',').filter(|(name, _)| scene.speaker.eq_ignore_ascii_case(name)
-        || scene.speaker.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(name)))
+    let question = lower
+        .split_once(',')
+        .filter(|(name, _)| {
+            scene.speaker.eq_ignore_ascii_case(name)
+                || scene
+                    .speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| first.eq_ignore_ascii_case(name))
+        })
         .map_or(lower.as_str(), |(_, rest)| rest.trim());
-    let asked = ["can ", "could ", "does "].iter().find_map(|prefix| question.strip_prefix(prefix))?;
-    let object = ["the ", "this ", "that "].iter().find_map(|article| asked.strip_prefix(article))?;
+    let asked = ["can ", "could ", "does "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))?;
+    let object = ["the ", "this ", "that "]
+        .iter()
+        .find_map(|article| asked.strip_prefix(article))?;
     let names_tool = |text: &str, name: &str| {
         let lower = name.to_lowercase();
-        let starts_tool = |label: &str| text.strip_prefix(label).is_some_and(|rest| rest.starts_with(' '));
+        let starts_tool = |label: &str| {
+            text.strip_prefix(label)
+                .is_some_and(|rest| rest.starts_with(' '))
+        };
         starts_tool(&lower) || lower.split_whitespace().last().is_some_and(starts_tool)
     };
-    let mut tools = scene.props.iter().filter(|(name, _)| names_tool(object, name));
+    let mut tools = scene
+        .props
+        .iter()
+        .filter(|(name, _)| names_tool(object, name));
     let (tool, uses) = tools.next()?;
     if tools.next().is_some() || uses.is_empty() {
         return None;
     }
     let noun = tool.split_whitespace().last()?.to_lowercase();
-    let mentions_tool = |fact: &str| fact.split(|c: char| !c.is_alphanumeric())
-        .any(|word| word.eq_ignore_ascii_case(&noun));
+    let mentions_tool = |fact: &str| {
+        fact.split(|c: char| !c.is_alphanumeric())
+            .any(|word| word.eq_ignore_ascii_case(&noun))
+    };
     let limits = |fact: &str| {
         let fact = fact.to_lowercase();
-        [" cannot ", " can't ", " only ", " does not "].iter().any(|word| fact.contains(word))
+        [" cannot ", " can't ", " only ", " does not "]
+            .iter()
+            .any(|word| fact.contains(word))
     };
-    let mut lines: Vec<String> = scene.current_place.iter().map(String::as_str)
+    let mut lines: Vec<String> = scene
+        .current_place
+        .iter()
+        .map(String::as_str)
         .chain(scene.evidence.iter().map(String::as_str))
         .flat_map(super::opening_question::opening_sentences)
         .filter(|fact| mentions_tool(fact) && limits(fact))
-        .map(str::to_owned).collect();
+        .map(str::to_owned)
+        .collect();
     lines.sort();
     lines.dedup();
     if lines.is_empty() {
-        lines.push(format!("The {tool} can {}. That’s the use I know here.", uses.join(" or ").to_lowercase()));
+        lines.push(format!(
+            "The {tool} can {}. That’s the use I know here.",
+            uses.join(" or ").to_lowercase()
+        ));
     }
     let raw=generate(Generation {role:Role::Narrator, max_tokens:90,
         prompt:format!("You are {}. The visitor is asking a question about a tool, not asking you to start a trial. Choose the fact that directly answers {}. Don’t offer custody, perform a test, or claim a result.", scene.speaker, json!(draft)),
@@ -379,10 +555,19 @@ pub(super) fn capability(
     if !lines.iter().any(|candidate| candidate == line) {
         return None;
     }
-    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
     let label = "Ask about a tool’s capabilities";
-    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
-        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
     })
 }
 
@@ -398,32 +583,57 @@ pub(super) fn next_check(
     if scene.division.as_ref()?.step != "perform" || draft.contains(['"', '“', '”']) {
         return None;
     }
-    let question = draft.trim_end().strip_suffix('?')?.rsplit(['.', ';', '!', '\n']).next()?.trim();
+    let question = draft
+        .trim_end()
+        .strip_suffix('?')?
+        .rsplit(['.', ';', '!', '\n'])
+        .next()?
+        .trim();
     let lower = question.to_lowercase();
     let (check, helper) = lower.split_once(" and who ")?;
     if !["could check ", "might check ", "would check ", "can check "]
-        .iter().any(|verb| helper.starts_with(verb))
+        .iter()
+        .any(|verb| helper.starts_with(verb))
     {
         return None;
     }
     let question = check.trim_start();
     let subject = ["what ", "which "].iter().find_map(|word| {
-        question.strip_prefix(word).or_else(|| question.split_once(&format!(", {word}")).map(|(_, rest)| rest))
+        question.strip_prefix(word).or_else(|| {
+            question
+                .split_once(&format!(", {word}"))
+                .map(|(_, rest)| rest)
+        })
     })?;
-    let subject = [" can we check", " could we check", " should we check", " can we use", " could we use"]
-        .iter().find_map(|clause| subject.split_once(clause).map(|(subject, _)| subject))?;
-    let terms = subject.split(|c: char| !c.is_alphanumeric())
+    let subject = [
+        " can we check",
+        " could we check",
+        " should we check",
+        " can we use",
+        " could we use",
+    ]
+    .iter()
+    .find_map(|clause| subject.split_once(clause).map(|(subject, _)| subject))?;
+    let terms = subject
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|word| word.len() > 3 && !matches!(*word, "source" | "other" | "another" | "here"))
         .collect::<Vec<_>>();
     if terms.is_empty() {
         return None;
     }
-    let limits = scene.evidence.iter().chain(scene.current_place.iter())
+    let limits = scene
+        .evidence
+        .iter()
+        .chain(scene.current_place.iter())
         .flat_map(|evidence| opening_question::opening_sentences(evidence))
         .filter(|fact| {
             let lower = fact.to_lowercase();
-            [" cannot ", " can't ", " can only ", " does not "].iter().any(|word| lower.contains(word))
-                && lower.split(|c: char| !c.is_alphanumeric()).any(|word| terms.contains(&word))
+            [" cannot ", " can't ", " can only ", " does not "]
+                .iter()
+                .any(|word| lower.contains(word))
+                && lower
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| terms.contains(&word))
                 && fact.len() <= 165
         })
         .take(2)
@@ -432,8 +642,10 @@ pub(super) fn next_check(
     for limit in limits {
         for name in &scene.present_helpers {
             let short = name.split_whitespace().next().unwrap_or(name);
-            lines.push(format!("{}. Ask {short} whether they have a separate way to check.",
-                limit.trim_end_matches(['.', '!', '?'])));
+            lines.push(format!(
+                "{}. Ask {short} whether they have a separate way to check.",
+                limit.trim_end_matches(['.', '!', '?'])
+            ));
         }
         if scene.present_helpers.is_empty() {
             lines.push(format!("{}. I’d keep the decision open until we find someone who can check another source.",
@@ -464,8 +676,14 @@ pub(super) fn next_check(
     }
     let text = format!("Open scene: {wire}");
     let label = "Ask who can make the next check";
-    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
-        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
     })
 }
 
@@ -473,35 +691,64 @@ pub(super) fn next_check(
 /// different source, rather than a request to operate the reported tool.
 pub(super) fn asks_for_separate_check(scene: &WayfindingScene, draft: &str) -> bool {
     fn tokens(text: &str) -> impl Iterator<Item = &str> {
-        text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty())
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
     }
 
     let text = draft.trim().to_lowercase();
-    let Some((report, rest)) = text.split_once('.') else { return false };
-    let Some(question) = rest.rsplit(['.', ';', '\n']).next().map(str::trim) else { return false };
-    if !question.ends_with('?') || !["independent", "separate", "different", "another", "else"]
-        .iter().any(|word| tokens(question).any(|part| part == *word))
-        || !["check", "verify", "find", "consult"].iter().any(|word| tokens(question).any(|part| part == *word))
+    let Some((report, rest)) = text.split_once('.') else {
+        return false;
+    };
+    let Some(question) = rest.rsplit(['.', ';', '\n']).next().map(str::trim) else {
+        return false;
+    };
+    if !question.ends_with('?')
+        || !["independent", "separate", "different", "another", "else"]
+            .iter()
+            .any(|word| tokens(question).any(|part| part == *word))
+        || !["check", "verify", "find", "consult"]
+            .iter()
+            .any(|word| tokens(question).any(|part| part == *word))
         || !["can you ", "could you ", "how ", "who ", "where ", "what "]
-            .iter().any(|lead| question.starts_with(lead))
+            .iter()
+            .any(|lead| question.starts_with(lead))
     {
         return false;
     }
-    let has_report = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, people)| people))
+    let has_report = scene
+        .present_helpers
+        .iter()
+        .chain(scene.exits.iter().flat_map(|(_, people)| people))
         .any(|name| {
             let name = name.to_lowercase();
-            let names = [name.as_str(), name.split_whitespace().next().unwrap_or(&name)];
+            let names = [
+                name.as_str(),
+                name.split_whitespace().next().unwrap_or(&name),
+            ];
             names.iter().any(|part| {
                 report.trim_start().strip_prefix(part).is_some_and(|rest| {
-                    [" says ", " said ", " reports ", " reported ", " told ", " explained "]
-                        .iter().any(|verb| rest.starts_with(verb))
+                    [
+                        " says ",
+                        " said ",
+                        " reports ",
+                        " reported ",
+                        " told ",
+                        " explained ",
+                    ]
+                    .iter()
+                    .any(|verb| rest.starts_with(verb))
                 })
             })
         });
-    has_report && scene.props.iter().any(|(name, _)| {
-        let short = name.split_whitespace().last().unwrap_or(name).to_lowercase();
-        tokens(report).any(|word| word == short) && !tokens(rest).any(|word| word == short)
-    })
+    has_report
+        && scene.props.iter().any(|(name, _)| {
+            let short = name
+                .split_whitespace()
+                .last()
+                .unwrap_or(name)
+                .to_lowercase();
+            tokens(report).any(|word| word == short) && !tokens(rest).any(|word| word == short)
+        })
 }
 
 pub(super) fn separate_check_reply(
@@ -526,7 +773,10 @@ pub(super) fn separate_check_reply(
     if !lines.contains(&line) {
         return None;
     }
-    Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})))
+    Some(format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    ))
 }
 
 pub(super) fn next_observer(
@@ -538,33 +788,70 @@ pub(super) fn next_observer(
 ) -> Option<CreatorInterpretation> {
     let (question, after) = draft.trim().split_once('?')?;
     let after = after.trim().to_lowercase().replace('’', "'");
-    if !after.is_empty() && !(["i don't want ", "i want ", "i'd rather ", "that way "]
-        .iter().any(|prefix| after.starts_with(prefix))
-        && !after.trim_end_matches('.').contains(['.', '?', ';', '!', '\n']))
+    if !after.is_empty()
+        && !(["i don't want ", "i want ", "i'd rather ", "that way "]
+            .iter()
+            .any(|prefix| after.starts_with(prefix))
+            && !after
+                .trim_end_matches('.')
+                .contains(['.', '?', ';', '!', '\n']))
     {
         return None;
     }
     let question = question.to_lowercase();
-    if question.contains(['.', ';', '!', '\n']) || ![
-        "can i ", "could i ", "can we ", "could we ", "should i ", "how can i ",
-    ].iter().any(|lead| question.starts_with(lead)) {
+    if question.contains(['.', ';', '!', '\n'])
+        || ![
+            "can i ",
+            "could i ",
+            "can we ",
+            "could we ",
+            "should i ",
+            "how can i ",
+        ]
+        .iter()
+        .any(|lead| question.starts_with(lead))
+    {
         return None;
     }
-    let words = question.split(|c: char| !c.is_alphanumeric()).collect::<Vec<_>>();
+    let words = question
+        .split(|c: char| !c.is_alphanumeric())
+        .collect::<Vec<_>>();
     let has = |word: &str| words.iter().any(|token| *token == word);
-    if !["check", "ask", "test", "find", "compare"].iter().any(|word| has(word))
-        || !["hear", "hears", "see", "sees", "notice", "notices", "view", "sound"].iter().any(|word| has(word))
+    if !["check", "ask", "test", "find", "compare"]
+        .iter()
+        .any(|word| has(word))
+        || ![
+            "hear", "hears", "see", "sees", "notice", "notices", "view", "sound",
+        ]
+        .iter()
+        .any(|word| has(word))
     {
         return None;
     }
     // A named position and observer already accessible through the cast menu
     // can be suggested. A new observation or visit must still be played.
-    let mut observers = scene.exits.iter().filter(|(place, _)| {
-        let place = place.to_lowercase();
-        question.contains(&place) || place.split_whitespace().last().is_some_and(|name| name.len() >= 4 && has(name))
-    }).flat_map(|(place, residents)| residents.iter().filter(|resident| {
-        resident.split_whitespace().next().is_some_and(|first| has(first.to_lowercase().as_str()))
-    }).map(move |resident| (place, resident)));
+    let mut observers = scene
+        .exits
+        .iter()
+        .filter(|(place, _)| {
+            let place = place.to_lowercase();
+            question.contains(&place)
+                || place
+                    .split_whitespace()
+                    .last()
+                    .is_some_and(|name| name.len() >= 4 && has(name))
+        })
+        .flat_map(|(place, residents)| {
+            residents
+                .iter()
+                .filter(|resident| {
+                    resident
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|first| has(first.to_lowercase().as_str()))
+                })
+                .map(move |resident| (place, resident))
+        });
     let (place, name) = observers.next()?;
     if observers.next().is_some() {
         return None;
@@ -585,13 +872,21 @@ pub(super) fn next_observer(
     if !lines.iter().any(|candidate| candidate == line) {
         return None;
     }
-    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
     let label = "Ask how to check another position";
-    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| CreatorInterpretation::LocalModel {
-        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.into(),
+    (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
     })
 }
-
 
 pub(super) fn answer(
     scene: &WayfindingScene,
@@ -607,10 +902,22 @@ pub(super) fn answer(
         // acknowledge that these facts cannot settle it.
         let uncertain = "I can't establish that from here.";
         let lower = question.to_lowercase();
-        let subject = lower.split_once(" about ").and_then(|(_, s)| s.split_once(" from ")).map(|(s, _)| s)?;
-        let significant = |s: &str| s.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.len() > 2 && !matches!(*w, "the"|"this"|"that"|"our"|"your"|"some"|"any"))
-            .map(|w| w.to_lowercase().trim_end_matches('s').to_owned()).collect::<Vec<_>>();
+        let subject = lower
+            .split_once(" about ")
+            .and_then(|(_, s)| s.split_once(" from "))
+            .map(|(s, _)| s)?;
+        let significant = |s: &str| {
+            s.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| {
+                    w.len() > 2
+                        && !matches!(
+                            *w,
+                            "the" | "this" | "that" | "our" | "your" | "some" | "any"
+                        )
+                })
+                .map(|w| w.to_lowercase().trim_end_matches('s').to_owned())
+                .collect::<Vec<_>>()
+        };
         let terms = significant(subject);
         let names_subject = |fact: &str| {
             // A room named for a material is not an observation of that material.
@@ -620,13 +927,26 @@ pub(super) fn answer(
         // A directly relevant observation remains useful even if it cannot
         // settle the visitor's entire question. A shared opening remark can
         // connect that subject to the speaker without assigning anybody a trial.
-        let own: Vec<_> = scene.own_scene_statements.iter().map(String::as_str)
-            .filter(|s| s.len() < 165 && s.ends_with('.') && names_subject(s)).collect();
-        let limits: Vec<_> = facts.iter().filter(|(_, limit)| *limit).map(|(line, _)| line.as_str()).collect();
-        let direct: Vec<_> = facts.iter().filter(|(line, limit)| !limit && names_subject(line))
-            .map(|(line, _)| line.as_str()).collect();
-        let mut answers: Vec<(String, Option<&str>)> = direct.into_iter()
-            .map(|line| (line.to_owned(), Some(line))).collect();
+        let own: Vec<_> = scene
+            .own_scene_statements
+            .iter()
+            .map(String::as_str)
+            .filter(|s| s.len() < 165 && s.ends_with('.') && names_subject(s))
+            .collect();
+        let limits: Vec<_> = facts
+            .iter()
+            .filter(|(_, limit)| *limit)
+            .map(|(line, _)| line.as_str())
+            .collect();
+        let direct: Vec<_> = facts
+            .iter()
+            .filter(|(line, limit)| !limit && names_subject(line))
+            .map(|(line, _)| line.as_str())
+            .collect();
+        let mut answers: Vec<(String, Option<&str>)> = direct
+            .into_iter()
+            .map(|line| (line.to_owned(), Some(line)))
+            .collect();
         for statement in own {
             if limits.is_empty() {
                 answers.push((statement.to_owned(), Some(statement)));
@@ -635,29 +955,46 @@ pub(super) fn answer(
                 // observation boundary without inventing a check by the witness.
                 for &limit in &limits {
                     let line = format!("{statement} {limit}");
-                    if line.len() < 240 { answers.push((line, Some(limit))); }
+                    if line.len() < 240 {
+                        answers.push((line, Some(limit)));
+                    }
                 }
             }
         }
         // Narrated biography is not first-person dialogue. The engine rejects a
         // speaker tag; don't offer that generation and then lose the whole question.
         if let Some(first) = scene.speaker.split_whitespace().next() {
-            answers.retain(|(line, _)| !(line.starts_with(&format!("{first} ")) || line.starts_with(&format!("{first},"))));
+            answers.retain(|(line, _)| {
+                !(line.starts_with(&format!("{first} ")) || line.starts_with(&format!("{first},")))
+            });
         }
-        if answers.is_empty() { answers.push((uncertain.to_owned(), None)); }
+        if answers.is_empty() {
+            answers.push((uncertain.to_owned(), None));
+        }
         answers.extend(limits.into_iter().map(|line| (line.to_owned(), Some(line))));
         let wording: Vec<_> = answers.iter().map(|(s, _)| s).collect();
         let raw = generate(Generation {role:Role::Narrator, max_tokens:100,
             prompt:format!("Speak as {} at {}. The visitor asks {}. Choose the shared observation that directly answers from this position. Prefer a physical limit over a past remark when the visitor asks what they can know from their current position. If none of these facts supports the subject, say you can't establish it. Don't infer a visit by another person.",scene.speaker,scene.here,json!(draft)),
             schema:Some(json!({"type":"object","properties":{"reply":{"enum":wording}},"required":["reply"],"additionalProperties":false}))}).ok()?;
-        let parsed:Value=serde_json::from_str(&raw).ok()?;
-        let (line,basis)=answers.into_iter().find(|(s,_)|Some(s.as_str())==parsed["reply"].as_str())?;
-        let mut wire=json!({"act":"respond","original":draft,"line":line});
-        if let Some(basis)=basis { wire["basis"]=json!(basis); }
-        let text=format!("Open scene: {wire}");
-        let label="What this position establishes";
-        return (checked(&text,label).as_deref()==Some("Scene conversation")).then(||
-            CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile.into() });
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let (line, basis) = answers
+            .into_iter()
+            .find(|(s, _)| Some(s.as_str()) == parsed["reply"].as_str())?;
+        let mut wire = json!({"act":"respond","original":draft,"line":line});
+        if let Some(basis) = basis {
+            wire["basis"] = json!(basis);
+        }
+        let text = format!("Open scene: {wire}");
+        let label = "What this position establishes";
+        return (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+            CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate {
+                    text,
+                    label: label.into(),
+                },
+                model_profile: profile.into(),
+            }
+        });
     }
 
     if let Some((fact, action, target)) = &scene.opposing_effect {
@@ -668,22 +1005,31 @@ pub(super) fn answer(
         let prompt = format!("You are {}. {} The visitor asks {}. We already know {}. Offer a way to distinguish them. Keep the check and the choice open. Pick the reply that fits your voice.",
             scene.speaker, scene.own_persona, json!(draft), json!(fact));
         let raw = generate(Generation {
-            role: Role::Narrator, prompt, max_tokens: 90,
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 90,
             schema: Some(json!({
                 "type":"object","properties":{"reply":{"enum":options}},
                 "required":["reply"],"additionalProperties":false
             })),
-        }).ok()?;
+        })
+        .ok()?;
         let reply: Value = serde_json::from_str(&raw).ok()?;
         let line = reply["reply"].as_str()?;
         if !options.iter().any(|option| option == line) {
             return None;
         }
         let label = "Ask how to tell them apart";
-        let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"basis":fact,"line":line}));
+        let text = format!(
+            "Open scene: {}",
+            json!({"act":"respond","original":draft,"basis":fact,"line":line})
+        );
         return (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
             CreatorInterpretation::LocalModel {
-                candidate: CreatorActionCandidate { text, label: label.into() },
+                candidate: CreatorActionCandidate {
+                    text,
+                    label: label.into(),
+                },
                 model_profile: profile.into(),
             }
         });
@@ -707,10 +1053,16 @@ pub(super) fn answer(
         if !lines.iter().any(|candidate| candidate == line) {
             return None;
         }
-        let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+        let text = format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        );
         return (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
             CreatorInterpretation::LocalModel {
-                candidate: CreatorActionCandidate { text, label: label.into() },
+                candidate: CreatorActionCandidate {
+                    text,
+                    label: label.into(),
+                },
                 model_profile: profile.into(),
             }
         });

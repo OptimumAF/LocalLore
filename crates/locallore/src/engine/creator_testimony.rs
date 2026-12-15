@@ -6,7 +6,6 @@ use super::*;
 mod demonstration;
 pub(in crate::engine) use demonstration::record as record_demonstration;
 
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Testimony {
     pub observer: String,
@@ -57,20 +56,34 @@ fn topic_words(text: &str) -> Vec<String> {
 
 // A player can ask for a witness's memory without asserting that the witness was there.
 fn asks_to_recall_movement(question: &str, recipe: CreatorRecipe) -> bool {
-    if !recipe.scoped_return() || !question.trim_end().ends_with('?')
+    if !recipe.scoped_return()
+        || !question.trim_end().ends_with('?')
         || demonstration::relevant_account(question, "", recipe).is_none()
     {
         return false;
     }
     let words: Vec<_> = words(question).collect();
-    let Some(listener) = words.iter().position(|word| word == "you") else { return false; };
+    let Some(listener) = words.iter().position(|word| word == "you") else {
+        return false;
+    };
     let subject = &words[listener + 1..];
-    let Some(recall) = subject.iter().position(|word| matches!(word.as_str(), "recall" | "remember")) else { return false; };
+    let Some(recall) = subject
+        .iter()
+        .position(|word| matches!(word.as_str(), "recall" | "remember"))
+    else {
+        return false;
+    };
     let memory = &subject[recall + 1..];
-    memory.iter().any(|word| matches!(word.as_str(), "i" | "me" | "my"))
+    memory
+        .iter()
+        .any(|word| matches!(word.as_str(), "i" | "me" | "my"))
         && (memory.windows(3).any(|part| part == ["what", "i", "did"])
-            || memory.iter().any(|word| matches!(word.as_str(),
-                "seeing" | "watching" | "noticing" | "observing" | "witnessing" | "saw")))
+            || memory.iter().any(|word| {
+                matches!(
+                    word.as_str(),
+                    "seeing" | "watching" | "noticing" | "observing" | "witnessing" | "saw"
+                )
+            }))
 }
 
 fn source_description<'a>(
@@ -158,36 +171,113 @@ pub(super) fn resolve(
 ) -> Option<GameplayTurn> {
     if recipe.own_suggestion_recall() {
         if let Some((prior, _, lines)) = engine.own_suggestion_followup(speaker, audience, text) {
-            return Some(open_episode::recall_own_suggestion(text, source, prior, &lines[0], recipe));
+            return Some(open_episode::recall_own_suggestion(
+                text, source, prior, &lines[0], recipe,
+            ));
         }
     }
     let context = if recipe.witnessed_motion() {
         demonstration::conversational_subject(engine, speaker, text, recipe)
             .map(|motion| format!("{text} About the movement: {motion}"))
-    } else { None };
+    } else {
+        None
+    };
     let text = context.as_deref().unwrap_or(text);
     let share = text
         .strip_prefix("Share a firsthand account with ")
         .and_then(|tail| tail.split_once(": "))
         .filter(|(recipient, _)| *recipient != speaker && audience.contains(*recipient));
     let recall = text.strip_prefix("Recall a received account: ");
-    let located = demonstration::located_question(engine,speaker,share.map_or(text,|(_,q)|q),recipe);
-    let scoped_motion = located.as_ref().is_some_and(|q|q.broad);
+    let located =
+        demonstration::located_question(engine, speaker, share.map_or(text, |(_, q)| q), recipe);
+    let scoped_motion = located.as_ref().is_some_and(|q| q.broad);
     let q = text.to_lowercase();
-    let repeat_choice = text.strip_prefix("Repeat the witnessed movement: ").map(|q|(q,true))
-        .or_else(||text.strip_prefix("Keep the demonstration verbal: ").map(|q|(q,false)));
-    let demonstration_request = recipe.observed_action() && (repeat_choice.is_some() || (
-        ["could you","would you","will you","can you","please","try","show","repeat","demonstrate"].iter().any(|t|q.contains(t))
-        && ["show me","show us","demonstrate","repeat","copy","mirror","try","do it","show them","show her","show him","make the"].iter().any(|t|q.contains(t))
-        && ["signal","gesture","movement","what i did","yourself","with your"].iter().any(|t|q.contains(t))));
-    let asks_action = scoped_motion || context.is_some() || asks_to_recall_movement(text, recipe)
-        || recipe.observed_action() && text.contains('?') && [
-        "see me", "see my", "saw me", "saw my", "did i do", "remember me", "see what i",
-        "noticed me", "notice me", "did you notice about my", "what did you see",
-    ].iter().any(|phrase| q.contains(phrase));
-    let asks_basis = recipe.observed_action() && text.contains('?') && ["how do you know","where did you learn","how did you learn","who showed","on record","vouch","from whom","who told","who taught"].iter().any(|p|q.contains(p));
+    let repeat_choice = text
+        .strip_prefix("Repeat the witnessed movement: ")
+        .map(|q| (q, true))
+        .or_else(|| {
+            text.strip_prefix("Keep the demonstration verbal: ")
+                .map(|q| (q, false))
+        });
+    let demonstration_request = recipe.observed_action()
+        && (repeat_choice.is_some()
+            || ([
+                "could you",
+                "would you",
+                "will you",
+                "can you",
+                "please",
+                "try",
+                "show",
+                "repeat",
+                "demonstrate",
+            ]
+            .iter()
+            .any(|t| q.contains(t))
+                && [
+                    "show me",
+                    "show us",
+                    "demonstrate",
+                    "repeat",
+                    "copy",
+                    "mirror",
+                    "try",
+                    "do it",
+                    "show them",
+                    "show her",
+                    "show him",
+                    "make the",
+                ]
+                .iter()
+                .any(|t| q.contains(t))
+                && [
+                    "signal",
+                    "gesture",
+                    "movement",
+                    "what i did",
+                    "yourself",
+                    "with your",
+                ]
+                .iter()
+                .any(|t| q.contains(t))));
+    let asks_action = scoped_motion
+        || context.is_some()
+        || asks_to_recall_movement(text, recipe)
+        || recipe.observed_action()
+            && text.contains('?')
+            && [
+                "see me",
+                "see my",
+                "saw me",
+                "saw my",
+                "did i do",
+                "remember me",
+                "see what i",
+                "noticed me",
+                "notice me",
+                "did you notice about my",
+                "what did you see",
+            ]
+            .iter()
+            .any(|phrase| q.contains(phrase));
+    let asks_basis = recipe.observed_action()
+        && text.contains('?')
+        && [
+            "how do you know",
+            "where did you learn",
+            "how did you learn",
+            "who showed",
+            "on record",
+            "vouch",
+            "from whom",
+            "who told",
+            "who taught",
+        ]
+        .iter()
+        .any(|p| q.contains(p));
     // A direct question about who said something can be answered from the listener's memory.
-    let asks_source = asks_basis || recall.is_some()
+    let asks_source = asks_basis
+        || recall.is_some()
         || text.contains('?')
             && ([
                 "told",
@@ -209,8 +299,9 @@ pub(super) fn resolve(
     let mut turn = GameplayTurn::recall(text, recipe);
     turn.social_reply = true;
     if demonstration_request {
-        let request = repeat_choice.map_or(text,|(q,_)|q);
-        if let Some((place,action,basis))=demonstration::find(engine,speaker,request,recipe) {
+        let request = repeat_choice.map_or(text, |(q, _)| q);
+        if let Some((place, action, basis)) = demonstration::find(engine, speaker, request, recipe)
+        {
             let (kind,title,reply) = match repeat_choice {
                 Some((_,true)) => (CreatorGameplayKind::Performed, "Witness demonstrates the movement",
                     format!("I can show you the part I saw at {place}. Watch.").to_string()),
@@ -219,44 +310,80 @@ pub(super) fn resolve(
                 None => (CreatorGameplayKind::Proposed, "Witness considers the demonstration",
                     format!("I saw that {action}. Are you asking me to do the same?")),
             };
-            let detail = if repeat_choice.is_some_and(|(_,v)|v) {
+            let detail = if repeat_choice.is_some_and(|(_, v)| v) {
                 format!("{} repeats the movement they saw: {action}. The original purpose remains unconfirmed.",engine.state.actors.get(speaker)?.name)
-            }else{reply.clone()};
-            turn.record(kind,title,&detail,source,Some(basis));
+            } else {
+                reply.clone()
+            };
+            turn.record(kind, title, &detail, source, Some(basis));
             // The people present may learn the original observer's account. A
             // reenactment does not make them eyewitnesses to the player's gesture.
             if recipe.situated_advice() && repeat_choice.is_some() {
-                let listeners: Vec<_> = audience.iter().filter(|id| id.as_str() != speaker).cloned().collect();
+                let listeners: Vec<_> = audience
+                    .iter()
+                    .filter(|id| id.as_str() != speaker)
+                    .cloned()
+                    .collect();
                 if !listeners.is_empty() {
                     turn.effects.last_mut()?.testimony = Some(Testimony {
-                        observer: speaker.into(), place: place.clone(),
+                        observer: speaker.into(),
+                        place: place.clone(),
                         evidence: format!("I saw that {action}."),
-                        listeners, reaction: "I heard what you saw. The meaning is still the player's to explain.".into(),
+                        listeners,
+                        reaction:
+                            "I heard what you saw. The meaning is still the player's to explain."
+                                .into(),
                     });
                 }
             }
-            if repeat_choice.is_some_and(|(_,v)|v) {
+            if repeat_choice.is_some_and(|(_, v)| v) {
                 let description = action.trim_start_matches("you ").replace("your ", "their ");
                 let spoken = if recipe.situated_advice() {
                     format!("I saw that {action}. Watch.")
-                } else { reply };
-                turn.reply=Some(format!("{spoken}
+                } else {
+                    reply
+                };
+                turn.reply = Some(format!(
+                    "{spoken}
 
-{} {description}.",engine.state.actors.get(speaker)?.name));
-            }else{turn.reply=Some(reply);}
+{} {description}.",
+                    engine.state.actors.get(speaker)?.name
+                ));
+            } else {
+                turn.reply = Some(reply);
+            }
             return Some(turn);
         }
     }
     if recipe.observed_action() && (share.is_some() || asks_action || asks_basis) {
-        let question = share.map_or(text, |(_,query)|query);
-        if let Some((place, action, basis)) = demonstration::find(engine,speaker,question,recipe) {
+        let question = share.map_or(text, |(_, query)| query);
+        if let Some((place, action, basis)) = demonstration::find(engine, speaker, question, recipe)
+        {
             let evidence = format!("I saw that {action}.");
-            let listeners = audience.iter().filter(|a|a.as_str()!=speaker).cloned().collect::<Vec<_>>();
+            let listeners = audience
+                .iter()
+                .filter(|a| a.as_str() != speaker)
+                .cloned()
+                .collect::<Vec<_>>();
             let has_listener = !listeners.is_empty();
-            let reply = format!("{evidence} I can tell you what it looked like. Only you know what you meant.");
-            turn.record(if has_listener { CreatorGameplayKind::Shared }else{CreatorGameplayKind::Lead},
-                if has_listener {"Demonstration recounted"} else {"Witness recalls demonstration"},
-                &reply,source,Some(basis));
+            let reply = format!(
+                "{evidence} I can tell you what it looked like. Only you know what you meant."
+            );
+            turn.record(
+                if has_listener {
+                    CreatorGameplayKind::Shared
+                } else {
+                    CreatorGameplayKind::Lead
+                },
+                if has_listener {
+                    "Demonstration recounted"
+                } else {
+                    "Witness recalls demonstration"
+                },
+                &reply,
+                source,
+                Some(basis),
+            );
             turn.effects.last_mut()?.testimony = Some(Testimony {
                 observer:speaker.into(), place,evidence,listeners,
                 reaction:"I heard the account. I can ask the person who made the gesture what they meant.".into()
@@ -268,9 +395,14 @@ pub(super) fn resolve(
         // If the addressed person missed the demonstration, look for an attributed account below.
     }
     if let Some((recipient, query)) = share {
-        let scene_source = if scoped_motion || recipe.witnessed_motion() && demonstration::relevant_account(query, "", recipe).is_some() {
+        let scene_source = if scoped_motion
+            || recipe.witnessed_motion()
+                && demonstration::relevant_account(query, "", recipe).is_some()
+        {
             None
-        } else { source_description(engine, speaker, query) };
+        } else {
+            source_description(engine, speaker, query)
+        };
         let Some((place, evidence)) = scene_source else {
             let reply =
                 "I don't have a firsthand view of that detail. What should we look at together?";
@@ -352,7 +484,11 @@ pub(super) fn resolve(
         })
     });
     if let Some((reply, basis)) = result {
-        let reply=if demonstration_request {format!("{reply} I would have to see it myself before showing it to someone else.")}else{reply};
+        let reply = if demonstration_request {
+            format!("{reply} I would have to see it myself before showing it to someone else.")
+        } else {
+            reply
+        };
         turn.record(
             CreatorGameplayKind::Lead,
             "Listener recalls the account",
@@ -361,23 +497,27 @@ pub(super) fn resolve(
             Some(basis),
         );
         if recipe.scene_continuation() {
-        turn.effects.last_mut()?.conduct = Some(conduct::Conduct {
-            kind: conduct::ConductKind::AccountRecalled,
-            observer: speaker.into(),
-            basis,
-            account: None,
-            goal: None,
-        });
+            turn.effects.last_mut()?.conduct = Some(conduct::Conduct {
+                kind: conduct::ConductKind::AccountRecalled,
+                observer: speaker.into(),
+                basis,
+                account: None,
+                goal: None,
+            });
         }
         turn.reply = Some(reply);
         return Some(turn);
     }
-    let missing_motion = scoped_motion || recipe.witnessed_motion() && (asks_action || asks_basis || asks_source || demonstration_request)
-        && demonstration::relevant_account(query, "", recipe).is_some();
+    let missing_motion = scoped_motion
+        || recipe.witnessed_motion()
+            && (asks_action || asks_basis || asks_source || demonstration_request)
+            && demonstration::relevant_account(query, "", recipe).is_some();
     if recall.is_some() || missing_motion {
         let reply = if missing_motion {
             "I haven't seen that movement or heard an account of it. Who was there?"
-        } else { "I didn't hear that account. Who was there to give it?" };
+        } else {
+            "I didn't hear that account. Who was there to give it?"
+        };
         turn.record(
             CreatorGameplayKind::Lead,
             "Account unheard",

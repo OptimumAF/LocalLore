@@ -45,7 +45,10 @@ fn supports_source_database_schema(version: u16, schema: u32) -> bool {
         (ARCHIVE_VERSION_V1, 1..=5)
             | (ARCHIVE_VERSION_V2, 3..=5)
             | (ARCHIVE_VERSION_V3, 5)
-            | (ARCHIVE_VERSION_V1 | ARCHIVE_VERSION_V2 | ARCHIVE_VERSION_V3, 6)
+            | (
+                ARCHIVE_VERSION_V1 | ARCHIVE_VERSION_V2 | ARCHIVE_VERSION_V3,
+                6
+            )
     )
 }
 

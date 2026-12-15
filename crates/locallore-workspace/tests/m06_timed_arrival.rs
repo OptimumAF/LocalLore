@@ -354,38 +354,72 @@ fn unseen_arrival_has_its_own_witnesses_but_a_visible_clock_and_cold_discovery()
     let rules = author["creator_rules"].as_object_mut().unwrap();
     let arrival = rules.remove("timed_arrival_v1").unwrap();
     rules.insert("timed_arrival_v2".into(), arrival);
-    author["proposal"]["routes"].as_array_mut().unwrap().push(json!({"from":2,"to":0}));
+    author["proposal"]["routes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"from":2,"to":0}));
     let reviewed = call(&host, author);
-    let created = call(&host, json!({
-        "op":"authoring_create","job":reviewed["job"],"review_sha256":reviewed["review_sha256"],
-        "creation_id":"519a5689b4694071aee5e2544368a200"
-    }));
+    let created = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":reviewed["job"],"review_sha256":reviewed["review_sha256"],
+            "creation_id":"519a5689b4694071aee5e2544368a200"
+        }),
+    );
     let ora = &reviewed["cast"][0];
     let tess = &reviewed["cast"][1];
     let vern = &reviewed["cast"][2];
     let hall = &ora["location"];
     let shed = &vern["location"];
-    commit(&host, &created, "go-away", 0, actions(json!([{"op":"move","to":shed}])));
+    commit(
+        &host,
+        &created,
+        "go-away",
+        0,
+        actions(json!([{"op":"move","to":shed}])),
+    );
 
-    let receipt = commit(&host, &created, "wait-away", 1, actions(json!([{"op":"wait","ticks":3}])));
+    let receipt = commit(
+        &host,
+        &created,
+        "wait-away",
+        1,
+        actions(json!([{"op":"wait","ticks":3}])),
+    );
     let events = receipt["events"].as_array().unwrap();
     assert_eq!(events.len(), 2, "{receipt}");
-    assert_eq!(events[0]["outcome"], json!({"effect":"time_advanced","from":0,"to":3}));
-    assert_eq!(events[1]["outcome"], json!({"effect":"moved","actor":tess["id"],"from":tess["location"],"to":hall}));
+    assert_eq!(
+        events[0]["outcome"],
+        json!({"effect":"time_advanced","from":0,"to":3})
+    );
+    assert_eq!(
+        events[1]["outcome"],
+        json!({"effect":"moved","actor":tess["id"],"from":tess["location"],"to":hall})
+    );
     assert_eq!(events[1]["participants"], json!([tess["id"]]));
     assert_eq!(events[1]["witnesses"], json!([ora["id"], tess["id"]]));
-    assert!(!receipt["narration"].as_str().unwrap().contains(hall.as_str().unwrap()));
+    assert!(!receipt["narration"]
+        .as_str()
+        .unwrap()
+        .contains(hall.as_str().unwrap()));
 
     let during = view(&host, &created, 3);
     assert_eq!(during["turns"][1]["event_ids"], json!([2]));
     assert_eq!(during["turns"][1]["narration"], "Time passes.");
     assert_eq!(during["turns"][1]["can_fork_after"], false);
     assert!(during["player"]["timed_visitor"].is_null());
-    assert_eq!(during["player"]["scheduled_actor_presence"], json!({"id":tess["id"], "present":false}));
-    assert_ne!(recap(&db, &created).last_change.as_deref(), Some("Tess arrived."));
+    assert_eq!(
+        during["player"]["scheduled_actor_presence"],
+        json!({"id":tess["id"], "present":false})
+    );
+    assert_ne!(
+        recap(&db, &created).last_change.as_deref(),
+        Some("Tess arrived.")
+    );
     let request = serde_json::to_vec(&json!({"version":1,"command":{
         "op":"commit","session":created["session"],"scope":created["scope"],"turn":"wait-away"
-    }})).unwrap();
+    }}))
+    .unwrap();
     let retried = host.call_for_player(&request);
     assert_eq!(retried["data"]["phase"], "committed");
     assert!(retried["data"]["receipt"].is_null());
@@ -394,12 +428,24 @@ fn unseen_arrival_has_its_own_witnesses_but_a_visible_clock_and_cold_discovery()
     let host = locallore_workspace::open(&db, false).unwrap();
     let reopened = call(&host, json!({"op":"resume","scope":created["scope"]}));
     assert_eq!(view(&host, &reopened, 3), during);
-    let next = commit(&host, &reopened, "see-hall", 3, actions(json!([{"op":"move","to":hall}])));
+    let next = commit(
+        &host,
+        &reopened,
+        "see-hall",
+        3,
+        actions(json!([{"op":"move","to":hall}])),
+    );
     let toward = next["events"].as_array().unwrap();
     let head = toward.last().unwrap()["sequence"].as_u64().unwrap();
     let arrived = view(&host, &reopened, head);
-    assert_eq!(arrived["player"]["scheduled_actor_presence"]["present"], true);
-    assert_eq!(arrived["player"]["timed_visitor"], json!({"id":tess["id"], "place":hall, "source":toward[0]["sequence"]}));
+    assert_eq!(
+        arrived["player"]["scheduled_actor_presence"]["present"],
+        true
+    );
+    assert_eq!(
+        arrived["player"]["timed_visitor"],
+        json!({"id":tess["id"], "place":hall, "source":toward[0]["sequence"]})
+    );
 
     let sibling = fork(&host, &reopened, "stay-before-clock", head, 1);
     assert!(view(&host, &sibling, 1)["player"]["timed_visitor"].is_null());

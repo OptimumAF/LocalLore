@@ -1,7 +1,9 @@
 //! Native construction policy. Derived candidate views, never canonical authority.
 use super::*;
 use crate::{
-    author_correction::ActorEventV2, contracts::Intent, memory_coverage::{VerifiedActorCoverage, VerifiedCoverage},
+    author_correction::ActorEventV2,
+    contracts::Intent,
+    memory_coverage::{VerifiedActorCoverage, VerifiedCoverage},
 };
 
 pub const POLICY_COMPILER_VERSION: u16 = 2;

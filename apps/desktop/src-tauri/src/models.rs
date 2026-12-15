@@ -1250,7 +1250,10 @@ impl ModelManager {
                 return Err("Closed".into());
             }
             drop(active);
-            host.configure_local_provider(profile.clone(), configured_provider(cpu.clone(), profile.id))
+            host.configure_local_provider(
+                profile.clone(),
+                configured_provider(cpu.clone(), profile.id),
+            )
         })?;
         Ok(Some(cpu))
     }

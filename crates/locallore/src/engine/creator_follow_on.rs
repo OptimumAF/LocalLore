@@ -63,15 +63,21 @@ impl FollowOn {
             return false;
         }
         let input = words(text).collect::<Vec<_>>();
-        if !affirmative(&input) || reported_speech(&input) || !starts(&input, &["i"])
-            || !input.get(1).is_some_and(|v| matches!(v.as_str(), "give" | "hand" | "return" | "pass" | "bring"))
-            || !has_object(&input, &self.object) {
+        if !affirmative(&input)
+            || reported_speech(&input)
+            || !starts(&input, &["i"])
+            || !input.get(1).is_some_and(|v| {
+                matches!(v.as_str(), "give" | "hand" | "return" | "pass" | "bring")
+            })
+            || !has_object(&input, &self.object)
+        {
             return false;
         }
         // An explicit destination must be the keeper, not a place to take the object.
         if let Some(to) = input.iter().position(|word| word == "to") {
-            return input.get(to + 1).is_some_and(|target| target == "you"
-                || words(&self.keeper).next().as_ref() == Some(target));
+            return input.get(to + 1).is_some_and(|target| {
+                target == "you" || words(&self.keeper).next().as_ref() == Some(target)
+            });
         }
         input[1] == "return" || any(&input, "you back")
     }

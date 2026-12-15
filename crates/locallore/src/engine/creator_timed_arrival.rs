@@ -16,12 +16,26 @@ pub(crate) fn is_witnessed_arrival(previous: &AcceptedEvent, arrival: &AcceptedE
 
 impl Engine {
     pub(crate) fn unseen_arrival_actor(&self) -> Option<(String, u64)> {
-        let arrival = self.seed.initial_world.as_ref()?.creator_rules.as_ref()?.timed_arrival_v2.as_ref()?;
+        let arrival = self
+            .seed
+            .initial_world
+            .as_ref()?
+            .creator_rules
+            .as_ref()?
+            .timed_arrival_v2
+            .as_ref()?;
         let prefix = self.seed.id.strip_prefix("world-")?;
-        Some((format!("a-{prefix}-{}", arrival.actor.index() + 1), u64::from(arrival.at)))
+        Some((
+            format!("a-{prefix}-{}", arrival.actor.index() + 1),
+            u64::from(arrival.at),
+        ))
     }
 
-    pub(crate) fn is_unseen_timed_arrival(&self, public: &[AcceptedEvent], arrival: &AcceptedEvent) -> bool {
+    pub(crate) fn is_unseen_timed_arrival(
+        &self,
+        public: &[AcceptedEvent],
+        arrival: &AcceptedEvent,
+    ) -> bool {
         let Some((actor, tick)) = self.unseen_arrival_actor() else {
             return false;
         };
@@ -44,8 +58,7 @@ impl Engine {
             ArrivalPhase::AfterReply => events.iter().rev().nth(1),
             _ => events.last(),
         };
-        let Some(Effect::TimeAdvanced { from, to }) = elapsed.map(AcceptedEvent::outcome)
-        else {
+        let Some(Effect::TimeAdvanced { from, to }) = elapsed.map(AcceptedEvent::outcome) else {
             return Ok(());
         };
         let Some(origin) = self.seed.initial_world.as_ref() else {
@@ -84,7 +97,8 @@ impl Engine {
         }
         // Keep a private result behind the visible prefix. A compound
         // command with other mutations can instead be sent as separate turns.
-        if !witnessed && matches!(phase, ArrivalPhase::Command { .. })
+        if !witnessed
+            && matches!(phase, ArrivalPhase::Command { .. })
             && (!matches!(phase, ArrivalPhase::Command { single: true })
                 || !matches!(request.intent, super::Intent::Actions(_)))
         {
@@ -111,7 +125,9 @@ impl Engine {
         }
         if permits_unseen {
             event.witnesses.extend(
-                staged.actors.iter()
+                staged
+                    .actors
+                    .iter()
                     .filter(|(_, observer)| observer.alive && observer.location == visitor_place)
                     .map(|(id, _)| id.clone()),
             );

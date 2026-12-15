@@ -1399,12 +1399,16 @@ fn schema6_imports_and_reexports_exact_schema5_archive_roster() {
         assert_eq!(comparable["payload"]["source_database_schema_version"], 6);
         comparable["payload"]["source_database_schema_version"] =
             historical["payload"]["source_database_schema_version"].clone();
-        comparable["integrity"]["payload_sha256"] = historical["integrity"]["payload_sha256"].clone();
+        comparable["integrity"]["payload_sha256"] =
+            historical["integrity"]["payload_sha256"].clone();
         assert_eq!(comparable, historical);
 
         let mut recipient = temp.open(&format!("v6-from-v6-archive{version}.sqlite"));
         recipient
-            .import_archive(validate_archive(current.bytes(), &|| false).unwrap(), &|| false)
+            .import_archive(
+                validate_archive(current.bytes(), &|| false).unwrap(),
+                &|| false,
+            )
             .unwrap();
         assert_eq!(
             recipient.export_archive(&story, &|| false).unwrap().bytes(),

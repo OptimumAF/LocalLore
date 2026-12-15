@@ -320,7 +320,9 @@ impl Engine {
         };
         let player = &self.seed.player;
         for (id, partner) in &mut dir.partners {
-            if super::work_division::stays_on_post(self,id,from,partner.source){continue;}
+            if super::work_division::stays_on_post(self, id, from, partner.source) {
+                continue;
+            }
             let actor = staged.actors.get_mut(id).ok_or(Error::UnknownReference)?;
             if actor.location != from {
                 continue;

@@ -65,8 +65,12 @@ pub(crate) async fn player_transfer(
     let operation = || args["operationId"].as_u64().ok_or("InvalidArchiveInput");
     match cmd {
         "portable_workshop_list" => {
-            let cursor = args["after"].as_str().unwrap_or("0").parse().map_err(|_|"InvalidWorkshopItem")?;
-            portable_title::cached_workshop_titles(Some(&exchange.join("workshop-cache")),cursor)
+            let cursor = args["after"]
+                .as_str()
+                .unwrap_or("0")
+                .parse()
+                .map_err(|_| "InvalidWorkshopItem")?;
+            portable_title::cached_workshop_titles(Some(&exchange.join("workshop-cache")), cursor)
         }
         "portable_title_select" => {
             let selected = if let Some(id) = args["workshopItemId"].as_str() {

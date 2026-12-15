@@ -41,19 +41,55 @@ pub use story_presentation::{
 /// A quoted or indirect question belongs to the account and is left intact.
 pub fn report_and_question(sentence: &str) -> Option<(&str, &str)> {
     let sentence = sentence.trim();
-    if !sentence.ends_with('?') { return None; }
-    let breaks = sentence.match_indices([',', '—']).map(|(i, c)| (i, i + c.len()))
-        .chain(sentence.match_indices(" and ").map(|(i, c)| (i, i + c.len())));
+    if !sentence.ends_with('?') {
+        return None;
+    }
+    let breaks = sentence
+        .match_indices([',', '—'])
+        .map(|(i, c)| (i, i + c.len()))
+        .chain(
+            sentence
+                .match_indices(" and ")
+                .map(|(i, c)| (i, i + c.len())),
+        );
     for (end, start) in breaks {
         let statement = sentence[..end].trim();
         let tail = sentence[start..].trim();
-        let question = tail.strip_prefix("and ").or_else(|| tail.strip_prefix("but ")).unwrap_or(tail);
-        let first = question.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
-        if statement.split_whitespace().count() >= 3 &&
-            !statement.ends_with(['“', '"']) &&
-            !matches!(statement.split_whitespace().last(), Some("asked" | "said" | "asks" | "says")) &&
-            matches!(first.as_str(), "can" | "could" | "would" | "should" | "will" | "do" | "does" |
-                "did" | "is" | "are" | "who" | "where" | "what" | "when" | "why" | "how") {
+        let question = tail
+            .strip_prefix("and ")
+            .or_else(|| tail.strip_prefix("but "))
+            .unwrap_or(tail);
+        let first = question
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if statement.split_whitespace().count() >= 3
+            && !statement.ends_with(['“', '"'])
+            && !matches!(
+                statement.split_whitespace().last(),
+                Some("asked" | "said" | "asks" | "says")
+            )
+            && matches!(
+                first.as_str(),
+                "can"
+                    | "could"
+                    | "would"
+                    | "should"
+                    | "will"
+                    | "do"
+                    | "does"
+                    | "did"
+                    | "is"
+                    | "are"
+                    | "who"
+                    | "where"
+                    | "what"
+                    | "when"
+                    | "why"
+                    | "how"
+            )
+        {
             return Some((statement, question));
         }
     }
@@ -1937,7 +1973,11 @@ impl<'a> MemoryInput<'a> {
             Some(CoverageRead::RawFallback(reason)) => (None, Some((*reason).into())),
             None => (None, None),
         };
-        Self { proof, source_fallback_reason, policy }
+        Self {
+            proof,
+            source_fallback_reason,
+            policy,
+        }
     }
 }
 

@@ -81,7 +81,9 @@ impl PreparedDirector {
                     &compilation.policy,
                     input.source_fallback_reason,
                 );
-                if engine.domain_version() == 2 && record.coverage.mode == PlayCoverageMode::Verified {
+                if engine.domain_version() == 2
+                    && record.coverage.mode == PlayCoverageMode::Verified
+                {
                     record.version = ACTOR_MEMORY_CONTEXT_RECORD_VERSION;
                 }
                 Ok(Self(Body::Memory(Box::new(MemoryDirector {

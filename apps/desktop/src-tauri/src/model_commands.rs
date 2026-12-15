@@ -1,4 +1,7 @@
-use crate::{models::{optional_model, ContextMode, ModelManager, SetupRequest}, WorkspaceState};
+use crate::{
+    models::{optional_model, ContextMode, ModelManager, SetupRequest},
+    WorkspaceState,
+};
 use serde_json::Value;
 use std::sync::Arc;
 #[tauri::command]
@@ -7,11 +10,7 @@ pub async fn model_status(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    model_status_for_player(
-        window.label(),
-        workspace.inner(),
-        models.inner(),
-    ).await
+    model_status_for_player(window.label(), workspace.inner(), models.inner()).await
 }
 
 pub(crate) async fn model_status_for_player(
@@ -19,10 +18,7 @@ pub(crate) async fn model_status_for_player(
     workspace: &WorkspaceState,
     models: &Arc<ModelManager>,
 ) -> Result<Value, String> {
-    workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    workspace.lease.capture(label).map_err(str::to_owned)?;
     let manager = models.clone();
     tauri::async_runtime::spawn_blocking(move || manager.status())
         .await
@@ -40,7 +36,8 @@ pub async fn model_cancel(
         workspace.inner(),
         models.inner(),
         operation_id,
-    ).await
+    )
+    .await
 }
 
 pub(crate) async fn model_cancel_for_player(
@@ -52,10 +49,7 @@ pub(crate) async fn model_cancel_for_player(
     if operation_id == 0 || operation_id > 9_007_199_254_740_991 {
         return Err("InvalidInput".into());
     }
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let lease = workspace.lease.clone();
     let manager = models.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -133,11 +127,7 @@ pub async fn model_load(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    model_load_for_player(
-        window.label(),
-        workspace.inner(),
-        models.inner(),
-    ).await
+    model_load_for_player(window.label(), workspace.inner(), models.inner()).await
 }
 
 pub(crate) async fn model_load_for_player(
@@ -151,10 +141,7 @@ pub(crate) async fn model_load_for_player(
     if crate::comparison_run_native_harness::scene_requested() {
         return Err("Forbidden".into());
     }
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     let manager = models.clone();
@@ -170,7 +157,13 @@ pub async fn set_hardware_acceleration(
     models: tauri::State<'_, Arc<ModelManager>>,
     mode: crate::models::Mode,
 ) -> Result<Value, String> {
-    change_model(window.label(), workspace.inner(), models.inner(), crate::models::ModelLoad::SetAcceleration(mode)).await
+    change_model(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+        crate::models::ModelLoad::SetAcceleration(mode),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -179,7 +172,13 @@ pub async fn retry_hardware_acceleration(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    change_model(window.label(), workspace.inner(), models.inner(), crate::models::ModelLoad::RetryAcceleration).await
+    change_model(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+        crate::models::ModelLoad::RetryAcceleration,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -188,7 +187,13 @@ pub async fn use_bundled_model(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    change_model(window.label(), workspace.inner(), models.inner(), crate::models::ModelLoad::Bundled).await
+    change_model(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+        crate::models::ModelLoad::Bundled,
+    )
+    .await
 }
 
 async fn change_model(
@@ -216,10 +221,14 @@ pub async fn dialogue_model_catalog(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    workspace.lease.capture(window.label()).map_err(str::to_owned)?;
+    workspace
+        .lease
+        .capture(window.label())
+        .map_err(str::to_owned)?;
     let manager = models.inner().clone();
     tauri::async_runtime::spawn_blocking(move || manager.dialogue_model_catalog())
-        .await.map_err(|_| "Internal".to_owned())?
+        .await
+        .map_err(|_| "Internal".to_owned())?
 }
 
 #[tauri::command]
@@ -230,8 +239,17 @@ pub async fn install_dialogue_model(
     model_id: String,
     consent: bool,
 ) -> Result<Value, String> {
-    if !consent || !optional_model(&model_id)? { return Err("ConsentRequired".into()); }
-    apply_dialogue_setup(window.label(), &workspace, &models, SetupRequest::Install, None).await
+    if !consent || !optional_model(&model_id)? {
+        return Err("ConsentRequired".into());
+    }
+    apply_dialogue_setup(
+        window.label(),
+        &workspace,
+        &models,
+        SetupRequest::Install,
+        None,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -242,12 +260,21 @@ pub async fn import_dialogue_model(
     model_id: String,
     consent: bool,
 ) -> Result<Value, String> {
-    if !consent || !optional_model(&model_id)? { return Err("ConsentRequired".into()); }
+    if !consent || !optional_model(&model_id)? {
+        return Err("ConsentRequired".into());
+    }
     #[cfg(windows)]
     let owner = window.hwnd().map_err(|_| "Closed")?.0 as isize;
     #[cfg(not(windows))]
     let owner = 0;
-    apply_dialogue_setup(window.label(), &workspace, &models, SetupRequest::Import, Some(owner)).await
+    apply_dialogue_setup(
+        window.label(),
+        &workspace,
+        &models,
+        SetupRequest::Import,
+        Some(owner),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -257,7 +284,9 @@ pub async fn select_dialogue_model(
     models: tauri::State<'_, Arc<ModelManager>>,
     model_id: String,
 ) -> Result<Value, String> {
-    let request = SetupRequest::Select { optional: optional_model(&model_id)? };
+    let request = SetupRequest::Select {
+        optional: optional_model(&model_id)?,
+    };
     apply_dialogue_setup(window.label(), &workspace, &models, request, None).await
 }
 
@@ -268,8 +297,17 @@ pub async fn remove_dialogue_model(
     models: tauri::State<'_, Arc<ModelManager>>,
     model_id: String,
 ) -> Result<Value, String> {
-    if !optional_model(&model_id)? { return Err("Forbidden".into()); }
-    apply_dialogue_setup(window.label(), &workspace, &models, SetupRequest::Remove, None).await
+    if !optional_model(&model_id)? {
+        return Err("Forbidden".into());
+    }
+    apply_dialogue_setup(
+        window.label(),
+        &workspace,
+        &models,
+        SetupRequest::Remove,
+        None,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -280,7 +318,14 @@ pub async fn set_context_window(
     mode: ContextMode,
     tokens: Option<u32>,
 ) -> Result<Value, String> {
-    apply_dialogue_setup(window.label(), &workspace, &models, SetupRequest::Context(mode, tokens), None).await
+    apply_dialogue_setup(
+        window.label(),
+        &workspace,
+        &models,
+        SetupRequest::Context(mode, tokens),
+        None,
+    )
+    .await
 }
 
 async fn apply_dialogue_setup(
@@ -298,8 +343,11 @@ async fn apply_dialogue_setup(
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     let manager = models.clone();
-    tauri::async_runtime::spawn_blocking(move || manager.configure_dialogue(&host, &lease, epoch, request, owner))
-        .await.map_err(|_| "Internal".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.configure_dialogue(&host, &lease, epoch, request, owner)
+    })
+    .await
+    .map_err(|_| "Internal".to_owned())?
 }
 
 #[tauri::command]
@@ -308,11 +356,7 @@ pub async fn model_unload(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    model_unload_for_player(
-        window.label(),
-        workspace.inner(),
-        models.inner(),
-    ).await
+    model_unload_for_player(window.label(), workspace.inner(), models.inner()).await
 }
 
 pub(crate) async fn model_unload_for_player(
@@ -320,10 +364,7 @@ pub(crate) async fn model_unload_for_player(
     workspace: &WorkspaceState,
     models: &Arc<ModelManager>,
 ) -> Result<Value, String> {
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     let manager = models.clone();

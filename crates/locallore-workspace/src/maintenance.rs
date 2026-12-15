@@ -57,7 +57,9 @@ pub(super) fn run(
     cancel: &dyn Fn() -> bool,
 ) -> Result<MaintenanceReply, MaintenanceError> {
     let observer = match target {
-        Some(target) if target.summary_version == ACTOR_OBSERVATION_SUMMARY_VERSION => &target.observer,
+        Some(target) if target.summary_version == ACTOR_OBSERVATION_SUMMARY_VERSION => {
+            &target.observer
+        }
         Some(_) => return Err(MaintenanceError::Unsupported),
         None => &selected.seed().player,
     };
@@ -79,7 +81,8 @@ pub(super) fn run(
             store.lookup_domain2_memory_job(&request, selected, cancel)
         } else {
             store.lookup_memory_job(&request, selected, cancel)
-        }.map_err(error)?;
+        }
+        .map_err(error)?;
         match (action, info) {
             (MaintenanceAction::Status, info) => info,
             (MaintenanceAction::Prune, None) => None,

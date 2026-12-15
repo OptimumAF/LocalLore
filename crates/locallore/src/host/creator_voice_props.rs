@@ -68,8 +68,8 @@ impl CreatorVoiceContext {
         }
         for (index, pair) in tokens.windows(2).enumerate() {
             let definite = in_list(&pair[1], "the this that those these");
-            let uses_an_instrument = in_list(&pair[1], "a an")
-                && in_list(&pair[0], "use using with through against");
+            let uses_an_instrument =
+                in_list(&pair[1], "a an") && in_list(&pair[0], "use using with through against");
             if !definite && !uses_an_instrument {
                 continue;
             }

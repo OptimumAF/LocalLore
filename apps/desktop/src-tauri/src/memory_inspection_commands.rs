@@ -328,12 +328,7 @@ pub async fn memory_inspection(
     action: String,
     request: String,
 ) -> Result<Value, String> {
-    memory_inspection_for_player(
-        window.label(),
-        workspace.inner(),
-        action,
-        request,
-    ).await
+    memory_inspection_for_player(window.label(), workspace.inner(), action, request).await
 }
 
 pub(crate) async fn memory_inspection_for_player(
@@ -342,10 +337,7 @@ pub(crate) async fn memory_inspection_for_player(
     action: String,
     request: String,
 ) -> Result<Value, String> {
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     read_current(&workspace, epoch, &action, &request).await
 }
 

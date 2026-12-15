@@ -55,9 +55,12 @@ fn method_word(word: &str) -> bool {
 /// question may describe the subject indirectly ("blue" -> "glaze tile").
 pub(super) fn asks_personal_preference(draft: &str) -> bool {
     let t = draft.to_lowercase();
-    t.contains("would you rather") || t.contains("do you prefer") ||
-        ["where", "which"].iter().any(|word| t.contains(word)) &&
-            ["would you", "do you want", "would feel", "would suit you"].iter().any(|s|t.contains(s))
+    t.contains("would you rather")
+        || t.contains("do you prefer")
+        || ["where", "which"].iter().any(|word| t.contains(word))
+            && ["would you", "do you want", "would feel", "would suit you"]
+                .iter()
+                .any(|s| t.contains(s))
 }
 
 /// Ground a question about a possible cost in an eligible authored exchange.
@@ -65,7 +68,9 @@ pub(super) fn asks_personal_preference(draft: &str) -> bool {
 /// question. Never use an action's unpublished consequence or an ending.
 pub(super) fn declared_cost(query: &[String], facts: &[&str]) -> Option<Vec<String>> {
     let has = |word: &str| query.iter().any(|w| w == word);
-    let asks_price = has("cost") || has("spend") || has("sacrifice")
+    let asks_price = has("cost")
+        || has("spend")
+        || has("sacrifice")
         || has("many") && has("how") && (has("happens") || has("take") || has("need"));
     if !(has("would") || has("if") || has("will")) {
         return None;
@@ -73,21 +78,52 @@ pub(super) fn declared_cost(query: &[String], facts: &[&str]) -> Option<Vec<Stri
 
     let if_at = query.iter().position(|word| word == "if");
     let consequence_question = if_at.is_some_and(|at| {
-        query.first().is_some_and(|word| matches!(word.as_str(), "will" | "would"))
+        query
+            .first()
+            .is_some_and(|word| matches!(word.as_str(), "will" | "would"))
             && query[..at].iter().any(|word| {
-                matches!(word.as_str(), "have" | "get" | "lose" | "keep" | "remain" | "be")
+                matches!(
+                    word.as_str(),
+                    "have" | "get" | "lose" | "keep" | "remain" | "be"
+                )
             })
     });
     if !asks_price && !consequence_question {
         return None;
     }
     let anchors = |terms: &[String]| -> Vec<String> {
-        terms.iter().filter(|word| {
-            voice_keyword(word) && !matches!(word.as_str(),
-                "actually" | "cost" | "costs" | "take" | "takes" | "will" | "many" | "happens"
-                | "spend" | "sacrifice" | "goes" | "going" | "lose" | "keep" | "remain"
-                | "using" | "move" | "moves" | "moving" | "send" | "bring" | "mean")
-        }).cloned().collect()
+        terms
+            .iter()
+            .filter(|word| {
+                voice_keyword(word)
+                    && !matches!(
+                        word.as_str(),
+                        "actually"
+                            | "cost"
+                            | "costs"
+                            | "take"
+                            | "takes"
+                            | "will"
+                            | "many"
+                            | "happens"
+                            | "spend"
+                            | "sacrifice"
+                            | "goes"
+                            | "going"
+                            | "lose"
+                            | "keep"
+                            | "remain"
+                            | "using"
+                            | "move"
+                            | "moves"
+                            | "moving"
+                            | "send"
+                            | "bring"
+                            | "mean"
+                    )
+            })
+            .cloned()
+            .collect()
     };
     let affected = anchors(&query[..if_at.unwrap_or(query.len())]);
     let proposed = if_at.map(|at| anchors(&query[at + 1..]));
@@ -95,19 +131,38 @@ pub(super) fn declared_cost(query: &[String], facts: &[&str]) -> Option<Vec<Stri
         return None;
     }
     let matches_terms = |wanted: &[String], observed: &[String]| {
-        wanted.iter().map(|word| noun_key(word))
+        wanted
+            .iter()
+            .map(|word| noun_key(word))
             .filter(|wanted| observed.iter().any(|word| noun_key(word) == *wanted))
-            .collect::<std::collections::BTreeSet<_>>().len()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
     };
-    let exchanges = facts.iter().flat_map(|fact| fact.split_inclusive(['.', '!', '?']))
+    let exchanges = facts
+        .iter()
+        .flat_map(|fact| fact.split_inclusive(['.', '!', '?']))
         .map(str::trim)
         .filter(|fact| fact.ends_with('.') && fact.chars().count() <= 230);
     let mut matches = Vec::new();
     for fact in exchanges {
         let terms: Vec<_> = words(fact).collect();
-        let Some(boundary) = terms.iter().position(|word| matches!(word.as_str(),
-            "costs" | "cost" | "requires" | "consumes" | "spends" | "takes"
-            | "leaves" | "leaving" | "forgoes" | "sacrifices")) else { continue };
+        let Some(boundary) = terms.iter().position(|word| {
+            matches!(
+                word.as_str(),
+                "costs"
+                    | "cost"
+                    | "requires"
+                    | "consumes"
+                    | "spends"
+                    | "takes"
+                    | "leaves"
+                    | "leaving"
+                    | "forgoes"
+                    | "sacrifices"
+            )
+        }) else {
+            continue;
+        };
         let score = if let Some(proposed) = &proposed {
             let changed = matches_terms(&affected, &terms[boundary + 1..]);
             let overlap = matches_terms(proposed, &terms[..boundary]);
@@ -125,7 +180,8 @@ pub(super) fn declared_cost(query: &[String], facts: &[&str]) -> Option<Vec<Stri
     let Some(best) = matches.iter().map(|(score, _)| *score).max() else {
         return Some(Vec::new());
     };
-    let unique: std::collections::BTreeSet<_> = matches.into_iter()
+    let unique: std::collections::BTreeSet<_> = matches
+        .into_iter()
         .filter(|(score, _)| *score == best)
         .map(|(_, fact)| fact)
         .collect();
@@ -138,50 +194,125 @@ pub(super) fn situated_account(query: &[String], facts: &[&str]) -> Option<Vec<(
     let text = query.join(" ");
     let (_, tail) = text.split_once(" about ")?;
     let (subject, position) = tail.split_once(" from ")?;
-    if !["here", "this spot", "this position", "where we stand", "where we re standing",
-        "where we are", "where you stand", "where you re standing"].contains(&position) {
+    if ![
+        "here",
+        "this spot",
+        "this position",
+        "where we stand",
+        "where we re standing",
+        "where we are",
+        "where you stand",
+        "where you re standing",
+    ]
+    .contains(&position)
+    {
         return None;
     }
     let request = text.split_once(" about ")?.0.rsplit("what ").next()?;
-    let verbs: Vec<_> = request.split_whitespace()
-        .filter(|w| !matches!(*w, "honestly"|"actually"|"really"|"already"|"personally"|"still"|"confidently"))
+    let verbs: Vec<_> = request
+        .split_whitespace()
+        .filter(|w| {
+            !matches!(
+                *w,
+                "honestly"
+                    | "actually"
+                    | "really"
+                    | "already"
+                    | "personally"
+                    | "still"
+                    | "confidently"
+            )
+        })
         .collect();
-    if !matches!(verbs.as_slice(),
-        ["can"|"could","we"|"you","say"|"tell"|"establish"|"verify"|"know"|"confirm"] |
-        ["do","we"|"you","know"]) {
+    if !matches!(
+        verbs.as_slice(),
+        [
+            "can" | "could",
+            "we" | "you",
+            "say" | "tell" | "establish" | "verify" | "know" | "confirm"
+        ] | ["do", "we" | "you", "know"]
+    ) {
         return None;
     }
-    let topics: Vec<_> = subject.split_whitespace().filter(|w| voice_keyword(w))
-        .map(noun_key).collect();
-    if topics.is_empty() { return None; }
-    let mut choices: Vec<_> = facts.iter().flat_map(|f| f.split_inclusive(['.', '!', '?']))
-        .map(str::trim).filter(|s| s.ends_with('.') && s.chars().count() <= 175)
+    let topics: Vec<_> = subject
+        .split_whitespace()
+        .filter(|w| voice_keyword(w))
+        .map(noun_key)
+        .collect();
+    if topics.is_empty() {
+        return None;
+    }
+    let mut choices: Vec<_> = facts
+        .iter()
+        .flat_map(|f| f.split_inclusive(['.', '!', '?']))
+        .map(str::trim)
+        .filter(|s| s.ends_with('.') && s.chars().count() <= 175)
         .filter_map(|s| {
             let lower = s.to_lowercase();
-            let limit = ["cannot see", "can't see", "cannot hear", "can't hear", "out of sight",
-                "out of earshot", "blocks the view", "not visible"].iter().any(|boundary| lower.contains(boundary));
-            (limit || words(s).any(|w| topics.contains(&noun_key(&w)))).then_some((s.to_owned(), limit))
-        }).collect();
-    choices.sort_by_cached_key(|(line, _)| std::cmp::Reverse(voice_relevance(query,line)));
+            let limit = [
+                "cannot see",
+                "can't see",
+                "cannot hear",
+                "can't hear",
+                "out of sight",
+                "out of earshot",
+                "blocks the view",
+                "not visible",
+            ]
+            .iter()
+            .any(|boundary| lower.contains(boundary));
+            (limit || words(s).any(|w| topics.contains(&noun_key(&w))))
+                .then_some((s.to_owned(), limit))
+        })
+        .collect();
+    choices.sort_by_cached_key(|(line, _)| std::cmp::Reverse(voice_relevance(query, line)));
     choices.dedup();
     Some(choices.into_iter().take(6).collect())
 }
 
 fn perception_target(query: &[String]) -> Option<&[String]> {
-    let start = query.iter().position(|word| matches!(word.as_str(),
-        "what" | "which" | "see" | "hear" | "visible" | "make"))?;
+    let start = query.iter().position(|word| {
+        matches!(
+            word.as_str(),
+            "what" | "which" | "see" | "hear" | "visible" | "make"
+        )
+    })?;
     let clause = &query[start..];
-    let qualifier = clause.iter().position(|word| matches!(word.as_str(), "of" | "on"))?;
+    let qualifier = clause
+        .iter()
+        .position(|word| matches!(word.as_str(), "of" | "on"))?;
     let target = &clause[qualifier + 1..];
-    let end = target.iter().position(|word| matches!(word.as_str(),
-        "from" | "at" | "in" | "before" | "while" | "can" | "could" | "is" | "are"
-        | "do" | "does" | "would" | "you" | "we")).unwrap_or(target.len());
+    let end = target
+        .iter()
+        .position(|word| {
+            matches!(
+                word.as_str(),
+                "from"
+                    | "at"
+                    | "in"
+                    | "before"
+                    | "while"
+                    | "can"
+                    | "could"
+                    | "is"
+                    | "are"
+                    | "do"
+                    | "does"
+                    | "would"
+                    | "you"
+                    | "we"
+            )
+        })
+        .unwrap_or(target.len());
     Some(&target[..end])
 }
 
 fn perception_object(query: &[String]) -> Option<&str> {
-    perception_target(query)?.iter().filter(|word| voice_keyword(word))
-        .last().map(|word| noun_key(word))
+    perception_target(query)?
+        .iter()
+        .filter(|word| voice_keyword(word))
+        .last()
+        .map(|word| noun_key(word))
 }
 
 // A row and its seats name the same area. Match a group of seats or a
@@ -200,53 +331,134 @@ fn seating_area(terms: &[String]) -> Option<&'static str> {
 }
 
 fn marking_question(query: &[String]) -> Option<(&str, Option<&'static str>)> {
-    let verb = query.iter().position(|word| matches!(word.as_str(),
-        "drawn" | "drawing" | "doodle" | "written" | "inked" | "printed" | "stamped" | "markings" | "inscription"))?;
+    let verb = query.iter().position(|word| {
+        matches!(
+            word.as_str(),
+            "drawn"
+                | "drawing"
+                | "doodle"
+                | "written"
+                | "inked"
+                | "printed"
+                | "stamped"
+                | "markings"
+                | "inscription"
+        )
+    })?;
     let on = query[verb + 1..].iter().position(|word| word == "on")? + verb + 1;
     let trailing = &query[on + 1..];
-    let side = trailing.iter().take(3).find_map(|word| match word.as_str() {
-        "back" | "reverse" | "underside" => Some("back"),
-        "front" => Some("front"),
-        _ => None,
-    });
+    let side = trailing
+        .iter()
+        .take(3)
+        .find_map(|word| match word.as_str() {
+            "back" | "reverse" | "underside" => Some("back"),
+            "front" => Some("front"),
+            _ => None,
+        });
     let object_words = if side.is_some() {
         &trailing[trailing.iter().position(|word| word == "of")? + 1..]
-    } else { trailing };
-    let object = object_words.iter()
+    } else {
+        trailing
+    };
+    let object = object_words
+        .iter()
         .take_while(|word| !matches!(word.as_str(), "from" | "at" | "here" | "now" | "or"))
-        .filter(|word| voice_keyword(word)).last()?;
+        .filter(|word| voice_keyword(word))
+        .last()?;
     Some((noun_key(object), side))
 }
 
-pub(super) fn object_perception_evidence(query: &[String], facts: &[&str], scene: Option<&str>) -> (Vec<String>, bool) {
+pub(super) fn object_perception_evidence(
+    query: &[String],
+    facts: &[&str],
+    scene: Option<&str>,
+) -> (Vec<String>, bool) {
     let marking = marking_question(query);
-    let names_observation = query.iter().any(|word| matches!(word.as_str(), "see" | "hear" | "visible" | "spot"))
+    let names_observation = query
+        .iter()
+        .any(|word| matches!(word.as_str(), "see" | "hear" | "visible" | "spot"))
         || query.windows(2).any(|words| words == ["make", "out"]);
-    let Some(object) = marking.map(|(object, _)| object).or_else(|| perception_object(query).filter(|_| names_observation))
-        else { return (Vec::new(), false) };
-    let asks_for_part = query.windows(2).any(|pair| matches!(pair[0].as_str(), "which" | "what")
-        && matches!(pair[1].as_str(), "part" | "side" | "edge" | "face" | "end" | "surface" | "section"));
+    let Some(object) = marking
+        .map(|(object, _)| object)
+        .or_else(|| perception_object(query).filter(|_| names_observation))
+    else {
+        return (Vec::new(), false);
+    };
+    let asks_for_part = query.windows(2).any(|pair| {
+        matches!(pair[0].as_str(), "which" | "what")
+            && matches!(
+                pair[1].as_str(),
+                "part" | "side" | "edge" | "face" | "end" | "surface" | "section"
+            )
+    });
     let mut details = Vec::new();
     for source in facts.iter().copied().chain(scene) {
         let mut named_before = false;
         for sentence in source.split_inclusive(['.', '!', '?']).map(str::trim) {
             let names_object = words(sentence).any(|word| noun_key(&word) == object);
             let lower = sentence.to_lowercase();
-            let describes_part = named_before && ["on the back ", "on the front ", "on the reverse ", "on its ", "inside it ", "its ", "underneath it "]
-                .iter().any(|start| lower.starts_with(start));
+            let describes_part = named_before
+                && [
+                    "on the back ",
+                    "on the front ",
+                    "on the reverse ",
+                    "on its ",
+                    "inside it ",
+                    "its ",
+                    "underneath it ",
+                ]
+                .iter()
+                .any(|start| lower.starts_with(start));
             named_before = names_object;
-            let has_part = describes_part || names_object && words(sentence).any(|word| matches!(word.as_str(),
-                "back" | "front" | "edge" | "end" | "face" | "stamped" | "drawn" | "marked" | "surface"));
+            let has_part = describes_part
+                || names_object
+                    && words(sentence).any(|word| {
+                        matches!(
+                            word.as_str(),
+                            "back"
+                                | "front"
+                                | "edge"
+                                | "end"
+                                | "face"
+                                | "stamped"
+                                | "drawn"
+                                | "marked"
+                                | "surface"
+                        )
+                    });
             let relevant_mark = marking.is_none_or(|(_, side)| {
                 let terms: Vec<_> = words(sentence).collect();
-                terms.iter().any(|word| matches!(word.as_str(), "drawn" | "drawing" | "drew" |
-                    "doodle" | "written" | "writes" | "inked" | "printed" | "stamped" | "marked" |
-                    "markings" | "inscription" | "blank" | "inscribed"))
-                    && side.is_none_or(|part| terms.iter().any(|word| word == part ||
-                        part == "back" && matches!(word.as_str(), "reverse" | "underside")))
+                terms.iter().any(|word| {
+                    matches!(
+                        word.as_str(),
+                        "drawn"
+                            | "drawing"
+                            | "drew"
+                            | "doodle"
+                            | "written"
+                            | "writes"
+                            | "inked"
+                            | "printed"
+                            | "stamped"
+                            | "marked"
+                            | "markings"
+                            | "inscription"
+                            | "blank"
+                            | "inscribed"
+                    )
+                }) && side.is_none_or(|part| {
+                    terms.iter().any(|word| {
+                        word == part
+                            || part == "back" && matches!(word.as_str(), "reverse" | "underside")
+                    })
+                })
             });
-            if (names_object || describes_part) && relevant_mark && (!asks_for_part || has_part) && sentence.ends_with('.')
-                && sentence.len() <= 210 && !sentence.contains(['“', '”', '"'])
+            if (names_object || describes_part)
+                && relevant_mark
+                && (!asks_for_part || has_part)
+                && sentence.ends_with('.')
+                && sentence.len() <= 210
+                && !sentence.contains(['“', '”', '"'])
                 && !details.iter().any(|(_, prior)| prior == sentence)
             {
                 details.push((describes_part, sentence.to_owned()));
@@ -254,101 +466,170 @@ pub(super) fn object_perception_evidence(query: &[String], facts: &[&str], scene
         }
     }
     details.sort_by_key(|(specific_part, _)| !specific_part);
-    (details.into_iter().take(4).map(|(_, sentence)| sentence).collect(), marking.is_some())
+    (
+        details
+            .into_iter()
+            .take(4)
+            .map(|(_, sentence)| sentence)
+            .collect(),
+        marking.is_some(),
+    )
 }
-
 
 /// An already described contrast is evidence about a prop, not a request
 /// to operate it. The caller supplies only facts shared with the audience.
 pub(super) fn surface_comparison(
-    draft: &str, speaker: &str, facts: &[&str], opening: Option<&str>,
+    draft: &str,
+    speaker: &str,
+    facts: &[&str],
+    opening: Option<&str>,
 ) -> Option<Vec<String>> {
     let question = draft.trim().strip_suffix('?')?;
     if question.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) {
         return None;
     }
-    let question = question.split_once(',').filter(|(name, _)| {
-        name.trim().eq_ignore_ascii_case(speaker) ||
-            speaker.split_whitespace().next().is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
-    }).map_or(question, |(_, body)| body);
+    let question = question
+        .split_once(',')
+        .filter(|(name, _)| {
+            name.trim().eq_ignore_ascii_case(speaker)
+                || speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
+        })
+        .map_or(question, |(_, body)| body);
     let terms: Vec<_> = words(question).collect();
-    let asks_contrast = |word: &str| matches!(word, "difference" | "different" | "differ" | "differs");
+    let asks_contrast =
+        |word: &str| matches!(word, "difference" | "different" | "differ" | "differs");
     let part_kind = |word: &str| match word {
         "side" | "sides" | "face" | "faces" | "surface" | "surfaces" => Some("surface"),
         "end" | "ends" => Some("end"),
         _ => None,
     };
     let (index, part) = terms.windows(2).enumerate().find_map(|(i, pair)| {
-        (pair[1] == "of").then(|| part_kind(&pair[0])).flatten().map(|part| (i, part))
+        (pair[1] == "of")
+            .then(|| part_kind(&pair[0]))
+            .flatten()
+            .map(|part| (i, part))
     })?;
-    if !terms.first().is_some_and(|word| matches!(word.as_str(), "what" | "how")) ||
-        !terms.iter().any(|word| asks_contrast(word)) ||
-        terms.iter().any(|word| matches!(word.as_str(), "if" | "after" | "once")) ||
-        terms[..index].iter().any(|word| matches!(word.as_str(), "i" | "we" | "you" | "try" | "test" | "check" | "would"))
+    if !terms
+        .first()
+        .is_some_and(|word| matches!(word.as_str(), "what" | "how"))
+        || !terms.iter().any(|word| asks_contrast(word))
+        || terms
+            .iter()
+            .any(|word| matches!(word.as_str(), "if" | "after" | "once"))
+        || terms[..index].iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "i" | "we" | "you" | "try" | "test" | "check" | "would"
+            )
+        })
     {
         return None;
     }
-    let object: Vec<_> = terms[index + 2..].iter()
+    let object: Vec<_> = terms[index + 2..]
+        .iter()
         .skip_while(|word| matches!(word.as_str(), "a" | "an" | "the" | "this" | "that"))
         .take_while(|word| !asks_contrast(word))
-        .map(|word| noun_key(word)).collect();
+        .map(|word| noun_key(word))
+        .collect();
     if object.is_empty() || object.len() > 5 {
         return None;
     }
-    let contrasts = facts.iter().copied().chain(opening)
-        .flat_map(|source| source.split(['"', '“', '”']).step_by(2)
-            .flat_map(|part| part.split_inclusive(['.', '!', '?'])))
+    let contrasts = facts
+        .iter()
+        .copied()
+        .chain(opening)
+        .flat_map(|source| {
+            source
+                .split(['"', '“', '”'])
+                .step_by(2)
+                .flat_map(|part| part.split_inclusive(['.', '!', '?']))
+        })
         .map(str::trim)
         .filter(|line| line.ends_with('.') && line.len() <= 210)
         .filter(|line| {
             let tokens: Vec<_> = words(line).collect();
-            let Some(predicate) = tokens.iter().position(|word| matches!(word.as_str(), "is" | "has" | "feels" | "reads")) else {
+            let Some(predicate) = tokens
+                .iter()
+                .position(|word| matches!(word.as_str(), "is" | "has" | "feels" | "reads"))
+            else {
                 return false;
             };
-            let subject: Vec<_> = tokens[..predicate].iter().map(|word| noun_key(word)).collect();
+            let subject: Vec<_> = tokens[..predicate]
+                .iter()
+                .map(|word| noun_key(word))
+                .collect();
             let description = &tokens[predicate + 1..];
-            subject.ends_with(&object) &&
-                description.windows(2).any(|pair| pair[0] == "one" && part_kind(&pair[1]) == Some(part)) &&
-                description.iter().any(|word| word == "other") &&
-                description.iter().any(|word| matches!(word.as_str(), "and" | "but" | "while"))
+            subject.ends_with(&object)
+                && description
+                    .windows(2)
+                    .any(|pair| pair[0] == "one" && part_kind(&pair[1]) == Some(part))
+                && description.iter().any(|word| word == "other")
+                && description
+                    .iter()
+                    .any(|word| matches!(word.as_str(), "and" | "but" | "while"))
         })
         .collect::<std::collections::BTreeSet<_>>();
     Some(contrasts.into_iter().take(2).map(str::to_owned).collect())
 }
 
 pub(super) fn opposing_effect(
-    draft: &str, facts: &[&str], opening: Option<&str>,
+    draft: &str,
+    facts: &[&str],
+    opening: Option<&str>,
 ) -> Option<(String, &'static str, String)> {
     let lower = draft.trim().strip_suffix('?')?.to_lowercase();
     if lower.contains(['.', '?', '!', ';', '\n', '"', '“', '”'])
-        || !(lower.contains("tell which") || lower.contains("distinguish")
-            || lower.contains("tell them apart") || lower.contains("tell one from the other"))
+        || !(lower.contains("tell which")
+            || lower.contains("distinguish")
+            || lower.contains("tell them apart")
+            || lower.contains("tell one from the other"))
     {
         return None;
     }
     let terms: Vec<_> = words(&lower).collect();
-    let mut answers = facts.iter().copied().chain(opening)
-        .flat_map(|source| source.split(['"', '“', '”']).step_by(2)
-            .flat_map(|part| part.split_inclusive(['.', '!', '?'])))
+    let mut answers = facts
+        .iter()
+        .copied()
+        .chain(opening)
+        .flat_map(|source| {
+            source
+                .split(['"', '“', '”'])
+                .step_by(2)
+                .flat_map(|part| part.split_inclusive(['.', '!', '?']))
+        })
         .map(str::trim)
         .filter(|fact| fact.len() <= 180)
         .filter_map(|fact| {
             let clause = fact.strip_suffix(" in opposite directions.")?;
             let (subject, action, target) = [
-                (" pull ", "pulls"), (" push ", "pushes"), (" move ", "moves"),
-                (" turn ", "turns"), (" tilt ", "tilts"), (" roll ", "rolls"),
-            ].into_iter().find_map(|(verb, singular)| {
-                clause.split_once(verb).map(|(subject, target)| (subject, singular, target))
+                (" pull ", "pulls"),
+                (" push ", "pushes"),
+                (" move ", "moves"),
+                (" turn ", "turns"),
+                (" tilt ", "tilts"),
+                (" roll ", "rolls"),
+            ]
+            .into_iter()
+            .find_map(|(verb, singular)| {
+                clause
+                    .split_once(verb)
+                    .map(|(subject, target)| (subject, singular, target))
             })?;
             let noun = words(subject).last()?;
             let root = noun_key(&noun);
-            if root.len() < 3 || !terms.iter().any(|term| noun_key(term) == root)
+            if root.len() < 3
+                || !terms.iter().any(|term| noun_key(term) == root)
                 || target.split_whitespace().count() > 6
                 || target.contains([',', ':', ';'])
             {
                 return None;
             }
-            let target = target.strip_prefix("a ").or_else(|| target.strip_prefix("an "))
+            let target = target
+                .strip_prefix("a ")
+                .or_else(|| target.strip_prefix("an "))
                 .map_or_else(|| target.to_owned(), |noun| format!("the {noun}"));
             Some((fact.to_owned(), action, target))
         });
@@ -358,65 +639,154 @@ pub(super) fn opposing_effect(
 }
 
 pub(super) fn perception_limits(query: &[String], facts: &[&str]) -> Vec<String> {
-    let seeing = query.iter().any(|w| matches!(w.as_str(),"see"|"seen"|"visible"|"spot"|"sight"|"view"|"viewpoint")) ||
-        query.windows(2).any(|p|p[0]=="make" && p[1]=="out");
-    let hearing = query.iter().any(|w|matches!(w.as_str(),"hear"|"heard"|"audible"|"earshot"));
+    let seeing = query.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "see" | "seen" | "visible" | "spot" | "sight" | "view" | "viewpoint"
+        )
+    }) || query.windows(2).any(|p| p[0] == "make" && p[1] == "out");
+    let hearing = query
+        .iter()
+        .any(|w| matches!(w.as_str(), "hear" | "heard" | "audible" | "earshot"));
     if !seeing && !hearing {
         return Vec::new();
     }
     let object = perception_object(query);
-    let area = seeing.then(|| seating_area(perception_target(query)?)).flatten();
-    let mut lines: Vec<_> = facts.iter().flat_map(|s|s.split_inclusive(['.', '!', '?'])).map(str::trim)
-        .filter(|s|s.len() <= 230 && s.ends_with('.') && {
-            let s = s.to_lowercase();
-            ["cannot see", "can't see", "cannot hear", "can't hear", "out of sight", "blocks the view",
-                "obstructs the view", "not visible", "cannot make out", "can't make out", "not in sight",
-                "blocks sight", "out of earshot", "could not see", "couldn't see", "could not hear"]
-                .iter().any(|limit|s.contains(limit))
-        }).collect();
-    lines.sort_by_cached_key(|line|std::cmp::Reverse(voice_relevance(query,line)));
-    lines.into_iter().filter(|line|{
-        let lower=line.to_lowercase();
-        let auditory = [" hear", "earshot", "audible"].iter().any(|w|lower.contains(w));
-        // The words after the negative sight verb name what is hidden.
-        // A row mentioned as the origin is not the object of that restriction.
-        let same_area = area.is_some_and(|area| ["cannot see ", "can't see ",
-            "cannot make out ", "can't make out "].iter().any(|verb| {
-            lower.split_once(verb).is_some_and(|(_, target)| {
-                seating_area(&words(target).collect::<Vec<_>>()) == Some(area)
-            })
-        }));
-        ((seeing && !auditory) || (hearing && auditory))
-            && (same_area || object.is_none_or(|object| words(line).any(|word| noun_key(&word) == object)))
-            && (same_area || voice_relevance(query,line)>0 ||
-            query.iter().any(|w|matches!(w.as_str(),"from"|"position"|"personally"|"actually"|"viewpoint")))
-    }).take(4).map(str::to_owned).collect()
+    let area = seeing
+        .then(|| seating_area(perception_target(query)?))
+        .flatten();
+    let mut lines: Vec<_> = facts
+        .iter()
+        .flat_map(|s| s.split_inclusive(['.', '!', '?']))
+        .map(str::trim)
+        .filter(|s| {
+            s.len() <= 230 && s.ends_with('.') && {
+                let s = s.to_lowercase();
+                [
+                    "cannot see",
+                    "can't see",
+                    "cannot hear",
+                    "can't hear",
+                    "out of sight",
+                    "blocks the view",
+                    "obstructs the view",
+                    "not visible",
+                    "cannot make out",
+                    "can't make out",
+                    "not in sight",
+                    "blocks sight",
+                    "out of earshot",
+                    "could not see",
+                    "couldn't see",
+                    "could not hear",
+                ]
+                .iter()
+                .any(|limit| s.contains(limit))
+            }
+        })
+        .collect();
+    lines.sort_by_cached_key(|line| std::cmp::Reverse(voice_relevance(query, line)));
+    lines
+        .into_iter()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            let auditory = [" hear", "earshot", "audible"]
+                .iter()
+                .any(|w| lower.contains(w));
+            // The words after the negative sight verb name what is hidden.
+            // A row mentioned as the origin is not the object of that restriction.
+            let same_area = area.is_some_and(|area| {
+                [
+                    "cannot see ",
+                    "can't see ",
+                    "cannot make out ",
+                    "can't make out ",
+                ]
+                .iter()
+                .any(|verb| {
+                    lower.split_once(verb).is_some_and(|(_, target)| {
+                        seating_area(&words(target).collect::<Vec<_>>()) == Some(area)
+                    })
+                })
+            });
+            ((seeing && !auditory) || (hearing && auditory))
+                && (same_area
+                    || object
+                        .is_none_or(|object| words(line).any(|word| noun_key(&word) == object)))
+                && (same_area
+                    || voice_relevance(query, line) > 0
+                    || query.iter().any(|w| {
+                        matches!(
+                            w.as_str(),
+                            "from" | "position" | "personally" | "actually" | "viewpoint"
+                        )
+                    }))
+        })
+        .take(4)
+        .map(str::to_owned)
+        .collect()
 }
 
 // For “what can this record tell us?”, match the subject of the question to
 // the subject of an authored observation. Keep its exclusions with its claims.
 fn named_record_evidence<'a>(query: &[String], facts: &[&'a str]) -> Option<&'a str> {
-    let modal = query.iter().position(|w| matches!(w.as_str(), "can" | "could" | "do" | "does"))?;
+    let modal = query
+        .iter()
+        .position(|w| matches!(w.as_str(), "can" | "could" | "do" | "does"))?;
     let tail = &query[modal + 1..];
-    let predicate = tail.iter().position(|w| matches!(
-        w.as_str(), "tell" | "show" | "say" | "list" | "record" | "establish" | "reveal" | "indicate" | "measure" | "prove"
-    ))?;
+    let predicate = tail.iter().position(|w| {
+        matches!(
+            w.as_str(),
+            "tell"
+                | "show"
+                | "say"
+                | "list"
+                | "record"
+                | "establish"
+                | "reveal"
+                | "indicate"
+                | "measure"
+                | "prove"
+        )
+    })?;
     let subject = &tail[..predicate];
     // Asking someone to tell or show us something is a different speech act.
-    if subject.is_empty() || subject.iter().any(|w| matches!(w.as_str(), "i" | "you" | "we" | "he" | "she" | "they")) {
+    if subject.is_empty()
+        || subject
+            .iter()
+            .any(|w| matches!(w.as_str(), "i" | "you" | "we" | "he" | "she" | "they"))
+    {
         return None;
     }
-    let mut matches = facts.iter().flat_map(|fact| fact.split_inclusive(['.', '!', '?']))
+    let mut matches = facts
+        .iter()
+        .flat_map(|fact| fact.split_inclusive(['.', '!', '?']))
         .map(str::trim)
         .filter(|sentence| sentence.ends_with('.') && sentence.chars().count() <= 235)
         .filter(|sentence| {
             let terms: Vec<_> = words(sentence).collect();
-            let Some(verb) = terms.iter().position(|w| matches!(w.as_str(),
-                "shows" | "lists" | "records" | "reveals" | "indicates" | "measures" | "displays" | "tracks"
-            )) else { return false };
-            let Some(head) = terms[..verb].last() else { return false };
+            let Some(verb) = terms.iter().position(|w| {
+                matches!(
+                    w.as_str(),
+                    "shows"
+                        | "lists"
+                        | "records"
+                        | "reveals"
+                        | "indicates"
+                        | "measures"
+                        | "displays"
+                        | "tracks"
+                )
+            }) else {
+                return false;
+            };
+            let Some(head) = terms[..verb].last() else {
+                return false;
+            };
             subject.iter().any(|w| noun_key(w) == noun_key(head))
-                && terms[verb + 1..].iter().any(|w| matches!(w.as_str(), "not" | "only" | "cannot" | "except"))
+                && terms[verb + 1..]
+                    .iter()
+                    .any(|w| matches!(w.as_str(), "not" | "only" | "cannot" | "except"))
         });
     let first = matches.next()?;
     matches.all(|line| line == first).then_some(first)
@@ -634,10 +1004,14 @@ fn physical_property(query: &[String]) -> Option<&'static str> {
 
 // A mention of the container gives no evidence about its contents.
 fn contents_evidence(query: &str, sentence: &str) -> bool {
-    let Some(container) = ["what is inside ", "what s inside ", "what is in ", "what s in "]
-        .iter()
-        .find_map(|prefix| query.strip_prefix(prefix))
-    else {
+    let Some(container) = [
+        "what is inside ",
+        "what s inside ",
+        "what is in ",
+        "what s in ",
+    ]
+    .iter()
+    .find_map(|prefix| query.strip_prefix(prefix)) else {
         return true;
     };
     let name = container
@@ -647,12 +1021,19 @@ fn contents_evidence(query: &str, sentence: &str) -> bool {
         .unwrap_or(container);
     let candidate = format!(" {} ", words(sentence).collect::<Vec<_>>().join(" "));
     ["in", "inside", "within"].iter().any(|relation| {
-        ["the ", "a ", "an ", ""].iter().any(|article| {
-            candidate.contains(&format!(" {relation} {article}{name} "))
-        })
-    }) || ["contains", "holds", "is full of", "is empty", "has nothing inside", "is filled with"]
-        .iter()
-        .any(|relation| candidate.contains(&format!(" {name} {relation} ")))
+        ["the ", "a ", "an ", ""]
+            .iter()
+            .any(|article| candidate.contains(&format!(" {relation} {article}{name} ")))
+    }) || [
+        "contains",
+        "holds",
+        "is full of",
+        "is empty",
+        "has nothing inside",
+        "is filled with",
+    ]
+    .iter()
+    .any(|relation| candidate.contains(&format!(" {name} {relation} ")))
 }
 
 impl CreatorVoiceContext {

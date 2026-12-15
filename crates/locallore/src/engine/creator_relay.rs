@@ -549,7 +549,12 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Option<WorkDivisionView> {
-        self.relay_conversation_version(speaker, audience, draft, CreatorRecipe::for_seed(&self.seed))
+        self.relay_conversation_version(
+            speaker,
+            audience,
+            draft,
+            CreatorRecipe::for_seed(&self.seed),
+        )
     }
     pub(in crate::engine) fn relay_conversation_version(
         &self,
@@ -623,7 +628,12 @@ impl Engine {
                     && (matches!(v.step.as_str(), "permit_relay" | "decline_relay")
                         || matches!(
                             v.step.as_str(),
-                            "deliver_relay" | "act_on_relay" | "begin_relay" | "inspect_relay" | "decide_relay" | "reinspect_relay"
+                            "deliver_relay"
+                                | "act_on_relay"
+                                | "begin_relay"
+                                | "inspect_relay"
+                                | "decide_relay"
+                                | "reinspect_relay"
                         ) && w.contains(speaker)
                             && audience.is_subset(w))
             })
@@ -652,11 +662,28 @@ impl Engine {
         if recipe.detailed_inspection() && r.task_place.as_ref() == Some(&a.location) {
             // Bare assent refers only to an offer actually spoken in the immediately
             // preceding exchange, with exactly the same people still in earshot.
-            let answering_offer = recipe.offered_look() && prior.step == "inspect_relay"
-                && heard.iter().all(|who| who == &self.seed.player || audience.contains(who))
-                && self.receipts().last().is_some_and(|turn| turn.events().iter().any(|event|
-                    event.sequence() == prior.source && matches!(event.outcome(), Effect::CreatorDialogue(_))));
-            if let Some(intent) = inspection::intent(self, speaker, &text, &prior.step, prior.choice.as_deref(), &prior.answer, r, recipe.second_look(), answering_offer) {
+            let answering_offer = recipe.offered_look()
+                && prior.step == "inspect_relay"
+                && heard
+                    .iter()
+                    .all(|who| who == &self.seed.player || audience.contains(who))
+                && self.receipts().last().is_some_and(|turn| {
+                    turn.events().iter().any(|event| {
+                        event.sequence() == prior.source
+                            && matches!(event.outcome(), Effect::CreatorDialogue(_))
+                    })
+                });
+            if let Some(intent) = inspection::intent(
+                self,
+                speaker,
+                &text,
+                &prior.step,
+                prior.choice.as_deref(),
+                &prior.answer,
+                r,
+                recipe.second_look(),
+                answering_offer,
+            ) {
                 prior.relay_intent = Some(intent.0.into());
                 prior.choice = intent.1;
                 return Some(prior);
@@ -1125,15 +1152,31 @@ fn record(
         }
         "reinspect_relay" => (K::Performed, "Inspection revisited", true),
         "decide_relay" => {
-            let counter = recipe.second_look() && v.choice.as_deref() == Some("better_view") && line == inspection::counter(r).as_deref().unwrap_or("");
-            if recipe.second_look() && !counter && v.choice.as_deref() == Some("better_view")
-                && !inspection::declines(line) && !inspection::local_view_terms(line, r) {
+            let counter = recipe.second_look()
+                && v.choice.as_deref() == Some("better_view")
+                && line == inspection::counter(r).as_deref().unwrap_or("");
+            if recipe.second_look()
+                && !counter
+                && v.choice.as_deref() == Some("better_view")
+                && !inspection::declines(line)
+                && !inspection::local_view_terms(line, r)
+            {
                 return Err(Error::Rule);
             }
             if !counter && !inspection::decision_matches(v.choice.as_deref(), line) {
                 return Err(Error::Rule);
             }
-            (if counter { K::Proposed } else if inspection::declines(line) { K::Declined } else { K::Agreed }, "Decision after inspection", true)
+            (
+                if counter {
+                    K::Proposed
+                } else if inspection::declines(line) {
+                    K::Declined
+                } else {
+                    K::Agreed
+                },
+                "Decision after inspection",
+                true,
+            )
         }
         "challenge_relay" => (K::Setback, "Account needs checking", false),
         "recall_relay" => (K::Lead, "Attributed account", false),
@@ -1157,7 +1200,9 @@ fn record(
         v.trial_reference = None;
         v.recipient = Some(r.recipient.clone());
         v.condition = None;
-        if step != "decide_relay" { v.choice = None; }
+        if step != "decide_relay" {
+            v.choice = None;
+        }
         v.recipient_here = name == &r.recipient;
         v.recipient_location = None;
         v.cover_line = None;
@@ -1176,8 +1221,7 @@ pub(super) fn checked(
     source: u64,
     recipe: CreatorRecipe,
 ) -> Option<Result<GameplayTurn, Error>> {
-    let view =
-        e.relay_conversation_version(speaker, audience, original, recipe);
+    let view = e.relay_conversation_version(speaker, audience, original, recipe);
     if !r.step.ends_with("_relay") {
         // Asking permission for one's own action cannot become the keeper's
         // new job. Advice likewise cannot turn into a bare account of the past.
@@ -1227,8 +1271,7 @@ pub(super) fn raw(
     source: u64,
     recipe: CreatorRecipe,
 ) -> Option<GameplayTurn> {
-    let v =
-        e.relay_conversation_version(speaker, audience, original, recipe)?;
+    let v = e.relay_conversation_version(speaker, audience, original, recipe)?;
     if let Some(turn) = places::raw(e, speaker, original, source, recipe, &v) {
         return Some(turn);
     }
@@ -1261,8 +1304,19 @@ pub(super) fn raw(
         }
         "inspect" => ("inspect_relay", r.finding.clone()?),
         "reinspect" => ("reinspect_relay", r.finding.clone()?),
-        "decide" if recipe.second_look() && v.choice.as_deref() == Some("better_view") => ("decide_relay", inspection::counter(r)?),
-        "decide" => return Some(open_choice(original, "I haven't committed to that next step yet.", "Inspection decision open", source, v.source, recipe)),
+        "decide" if recipe.second_look() && v.choice.as_deref() == Some("better_view") => {
+            ("decide_relay", inspection::counter(r)?)
+        }
+        "decide" => {
+            return Some(open_choice(
+                original,
+                "I haven't committed to that next step yet.",
+                "Inspection decision open",
+                source,
+                v.source,
+                recipe,
+            ))
+        }
         "begin" => (
             "begin_relay",
             format!("I'm checking the {} now.", r.next_task.as_ref()?),

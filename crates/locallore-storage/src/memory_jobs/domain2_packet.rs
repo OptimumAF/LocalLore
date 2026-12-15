@@ -7,8 +7,7 @@ use locallore::{
     memory_coverage::{encode_actor_observation_packet, CoverageError, MAX_PACKET_BYTES},
 };
 
-pub(super) const VERSION: u16 =
-    locallore::memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION;
+pub(super) const VERSION: u16 = locallore::memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION;
 pub(super) const METHOD: &str = locallore::memory_coverage::ACTOR_METHOD;
 
 /// One bounded packet rebuilt from the accepted SQLite history. Bytes and their

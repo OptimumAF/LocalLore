@@ -111,7 +111,13 @@ pub(super) fn assess_checked_practical(
         return;
     };
     award_assessment(
-        engine, state, rule, audience, source, turn, AssessmentEvidence::DeclaredTrial,
+        engine,
+        state,
+        rule,
+        audience,
+        source,
+        turn,
+        AssessmentEvidence::DeclaredTrial,
     );
 }
 
@@ -141,10 +147,11 @@ fn award_assessment(
     }
     let evidence = turn.effects.iter().find(|e| match scope {
         AssessmentEvidence::Course => {
-            e.accord.as_ref().is_some_and(|acc| {
-                acc.kind == social_accord::Stage::Settled && acc.authority == id
-            }) || e.kind == CreatorGameplayKind::Performed
-                && (e.practical.is_some() || turn.field_comparison || turn.comparison)
+            e.accord
+                .as_ref()
+                .is_some_and(|acc| acc.kind == social_accord::Stage::Settled && acc.authority == id)
+                || e.kind == CreatorGameplayKind::Performed
+                    && (e.practical.is_some() || turn.field_comparison || turn.comparison)
         }
         AssessmentEvidence::DeclaredTrial => {
             e.source == source && e.kind == CreatorGameplayKind::Performed && e.practical.is_some()
@@ -242,55 +249,76 @@ enum InvitationDecision {
 }
 
 fn refers_to_invitation(terms: &[&str], rule: &Rule) -> bool {
-    if terms.iter().any(|word| matches!(*word, "invite" | "invitation")) {
+    if terms
+        .iter()
+        .any(|word| matches!(*word, "invite" | "invitation"))
+    {
         return true;
     }
     let offer = words(&rule.invitation).collect::<Vec<_>>();
     let topic_word = |word: &str| {
         word.len() >= 4
-            && !matches!(word, "could" | "would" | "will" | "with" | "your" | "this" | "that" | "take" | "want" | "join" | "come" | "from")
+            && !matches!(
+                word,
+                "could"
+                    | "would"
+                    | "will"
+                    | "with"
+                    | "your"
+                    | "this"
+                    | "that"
+                    | "take"
+                    | "want"
+                    | "join"
+                    | "come"
+                    | "from"
+            )
     };
     offer.windows(2).any(|pair| {
         topic_word(&pair[0])
             && topic_word(&pair[1])
-            && terms.windows(2).any(|term| term == [pair[0].as_str(), pair[1].as_str()])
+            && terms
+                .windows(2)
+                .any(|term| term == [pair[0].as_str(), pair[1].as_str()])
     })
 }
 
 fn explicit_invitation_answer(text: &str, rule: &Rule, name: &str) -> Option<InvitationDecision> {
     let instructor = words(name).collect::<Vec<_>>();
-    text.split_inclusive(['.', '!', '?', ';', '\n']).find_map(|clause| {
-        let clause = clause.trim();
-        if clause.ends_with('?') || clause.starts_with(['"', '“', '\'', '‘', '(']) {
-            return None;
-        }
-        let line = clause.split_once(',').map_or(clause, |(address, rest)| {
-            let address = words(address).collect::<Vec<_>>();
-            if !address.is_empty()
-                && (address == instructor || instructor.starts_with(&address) && address.len() == 1)
-            {
-                rest.trim_start()
-            } else {
-                clause
+    text.split_inclusive(['.', '!', '?', ';', '\n'])
+        .find_map(|clause| {
+            let clause = clause.trim();
+            if clause.ends_with('?') || clause.starts_with(['"', '“', '\'', '‘', '(']) {
+                return None;
             }
-        });
-        let line = words(line).collect::<Vec<_>>();
-        if contains(&line, "if unless might maybe possibly later undecided") {
-            return None;
-        }
-        let tokens = line.iter().map(String::as_str).collect::<Vec<_>>();
-        let (decision, terms) = match tokens.as_slice() {
-            ["i", "accept" | "agree", rest @ ..]
-            | ["i", "ll" | "will", "accept" | "agree", rest @ ..]
-            | ["count", "me", "in", rest @ ..]
-            | ["put", "my", "name", "down", rest @ ..] => (InvitationDecision::Accept, rest),
-            ["i", "decline" | "refuse", rest @ ..]
-            | ["i", "must", "decline", rest @ ..]
-            | ["i", "have", "to", "decline", rest @ ..] => (InvitationDecision::Decline, rest),
-            _ => return None,
-        };
-        refers_to_invitation(terms, rule).then_some(decision)
-    })
+            let line = clause.split_once(',').map_or(clause, |(address, rest)| {
+                let address = words(address).collect::<Vec<_>>();
+                if !address.is_empty()
+                    && (address == instructor
+                        || instructor.starts_with(&address) && address.len() == 1)
+                {
+                    rest.trim_start()
+                } else {
+                    clause
+                }
+            });
+            let line = words(line).collect::<Vec<_>>();
+            if contains(&line, "if unless might maybe possibly later undecided") {
+                return None;
+            }
+            let tokens = line.iter().map(String::as_str).collect::<Vec<_>>();
+            let (decision, terms) = match tokens.as_slice() {
+                ["i", "accept" | "agree", rest @ ..]
+                | ["i", "ll" | "will", "accept" | "agree", rest @ ..]
+                | ["count", "me", "in", rest @ ..]
+                | ["put", "my", "name", "down", rest @ ..] => (InvitationDecision::Accept, rest),
+                ["i", "decline" | "refuse", rest @ ..]
+                | ["i", "must", "decline", rest @ ..]
+                | ["i", "have", "to", "decline", rest @ ..] => (InvitationDecision::Decline, rest),
+                _ => return None,
+            };
+            refers_to_invitation(terms, rule).then_some(decision)
+        })
 }
 
 pub(super) fn pending_invitation_addressed(
@@ -300,11 +328,13 @@ pub(super) fn pending_invitation_addressed(
     speaker: &str,
     text: &str,
 ) -> bool {
-    state.advancement.as_ref().is_some_and(|a| {
-        a.training_source.is_some() && a.invitation_answer.is_none()
-    }) && teacher(engine, rule).is_some_and(|(instructor, name)| {
-        instructor == speaker && explicit_invitation_answer(text, rule, &name).is_some()
-    })
+    state
+        .advancement
+        .as_ref()
+        .is_some_and(|a| a.training_source.is_some() && a.invitation_answer.is_none())
+        && teacher(engine, rule).is_some_and(|(instructor, name)| {
+            instructor == speaker && explicit_invitation_answer(text, rule, &name).is_some()
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -325,7 +355,10 @@ pub(super) fn recall_invitation(
     let input = words(text).collect::<Vec<_>>();
     let terms = input.iter().map(String::as_str).collect::<Vec<_>>();
     if !contains(&input, "i me my we us")
-        || !contains(&input, "record recorded say said answer answered decide decided roster")
+        || !contains(
+            &input,
+            "record recorded say said answer answered decide decided roster",
+        )
         || contains(&input, "if unless suppose imagine pretend")
         || !refers_to_invitation(&terms, rule)
     {
@@ -345,25 +378,48 @@ pub(super) fn recall_invitation(
             "Invitation answered",
             "I recorded that you declined.",
         ),
-        None => (lesson, "Lesson completed", "I’m still waiting for your answer."),
+        None => (
+            lesson,
+            "Lesson completed",
+            "I’m still waiting for your answer.",
+        ),
         _ => return None,
     };
-    let known = engine.records.iter().rev().filter_map(CanonicalRecord::receipt).any(|receipt| {
-        receipt.events().iter().any(|event| {
-            event.sequence() == basis
-                && matches!(event.outcome(), Effect::CreatorDialogue(effects)
+    let known = engine
+        .records
+        .iter()
+        .rev()
+        .filter_map(CanonicalRecord::receipt)
+        .any(|receipt| {
+            receipt.events().iter().any(|event| {
+                event.sequence() == basis
+                    && matches!(event.outcome(), Effect::CreatorDialogue(effects)
                     if effects.gameplay.iter().any(|entry| entry.title == title))
-                && audience.iter().chain(std::iter::once(&engine.seed.player)).all(|observer| {
-                    engine.actor_event_eligible(observer, &engine.scope, engine.revision(), event)
-                })
-        })
-    });
+                    && audience
+                        .iter()
+                        .chain(std::iter::once(&engine.seed.player))
+                        .all(|observer| {
+                            engine.actor_event_eligible(
+                                observer,
+                                &engine.scope,
+                                engine.revision(),
+                                event,
+                            )
+                        })
+            })
+        });
     if !known {
         return None;
     }
     let reply = format!("{answer} I asked, “{}”", rule.invitation);
     let mut turn = GameplayTurn::recall(text, recipe);
-    turn.record(CreatorGameplayKind::Lead, "Invitation record", &reply, source, Some(basis));
+    turn.record(
+        CreatorGameplayKind::Lead,
+        "Invitation record",
+        &reply,
+        source,
+        Some(basis),
+    );
     turn.reply = Some(reply);
     Some(turn)
 }
@@ -479,11 +535,12 @@ pub(super) fn lesson(
     let asks_for_evidence = speaker == instructor && question && !named
         && has_any("convince convincing evidence demonstrate prove proof assess assessment qualify mark pass persuade")
         && !has_any("invitation invite");
-    let explicit_invitation = if recipe.explicit_training_invitations() && pending && speaker == instructor {
-        explicit_invitation_answer(text, rule, &name)
-    } else {
-        None
-    };
+    let explicit_invitation =
+        if recipe.explicit_training_invitations() && pending && speaker == instructor {
+            explicit_invitation_answer(text, rule, &name)
+        } else {
+            None
+        };
     let answers_invitation = pending
         && (invitation || accepts_invitation)
         && speaker == instructor
@@ -509,7 +566,8 @@ pub(super) fn lesson(
             (Kind::Lead, "Assessment standard", message)
         }
     } else if answers_invitation || explicit_invitation.is_some() {
-        let declining = explicit_invitation.map_or(refusal, |answer| answer == InvitationDecision::Decline);
+        let declining =
+            explicit_invitation.map_or(refusal, |answer| answer == InvitationDecision::Decline);
         let (answer, response, kind) = if declining {
             (
                 "declined",

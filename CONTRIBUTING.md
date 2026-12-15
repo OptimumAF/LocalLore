@@ -39,11 +39,11 @@ node.exe apps/desktop/player.mjs contributor start
 node.exe apps/desktop/player.mjs contributor discover
 node.exe --% apps/desktop/player.mjs contributor title "{\"title\":\"The Last Seat Under Saturn\"}"
 node.exe apps/desktop/player.mjs contributor begin
-node.exe --% apps/desktop/player.mjs contributor send "{\"text\":\"Cleo, what do you know about the drawing before you go to the back row?\"}"
+node.exe --% apps/desktop/player.mjs contributor send "{\"text\":\"Cleo, did Bo put the rehearsal card on the brass rail?\"}"
 node.exe apps/desktop/player.mjs contributor stop
 ```
 
-The `--%` examples preserve the escaped JSON quotes when Windows PowerShell passes them to Node. Check the Send result for the saved turn ID and voice provenance. The [background player guide](docs/steam/BACKGROUND_PLAYER.md) covers saved turns, resuming and additional commands.
+The `--%` examples preserve the escaped JSON quotes when Windows PowerShell passes them to Node. Check the Send result for the saved turn ID and voice provenance. If Send reports a saved turn with a pending reply, follow the recovery steps for that turn. [Background player guide](docs/steam/BACKGROUND_PLAYER.md)
 
 ## Pull-request expectations
 

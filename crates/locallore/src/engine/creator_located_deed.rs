@@ -173,15 +173,12 @@ pub(super) fn assess(
         return named_person
             .then(|| Err("That is a person. Which surface do you want to use?".into()));
     }
-    let Some(room) = names
+    let room = names
         .location
         .rsplit('-')
         .next()
         .and_then(|i| i.parse::<usize>().ok())
-        .and_then(|i| origin.accepted.locations.get(i))
-    else {
-        return None;
-    };
+        .and_then(|i| origin.accepted.locations.get(i))?;
     let room_name: Vec<_> = words(&room.name).collect();
     let unique_short_name = origin
         .accepted

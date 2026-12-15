@@ -45,7 +45,7 @@ fn check_question(command: &str) -> Option<(Vec<String>, Vec<String>)> {
         .iter()
         .position(|word| matches!(word.as_str(), "from" | "while" | "before" | "and"))
         .unwrap_or(rest.len());
-    if !rest.get(relation).is_some_and(|word| word == "from") {
+    if rest.get(relation).is_none_or(|word| word != "from") {
         return None;
     }
     let detail = &rest[..relation];
@@ -1488,7 +1488,7 @@ impl Engine {
         }
         Some(offer(RELOCATE, format!("{subject} from {anchor}"),
             format!("I can go to {anchor} to check {subject}. Let me know when you’re ready for me to move."),
-            format!("I’d rather stay here for now. Could we do the check from where I am?"), basis))
+            "I’d rather stay here for now. Could we do the check from where I am?".to_string(), basis))
     }
 
     fn hold_view_check(

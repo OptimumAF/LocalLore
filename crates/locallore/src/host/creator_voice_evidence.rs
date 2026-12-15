@@ -310,8 +310,7 @@ fn perception_target(query: &[String]) -> Option<&[String]> {
 fn perception_object(query: &[String]) -> Option<&str> {
     perception_target(query)?
         .iter()
-        .filter(|word| voice_keyword(word))
-        .last()
+        .rfind(|word| voice_keyword(word))
         .map(|word| noun_key(word))
 }
 

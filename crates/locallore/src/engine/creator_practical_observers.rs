@@ -255,9 +255,8 @@ fn receive_report(
             _ => false,
         })
     });
-    if !contains(&words, &view.position)
-        && !(immediately_after && !any(&words, "yesterday earlier before"))
-    {
+    let current_view = immediately_after && !any(&words, "yesterday earlier before");
+    if !contains(&words, &view.position) && !current_view {
         return false;
     }
     let mut reply = format!(

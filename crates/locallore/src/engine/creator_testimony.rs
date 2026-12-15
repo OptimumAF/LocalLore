@@ -474,8 +474,10 @@ pub(super) fn resolve(
             let mentioned=engine.state.actors.get(&t.observer).is_some_and(|a|words(&a.name).any(|n|against.contains(&n)));
             let topic=topic_words(&t.evidence);
             let refers_back=["their account","your source","tell you","tell me","hear it","they said","she said","he said","the account","her account","his account","repeat","told you","hear that","heard that","she saw","he saw"].iter().any(|s|q.contains(s));
-            if !scoped_motion && !mentioned && !refers_back && !against.iter().any(|w|topic.contains(w))
-                && !(demonstration_request && t.evidence.starts_with("I saw that ")) {return None;}
+            let demonstration = demonstration_request && t.evidence.starts_with("I saw that ");
+            if !(scoped_motion || mentioned || refers_back || against.iter().any(|w| topic.contains(w)) || demonstration) {
+                return None;
+            }
             let witness=&engine.state.actors.get(&t.observer)?.name;
             let line=if let Some(action)=t.evidence.strip_prefix("I saw that ") {
                 format!("{witness} told me that {action} That came from {witness}; I can only speak for the account I heard.")

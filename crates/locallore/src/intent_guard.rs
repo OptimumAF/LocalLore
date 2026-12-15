@@ -92,8 +92,8 @@ fn actor(engine: &Engine, words: &[&str]) -> Result<String, Error> {
 fn movement(engine: &Engine, verb: &str, arguments: &[&str]) -> Option<Command> {
     let stock_verb = word(verb, "move") || word(verb, "go");
     let lantern = engine.seed().id == crate::lantern_adventure::SEED_ID;
-    if !stock_verb
-        && !(lantern
+    if !(stock_verb
+        || lantern
             && ["walk", "head", "return", "travel"]
                 .iter()
                 .any(|form| word(verb, form)))

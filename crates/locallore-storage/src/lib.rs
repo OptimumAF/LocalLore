@@ -115,6 +115,9 @@ impl From<rusqlite::Error> for StorageError {
 }
 pub type Result<T> = std::result::Result<T, StorageError>;
 
+/// Receives the pre-extension story inside the assignment transaction.
+pub type AssignmentBackup<'a> = dyn FnMut(PlayableArchive, &Seed) -> Result<()> + 'a;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct StoreInfo {
     pub schema_version: u32,
@@ -778,7 +781,7 @@ impl Store {
         &mut self,
         scope: &Scope,
         assignment: AssignmentPublication,
-        backup: Option<&mut dyn FnMut(PlayableArchive, &Seed) -> Result<()>>,
+        backup: Option<&mut AssignmentBackup<'_>>,
     ) -> Result<()> {
         let tx = self
             .connection

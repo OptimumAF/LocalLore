@@ -2065,11 +2065,11 @@ impl Engine {
         };
         if role.step != "accept"
             || role.recipient.is_some()
-            || !self
+            || self
                 .state
                 .actors
                 .get(speaker)
-                .is_some_and(|actor| actor.name == role.helper)
+                .is_none_or(|actor| actor.name != role.helper)
             || draft.contains(['“', '”', '"'])
         {
             return false;
@@ -3728,12 +3728,11 @@ impl Engine {
     ) -> Option<(u64, String)> {
         let (ask, after) = draft.split_once('?')?;
         let after = normalized(after.trim());
-        if !after.is_empty()
-            && !(after.starts_with("i want to ")
-                && !after
-                    .trim_end_matches('.')
-                    .contains(['.', '?', '!', ';', '\n']))
-        {
+        let states_intention = after.starts_with("i want to ")
+            && !after
+                .trim_end_matches('.')
+                .contains(['.', '?', '!', ';', '\n']);
+        if !after.is_empty() && !states_intention {
             return None;
         }
         let ask = normalized(ask);
@@ -4593,6 +4592,10 @@ fn names_different_participant(
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass the witness and source inputs explicitly when building the record."
+)]
 fn recall(
     engine: &Engine,
     speaker: &str,
@@ -5149,6 +5152,10 @@ fn public_question(line: &str, requested: &str, name: &str) -> bool {
     matched
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn accept(
     engine: &Engine,
     state: &mut CreatorState,

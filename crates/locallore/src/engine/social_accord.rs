@@ -1412,15 +1412,14 @@ pub(super) fn conversation(
         return Some(turn);
     }
     let guest_label = next.guest.as_deref().unwrap_or("the person concerned");
-    if !question
+    if (!question
         || !any(&input, &["why", "who", "when", "where", "what", "how"])
         || conditional
-        || begins(&line, &["how about", "what about"])
+        || begins(&line, &["how about", "what about"]))
+        && (guarded.is_some() || conditional && is_proposal || promise(&line))
     {
-        if guarded.is_some() || conditional && is_proposal || promise(&line) {
-            next.terms = Some(readback(text, next.decision, recipe));
-            next.safeguard = guarded.or(Some(Safeguard::Other));
-        }
+        next.terms = Some(readback(text, next.decision, recipe));
+        next.safeguard = guarded.or(Some(Safeguard::Other));
     }
     let (title, reply) = if let Some(ref condition) = next.terms {
         next.kind = Stage::Offered;

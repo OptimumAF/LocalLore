@@ -627,14 +627,14 @@ fn parse_action(
     } else {
         None
     }?;
-    if work == Work::Pickup
-        && !world.loose_resource(&subject)
-        && !(world.contained_custody
+    if work == Work::Pickup && !world.loose_resource(&subject) {
+        let can_pick_up = world.contained_custody
             && !world.remote_fixtures.contains(&subject)
             && !world.unavailable_pickups.contains(&subject)
-            && barriers::pickup_label(world, &subject).is_some())
-    {
-        return None;
+            && barriers::pickup_label(world, &subject).is_some();
+        if !can_pick_up {
+            return None;
+        }
     }
     let destination = if matches!(work, Work::Carry | Work::Place) {
         let (_, location) = arguments.split_at(
@@ -1754,6 +1754,10 @@ fn goal_start_for(text: &str, input: &[String], next_job: bool) -> Option<(Strin
 
 /// Stage a stated goal and one affirmative checked action in order. Declining
 /// either interpretation leaves the ordinary whole-turn routes untouched.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 fn resolve_goal_checked_action(
     rules: &crate::story_authoring::CreatorRulesV1,
     state: &mut CreatorState,

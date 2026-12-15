@@ -864,6 +864,10 @@ fn remember_focus(state: &mut CreatorState, listener: &str, focus: Focus) {
     state.focus.insert(listener.into(), focus);
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn resolve(
     state: &mut CreatorState,
     names: &Participants<'_>,

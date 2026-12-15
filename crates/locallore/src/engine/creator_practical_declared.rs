@@ -929,8 +929,8 @@ pub(super) fn compare(
                 });
                 return true;
             }
-            if pending.is_some() && plan.comparison.is_some() {
-                note(turn, K::Lead, "Comparison pending", format!("I've only seen the first setup. Give me the cue to compare {} with the {} before we make a claim.", plan.comparison.unwrap().settings(), plan.tool), source);
+            if let (Some(_), Some(comparison)) = (pending, plan.comparison) {
+                note(turn, K::Lead, "Comparison pending", format!("I've only seen the first setup. Give me the cue to compare {} with the {} before we make a claim.", comparison.settings(), plan.tool), source);
                 return true;
             }
         }
@@ -996,6 +996,10 @@ fn accepts_confirmed_handoff(text: &str, speaker: &str, plan: &Plan, answers_off
         })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn resolve(
     state: &mut CreatorState,
     origin: &InitialWorldOriginV1,

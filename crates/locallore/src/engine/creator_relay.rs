@@ -183,9 +183,7 @@ fn overstates(text: &str, r: &RelayView) -> bool {
     let parts = text
         .split_inclusive(['.', '!', '?', ';'])
         .filter(|sentence| {
-            let question = sentence
-                .trim_start()
-                .trim_start_matches(|c: char| c == '“' || c == '"');
+            let question = sentence.trim_start().trim_start_matches(['“', '"']);
             // The player can carry an account and ask what somebody else will
             // do about an unrelated, unresolved job in the same message.
             !(sentence.ends_with('?')
@@ -1095,6 +1093,10 @@ fn checked_step(view: &WorkDivisionView, step: &str) -> bool {
             | (Some("reinspect"), "reinspect_relay")
     )
 }
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass the witness and source inputs explicitly when building the record."
+)]
 fn record(
     e: &Engine,
     speaker: &str,
@@ -1211,6 +1213,10 @@ fn record(
     }
     Ok(turn)
 }
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn checked(
     e: &Engine,
     speaker: &str,

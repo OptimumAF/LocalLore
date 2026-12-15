@@ -2067,27 +2067,6 @@ fn protected_speech(draft: &str, source: &[String]) -> bool {
         })
 }
 
-#[cfg(test)]
-mod interpretation_tests {
-    use super::*;
-
-    #[test]
-    fn permission_and_report_utterances_are_protected_speech() {
-        for draft in [
-            "Amal gave me permission to take the card upstairs.",
-            "Amal agreed we may move the folded cloth.",
-            "Nils said to store the rope in the cabinet.",
-            "I heard they approved moving the marker.",
-        ] {
-            assert!(protected_speech(draft, &words(draft).collect::<Vec<_>>()));
-        }
-        assert!(!protected_speech(
-            "I scoop up the folded cloth.",
-            &words("I scoop up the folded cloth.").collect::<Vec<_>>()
-        ));
-    }
-}
-
 fn alternative_drafts(draft: &str, source: &[String]) -> Option<Vec<String>> {
     let has_disjunction = source
         .iter()
@@ -2640,7 +2619,7 @@ fn shared_character_context(
                     (resident.location == actor.location
                         && arrived
                         && original.discoverable_at.as_ref() == Some(&actor.location)
-                        && player_facts.get(&fact).is_none()
+                        && !player_facts.contains_key(&fact)
                         && speaker_facts.get(&fact)?.proposition == original.proposition
                         && other_listeners.iter().all(|observed| observed.get(&fact)
                             .is_some_and(|view| view.proposition == original.proposition)))
@@ -3033,4 +3012,25 @@ fn alternate_scene<'a>(
         .find(|opening| opening.id == id)?;
     let place = &origin.accepted.locations.get(slot)?.name;
     Some((place, &opening.opening))
+}
+
+#[cfg(test)]
+mod interpretation_tests {
+    use super::*;
+
+    #[test]
+    fn permission_and_report_utterances_are_protected_speech() {
+        for draft in [
+            "Amal gave me permission to take the card upstairs.",
+            "Amal agreed we may move the folded cloth.",
+            "Nils said to store the rope in the cabinet.",
+            "I heard they approved moving the marker.",
+        ] {
+            assert!(protected_speech(draft, &words(draft).collect::<Vec<_>>()));
+        }
+        assert!(!protected_speech(
+            "I scoop up the folded cloth.",
+            &words("I scoop up the folded cloth.").collect::<Vec<_>>()
+        ));
+    }
 }

@@ -52,6 +52,10 @@ impl NarratorEventV22 {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Retain the inline effect in the versioned narration contract."
+)]
 pub enum NarratorOutcomeV22 {
     Resolved { effect: Effect },
     StatementDelivered,

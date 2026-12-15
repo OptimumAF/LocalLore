@@ -666,8 +666,8 @@ impl CreatorRulesV1 {
                 || !(1..=100).contains(&a.marks)
                 || !(1..=1000).contains(&a.xp)
                 || !(1..=1000).contains(&a.xp_per_level)
-                || !award.is_some_and(|s| s.max.saturating_sub(s.initial) >= a.marks)
-                || !effort.is_some_and(|s| s.initial > s.min)
+                || award.is_none_or(|s| s.max.saturating_sub(s.initial) < a.marks)
+                || effort.is_none_or(|s| s.initial <= s.min)
             {
                 return Err(reject("InvalidCreatorAdvancement", "advancement has invalid evidence, instructor, stat references or award bounds."));
             }

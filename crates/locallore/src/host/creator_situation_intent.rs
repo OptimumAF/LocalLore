@@ -44,7 +44,7 @@ fn refers_to_job(draft: &str, phrase: &str, character: &SharedCharacterContext) 
         })
 }
 
-fn proposed_operation<'a>(draft: &'a str) -> Option<(&'a str, &'a str)> {
+fn proposed_operation(draft: &str) -> Option<(&str, &str)> {
     // Substitute only the operation. Keep the player's objects, destination,
     // conditions and question intact. The subsequent preview must be a proposal.
     let words: Vec<_> = draft.split_whitespace().collect();

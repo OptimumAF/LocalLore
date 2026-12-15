@@ -711,8 +711,7 @@ pub(super) fn any(txt: &[String], terms: &str) -> bool {
 fn clause(text: &str) -> &str {
     text.split(['.', '!', '?', '\n', ';'])
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .next_back()
+        .rfind(|s| !s.is_empty())
         .unwrap_or(text)
 }
 fn scene<'a>(

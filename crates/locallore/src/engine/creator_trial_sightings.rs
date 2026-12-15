@@ -590,9 +590,7 @@ impl Engine {
             .iter()
             .any(|lead| question.contains(lead))
         {
-            let Some((event, report)) = reports().next() else {
-                return None;
-            };
+            let (event, report) = reports().next()?;
             if event.witnesses().contains(speaker) && audience.is_subset(event.witnesses()) {
                 return Some(TrialSighting::recalled(&report.detail, event.sequence()));
             }

@@ -395,10 +395,9 @@ fn asks(draft: &str, subject: &str) -> bool {
 fn active_cover<'a>(e: &'a Engine, id: &str) -> Option<&'a WorkDivisionView> {
     let name = &e.state.actors.get(id)?.name;
     e.division_history()
-        .filter(|(v, _)| {
+        .find(|(v, _)| {
             &v.helper == name && matches!(v.step.as_str(), "cover" | "accept" | "perform")
         })
-        .next()
         .and_then(|(v, _)| (v.step == "cover").then_some(v))
 }
 fn travel_check(e: &Engine, started: u64, id: &str) -> Option<u64> {
@@ -596,6 +595,10 @@ fn answer(e: &Engine, speaker: &str, v: &WorkDivisionView) -> Option<String> {
         shift.keeper
     ))
 }
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn read(
     e: &Engine,
     _state: &mut CreatorState,
@@ -785,6 +788,10 @@ pub(in crate::engine) fn stays_on_post(
                 && place_of(e, from).is_some_and(|(name, _)| name == s.place)
         })
 }
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(in crate::engine) fn departure_checkpoint(
     e: &Engine,
     state: &Projection,

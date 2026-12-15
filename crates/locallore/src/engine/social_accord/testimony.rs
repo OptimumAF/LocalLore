@@ -95,6 +95,10 @@ pub(super) fn asks_for_confirmation(w: &[String], question: bool) -> bool {
         )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass the witness and source inputs explicitly when building the record."
+)]
 pub(super) fn confirmation(
     engine: &Engine,
     speaker: &str,

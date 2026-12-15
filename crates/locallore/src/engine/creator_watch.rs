@@ -144,7 +144,7 @@ fn requested_reader(
                 let active = rest
                     .iter()
                     .find(|t| {
-                        !matches!(
+                        !(matches!(
                             t.as_str(),
                             "will"
                                 | "could"
@@ -161,7 +161,7 @@ fn requested_reader(
                                 | "independent"
                                 | "please"
                                 | "and"
-                        ) && !(negotiated
+                        ) || negotiated
                             && matches!(
                                 t.as_str(),
                                 "be" | "become"

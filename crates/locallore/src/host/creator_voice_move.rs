@@ -189,8 +189,8 @@ fn conflicts(proposal: &[String], fact: &str) -> bool {
         {
             continue;
         }
-        if !movement
-            && !(unreachable.is_some()
+        if !(movement
+            || unreachable.is_some()
                 && matches!(verb.as_str(), "reach" | "grab" | "touch" | "hold" | "use"))
         {
             continue;
@@ -268,7 +268,7 @@ impl CreatorVoiceContext {
         ) || self
             .player_words
             .split_inclusive(['.', '!'])
-            .last()
+            .next_back()
             .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
         (personal && feeling && personal_question).then_some(history)
     }
@@ -366,7 +366,7 @@ impl CreatorVoiceContext {
         let question = self
             .last_spoken()?
             .split_inclusive(['.', '!', '?'])
-            .last()?
+            .next_back()?
             .trim();
         if !question.ends_with('?')
             || self.player_words.contains('?')

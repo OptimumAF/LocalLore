@@ -181,9 +181,9 @@ impl Engine {
                 .rev()
                 .filter_map(|receipt| {
                     let intent = &receipt.request().intent;
-                    if !intent
+                    if intent
                         .addressed_dialogue()
-                        .is_some_and(|(_, who, _)| who.as_str() == speaker)
+                        .is_none_or(|(_, who, _)| who.as_str() != speaker)
                     {
                         return None;
                     }

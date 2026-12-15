@@ -209,6 +209,10 @@ struct Candidate {
     sources: Vec<Source>,
     revision: u64,
 }
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Keep ephemeral transcript candidates inline during ranking."
+)]
 enum CandidatePayload {
     Row(Row),
     TranscriptUnit(TranscriptUnit),

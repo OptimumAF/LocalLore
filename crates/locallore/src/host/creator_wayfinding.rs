@@ -357,7 +357,7 @@ impl Host {
         // and the private accounts of absent characters are never their speech.
         let mut own_scene_statements = Vec::new();
         if let Some(scene) = character.scene.as_deref() {
-            let normalized = scene.replace('“', "\"").replace('”', "\"");
+            let normalized = scene.replace(['“', '”'], "\"");
             let pieces: Vec<_> = normalized.split('"').collect();
             for at in (1..pieces.len()).step_by(2) {
                 let prior = pieces[at - 1]
@@ -706,6 +706,10 @@ impl Host {
 
     /// Preview an interpreted utterance with precisely the provenance that the
     /// ordinary Send request will use. The preview writes no dialogue or state.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_checked_dialogue_effect(
         &self,
         session: &str,
@@ -728,6 +732,10 @@ impl Host {
         .map(|effect| effect.title)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_checked_dialogue_record(
         &self,
         session: &str,
@@ -750,6 +758,10 @@ impl Host {
         .map(|(effect, _)| effect)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_checked_dialogue_summary(
         &self,
         session: &str,
@@ -772,6 +784,10 @@ impl Host {
         .and_then(|preview| preview.last_effect)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_dialogue_preview(
         &self,
         session: &str,
@@ -947,9 +963,9 @@ pub(super) fn gratitude_only(draft: &str, speaker: &str) -> bool {
         .filter(|clause| {
             !clause.is_empty()
                 && clause != &name
-                && !name
+                && name
                     .first()
-                    .is_some_and(|first| clause.as_slice() == std::slice::from_ref(first))
+                    .is_none_or(|first| clause.as_slice() != std::slice::from_ref(first))
         })
         .peekable();
     clauses.peek().is_some()

@@ -97,6 +97,10 @@ pub struct Envelope {
 }
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Keep the host command API compatible for existing callers."
+)]
 pub enum HostCommand {
     AuthoringCapabilities {},
     AuthoringBegin {

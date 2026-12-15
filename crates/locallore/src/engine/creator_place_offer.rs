@@ -1504,6 +1504,10 @@ pub(super) fn valid_line(step: &str, line: &str, relay: &RelayView, recipe: Crea
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass the witness and source inputs explicitly when building the record."
+)]
 pub(super) fn record(
     e: &Engine,
     speaker: &str,

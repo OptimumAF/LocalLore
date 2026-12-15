@@ -859,7 +859,7 @@ impl Store {
         )
         .map_err(|_| ArchiveError::Integrity)?;
         let source_database_schema_version =
-            crate::identity(&tx).map_err(|_| ArchiveError::Database)?.1;
+            crate::identity(tx).map_err(|_| ArchiveError::Database)?.1;
         let retired_branch_ids = if source_database_schema_version >= 3 {
             let mut query = tx.prepare(
                 "SELECT branch_id FROM branch_retention WHERE story_id=?1 ORDER BY branch_id LIMIT ?2",
@@ -899,7 +899,7 @@ impl Store {
                     story: story.into(),
                     branch: id.clone(),
                 };
-                let engine = turns::read_engine_retained(&tx, &scope)?.engine;
+                let engine = turns::read_engine_retained(tx, &scope)?.engine;
                 mixed |= engine.domain_version() == 2;
                 for record in engine
                     .canonical_records()

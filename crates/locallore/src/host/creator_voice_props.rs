@@ -15,7 +15,7 @@ const ABSTRACT: &str = "setup setups width size outline shape sides center centr
 const INTRODUCE: &str = "make making build building create creating construct constructing assemble assembling bring bringing supply supplying provide providing find finding locate locating borrow borrowing fetch fetching offer offering draw drawing improvise improvising";
 const EXISTENCE: &str = "have had found obtain obtained get got available find bring make build supply provide fetch borrow";
 
-fn head<'a>(tail: &'a [String]) -> Option<&'a str> {
+fn head(tail: &[String]) -> Option<&str> {
     let phrase = tail.iter().take(5).take_while(|w| {
         !in_list(w, BOUNDARY)
             && !in_list(w, SPATIAL)

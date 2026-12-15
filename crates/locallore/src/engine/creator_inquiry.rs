@@ -512,11 +512,10 @@ fn disclosure_question(expected_speaker: &str, draft: &str) -> Option<Vec<String
         return None;
     }
     let after = words(after).collect::<Vec<_>>();
-    if !after.is_empty()
-        && !(after.starts_with(&["i".into(), "want".into(), "to".into()])
-            && has(&after, &["separate", "mine", "credit", "attributed"])
-            && !has(&after, &["then", "actually", "now", "afterward"]))
-    {
+    let states_intention = after.starts_with(&["i".into(), "want".into(), "to".into()])
+        && has(&after, &["separate", "mine", "credit", "attributed"])
+        && !has(&after, &["then", "actually", "now", "afterward"]);
+    if !after.is_empty() && !states_intention {
         return None;
     }
     let question = question

@@ -36,11 +36,9 @@ fn fields(value: &Value, allowed: &[&str]) -> bool {
 }
 
 fn valid_witnessed_event(value: &Value) -> bool {
-    value.get("witnessed_event").is_none_or(|event| {
-        event
-            .as_u64()
-            .is_some_and(|n| n > 0 && n <= (1u64 << 53) - 1)
-    })
+    value
+        .get("witnessed_event")
+        .is_none_or(|event| event.as_u64().is_some_and(|n| n > 0 && n < (1u64 << 53)))
 }
 
 fn generated(value: &Value) -> bool {

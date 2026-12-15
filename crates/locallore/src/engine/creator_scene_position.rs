@@ -682,7 +682,7 @@ impl Engine {
             companion = true;
         }
         let target = &target[..end];
-        if !target.last().is_some_and(|word| word.len() >= 3)
+        if target.last().is_none_or(|word| word.len() < 3)
             || target.len() > 6
             || target.iter().any(|w| {
                 matches!(

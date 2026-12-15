@@ -656,11 +656,11 @@ fn report_permission(
             .iter()
             .position(|word| word == "if")
             .is_some_and(|index| {
-                !(current && reported_assent(&input[..index]))
-                    && !any(
+                !(current && reported_assent(&input[..index])
+                    || any(
                         &input[..index],
                         &["approved", "agreed", "gave", "allowed", "said", "yes"],
-                    )
+                    ))
             })
         || !(mentions(input, &plan.keeper_name)
             || any(input, &["she", "he", "her", "his", "they", "their"]))
@@ -809,6 +809,10 @@ fn asks_for_terms(input: &[String]) -> bool {
         || input.ends_with(&words("what do you need").collect::<Vec<_>>())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn resolve(
     engine: &Engine,
     state: &mut CreatorState,

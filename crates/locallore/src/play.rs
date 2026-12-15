@@ -761,8 +761,8 @@ fn validate_memory_context_record(
     }
     // Version 2 records preserve the existing raw-only Domain2 and recent
     // policy contract. A newer cached record uses its own explicit version.
-    if engine.domain_version() != 1 || policy == PlayContextPolicy::StateRecentTranscriptV1 {
-        if c.mode != PlayCoverageMode::Raw
+    if (engine.domain_version() != 1 || policy == PlayContextPolicy::StateRecentTranscriptV1)
+        && (c.mode != PlayCoverageMode::Raw
             || c.set_fallback_reason != Some(PlayMemoryFallback::Unsupported)
             || c.packets_used != 0
             || c.packets_fell_back != 0
@@ -770,10 +770,9 @@ fn validate_memory_context_record(
             || c.mandatory_fallback_packets != 0
             || c.covered_through != 0
             || c.raw_delta_after != 0
-            || c.cached_event_candidates != 0
-        {
-            return Err(Error::Narration);
-        }
+            || c.cached_event_candidates != 0)
+    {
+        return Err(Error::Narration);
     }
     Ok(())
 }

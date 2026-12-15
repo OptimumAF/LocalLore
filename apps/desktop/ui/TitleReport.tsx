@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 type ReportTarget = {
     title: string;
@@ -14,9 +14,27 @@ type ReportTarget = {
     publicEdition?: never;
 };
 
-export function TitleReport({ title, localReference, publicEdition, item, problem }: ReportTarget) {
-    const [category, setCategory] = useState("Broken or incompatible title");
-    const [description, setDescription] = useState("");
+const defaultReason = "Broken or incompatible title";
+
+export function TitleReport(current: ReportTarget) {
+    const reason = useRef<HTMLSelectElement>(null);
+    const [draft, setDraft] = useState<{
+        target: ReportTarget;
+        category: string;
+        description: string;
+    }>();
+    const target = draft?.target ?? current;
+    const { title, localReference, publicEdition, item, problem } = target;
+    const category = draft?.category ?? defaultReason;
+    const description = draft?.description ?? "";
+    const changed = item !== current.item || localReference !== current.localReference || problem !== current.problem;
+
+    function edit(category: string, description: string) {
+        setDraft(description || category !== defaultReason
+            ? { target, category, description }
+            : undefined);
+    }
+
     return (
         <details className="shell-title-report">
             <summary>
@@ -26,9 +44,27 @@ export function TitleReport({ title, localReference, publicEdition, item, proble
                 {problem ? "Prepare details about the failed import for support." : "Prepare this edition’s details for support."}
                 {" "}You decide whether to share the preview.
             </p>
+            {changed && (
+                <div>
+                    <p role="status">
+                        The item changed. This report still describes the earlier copy.
+                        Starting a new report clears your notes.
+                    </p>
+                    <button
+                        className="shell-secondary"
+                        type="button"
+                        onClick={() => {
+                            setDraft(undefined);
+                            reason.current?.focus();
+                        }}
+                    >
+                        Start a new report
+                    </button>
+                </div>
+            )}
             <label>
                 Reason
-                <select value={category} onChange={event => setCategory(event.target.value)}>
+                <select ref={reason} value={category} onChange={event => edit(event.target.value, description)}>
                     <option>Broken or incompatible title</option>
                     <option>Incorrect listing or advisory</option>
                     <option>Content or rights concern</option>
@@ -37,7 +73,7 @@ export function TitleReport({ title, localReference, publicEdition, item, proble
             <label>
                 What happened?
                 <textarea value={description} maxLength={800}
-                    onChange={event => setDescription(event.target.value)}
+                    onChange={event => edit(category, event.target.value)}
                     placeholder="Describe the issue without including private dialogue." />
             </label>
             <label>

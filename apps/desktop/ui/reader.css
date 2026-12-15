@@ -144,6 +144,10 @@
     scrollbar-color: #515154 var(--reader-ground);
 }
 
+.reader-shell .reader-history:focus-visible {
+    outline-offset: -2px;
+}
+
 .reader-shell .reader-story {
     display: grid;
     align-content: start;

@@ -1979,6 +1979,7 @@ function CreatorConversation({
                             onClick={() => {
                                 const pane = feed.current;
                                 if (!pane) return;
+                                pane.focus({ preventScroll: true });
                                 pane.scrollTop = pane.scrollHeight;
                                 setSourceReturn(null);
                                 rememberScroll(pane);

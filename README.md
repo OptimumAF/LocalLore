@@ -8,7 +8,7 @@ LocalLore is a single-player Windows story game. Ask someone what they saw, try 
 
 **Play in the background.** The local CLI and MCP adapter run the production reader and bundled model in a separate persistent profile. You can play through a terminal while somebody else uses the desktop. [Background player commands](docs/steam/BACKGROUND_PLAYER.md)
 
-**Build or contribute.** Start with the Windows player build and local-model instructions, then select an unclaimed task and propose a focused PR with verification. Use the license accompanying your exact source revision. Avery Fernandez retains upstream release authority. [Build from source](docs/steam/PLAY_AND_CREATE.md#build-the-windows-player) · [Contribution workflow](docs/ISSUE_WORKFLOW.md) · [Current license](LICENSE) · [Licensing decision #552](https://github.com/OptimumAF/LocalLore/issues/552)
+**Build or contribute.** Start with the Windows player build and local-model instructions, then select an unclaimed task and propose a focused PR with verification. Use the license accompanying your exact source revision. Avery Fernandez retains upstream release authority. [Windows contributor walkthrough](CONTRIBUTING.md#build-and-try-the-windows-player) · [Contribution workflow](docs/ISSUE_WORKFLOW.md) · [Current license](LICENSE) · [Licensing decision #552](https://github.com/OptimumAF/LocalLore/issues/552)
 
 The broader engine and Android work remains tracked in [roadmap #3](https://github.com/OptimumAF/LocalLore/issues/3). LocalLore is a working name awaiting clearance. Earlier setup evidence is preserved in [archive #2](https://github.com/OptimumAF/LocalLore/issues/2).
 

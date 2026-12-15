@@ -12,6 +12,39 @@ Community reviews and reproducible device measurements are useful even without c
 
 Use a fork and a feature branch. Do not request administrator access to make a normal contribution. No contributor gets merge or release rights automatically. The owner makes final upstream decisions.
 
+## Build and try the Windows player
+
+Use the [Windows source build guide](docs/steam/PLAY_AND_CREATE.md#build-the-windows-player) for the pinned tools, worker, model and package commands. Run them from the repository root in an x64 Visual Studio developer shell with the Windows SDK active. When starting from a plain Windows PowerShell process, restore standard executable discovery **before** initializing Visual Studio. Otherwise a restricted `PATHEXT` can leave the SDK libraries out of `LIB` and cause `LNK1181` for `kernel32.lib`. Substitute your installed Visual Studio edition and SDK version in this example.
+
+```powershell
+$env:PATHEXT = '.COM;.EXE;.BAT;.CMD;' + $env:PATHEXT
+$vsInstall = 'C:\Program Files\Microsoft Visual Studio\2022\Community'
+$sdkVersion = '10.0.19041.0'
+Import-Module "$vsInstall\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+Enter-VsDevShell -VsInstallPath $vsInstall -SkipAutomaticLocation -Arch amd64 -HostArch amd64 -DevCmdArguments "-winsdk=$sdkVersion"
+$sdkLibrary = $env:LIB -split ';' | Where-Object {
+    $_ -and (Test-Path -LiteralPath (Join-Path $_ 'kernel32.lib'))
+} | Select-Object -First 1
+if (-not $sdkLibrary) { throw 'Activate an installed x64 Windows SDK before building.' }
+```
+
+Extract the standalone ZIP and open **LocalLore Desktop.exe**, or use the terminal smoke test below with the pinned Node on `PATH` and [full Chromium installed for this checkout](docs/steam/BACKGROUND_PLAYER.md). The build leaves the matching renderer in `apps/desktop/dist`. Run from the same checkout, set `$installation` to your extracted directory and give the background player a separate profile directory on the physical D: drive.
+
+```powershell
+$installation = 'D:\LocalLore contributor\Portable player'
+$env:LOCALLORE_AGENT_ROOT = 'D:\LocalLore contributor\Background profiles'
+$env:LOCALLORE_AGENT_EXE = Join-Path $installation 'LocalLore Desktop.exe'
+$env:LOCALLORE_AGENT_DIST = Join-Path (Get-Location) 'apps\desktop\dist'
+node.exe apps/desktop/player.mjs contributor start
+node.exe apps/desktop/player.mjs contributor discover
+node.exe --% apps/desktop/player.mjs contributor title "{\"title\":\"The Last Seat Under Saturn\"}"
+node.exe apps/desktop/player.mjs contributor begin
+node.exe --% apps/desktop/player.mjs contributor send "{\"text\":\"Cleo, what do you know about the drawing before you go to the back row?\"}"
+node.exe apps/desktop/player.mjs contributor stop
+```
+
+The `--%` examples preserve the escaped JSON quotes when Windows PowerShell passes them to Node. Check the Send result for the saved turn ID and voice provenance. The [background player guide](docs/steam/BACKGROUND_PLAYER.md) covers saved turns, resuming and additional commands.
+
 ## Pull-request expectations
 
 Explain the problem and solution, reference ticket numbers and stable task IDs, include tests and exact results, and describe risks and limitations. Post verification and a PR link on each affected ticket; update user-facing docs and migration notes where needed. Use `Refs #N (Mxx.yy)` for partial milestone work so the PR does not auto-close the whole milestone. A screenshot is useful for UI work but not proof of persistence or inference correctness. Clearly distinguish fake-provider, emulator, desktop, and physical-device results.

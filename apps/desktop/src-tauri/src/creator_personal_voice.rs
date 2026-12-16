@@ -310,11 +310,101 @@ fn asks_word(question: &str) -> bool {
             "what did you catch",
             "what did i say",
             "what did i whisper",
+            "what did i call out",
+            "which words",
+            "what words",
+            "what was the word",
+            "what was my cue",
             "what reached you",
             "what did you make out",
         ]
         .iter()
         .any(|intro| q.starts_with(intro))
+}
+
+fn cue_follow_up(q: &str) -> bool {
+    asks_word(q)
+        && (q.starts_with("what did you hear me ")
+            || q.starts_with("what could you hear me ")
+            || q.starts_with("what did i ")
+            || q.starts_with("what was my cue")
+            || q.starts_with("what was the word")
+            || ((q.starts_with("what word") || q.starts_with("which word"))
+                && (q.contains(" i ") || q.contains(" reached ") || q.contains(" you ")))
+            || matches!(
+                q,
+                "what did you hear"
+                    | "what reached you"
+                    | "what did you catch"
+                    | "what did you hear just now"
+                    | "what did you hear just then"
+            ))
+}
+
+// Asking a second listener the same question doesn't replace the cue.
+// Stop at a change of subject, a new action or a different quotation.
+fn witnessed_cue(scene: &WayfindingScene) -> Option<&str> {
+    for line in &scene.shared_cue_context {
+        if let Some((word, _)) = spoken_cue(line) {
+            return Some(word);
+        }
+        let question = line.trim().strip_suffix('?')?;
+        if question.contains(['.', ';', '!', '?', '“', '"', '\n']) {
+            return None;
+        }
+        let follow_up = question
+            .split_once(',')
+            .filter(|(who, _)| {
+                scene
+                    .present_helpers
+                    .iter()
+                    .chain(std::iter::once(&scene.speaker))
+                    .any(|name| {
+                        who.trim().eq_ignore_ascii_case(name)
+                            || name
+                                .split_whitespace()
+                                .next()
+                                .is_some_and(|first| who.trim().eq_ignore_ascii_case(first))
+                    })
+            })
+            .map_or(question, |(_, q)| q.trim())
+            .to_lowercase();
+        if !cue_follow_up(&follow_up) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Keep the quote fixed. Only the listener's next question is open to
+/// invention. It grants no permission and cannot establish an outcome.
+fn cue_next_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    cue: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt = format!(
+        "You are {} at {}. {} Your priority: {}. Current scene: {}. The visitor asks {}. You just answered that you heard {}. Ask the visitor one short practical question in your own voice about what you should do with that cue. Let them choose. Use only what you know. Do not repeat the word or assume what happened.",
+        scene.speaker, scene.here, scene.own_persona,scene.disposition,json!(scene.evidence),json!(draft),json!(cue)
+    );
+    let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:80,
+        schema:Some(json!({"type":"object","additionalProperties":false,"required":["text"],
+            "properties":{"text":{"type":"string","pattern":r"^(Should I |Could I |Do you want me to |Would you like me to |What should I |Where should I |When should I |How should I )[a-z][^.!?\n]{5,95}[?]$"}}}))}).ok()?;
+    let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    if !line.ends_with('?')
+        || !spoken_question::displayable_speech(&line, &scene.own_persona)
+        || scene.assigns_self_as_other(&line)
+        || scene.unsupported_object(draft, &line).is_some()
+        || line.contains(['“', '”', '"'])
+    {
+        return None;
+    }
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":format!("I heard “{cue}.” {line}"),"original":draft})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }
 
 /// Reply as the witness, never as the performer. A previous private
@@ -354,22 +444,33 @@ pub(super) fn cue_recall(
     } else {
         let cue = if let Some((word, _)) = spoken_cue(draft).filter(|(_, q)| !q.is_empty()) {
             Some(word)
-        } else if question.as_deref().is_some_and(asks_word) {
-            scene
-                .prior_shared_line
-                .as_deref()
-                .and_then(spoken_cue)
-                .map(|c| c.0)
+        } else if question.as_deref().is_some_and(cue_follow_up) {
+            witnessed_cue(scene)
         } else {
             return None;
         };
         if let Some(cue) = cue {
+            if question.is_some()
+                && scene
+                    .shared_cue_context
+                    .first()
+                    .is_some_and(|s| spoken_cue(s).is_none())
+            {
+                if let Some(text) = cue_next_question(scene, draft, cue, &mut generate) {
+                    return Some(text);
+                }
+            }
             [
                 format!("I heard “{cue}.” Did I catch that at the right moment?"),
                 format!("“{cue}” reached me. I can't tell you who else heard it."),
             ]
         } else if question.as_deref().is_some_and(|q| {
-            q.ends_with("that time") || q.ends_with("just then") || q.ends_with("just now")
+            q.ends_with("that time")
+                || q.ends_with("just then")
+                || q.ends_with("just now")
+                || q.starts_with("what did you hear me ")
+                || q.starts_with("what did i whisper")
+                || q.starts_with("which word did i ")
         }) && !scene.recent.is_empty()
         {
             [
@@ -539,6 +640,22 @@ pub(super) fn interpret(
     {
         let request = &lower[..split];
         let player_part = &lower[split..];
+        // A request to choose or say something can itself be a job.
+        // Let the work interpreter decide both parts before a witnessed
+        // quotation supplies an answer to a question nobody asked.
+        if player_part.starts_with(" while i ")
+            && ["will you ", "can you ", "would you ", "could you "]
+                .iter()
+                .any(|lead| request.contains(lead))
+            && !["could you see ", "could you hear ", "do you remember "]
+                .iter()
+                .any(|lead| request.contains(lead))
+            && !player_part.split_whitespace().nth(2).is_some_and(|word| {
+                matches!(word, "was" | "did" | "had" | "went" | "watched" | "stood")
+            })
+        {
+            return None;
+        }
         if ["would you", "could you", "will you", "can you"]
             .iter()
             .any(|s| request.contains(s))

@@ -1379,6 +1379,16 @@ pub fn project_with_suggestion(
             )),
             _ => None,
         };
+        if work.step == "accept" && work.helper_task.ends_with(" for yourself") {
+            if let Some((_, summary)) = lead.as_mut().filter(|(source, _)| *source == work.source) {
+                *summary = format!(
+                    "{} agreed to {}. Your part: {}.",
+                    work.helper,
+                    work.helper_task.trim_end_matches(" for yourself"),
+                    work.player_task
+                );
+            }
+        }
         let lead_covers_stage = lead
             .as_ref()
             .is_some_and(|(source, _)| *source == work.source);

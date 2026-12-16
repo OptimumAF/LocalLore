@@ -447,6 +447,157 @@ struct Recipient {
     place: String,
 }
 impl Engine {
+    pub fn signal_choice(task: &str) -> bool {
+        let terms = work_terms(task.trim_end_matches(" for yourself"));
+        let [verb, modifiers @ .., object] = terms.as_slice() else {
+            return false;
+        };
+        matches!(verb.as_str(), "choose" | "pick" | "suggest" | "propose")
+            && matches!(object.as_str(), "signal" | "cue" | "gesture")
+            && modifiers.iter().all(|w| {
+                [
+                    "a", "one", "the", "quiet", "silent", "visual", "simple", "small",
+                ]
+                .contains(&w.as_str())
+            })
+    }
+
+    pub const SIGNAL_METHODS: [&'static str; 6] = [
+        "raise one finger",
+        "turn my palm over",
+        "nod once",
+        "touch my shoulder",
+        "open my hand slowly",
+        "draw a circle in the air",
+    ];
+
+    pub fn signal_idea(role: &WorkDivisionView) -> Option<&str> {
+        if role.step != "accept" || !Self::signal_choice(&role.helper_task) {
+            return None;
+        }
+        let method = role
+            .answer
+            .split_once(" I could ")?
+            .1
+            .strip_suffix(". You can change your mind.")?;
+        Self::SIGNAL_METHODS.contains(&method).then_some(method)
+    }
+    /// Only the actor's accepted, witnessed proposal can supply a movement.
+    /// The visitor can also retire just this tactic without abandoning the aim.
+    pub fn offered_signal_response(
+        role: &WorkDivisionView,
+        draft: &str,
+    ) -> Option<(&'static str, [String; 2])> {
+        if role.step != "accept"
+            || role.recipient.is_some()
+            || role.condition.is_some()
+            || role.relay.is_some()
+            || role.shift.is_some()
+            || !Self::signal_choice(&role.helper_task)
+        {
+            return None;
+        }
+        let method = Self::signal_idea(role)?;
+        let action = match method {
+            "raise one finger" => "raised one finger",
+            "turn my palm over" => "turned my palm over",
+            "nod once" => "nodded once",
+            "touch my shoulder" => "touched my shoulder",
+            "open my hand slowly" => "opened my hand slowly",
+            "draw a circle in the air" => "drew a circle in the air",
+            _ => return None,
+        };
+        let raw = normalized(draft);
+        let words = raw.trim().trim_end_matches(['.', '!', '?']).trim();
+        let (first, tail) = words.split_once('.').unwrap_or((words, ""));
+        if tail.is_empty()
+            || tail.trim().starts_with("i still want ") && !tail.contains(['.', ';', '?', '!'])
+        {
+            let phrase = first
+                .trim_start_matches("no, ")
+                .trim_start_matches("let's ")
+                .trim_start_matches("please ")
+                .trim_end_matches(" for now");
+            if [
+                "leave that cue out",
+                "drop that cue",
+                "drop the signal",
+                "skip the gesture",
+                "leave that out",
+                "skip that signal",
+                "don't show me",
+                "forget that gesture",
+                "drop that idea",
+            ]
+            .contains(&phrase)
+            {
+                return Some((
+                    "decline",
+                    [
+                        "I won't use it. Let's keep that part open.".into(),
+                        "I won't give that signal. We can try another way.".into(),
+                    ],
+                ));
+            }
+        }
+        let request = words
+            .split_once(',')
+            .filter(|(who, _)| {
+                role.helper
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| *who == first.to_lowercase())
+                    || *who == role.helper.to_lowercase()
+            })
+            .map_or(words, |(_, q)| q.trim());
+        let request = request
+            .trim_start_matches("yes, ")
+            .trim_start_matches("please ");
+        let request = ["could you ", "will you ", "would you ", "can you "]
+            .iter()
+            .find_map(|p| request.strip_prefix(p))
+            .unwrap_or(request)
+            .trim_start_matches("please ")
+            .trim_end_matches(" now");
+        let object = request
+            .strip_prefix("show me ")
+            .or_else(|| request.strip_prefix("demonstrate "))
+            .or_else(|| request.strip_prefix("try "))?;
+        if !matches!(
+            object,
+            "how you would do that"
+                | "how you'd do it"
+                | "how it works"
+                | "it"
+                | "that"
+                | "your idea"
+                | "what you mean"
+                | "what you have in mind"
+        ) && !["the ", "your ", "that ", "this "].iter().any(|p| {
+            object.strip_prefix(p).is_some_and(|s| {
+                matches!(
+                    s,
+                    "signal"
+                        | "cue"
+                        | "gesture"
+                        | "movement"
+                        | "quiet cue"
+                        | "hand signal"
+                        | "move"
+                )
+            })
+        }) {
+            return None;
+        }
+        Some((
+            "perform",
+            [
+                format!("I {action}. That's the cue I'd use."),
+                format!("I {action}. That's my cue."),
+            ],
+        ))
+    }
+
     /// A direct question about an accomplished act cannot create a new duty.
     pub fn asks_about_past_work(draft: &str, speaker: &str) -> bool {
         let Some((question, _)) = draft.split_once('?') else {
@@ -5451,7 +5602,14 @@ pub(super) fn accept(
         {
             return Err(Error::Rule);
         }
+        let signal_decision = recipe.proposed_signals()
+            && is_helper
+            && r.step == "decline"
+            && Engine::offered_signal_response(&visible, original).is_some_and(
+                |(step, choices)| step == r.step && choices.iter().any(|reply| reply == line),
+            );
         match (r.step.as_str(), visible.step.as_str()) {
+            ("decline", "accept") if signal_decision => {}
             ("accept" | "counter" | "decline", "counter") if is_helper => {}
             ("carry", "accept") if is_helper && visible.recipient_here => {}
             ("choose", "carry") if visible.recipient_here => {}
@@ -5630,17 +5788,25 @@ pub(super) fn accept(
         } else {
             exact_account || Engine::completed_agreed_work(line, task)
         };
-        if !checked_reply
-            || !r.observation_prompt
-                && !r.helper_observation
-                && !engine.matches_work_cue(
-                    original,
-                    speaker,
-                    audience,
-                    &rec,
-                    recipe,
-                    r.omits_brief_duration,
-                )
+        let demonstrates_offer = recipe.proposed_signals()
+            && !r.observation_prompt
+            && !r.helper_observation
+            && !r.omits_brief_duration
+            && Engine::offered_signal_response(&rec, original).is_some_and(|(stage, lines)| {
+                stage == "perform" && lines.iter().any(|item| item == line)
+            });
+        if !demonstrates_offer
+            && (!checked_reply
+                || !r.observation_prompt
+                    && !r.helper_observation
+                    && !engine.matches_work_cue(
+                        original,
+                        speaker,
+                        audience,
+                        &rec,
+                        recipe,
+                        r.omits_brief_duration,
+                    ))
         {
             return Err(Error::Rule);
         }

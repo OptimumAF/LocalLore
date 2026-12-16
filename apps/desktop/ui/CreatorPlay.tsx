@@ -926,6 +926,7 @@ function CreatorConversation({
         : "Local dialogue unavailable · Your draft stays here";
     const direct = title.kind === "character";
     const [invited, setInvited] = useState<string[]>([]);
+    const [draftSource, setDraftSource] = useState<{ speaker: string; session: string; revision: number }>();
     const cast = creatorCast(title, history?.creator?.direction, history?.timedVisitor);
     const actor = history?.actor ?? cast[0];
     const character = cast.find(({ id }) => id === characterId) ?? actor;
@@ -933,6 +934,10 @@ function CreatorConversation({
     const present = cast.filter((person) =>
         creatorActorHere(person, actor.placeId, history?.scheduledActorPresence),
     );
+    const otherDraft = draftSource && !composerLocked && !interpreting &&
+        draftSource.session === session?.session && draftSource.revision === session.revision
+        ? present.find(person => person.id === draftSource.speaker)
+        : undefined;
     const listeners = present
         .filter(
             (person) => person.id !== actor.id && invited.includes(person.id),
@@ -983,7 +988,10 @@ function CreatorConversation({
         void saveDraft(readerDraft, draftKey.current, actor, false, next);
     }
     function address(person: CreatorActor) {
-        if (!history || composerLocked || !draftKey.current) return;
+        if (!history || !session || composerLocked || !draftKey.current || person.id === actor.id) return;
+        setDraftSource(draft.trim()
+            ? { speaker: actor.id, session: session.session, revision: session.revision }
+            : undefined);
         setInvited([]);
         setHistory({ ...history, actor: person });
         void saveDraft(
@@ -998,6 +1006,21 @@ function CreatorConversation({
             false,
             [],
         );
+    }
+
+    function useOtherDraft() {
+        const key = draftKey.current;
+        if (!otherDraft || !key || composerLocked) return;
+        if (draft) {
+            focusDraft.current = true;
+            address(otherDraft);
+            return;
+        }
+        const text = readLocalDraft(key).text[draftSlots(title, otherDraft).reply];
+        if (!text) return;
+        setDraftSource(undefined);
+        focusDraft.current = true;
+        void saveDraft({ text, pending: null });
     }
 
     const readDestination = (text: string) => creatorWrittenDestination(
@@ -1398,7 +1421,7 @@ function CreatorConversation({
                 composer.current.scrollTop = edit.scroll;
             }
         }
-    }, [session, opening]);
+    }, [session, opening, actor.id, draft]);
     useLayoutEffect(() => {
         if (!interpreting || !focusInterpretation.current) return;
         focusInterpretation.current = false;
@@ -2386,6 +2409,13 @@ function CreatorConversation({
                                     )}
                                 </div>
                                 {status}
+                                {otherDraft && (
+                                    <div className="reader-navigation authored-reader-navigation">
+                                        <button type="button" className="reader-jump" onClick={useOtherDraft}>
+                                            {draft ? "Return to" : "Copy"} my draft for {otherDraft.name}
+                                        </button>
+                                    </div>
+                                )}
                                 {needsNewGoal &&
                                     !/^\s*my (?:new )?goal is to(?:\s|$)/i.test(
                                         draft,

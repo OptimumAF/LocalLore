@@ -126,6 +126,62 @@ fn timed_arrival(events: &[AcceptedEvent]) -> Option<(&str, &str, u64)> {
     })
 }
 
+fn player_action_witnesses<'a>(
+    player: &'a str,
+    speaker: &'a str,
+    audience: &'a BTreeSet<String>,
+    witnesses: &BTreeSet<String>,
+) -> Vec<&'a str> {
+    if !witnesses.contains(player) {
+        return Vec::new();
+    }
+    // The accepted intent establishes which participants the player addressed.
+    // Other witness IDs can include observers the player has never met.
+    std::iter::once(player)
+        .chain(std::iter::once(speaker).filter(|id| *id != player))
+        .chain(
+            audience
+                .iter()
+                .map(String::as_str)
+                .filter(|id| *id != player && *id != speaker),
+        )
+        .filter(|id| witnesses.contains(*id))
+        .collect()
+}
+
+fn display_action_witnesses<'a>(
+    engine: &'a Engine,
+    shown: &DisplayReceipt<'_>,
+    source: u64,
+) -> Option<Vec<&'a str>> {
+    let (_, speaker, audience) = shown
+        .receipt
+        .request()
+        .intent
+        .addressed_dialogue()
+        .filter(|_| shown.complete())?;
+    let event = shown
+        .events
+        .iter()
+        .find(|event| event.sequence() == source)?;
+    let player = &engine.seed().player;
+    let names = player_action_witnesses(player, speaker, audience, event.witnesses())
+        .into_iter()
+        .filter_map(|id| {
+            if id == player {
+                Some("You")
+            } else {
+                engine
+                    .state()
+                    .actors
+                    .get(id)
+                    .map(|actor| actor.name.as_str())
+            }
+        })
+        .collect::<Vec<_>>();
+    (!names.is_empty()).then_some(names)
+}
+
 fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Error> {
     let player = &engine.seed().player;
     let receipt = shown.receipt;
@@ -200,9 +256,14 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
             .get_mut("gameplay")
             .and_then(Value::as_array_mut)
         {
-            for row in rows {
+            for (effect, row) in effects.gameplay.iter().zip(rows) {
                 if player_claim && row["kind"] == "lead" && row["title"] == "Shared observation" {
                     row["title"] = json!("Player claim");
+                }
+                if effect.demonstration.is_some() || effect.practical.is_some() {
+                    if let Some(names) = display_action_witnesses(engine, shown, effect.source) {
+                        row["event_witnesses"] = json!(names);
+                    }
                 }
                 if let Some(work) = row.get_mut("division").and_then(Value::as_object_mut) {
                     work.remove("shift");
@@ -399,6 +460,23 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_witnesses_require_direct_observation_and_a_player_known_participant() {
+        let audience = ["player".into(), "fern".into(), "sol".into(), "morel".into()].into();
+        let witnesses = [
+            "player".into(),
+            "fern".into(),
+            "morel".into(),
+            "hidden-observer".into(),
+        ]
+        .into();
+        assert_eq!(
+            player_action_witnesses("player", "fern", &audience, &witnesses),
+            vec!["player", "fern", "morel"]
+        );
+        assert!(player_action_witnesses("absent-player", "fern", &audience, &witnesses).is_empty());
+    }
 
     #[test]
     fn whole_turn_requires_every_event_and_original_scope() {

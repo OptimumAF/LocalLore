@@ -84,7 +84,9 @@ impl WitnessedResult {
         .any(|w| line.contains(w));
         // A demonstrated movement belongs to the player. A paraphrase
         // that omits the actor can silently reverse the observation.
-        self.demonstration.as_deref().is_none_or(|motion| line.contains(&motion.to_lowercase()))
+        self.demonstration
+            .as_deref()
+            .is_none_or(|motion| line.contains(&motion.to_lowercase()))
             && !answer.ends_with('?')
             && voice_relevance(&topic, &self.detail) >= 2
             && (!bounded || keeps_limit)

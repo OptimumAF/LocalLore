@@ -426,7 +426,9 @@ pub(super) fn grounded_route(
     if invites_companion(scene, draft) {
         return Intent::Recruit;
     }
-    if super::opening_question::direct_placement_question(&scene.speaker, draft) {
+    if super::opening_question::direct_placement_question(&scene.speaker, draft)
+        || super::opening_question::direct_location_or_placement_question(&scene.speaker, draft)
+    {
         return Intent::Talk;
     }
     let described = meaning.to_lowercase();

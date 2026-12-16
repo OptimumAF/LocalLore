@@ -694,20 +694,45 @@ impl OpeningAnswer<'_> {
 }
 
 /// Use the attributed movement verbatim. The player decides what it meant.
-pub(super) fn witnessed_gesture<'a>(motion:&'a str, speaker:&str, draft:&str)->Option<OpeningAnswer<'a>> {
+pub(super) fn witnessed_gesture<'a>(
+    motion: &'a str,
+    speaker: &str,
+    draft: &str,
+) -> Option<OpeningAnswer<'a>> {
     let question = question_for_speaker(speaker, draft)?.to_lowercase();
-    let subject = ["do you remember ", "can you recall ", "did you see ", "do you recall ", "did you notice "]
-        .iter().find_map(|p|question.strip_prefix(p))?;
-    if !motion.starts_with("you ") || motion.len()>140 ||
-        !tokens(subject).any(|w|w=="i" || w=="my") ||
-        tokens(subject).any(|w|matches!(w,"not"|"if"|"instead"|"but"|"why"|"when"|"where")) ||
-        !tokens(subject).any(|w| w.len()>=3 && !matches!(w,"the"|"your"|"you"|"with"|"was"|"that") && tokens(motion).any(|m|m.eq_ignore_ascii_case(w))) {
+    let subject = [
+        "do you remember ",
+        "can you recall ",
+        "did you see ",
+        "do you recall ",
+        "did you notice ",
+    ]
+    .iter()
+    .find_map(|p| question.strip_prefix(p))?;
+    if !motion.starts_with("you ")
+        || motion.len() > 140
+        || !tokens(subject).any(|w| w == "i" || w == "my")
+        || tokens(subject).any(|w| {
+            matches!(
+                w,
+                "not" | "if" | "instead" | "but" | "why" | "when" | "where"
+            )
+        })
+        || !tokens(subject).any(|w| {
+            w.len() >= 3
+                && !matches!(w, "the" | "your" | "you" | "with" | "was" | "that")
+                && tokens(motion).any(|m| m.eq_ignore_ascii_case(w))
+        })
+    {
         return None;
     }
-    Some(OpeningAnswer{fact:motion,options:[
-        format!("I remember what I saw: {motion}. What did you mean by it?"),
-        format!("I saw that {motion}. Should I watch for it again?")
-    ]})
+    Some(OpeningAnswer {
+        fact: motion,
+        options: [
+            format!("I remember what I saw: {motion}. What did you mean by it?"),
+            format!("I saw that {motion}. Should I watch for it again?"),
+        ],
+    })
 }
 
 pub(super) fn answer(
@@ -1142,7 +1167,10 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
     };
     let (verb, phrase) = phrase.split_once(' ')?;
     let placement_verb = match kind {
-        PlacementQuestionKind::Actor => matches!(verb, "left" | "put" | "set" | "placed" | "laid" | "slid" | "tucked" | "slipped"),
+        PlacementQuestionKind::Actor => matches!(
+            verb,
+            "left" | "put" | "set" | "placed" | "laid" | "slid" | "tucked" | "slipped"
+        ),
         _ => placement_infinitive(verb),
     };
     if !placement_verb {
@@ -1272,16 +1300,20 @@ fn witnessed_place(placement: &str, pointed: Option<&str>) -> Option<String> {
 // Read a personal account only from a single closing quotation attached to
 // a named cue. The cue may resolve "that clip", but the account remains the
 // witness's description of an earlier act.
-fn opening_witness_location<'a>(
+pub(super) fn opening_witness_location<'a>(
     opening: &'a str,
     speaker: &str,
     question: &str,
 ) -> Option<OpeningAnswer<'a>> {
-    let (asked_actor, target, asked_place) = if let Some((actor, target))=witness_location_target(question) {
-        (Some(actor),target,None)
+    let (asked_actor, target, asked_place) = if let Some((actor, target)) =
+        witness_location_target(question)
+    {
+        (Some(actor), target, None)
     } else {
-        let (target,place,PlacementQuestionKind::Actor)=placement_question(question)? else {return None;};
-        (None,target,place)
+        let (target, place, PlacementQuestionKind::Actor) = placement_question(question)? else {
+            return None;
+        };
+        (None, target, place)
     };
     let opening = opening.trim_end();
     let close = opening.chars().next_back()?;
@@ -1320,8 +1352,19 @@ fn opening_witness_location<'a>(
             .all(|word| word.starts_with(char::is_uppercase))
         || matches!(
             witness,
-            "I" | "You" | "He" | "She" | "They" | "We" | "It" | "The" | "A" | "An"
-                | "Someone" | "Nobody" | "Anyone" | "Everybody"
+            "I" | "You"
+                | "He"
+                | "She"
+                | "They"
+                | "We"
+                | "It"
+                | "The"
+                | "A"
+                | "An"
+                | "Someone"
+                | "Nobody"
+                | "Anyone"
+                | "Everybody"
         )
     {
         return None;
@@ -1340,16 +1383,24 @@ fn opening_witness_location<'a>(
         // Do not silently change a specific manner of placement. Generic
         // "put" may refer to any witnessed placement.
         if asked_actor.is_none() {
-            let past=question.strip_prefix("who ")?.split_once(' ')?.0;
-            if !matches!(past,"put"|"left"|"placed"|"set") && !matches!((past,verb),
-                ("slid","slide")|("slipped","slip")|("laid","lay")|("tucked","tuck")) { return None; }
+            let past = question.strip_prefix("who ")?.split_once(' ')?.0;
+            if !matches!(past, "put" | "left" | "placed" | "set")
+                && !matches!(
+                    (past, verb),
+                    ("slid", "slide") | ("slipped", "slip") | ("laid", "lay") | ("tucked", "tuck")
+                )
+            {
+                return None;
+            }
         }
         let location = rest.match_indices(' ').find_map(|(split, _)| {
             placement_phrase_matches(&rest[..split], target)
                 .then(|| witnessed_place(&rest[split + 1..], pointed))
                 .flatten()
         })?;
-        if asked_place.is_some_and(|asked| !placement_matches(&location,asked)) {return None;}
+        if asked_place.is_some_and(|asked| !placement_matches(&location, asked)) {
+            return None;
+        }
         Some((fact, actor, verb, location))
     });
     let (fact, actor, verb, location) = answers.next()?;
@@ -1358,7 +1409,13 @@ fn opening_witness_location<'a>(
     }
     if !witness.eq_ignore_ascii_case(speaker) {
         if asked_actor.is_none() {
-            return Some(OpeningAnswer { fact: beat, options: [format!("{witness} described it. Ask them who they saw."), format!("I can’t give you a firsthand account. I’d ask {witness}.")] });
+            return Some(OpeningAnswer {
+                fact: beat,
+                options: [
+                    format!("{witness} described it. Ask them who they saw."),
+                    format!("I can’t give you a firsthand account. I’d ask {witness}."),
+                ],
+            });
         }
         return Some(OpeningAnswer {
             fact: beat,

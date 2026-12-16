@@ -83,10 +83,16 @@ fn considered_advice(
     scene: &WayfindingScene,
     draft: &str,
     action: &str,
+    conditional: bool,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prompt=format!("You are {}. {} Situation: {}. Facts you can use: {}. Recent words: {}. Question: {}. They are weighing the evidence for a choice. Decide whether they should wait, leave the choice reversible, or check first. Propose one concrete way to learn what the evidence means. Mention a person, object or place FROM THE SCENE. Do not discuss availability, repeat their decision or invent facts. Speak directly, as one short suggestion.",
-        scene.speaker, scene.own_persona, json!(scene.opening_evidence),json!(scene.evidence),json!(scene.recent),json!(draft));
+    let prompt = if conditional {
+        format!("Speak as {}. {}. Recent shared conversation: {}. Here: {}. The player asks {}. You cannot assume anyone must {}. Suggest one small practical check before anyone decides. Use a concrete detail from your own recent work. Speak in your voice. Do not invent a rule, people, supplies or a result. Give only a short suggestion beginning I'd or Could we.",
+            scene.speaker, scene.own_persona, json!(scene.recent), json!(scene.current_place), json!(draft), json!(action))
+    } else {
+        format!("You are {}. {} Situation: {}. Facts you can use: {}. Recent words: {}. Question: {}. They are weighing the evidence for a choice. Decide whether they should wait, leave the choice reversible, or check first. Propose one concrete way to learn what the evidence means. Mention a person, object or place FROM THE SCENE. Do not discuss availability, repeat their decision or invent facts. Speak directly, as one short suggestion.",
+        scene.speaker, scene.own_persona, json!(scene.opening_evidence),json!(scene.evidence),json!(scene.recent),json!(draft))
+    };
     let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:92,
         schema:Some(json!({"type":"object","additionalProperties":false,"required":["stance","text"],
             "properties":{"stance":{"enum":["wait","provisional","check"]},
@@ -123,12 +129,23 @@ fn considered_advice(
         return None;
     }
     let named = named_parties::tokens(&line);
-    let sources = named_parties::tokens(&format!(
-        "{} {} {}",
-        scene.opening_evidence.as_deref().unwrap_or(""),
-        scene.evidence.join(" "),
-        scene.recent.join(" ")
-    ));
+    let sources = if conditional {
+        // The player can introduce the condition. Its objects may be used in
+        // a suggestion, without recording the hypothetical as an observation.
+        named_parties::tokens(&format!(
+            "{} {} {}",
+            scene.recent.join(" "),
+            scene.here,
+            draft
+        ))
+    } else {
+        named_parties::tokens(&format!(
+            "{} {} {}",
+            scene.opening_evidence.as_deref().unwrap_or(""),
+            scene.evidence.join(" "),
+            scene.recent.join(" ")
+        ))
+    };
     let target = named_parties::tokens(action);
     if !named.iter().any(|w| {
         w.len() >= 4
@@ -166,6 +183,78 @@ fn considered_advice(
             && !target.contains(w)
     }) {
         return None;
+    }
+    if conditional {
+        // A shared noun alone can't ground an unrelated test. The model can
+        // choose a fresh operation, but concrete descriptors after that verb
+        // must be traceable to the shared scene, location or hypothetical.
+        let unsupported = named.iter().skip(2).any(|term| {
+            term.chars().count() >= 4
+                && !sources.contains(term)
+                && !matches!(
+                    term.as_str(),
+                    "anything"
+                        | "something"
+                        | "else"
+                        | "what"
+                        | "where"
+                        | "which"
+                        | "that"
+                        | "there"
+                        | "could"
+                        | "would"
+                        | "should"
+                        | "does"
+                        | "will"
+                        | "work"
+                        | "like"
+                        | "before"
+                        | "after"
+                        | "first"
+                        | "again"
+                        | "then"
+                        | "whether"
+                        | "with"
+                        | "this"
+                        | "from"
+                        | "their"
+                        | "your"
+                        | "them"
+                        | "they"
+                        | "both"
+                        | "together"
+                        | "each"
+                        | "same"
+                        | "other"
+                        | "instead"
+                        | "still"
+                        | "more"
+                        | "another"
+                        | "compare"
+                        | "confirm"
+                        | "confirming"
+                        | "decide"
+                        | "check"
+                        | "want"
+                )
+        });
+        // A suggestion must add a grounded next step, never a new obligation.
+        if [
+            " must ",
+            " need to ",
+            " have to ",
+            " required ",
+            " will ",
+            " already ",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+            || unsupported
+            || lower.contains(&action.to_lowercase())
+        {
+            return None;
+        }
+        return Some(format!("I wouldn't assume anyone has to {action}. {line}"));
     }
     Some(format!("{stance} {line}"))
 }
@@ -260,6 +349,68 @@ fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(
     }
 }
 
+// Asking whether an option would be compulsory is neither a request to do
+// it nor a lookup about a named object. Preserve the player's own description
+// of the possible cost. Never turn the condition into a fact or a promise.
+fn conditional_requirement<'a>(speaker: &str, draft: &'a str) -> Option<(&'a str, [String; 2])> {
+    let question = opening_question::question_for_speaker(speaker, draft)?;
+    if question.contains(['“', '”', '"', ':']) {
+        return None;
+    }
+    let folded = question.to_ascii_lowercase();
+    let lower = folded.trim();
+    let lower = lower
+        .split_once(',')
+        .filter(|(aside, _)| matches!(aside.trim(), "wait" | "so" | "but" | "hang on" | "then"))
+        .map_or(lower, |(_, rest)| rest.trim());
+    let clause = if let Some(condition) = lower.strip_prefix("if ") {
+        let (given, ask) = condition.split_once(',')?;
+        if given.trim().is_empty() {
+            return None;
+        }
+        ask.trim()
+    } else {
+        let (ask, given) = lower.split_once(" if ")?;
+        if given.trim().is_empty() {
+            return None;
+        }
+        ask.trim()
+    };
+    let (modal, rest) = clause.split_once(' ')?;
+    if !matches!(modal, "will" | "would" | "do" | "does" | "could" | "might") {
+        return None;
+    }
+    let (subject, action) = [
+        " have to ",
+        " need to ",
+        " be required to ",
+        " be forced to ",
+    ]
+    .iter()
+    .find_map(|sep| rest.split_once(sep))?;
+    let action = action.trim();
+    if subject.is_empty()
+        || subject.split_whitespace().count() > 5
+        || action.is_empty()
+        || action.chars().count() > 68
+        || clause.contains([',', '“', '”'])
+        || clause.contains(" or ")
+    {
+        return None;
+    }
+    // Recover original casing, including proper names, from the same ASCII-folded slice.
+    let start = folded.find(clause)? + clause.len() - action.len();
+    let action = &question[start..start + action.len()];
+    let advice = match subject {
+        "i" | "we" | "you" => "Let's check the terms before we commit.",
+        _ => "I'd explain what we know and ask what they want to do.",
+    };
+    Some((action, [
+        format!("I wouldn't assume anyone has to {action}. {advice}"),
+        format!("Before anyone has to {action}, I'd ask who sets that condition. I can't decide it for them."),
+    ]))
+}
+
 pub(super) fn decision_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -269,16 +420,25 @@ pub(super) fn decision_answer(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let consultation = sharing_consultation(scene, draft);
+    let requirement = conditional_requirement(&scene.speaker, draft);
     let advice = advice_on_evidence(&scene.speaker, draft);
     if inspection.is_none()
         && consultation.is_none()
         && advice.is_none()
+        && requirement.is_none()
         && !asks_for_decision(scene, draft)
     {
         return None;
     }
-    if let Some(action) = advice.filter(|_| inspection.is_none() && consultation.is_none()) {
-        if let Some(line) = considered_advice(scene, draft, action, &mut generate) {
+    if let Some(action) = requirement
+        .as_ref()
+        .map(|(action, _)| *action)
+        .or(advice)
+        .filter(|_| inspection.is_none() && consultation.is_none())
+    {
+        if let Some(line) =
+            considered_advice(scene, draft, action, requirement.is_some(), &mut generate)
+        {
             if let Some(answer) =
                 checked_advice(draft, &line, "Ask for a decision", profile, &checked)
             {
@@ -370,6 +530,8 @@ pub(super) fn decision_answer(
                 format!("Check with {person} first. Let them say what they want passed on."),
             ]
         }
+    } else if let Some((_, lines)) = requirement {
+        lines
     } else if personal_choice {
         [
             "I wouldn’t decide for them from this alone. I’d let them see it and choose.".into(),
@@ -377,8 +539,12 @@ pub(super) fn decision_answer(
         ]
     } else if let (Some(_), Some(person)) = (advice, scene.present_helpers.first()) {
         [
-            format!("I wouldn’t rely on that alone. Ask {person} what they’d check before deciding."),
-            format!("I’d keep that open. Let’s ask {person} for a second opinion before we decide."),
+            format!(
+                "I wouldn’t rely on that alone. Ask {person} what they’d check before deciding."
+            ),
+            format!(
+                "I’d keep that open. Let’s ask {person} for a second opinion before we decide."
+            ),
         ]
     } else if let Some(limit) = relevant_limit {
         [

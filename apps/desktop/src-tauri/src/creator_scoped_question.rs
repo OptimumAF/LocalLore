@@ -375,6 +375,11 @@ pub(super) fn decision_answer(
             "I wouldn’t decide for them from this alone. I’d let them see it and choose.".into(),
             "Show them what we know, then let them tell us what works for them.".into(),
         ]
+    } else if let (Some(_), Some(person)) = (advice, scene.present_helpers.first()) {
+        [
+            format!("I wouldn’t rely on that alone. Ask {person} what they can see from where they stand."),
+            format!("I’d keep that open. Let’s ask {person} for a second opinion before we decide."),
+        ]
     } else if let Some(limit) = relevant_limit {
         [
             format!("{limit} I’d check the actual condition before deciding."),

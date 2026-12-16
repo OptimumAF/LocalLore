@@ -1664,6 +1664,7 @@ pub(super) fn hypothetical_question(draft: &str) -> bool {
         && [
             "what would happen if ",
             "what could happen if ",
+            "what happens if ",
             "what if i ",
             "what if we ",
         ]
@@ -1713,15 +1714,16 @@ pub(super) fn answer_hypothetical(
     let raw = generate(request(
         Role::Narrator,
         prompt,
-        json!({"text":{"type":"string","minLength":8,"maxLength":160}}),
+        json!({"text":{"type":"string","pattern":r"^(I|We|You|They|That|It) (could|might|would) [^.!?\n]{6,133}[.]$"}}),
         &["text"],
     ))
     .ok()?;
     let line = spoken_reply(&raw, draft, &scene.speaker)?;
     let lower = line.to_lowercase();
-    if !lower
-        .split_whitespace()
-        .any(|word| matches!(word, "could" | "might" | "would"))
+    if scene.unsupported_object(draft, &line).is_some()
+        || !lower
+            .split_whitespace()
+            .any(|word| matches!(word, "could" | "might" | "would"))
         || lower.contains("i will")
         || lower.contains("i'll")
     {

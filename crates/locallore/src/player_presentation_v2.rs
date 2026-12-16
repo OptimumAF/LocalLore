@@ -426,7 +426,17 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                 "Work account"
                 | "Advice about the account"
                 | "Account needs checking"
-                | "Attributed account" => effect.agreement,
+                | "Attributed account"
+                | "Recalls the player’s view"
+                | "Role carried out"
+                | "Role declined"
+                | "Visual cue recalled"
+                | "What the duty established"
+                | "Agreed inspection status"
+                | "Views compared"
+                | "Comparison recalled"
+                | "Invitation record"
+                | "Completed assignment" => effect.agreement,
                 _ if effect.division.as_ref().is_some_and(|d| d.relay.is_some()) => {
                     effect.agreement
                 }

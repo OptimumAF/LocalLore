@@ -1095,7 +1095,7 @@ impl Engine {
                 .fixture_in_current_scene(speaker, &fixture)
                 .then_some(motion);
         }
-        Self::visible_player_action(draft)
+        Self::literal_player_action(draft)
     }
 
     /// Confirm that literal contact names a fixture already visible in the
@@ -1213,27 +1213,27 @@ impl Engine {
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
     }
-    pub fn visible_player_action(text: &str) -> Option<String> {
+    fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)
             .or_else(|| physical_clauses(text, current_posture))
             .or_else(|| physical_clauses(text, positioned_motion))
     }
-    pub(crate) fn shows_gesture(text: &str) -> bool {
-        Self::visible_player_action(text).is_some()
-            || physical_clauses(text, counted_gesture).is_some()
+    pub fn counted_player_signal(text: &str) -> Option<String> {
+        physical_clauses(text, counted_gesture)
+    }
+    pub fn visible_player_action(text: &str) -> Option<String> {
+        Self::literal_player_action(text).or_else(|| Self::counted_player_signal(text))
     }
     pub(in crate::engine) fn recorded_player_motion(
         text: &str,
         recipe: CreatorRecipe,
     ) -> Option<String> {
         if recipe.situated_advice() {
-            return Self::visible_player_action(text).or_else(|| {
-                if recipe.counted_references() {
-                    physical_clauses(text, counted_gesture)
-                } else {
-                    None
-                }
-            });
+            return if recipe.counted_references() {
+                Self::visible_player_action(text)
+            } else {
+                Self::literal_player_action(text)
+            };
         }
         if recipe.positioned_motion() {
             return physical_clauses(text, movement)

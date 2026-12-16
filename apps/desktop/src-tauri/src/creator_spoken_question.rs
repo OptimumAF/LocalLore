@@ -1637,6 +1637,38 @@ pub(super) fn respond_to_motion(
             "Visible demonstration",
         ));
     }
+    // The count is visible. Its purpose and any agreement to act on it are not.
+    // Keep questions on the dialogue path below, including requests for help.
+    if !speech.contains('?')
+        && locallore::engine::Engine::counted_player_signal(draft).as_deref() == Some(motion)
+    {
+        let prompt = format!(
+            "You are {} in {}. {} You saw this: {}. The player says {}. Should you check when to respond to their signal (timing), try to see it from farther away (distance), or ask to rehearse it (practice)? Pick a next question without committing anyone.",
+            scene.speaker, scene.here, scene.disposition, json!(motion), json!(speech)
+        );
+        let raw = generate(request(
+            Role::Narrator,
+            prompt,
+            json!({"response":{"enum":["timing","distance","practice"]}}),
+            &["response"],
+        ))
+        .ok()?;
+        let selection: Value = serde_json::from_str(&raw).ok()?;
+        let question = match selection["response"].as_str()? {
+            "timing" => "Do I act the moment I see it, or wait for you to finish?",
+            "distance" => "Could we check whether I can see that from farther back?",
+            "practice" => "Can we try that once together before anyone relies on it?",
+            _ => return None,
+        };
+        let line = format!("I saw that {motion}. {question}");
+        let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
+        let text = format!("Open scene: {wire}");
+        return (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some((
+            text,
+            "Check the signal",
+            "Scene conversation",
+        ));
+    }
     let mut prompt = if speech.contains('?') {
         format!(
             "You are {}, speaking to the visitor in {}. {}\nThe visitor just spoke to you: {}. Their gesture: {}.\nReply directly to them, in character. Make a choice about their proposal, or answer the question. Say what would help you, or what specific condition has to change. Speak only for yourself.",

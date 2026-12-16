@@ -872,6 +872,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 || matches!(effect.kind,locallore::engine::CreatorGameplayKind::Returned | locallore::engine::CreatorGameplayKind::Fulfilled | locallore::engine::CreatorGameplayKind::Learned | locallore::engine::CreatorGameplayKind::Applied) || effect.kind==locallore::engine::CreatorGameplayKind::Setback && effect.title!="Work still open") {
                 return fallback(Fallback::Grounded);
             }
+            if !player_moves() && !explicit_wait && scene.division.is_none()
+                && current_record.as_ref().is_none_or(|e|matches!(e.kind,
+                    locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
+            {
+                if let Some(text) = wayfinding::discuss_limits(&scene,&draft,|r|attempt.generate(r)) {
+                    let label="Discuss a possibility without performing it";
+                    if current() && checked_answer(&text,label).is_some_and(|e|e.title=="Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             if !explicit_wait && !player_moves()
                 && current_record.as_ref().is_none_or(|e| e.kind==locallore::engine::CreatorGameplayKind::Lead)
             {

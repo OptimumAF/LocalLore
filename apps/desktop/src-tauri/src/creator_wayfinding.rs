@@ -271,12 +271,79 @@ pub(super) fn practice_clause(scene: &WayfindingScene, draft: &str) -> Option<St
         })
 }
 
+/// These are conversational boundaries, not a new prop, a commitment or
+/// a performed trial. Accept only a single clause with no second action.
+pub(super) fn discuss_limits(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let sentence = draft.trim().trim_end_matches(['.', '?', '!']);
+    if sentence.contains(['.', '?', ';', '!', '"', '“', '”']) {
+        return None;
+    }
+    let words = tokens(sentence);
+    if words.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "and" | "but" | "then" | "instead" | "unless" | "after" | "before"
+        )
+    }) {
+        return None;
+    }
+    let acts = |s: &str| locallore::engine::Engine::visible_player_action(s).is_some();
+    let lower = sentence.to_lowercase();
+    let options = if let Some((condition, response)) =
+        lower.strip_prefix("if ").and_then(|s| s.split_once(','))
+    {
+        if !draft.trim_end().ends_with('?')
+            || !response.trim().starts_with("would you ")
+            || !acts(condition.split(" at ").next()?)
+        {
+            return None;
+        }
+        vec![
+            "What would you like me to do when I see that signal?".to_owned(),
+            "Would you show me the signal once before I agree?".to_owned(),
+            "I could try. How long would you hold the signal?".to_owned(),
+        ]
+    } else {
+        if draft.contains('?')
+            || !words
+                .windows(3)
+                .any(|w| w == ["i", "won", "t"] || w == ["i", "will", "not"])
+        {
+            return None;
+        }
+        let (name, _) = scene.props.iter().find(|(name, uses)| {
+            let needle = tokens(name);
+            !needle.is_empty()
+                && words.windows(needle.len()).any(|w| w == needle)
+                && uses
+                    .iter()
+                    .any(|op| tokens(op).first().is_some_and(|w| words.contains(w)))
+        })?;
+        vec![
+            format!("All right. What would you like to try without the {name}?"),
+            format!("We can leave the {name} alone. Do you want to talk it through?"),
+            format!("I won't press you on the {name}. Would you rather just watch?"),
+        ]
+    };
+    choose_response(
+        scene,
+        draft,
+        &options,
+        "Consider the player’s limit without assuming an agreement.",
+        generate,
+    )
+}
+
 /// A request to rehearse with a local tool is not permission to recruit
 /// a traveling companion, spend anything or perform the trial.
 pub(super) fn local_rehearsal(
     scene: &WayfindingScene,
     draft: &str,
-    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let (request, rest) = draft.split_once('?')?;
     let words = tokens(request);
@@ -309,12 +376,35 @@ pub(super) fn local_rehearsal(
         format!("Let's take it slowly. What should I watch for when you try the {tool}?"),
         format!("Before we try the {tool}, how will you signal me to stop?"),
     ];
+    let focus = format!(
+        "The {} permits {}. What detail do you need before a rehearsal?",
+        tool,
+        json!(uses)
+    );
+    choose_response(scene, draft, &options, &focus, generate)
+}
+fn choose_response(
+    scene: &WayfindingScene,
+    draft: &str,
+    options: &[String],
+    focus: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
     let schema = json!({"type":"object","properties":{"reply":{"enum":options}},
         "additionalProperties":false,"required":["reply"]});
     let raw = generate(Generation {
-        role: Role::Narrator, max_tokens: 64, schema: Some(schema),
-        prompt:format!("You are {}. {}. Here in {}, the {} permits {}. The player asks {}. What detail do you need before a rehearsal? Don't imply it has been performed.",scene.speaker,scene.disposition,scene.here,tool,json!(uses),json!(draft)),
-    }).ok()?;
+        role: Role::Narrator,
+        max_tokens: 64,
+        schema: Some(schema),
+        prompt: format!(
+            "You are {}. {}. Here in {}, {focus} The player says {}. Don’t imply a trial happened.",
+            scene.speaker,
+            scene.disposition,
+            scene.here,
+            json!(draft)
+        ),
+    })
+    .ok()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
     let line = options
         .iter()

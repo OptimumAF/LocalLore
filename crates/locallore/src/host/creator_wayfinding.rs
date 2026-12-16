@@ -200,6 +200,95 @@ fn witnessed_scheduled_arrival(engine: &Engine, speaker: &str) -> Option<(String
     })
 }
 
+// Resolve "what did I put on ...?" from a witnessed exchange. A mention
+// elsewhere, even in the same room, cannot establish who placed anything.
+fn witnessed_placement(
+    engine: &Engine,
+    speaker: &str,
+    here: &str,
+    audience: &BTreeSet<String>,
+    draft: &str,
+) -> Option<(String, Vec<String>)> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['.', ';', '?', '!', '\n']) {
+        return None;
+    }
+    let tokens = |s: &str| {
+        words(s)
+            .filter(|w| !matches!(w.as_str(), "the" | "an" | "a"))
+            .collect::<Vec<_>>()
+    };
+    let q = tokens(question);
+    let [what, did, who, motion, prep, place @ ..] = q.as_slice() else {
+        return None;
+    };
+    let placement = |word: &str| matches!(word, "put" | "set" | "place" | "lay");
+    if what != "what"
+        || did != "did"
+        || who != "i"
+        || !placement(motion)
+        || !matches!(
+            prep.as_str(),
+            "on" | "under" | "in" | "beside" | "behind" | "by" | "near"
+        )
+        || place.is_empty()
+    {
+        return None;
+    }
+    let player = &engine.seed().player;
+    let mut found = None;
+    for beat in engine.state().creator.as_ref()?.open_scenes.iter().rev() {
+        if beat.speaker != speaker || beat.location != here || !audience.is_subset(&beat.audience) {
+            continue;
+        }
+        let Some(detail) = &beat.detail else { continue };
+        let name = tokens(detail);
+        if name.is_empty()
+            || !tokens(&beat.line)
+                .windows(name.len())
+                .any(|span| span == name)
+        {
+            continue;
+        }
+        let witnessed = |e: &crate::contracts::AcceptedEvent| {
+            e.witnesses().contains(player) && audience.is_subset(e.witnesses())
+        };
+        let receipt = engine.receipts().iter().rev().find(|r| {
+            r.events().iter().any(|e| {
+                e.sequence() == beat.source
+                    && witnessed(e)
+                    && matches!(e.outcome(), crate::contracts::Effect::CreatorDialogue(_))
+            })
+        })?;
+        let matches = receipt.events().iter().any(|e| {
+            let crate::contracts::Effect::Said(claim) = e.outcome() else {
+                return false;
+            };
+            if &claim.speaker != player || claim.source >= beat.source || !witnessed(e) {
+                return false;
+            }
+            let deed = claim.text.split(['.', ';', '!', '\n']).next().unwrap_or("");
+            let action = tokens(deed);
+            matches!(action.as_slice(), [i, verb, rest @ ..] if i == "i" && placement(verb)
+                && !deed.contains('?') && rest.strip_prefix(name.as_slice()) == Some(&q[4..]))
+        });
+        if matches {
+            if found.is_some_and(|prior| prior != detail) {
+                return None;
+            }
+            found = Some(detail);
+        }
+    }
+    let item = found?;
+    Some((
+        "Scene conversation".into(),
+        vec![
+            format!("It was the {item}."),
+            format!("I remember the {item}."),
+        ],
+    ))
+}
+
 fn own_detail_acknowledgment(
     engine: &Engine,
     speaker: &str,
@@ -601,7 +690,8 @@ impl Host {
             own_suggestion: engine.own_suggestion_followup(speaker, &audience, draft),
             inquiry: engine
                 .creator_scoped_inquiry(speaker, &audience, draft)
-                .map(|answer| (answer.validated_title().to_owned(), answer.lines)),
+                .map(|answer| (answer.validated_title().to_owned(), answer.lines))
+                .or_else(|| witnessed_placement(engine, speaker, here, &audience, draft)),
             observation_under_constraint: character.observation_under_constraint,
             personal_words,
             witnessed_prompt,

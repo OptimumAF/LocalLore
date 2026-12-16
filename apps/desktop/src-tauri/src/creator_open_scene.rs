@@ -58,6 +58,13 @@ pub(super) struct SceneReading {
 }
 
 impl SceneReading {
+    pub fn includes_placement(&self, draft: &str) -> bool {
+        self.act == Act::Observe
+            && self.has_purpose
+            && self.has_detail
+            && placed_before_goal(draft).is_some()
+    }
+
     pub fn changes_course(&self) -> bool {
         self.has_detail
             || self.has_purpose
@@ -200,7 +207,12 @@ fn supported_visible_position(line: &str, scene: &WayfindingScene, draft: &str) 
             .split(|ch: char| !ch.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .map(str::to_lowercase)
-            .filter(|word| !matches!(word.as_str(), "the" | "a" | "an" | "its"))
+            .filter(|word| {
+                !matches!(
+                    word.as_str(),
+                    "the" | "a" | "an" | "its" | "is" | "was" | "are" | "were"
+                )
+            })
             .collect::<Vec<_>>();
         words
             .windows(3)
@@ -210,6 +222,9 @@ fn supported_visible_position(line: &str, scene: &WayfindingScene, draft: &str) 
                     "above" | "overhead" => "above",
                     "behind" => "behind",
                     "inside" => "inside",
+                    "in" if matches!(part[2].as_str(), "front" | "back" | "corner" | "middle") => {
+                        "in"
+                    }
                     _ => return None,
                 };
                 Some((part[0].clone(), relation, part[2].clone()))
@@ -395,22 +410,24 @@ fn retained_by_player(draft: &str, line: &str) -> bool {
     relates(retained) && !relates(offer)
 }
 
+const PURPOSE_PREFIXES: &[&str] = &[
+    "i'd sooner ",
+    "i’d sooner ",
+    "i would sooner ",
+    "i'd rather ",
+    "i’d rather ",
+    "i would rather ",
+    "my aim is to ",
+    "my goal is to ",
+    "my priority is ",
+    "i want to ",
+    "i'd like to ",
+    "i’d like to ",
+];
+
 fn personal_purpose(draft: &str) -> Option<&str> {
     let text = draft.to_ascii_lowercase();
-    for prefix in [
-        "i'd sooner ",
-        "i’d sooner ",
-        "i would sooner ",
-        "i'd rather ",
-        "i’d rather ",
-        "i would rather ",
-        "my aim is to ",
-        "my goal is to ",
-        "my priority is ",
-        "i want to ",
-        "i'd like to ",
-        "i’d like to ",
-    ] {
+    for &prefix in PURPOSE_PREFIXES {
         if let Some(start) = text.rfind(prefix) {
             let rest = draft[start + prefix.len()..].trim();
             let clause = rest.split(['.', '?', '!', '\n']).next()?.trim();
@@ -466,6 +483,26 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
             .filter_map(|delimiter| lower.find(delimiter))
             .min()
             .unwrap_or(clause.len());
+            // Plans and preferences describe future work. Preserve anything
+            // actually placed before the intention in the same clause.
+            let end = PURPOSE_PREFIXES
+                .iter()
+                .copied()
+                .chain([
+                    "i intend to ",
+                    "i plan to ",
+                    "i hope to ",
+                    "i will ",
+                    "i’ll ",
+                    "i'll ",
+                    "we plan to ",
+                    "we want to ",
+                    "we will ",
+                ])
+                .filter_map(|prefix| lower[..end].find(prefix))
+                .filter(|&at| at == 0 || lower[..at].ends_with(char::is_whitespace))
+                .min()
+                .unwrap_or(end);
             for phrase in detail_phrases(&clause[..end]) {
                 if !phrase.is_empty() && !phrases.contains(&phrase) {
                     phrases.push(phrase);
@@ -895,6 +932,16 @@ pub(super) fn discuss_reported_plan(
 
 // Asking to talk, even with a following preference, does not perform an
 // observation. Leave actions and less explicit wording to ordinary planning.
+pub(super) fn hypothetical_question(draft: &str) -> bool {
+    let text = draft.trim().to_ascii_lowercase();
+    let Some(question) = text.strip_suffix('?') else {
+        return false;
+    };
+    !question.contains(['.', '!', '?', ';', '\n'])
+        && question.starts_with("what would ")
+        && (question.contains(" if i ") || question.contains(" if we "))
+}
+
 fn asks_to_talk(draft: &str) -> bool {
     let lower = draft.to_lowercase();
     let mut speech_question = false;
@@ -936,6 +983,31 @@ fn asks_to_talk(draft: &str) -> bool {
     speech_question
 }
 
+// The goal parser can claim the entire turn even when the first sentence
+// places a prop. Admit only a single, completed placement and a separate
+// intention. Never turn a plan, question or conditional into an observation.
+fn placed_before_goal(draft: &str) -> Option<&str> {
+    let (deed, plan) = draft.split_once(['.', '!', ';', '\n'])?;
+    let lower = deed.trim().to_lowercase();
+    let spoken = plan.trim().trim_end_matches(['.', '!']);
+    if !["i place ", "i put ", "i set ", "i lay "]
+        .iter()
+        .any(|lead| lower.starts_with(lead))
+        || lower.contains(['?', ',', '"', '“', '”'])
+        || [" if ", " unless ", " and ", " would "]
+            .iter()
+            .any(|word| lower.contains(word))
+        || spoken.contains(['.', '!', '?', ';', '\n'])
+        || !PURPOSE_PREFIXES
+            .iter()
+            .any(|prefix| spoken.to_lowercase().starts_with(prefix))
+        || personal_purpose(spoken).is_none()
+    {
+        return None;
+    }
+    Some(deed.trim())
+}
+
 pub(super) fn propose(
     scene: &WayfindingScene,
     draft: &str,
@@ -945,8 +1017,19 @@ pub(super) fn propose(
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
-    let speech = asks_to_talk(draft);
-    let proposed: Proposal = if speech {
+    let speech = asks_to_talk(draft) || hypothetical_question(draft);
+    let placement = placed_before_goal(draft);
+    let proposed: Proposal = if let Some(deed) = placement {
+        let choices = detail_slate(scene, deed, &shared);
+        let [_, prop] = choices.as_slice() else {
+            return None;
+        };
+        Proposal {
+            act: Act::Observe,
+            detail: prop.clone(),
+            purpose: String::new(),
+        }
+    } else if speech {
         Proposal {
             act: Act::Respond,
             detail: String::new(),
@@ -1065,7 +1148,23 @@ pub(super) fn propose(
     } else {
         ""
     };
-    let subject = if !detail.is_empty() {
+    // A question followed by an explanation still needs an answer. Keep
+    // the whole draft in the prompt and the player's purpose in the record.
+    let question = draft
+        .split_inclusive(['.', '!', ';', '?', '\n'])
+        .map(str::trim)
+        .find(|part| part.len() > 1 && part.ends_with('?'))
+        .filter(|_| explicit.is_some() && detail.is_empty());
+    if question.is_some()
+        && act == Act::Observe
+        && !scene.agreed_player_attempt
+        && !performs_display
+    {
+        act = Act::Respond;
+    }
+    let subject = if let Some(question) = question {
+        question
+    } else if !detail.is_empty() {
         detail
     } else if !purpose.is_empty() {
         purpose
@@ -1076,12 +1175,17 @@ pub(super) fn propose(
         Act::Delegate => {
             "Decide whether to take this job. Say what you personally are willing to do or decline."
         }
+        Act::Respond if hypothetical_question(draft) => "This is hypothetical. Explain what you would do. Nobody has performed or agreed to anything.",
+        Act::Respond if question.is_some_and(|q| q.to_ascii_lowercase().contains(" you ")) => {
+            "Answer the question FIRST. Say whether you are willing, give your terms, or decline. The player's plan is still future. Do not claim anyone has acted or anyone else is present."
+        }
         Act::Wait => {
             "Speak as yourself. Say what YOU want to do with this time. Use I or me for yourself. Do not describe anyone else thinking, speaking, finishing or leaving."
         }
         Act::Withdraw | Act::Finish => {
             "Respond to the player's choice to leave the activity or end this episode."
         }
+        Act::Observe if !detail.is_empty() => "React to the object the player just presented. Do not invent who made it, what it contains, or the result of a future task. Say what you could check.",
         Act::Observe => "Respond to what the player presents. If the observation has no established result, say what you could check. Do not infer where an object is or assert a result from the mere attempt.",
         _ => "Answer the particular question or observation from your own perspective.",
     };

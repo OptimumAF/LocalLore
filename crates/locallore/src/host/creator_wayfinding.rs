@@ -1080,6 +1080,40 @@ pub(super) fn gratitude_only(draft: &str, speaker: &str) -> bool {
         })
 }
 
+// Describing a signal while speaking does not itself ask the listener to join.
+// Keep interpretation available for requests made alongside the movement.
+fn gesture_without_request(text: &str) -> bool {
+    Engine::shows_gesture(text)
+        && !text.contains('?')
+        && !words(text).any(|w| {
+            matches!(
+                w.as_str(),
+                "ask"
+                    | "invite"
+                    | "please"
+                    | "join"
+                    | "come"
+                    | "help"
+                    | "let"
+                    | "lets"
+                    | "you"
+                    | "could"
+                    | "would"
+                    | "will"
+                    | "can"
+                    | "together"
+                    | "follow"
+                    | "accompany"
+                    | "stay"
+                    | "bring"
+                    | "take"
+                    | "keep"
+                    | "with"
+                    | "need"
+            )
+        })
+}
+
 impl WayfindingScene {
     /// Check a whole phrase within one source the current audience can use.
     pub fn has_established_detail(&self, detail: &str) -> bool {
@@ -1121,7 +1155,7 @@ impl WayfindingScene {
             Goal => ("Set my goal", format!("My goal is to {}", terms?)),
             Decline => ("Leave this job", format!("I leave this job to {}", terms?)),
             Recruit => {
-                if gratitude_only(draft, &self.speaker) {
+                if gratitude_only(draft, &self.speaker) || gesture_without_request(draft) {
                     return None;
                 }
                 let mode = match read.decision.as_str() {

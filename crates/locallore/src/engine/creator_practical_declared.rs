@@ -307,6 +307,28 @@ fn reference(
     let placements =
         "at in on beneath beside under above along against across below behind around near from";
     let positions: Vec<Vec<_>> = sources.iter().map(|s| tokens(s)).collect();
+    if recipe.counted_references() {
+        // An explicit pair of surfaces belongs to the named tool. "Both"
+        // alone can occur anywhere in the opening and is never a location.
+        let name = tokens(&tool.name);
+        for (at, pair) in input.windows(3).enumerate() {
+            if matches!(pair[0].as_str(), "both" | "two")
+                && matches!(pair[1].as_str(), "edges" | "ends" | "sides")
+                && pair[2] == "of"
+                && at > 0
+                && placements.split_whitespace().any(|p| p == input[at - 1])
+            {
+                let object = &input[at + 3..];
+                let object = match object {
+                    [article, tail @ ..] if article == "the" => tail,
+                    _ => object,
+                };
+                if !name.is_empty() && object.starts_with(&name) {
+                    return Some(format!("two {} of the {}", pair[1], name.join(" ")));
+                }
+            }
+        }
+    }
     if recipe.prepares_comparison() && any(input, "reference mark against") {
         // The reference can be a visible part of a shared object. Confirm
         // the object from the scene, with no claim about a measured result.
@@ -360,6 +382,13 @@ fn reference(
             .collect();
         for length in (1..=tail.len().min(4)).rev() {
             for candidate in tail.windows(length) {
+                if recipe.counted_references()
+                    && candidate.last().is_some_and(|last| {
+                        matches!(last.as_str(), "both" | "either" | "each" | "two")
+                    })
+                {
+                    continue;
+                }
                 if !candidate
                     .last()
                     .is_some_and(|last| informative(last) && !excluded.contains(last))

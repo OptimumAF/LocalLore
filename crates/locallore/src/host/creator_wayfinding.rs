@@ -1225,6 +1225,20 @@ impl WayfindingScene {
         .then_some(aim)
     }
 
+    pub fn assigns_self_as_other(&self, reply: &str) -> bool {
+        let Some(name) = self.speaker.split_whitespace().next() else {
+            return false;
+        };
+        let words: Vec<_> = words(reply).collect();
+        words.windows(2).any(|p| {
+            p[1].eq_ignore_ascii_case(name)
+                && matches!(
+                    p[0].as_str(),
+                    "need" | "want" | "ask" | "tell" | "let" | "have" | "help" | "with"
+                )
+        })
+    }
+
     pub fn has_player_goal(&self) -> bool {
         self.active_player_goal.is_some()
     }

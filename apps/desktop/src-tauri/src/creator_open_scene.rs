@@ -986,6 +986,43 @@ pub(super) fn hypothetical_question(draft: &str) -> bool {
         && (question.contains(" if i ") || question.contains(" if we "))
 }
 
+// A courtesy after a question gives the other speaker the floor. Asking
+// to wait an interval, wait for an event, or skip ahead stays actionable.
+fn awaits_reply(draft: &str) -> bool {
+    let Some((_, tail)) = draft.rsplit_once('?') else {
+        return false;
+    };
+    let lower = tail
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .to_lowercase()
+        .replace('’', "'");
+    let Some(rest) = [
+        "i'll wait ",
+        "i wait ",
+        "we'll wait ",
+        "we wait ",
+        "i will wait ",
+        "we will wait ",
+    ]
+    .iter()
+    .find_map(|p| lower.strip_prefix(p)) else {
+        return false;
+    };
+    matches!(
+        rest,
+        "for you to answer" | "for you to reply" | "for you to respond"
+    ) || rest.strip_prefix("for ").is_some_and(|s| {
+        let mut parts = s.split_whitespace();
+        matches!(parts.next(), Some("an" | "a" | "your" | "the"))
+            && matches!(
+                parts.next(),
+                Some("answer" | "reply" | "response" | "thoughts" | "opinion")
+            )
+            && parts.next().is_none()
+    })
+}
+
 fn asks_to_talk(draft: &str) -> bool {
     let lower = draft.to_lowercase();
     let mut speech_question = false;
@@ -1061,7 +1098,7 @@ pub(super) fn propose(
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
-    let speech = asks_to_talk(draft) || hypothetical_question(draft);
+    let speech = asks_to_talk(draft) || hypothetical_question(draft) || awaits_reply(draft);
     let placement = placed_before_goal(draft);
     let proposed: Proposal = if let Some(deed) = placement {
         let choices = detail_slate(scene, deed, &shared);
@@ -1202,7 +1239,7 @@ pub(super) fn propose(
         .split_inclusive(['.', '!', ';', '?', '\n'])
         .map(str::trim)
         .find(|part| part.len() > 1 && part.ends_with('?'))
-        .filter(|_| explicit.is_some() && detail.is_empty());
+        .filter(|_| (explicit.is_some() || awaits_reply(draft)) && detail.is_empty());
     if question.is_some()
         && act == Act::Observe
         && !scene.agreed_player_attempt
@@ -1226,6 +1263,7 @@ pub(super) fn propose(
             "Decide whether to take this job. Say what you personally are willing to do or decline."
         }
         Act::Respond | Act::Observe if stated.is_some() => "The first part explains the player’s aim. Answer the request that follows. Tell them whether you would try it and what you need, or offer another approach. You have not yet tried the idea.",
+        Act::Respond if awaits_reply(draft) => "They are waiting for your answer, not moving time forward. Answer the question with a possible next step using a known detail. Do not claim an action happened.",
         Act::Respond if hypothetical_question(draft) => "This is hypothetical. Explain what you would do. Nobody has performed or agreed to anything.",
         Act::Respond if question.is_some_and(|q| q.to_ascii_lowercase().contains(" you ")) => {
             "Answer the question FIRST. Say whether you are willing, give your terms, or decline. The player's plan is still future. Do not claim anyone has acted or anyone else is present."
@@ -1261,6 +1299,10 @@ pub(super) fn propose(
         })
         .ok()?;
         if let Some(spoken) = spoken_line(&result, draft, scene) {
+            if scene.assigns_self_as_other(&spoken) {
+                correction = format!("You ARE {}. Say what you would try using I. The visitor is the person you call you.",scene.speaker);
+                continue;
+            }
             if stated.is_some()
                 && [
                     "i'm checking",

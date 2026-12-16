@@ -11,7 +11,7 @@ const SPATIAL: &str = "in at on onto inside into beneath under underneath behind
 const HANDLE: &str = "use using take hold holding place put set lift carry move push pull roll turn tilt adjust attach fasten rest lay slide bring open close hand touch grasp pick lean mount hang prop support lower raise aim point angle rotate";
 const SUBJECT_VERB: &str = "reach fit collapse bend catch contain blocks obstructs affects changes falls casts makes shows meets stays stops gets would should could can may might will seems looks hangs appears";
 const BOUNDARY: &str = "a an the this that these those my your our its their and or as if when while then so before after in out up down back there here for by at of to with without which who whose where how can could may might would should will does do did is are was were be being been has have had s flat upright steady together apart";
-const ABSTRACT: &str = "setup setups width size outline shape sides center centre middle top bottom first second original changed difference amount length interval reading readings comparison comparisons spacing range way time meantime end beginning start moment point way case basis result results response question answers answer permission credit difference distance height position location angle curvature pressure weight direction observation evidence account report condition trial procedure measurement work idea view chance path way idea cue sign choice voice pause moment sound nod gesture hand finger step question look side meaning change detail part space option consequences possibility outcome";
+const ABSTRACT: &str = "setup setups width size outline shape sides center centre middle top bottom first second original changed difference amount length interval reading readings comparison comparisons spacing range way time meantime end beginning start moment point way case basis result results response question answers answer permission credit difference distance height position location angle curvature pressure weight direction observation evidence account report condition trial procedure measurement work idea view chance path cue sign choice voice pause sound nod gesture hand finger step look side meaning change detail part space option consequences possibility outcome";
 const INTRODUCE: &str = "make making build building create creating construct constructing assemble assembling bring bringing supply supplying provide providing find finding locate locating borrow borrowing fetch fetching offer offering draw drawing improvise improvising";
 const EXISTENCE: &str = "have had found obtain obtained get got available find bring make build supply provide fetch borrow";
 
@@ -75,7 +75,7 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         let handling = in_list(&pair[0], HANDLE) || in_list(&pair[0], "with via");
         let definite = in_list(&pair[1], "the this that these those");
         let instrument = in_list(&pair[1], "a an")
-            && (handling || spatial || in_list(&pair[0], "of see saw notice noticed"));
+            && (handling || spatial || in_list(&pair[0], "of see saw notice noticed s is was"));
         if !(definite && (proposal || spatial || handling || perception) || instrument) {
             continue;
         }

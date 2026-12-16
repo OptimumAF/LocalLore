@@ -464,6 +464,12 @@ pub(super) fn interpret(
         for _ in 0..2 {
             let raw = generate(request.clone()).ok()?;
             let spoken = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+            if scene.assigns_self_as_other(&spoken) {
+                request
+                    .prompt
+                    .push_str(" Speak as yourself using I, not your name.");
+                continue;
+            }
             if let Some(object) = scene.unsupported_object(draft, &spoken) {
                 request.prompt.push_str(&format!(" There is no source for {object:?}. Use only the shared evidence {} and this question. Admit uncertainty if needed.",json!(scene.evidence)));
                 continue;

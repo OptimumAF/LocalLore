@@ -310,11 +310,70 @@ fn asks_word(question: &str) -> bool {
             "what did you catch",
             "what did i say",
             "what did i whisper",
+            "what did i call out",
+            "which words",
+            "what words",
+            "what was the word",
+            "what was my cue",
             "what reached you",
             "what did you make out",
         ]
         .iter()
         .any(|intro| q.starts_with(intro))
+}
+
+fn cue_follow_up(q: &str) -> bool {
+    asks_word(q)
+        && (q.starts_with("what did you hear me ")
+            || q.starts_with("what could you hear me ")
+            || q.starts_with("what did i ")
+            || q.starts_with("what was my cue")
+            || q.starts_with("what was the word")
+            || ((q.starts_with("what word") || q.starts_with("which word"))
+                && (q.contains(" i ") || q.contains(" reached ") || q.contains(" you ")))
+            || matches!(
+                q,
+                "what did you hear"
+                    | "what reached you"
+                    | "what did you catch"
+                    | "what did you hear just now"
+                    | "what did you hear just then"
+            ))
+}
+
+// Asking a second listener the same question doesn't replace the cue.
+// Stop at a change of subject, a new action or a different quotation.
+fn witnessed_cue(scene: &WayfindingScene) -> Option<&str> {
+    for line in &scene.shared_cue_context {
+        if let Some((word, _)) = spoken_cue(line) {
+            return Some(word);
+        }
+        let question = line.trim().strip_suffix('?')?;
+        if question.contains(['.', ';', '!', '?', '“', '"', '\n']) {
+            return None;
+        }
+        let follow_up = question
+            .split_once(',')
+            .filter(|(who, _)| {
+                scene
+                    .present_helpers
+                    .iter()
+                    .chain(std::iter::once(&scene.speaker))
+                    .any(|name| {
+                        who.trim().eq_ignore_ascii_case(name)
+                            || name
+                                .split_whitespace()
+                                .next()
+                                .is_some_and(|first| who.trim().eq_ignore_ascii_case(first))
+                    })
+            })
+            .map_or(question, |(_, q)| q.trim())
+            .to_lowercase();
+        if !cue_follow_up(&follow_up) {
+            return None;
+        }
+    }
+    None
 }
 
 /// Reply as the witness, never as the performer. A previous private
@@ -354,12 +413,8 @@ pub(super) fn cue_recall(
     } else {
         let cue = if let Some((word, _)) = spoken_cue(draft).filter(|(_, q)| !q.is_empty()) {
             Some(word)
-        } else if question.as_deref().is_some_and(asks_word) {
-            scene
-                .prior_shared_line
-                .as_deref()
-                .and_then(spoken_cue)
-                .map(|c| c.0)
+        } else if question.as_deref().is_some_and(cue_follow_up) {
+            witnessed_cue(scene)
         } else {
             return None;
         };
@@ -369,7 +424,12 @@ pub(super) fn cue_recall(
                 format!("“{cue}” reached me. I can't tell you who else heard it."),
             ]
         } else if question.as_deref().is_some_and(|q| {
-            q.ends_with("that time") || q.ends_with("just then") || q.ends_with("just now")
+            q.ends_with("that time")
+                || q.ends_with("just then")
+                || q.ends_with("just now")
+                || q.starts_with("what did you hear me ")
+                || q.starts_with("what did i whisper")
+                || q.starts_with("which word did i ")
         }) && !scene.recent.is_empty()
         {
             [

@@ -29,9 +29,10 @@ pub struct WayfindingScene {
     pub opening_belongs_to_speaker: bool,
     #[serde(skip)]
     pub last_shared_movement: Option<String>,
-    /// Only the immediately preceding player utterance, and only for the same witnesses.
+    /// Consecutive player lines, newest first, for short cue follow-ups.
+    /// Never cross a receipt the whole current audience did not hear.
     #[serde(skip)]
-    pub prior_shared_line: Option<String>,
+    pub shared_cue_context: Vec<String>,
     #[serde(skip)]
     pub shared_demonstrations: Vec<(u64, String)>,
     #[serde(skip)]
@@ -858,15 +859,23 @@ impl Host {
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,
-            prior_shared_line: engine.receipts().last().and_then(|r| {
-                r.events().iter().find_map(|event| {
+            shared_cue_context: engine
+                .receipts()
+                .iter()
+                .rev()
+                .take(6)
+                .map_while(|r| {
+                    // Inspect the player's actual utterance, never an NPC's
+                    // reply or a model's quotation of something heard earlier.
+                    let event = r.events().iter().find(|event| {
+                        matches!(event.outcome(), Effect::Said(line) if line.speaker == seed.player)
+                    })?;
                     let Effect::Said(line) = event.outcome() else {
                         return None;
                     };
-                    (shared(event) && line.speaker == seed.player && line.text.len() <= 600)
-                        .then(|| line.text.clone())
+                    (shared(event) && line.text.len() <= 600).then(|| line.text.clone())
                 })
-            }),
+                .collect(),
             shared_demonstrations,
             surface_contact: engine
                 .creator_surface_contact(speaker, draft)

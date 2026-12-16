@@ -153,7 +153,7 @@ pub(in super::super) fn answer(
             );
         }
     }
-    if chooses_time_passage(draft) {
+    if chooses_time_passage(draft) || opening_question::after_topic_change(draft).is_some() {
         return None;
     }
     // A player can start a scene by putting words in a prop's mouth or
@@ -190,13 +190,26 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
-    let revision = prior.is_some()
-        && [
-            "make ", "give ", "change ", "try ", "swap ", "keep ", "replace ", "another ", "let ",
-        ]
-        .iter()
-        .any(|lead| last_clause.starts_with(lead));
+    let revision = prior.is_some_and(|(setup, line)| {
+        let story = named_parties::tokens(&format!("{setup} {line}"));
+        named_parties::tokens(draft).iter().any(|w| {
+            w.len() > 3
+                && !matches!(
+                    w.as_str(),
+                    "what" | "that" | "with" | "have" | "this" | "from" | "them" | "your"
+                )
+                && story.contains(w)
+        }) || lower.contains("make it ")
+            || lower.contains("change it ")
+    }) && [
+        "make ", "give ", "change ", "try ", "swap ", "keep ", "replace ", "another ", "let ",
+    ]
+    .iter()
+    .any(|lead| last_clause.starts_with(lead));
     let real_question = [
+        "can you ",
+        "would you ",
+        "could you ",
         "who ",
         "did ",
         "what did ",
@@ -243,7 +256,7 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|p| lower.contains(p));
-    let open = if revision && mixed && !draft.contains('?') && !yielding {
+    let open = if revision && !draft.contains('?') && !yielding {
         false
     } else if explicit && yielding && excerpt.is_some() {
         true
@@ -302,13 +315,19 @@ pub(in super::super) fn answer(
         // surrounding action as context without making the named listener
         // into the character who is supposed to be speaking.
         let ask = excerpt.filter(|s| s.ends_with('?')).unwrap_or(draft);
-        format!("Invent a vivid, funny line of dialogue for a puppet show. Previous line: {}. Setup: {}. The director asks: {}. Write the line itself. Answer in the first person as the imaginary creature or object. Make up one unexpected detail like a place, food or sound. Never name the director or the actors. No quotation marks or introduction.", json!(seed),json!(draft),json!(ask))
+        format!("Writing game. Previous line: {}. Player's setup: {}. Request: {}. Invent something funny. First choose a NEW surprising image that fits the request in image. Then use it in one short line of actual dialogue or action in reply. Give the creative answer, not a comment on it.", json!(seed),json!(draft),json!(ask))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
     let schema = json!({"type":"object","additionalProperties":false,
         "properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{6,132}[.!?]$"#}},"required":["reply"]});
-    for pass in ["", " Make it fresh, vivid and short."] {
+    let schema = if explicit {
+        schema
+    } else {
+        json!({"type":"object","additionalProperties":false,
+            "properties":{"image":{"type":"string","maxLength":36},"reply":schema["properties"]["reply"]},"required":["image","reply"]})
+    };
+    for pass in ["", " Try a different idea and keep it very short."] {
         let result = generate(Generation {
             role: Role::Narrator,
             prompt: format!("{prompt}{pass} Write only the line in reply."),

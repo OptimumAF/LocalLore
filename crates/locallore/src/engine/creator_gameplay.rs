@@ -3,20 +3,8 @@ pub(super) mod located_deed;
 use super::*;
 use crate::story_authoring::{creator_noun_key as noun_key, words};
 
-#[path = "creator_work_division.rs"]
-pub(super) mod work_division;
-#[path = "creator_follow_on.rs"]
-pub(super) mod follow_on;
-#[path = "creator_watch.rs"]
-pub(super) mod watch;
 #[path = "creator_advancement.rs"]
 pub(super) mod advancement;
-#[path = "creator_testimony.rs"]
-pub(super) mod testimony;
-#[path = "creator_direction.rs"]
-pub(super) mod direction;
-#[path = "creator_open_episode.rs"]
-pub(in crate::engine) mod open_episode;
 #[path = "creator_arrangement.rs"]
 pub(super) mod arrangement;
 #[path = "creator_barriers.rs"]
@@ -31,22 +19,34 @@ mod cooperation;
 pub(super) mod coordination;
 #[path = "creator_correspondence.rs"]
 pub(super) mod correspondence;
+#[path = "creator_direction.rs"]
+pub(super) mod direction;
 #[path = "field_comparison.rs"]
 pub(super) mod field_comparison;
 #[path = "creator_field_studies.rs"]
 pub(super) mod field_studies;
+#[path = "creator_follow_on.rs"]
+pub(super) mod follow_on;
 #[path = "creator_handoff.rs"]
 pub(super) mod handoff;
+#[path = "creator_open_episode.rs"]
+pub(in crate::engine) mod open_episode;
 #[path = "creator_practical.rs"]
 pub(super) mod practical;
-#[path = "creator_scene_account.rs"]
-mod scene_account;
 #[path = "creator_practice.rs"]
 pub(super) mod practice;
+#[path = "creator_scene_account.rs"]
+mod scene_account;
 #[path = "social_accord.rs"]
 pub(super) mod social_accord;
+#[path = "creator_testimony.rs"]
+pub(super) mod testimony;
 #[path = "creator_trust.rs"]
 mod trust;
+#[path = "creator_watch.rs"]
+pub(super) mod watch;
+#[path = "creator_work_division.rs"]
+pub(super) mod work_division;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -627,14 +627,14 @@ fn parse_action(
     } else {
         None
     }?;
-    if work == Work::Pickup
-        && !world.loose_resource(&subject)
-        && !(world.contained_custody
+    if work == Work::Pickup && !world.loose_resource(&subject) {
+        let can_pick_up = world.contained_custody
             && !world.remote_fixtures.contains(&subject)
             && !world.unavailable_pickups.contains(&subject)
-            && barriers::pickup_label(world, &subject).is_some())
-    {
-        return None;
+            && barriers::pickup_label(world, &subject).is_some();
+        if !can_pick_up {
+            return None;
+        }
     }
     let destination = if matches!(work, Work::Carry | Work::Place) {
         let (_, location) = arguments.split_at(
@@ -1068,14 +1068,34 @@ impl GameplayTurn {
         });
     }
 
-    pub(super) fn record_observation_comparison(&mut self, before: &str, after: String, source: u64, basis: u64) {
+    pub(super) fn record_observation_comparison(
+        &mut self,
+        before: &str,
+        after: String,
+        source: u64,
+        basis: u64,
+    ) {
         self.input_kind = CreatorInputKind::Mixed;
-        self.record(CreatorGameplayKind::Performed, "Visible demonstration", &after, source, None);
+        self.record(
+            CreatorGameplayKind::Performed,
+            "Visible demonstration",
+            &after,
+            source,
+            None,
+        );
         if let Some(effect) = self.effects.last_mut() {
             effect.demonstration = Some(after.clone());
         }
-        let comparison = format!("First, {before}. Then, {after}. The change beyond the gesture remains unmeasured.");
-        self.record(CreatorGameplayKind::Shared, "Views compared", &comparison, source, Some(basis));
+        let comparison = format!(
+            "First, {before}. Then, {after}. The change beyond the gesture remains unmeasured."
+        );
+        self.record(
+            CreatorGameplayKind::Shared,
+            "Views compared",
+            &comparison,
+            source,
+            Some(basis),
+        );
     }
 
     pub(super) fn recall_visual_count(&mut self, count: u8, source: u64, basis: u64) {
@@ -1121,18 +1141,25 @@ fn action_before_abstention(input: &[String]) -> Option<&[String]> {
     if input.first()?.as_str() != "i" || future_or_conditional(input) {
         return None;
     }
-    let boundary = input.iter().position(|word| matches!(word.as_str(), "and" | "but" | "without"))?;
+    let boundary = input
+        .iter()
+        .position(|word| matches!(word.as_str(), "and" | "but" | "without"))?;
     let action = &input[..boundary];
     let (join, tail) = input[boundary..].split_first()?;
     let tail = direct_tokens(tail);
     let verb = tail.first()?.as_str();
     let (abstained_verb, object) = if join == "without" && verb.ends_with("ing") {
         (verb, &tail[1..])
-    } else if verb == "leave" && tail.len() >= 3 && tail.last().is_some_and(|state| {
-        state.starts_with("un") || matches!(state.as_str(), "alone" | "open" | "intact")
-    }) {
+    } else if verb == "leave"
+        && tail.len() >= 3
+        && tail.last().is_some_and(|state| {
+            state.starts_with("un") || matches!(state.as_str(), "alone" | "open" | "intact")
+        })
+    {
         (verb, &tail[1..tail.len() - 1])
-    } else if tail.len() >= 4 && ((verb == "do" && tail[1] == "not") || (verb == "don" && tail[1] == "t")) {
+    } else if tail.len() >= 4
+        && ((verb == "do" && tail[1] == "not") || (verb == "don" && tail[1] == "t"))
+    {
         (tail[2].as_str(), &tail[3..])
     } else {
         return None;
@@ -1140,12 +1167,36 @@ fn action_before_abstention(input: &[String]) -> Option<&[String]> {
     // A disclaimer about the action itself may retract it. Require an explicit
     // separate subject matter rather than resolving "but I don't do it" as a deed.
     let main_verb = action.get(1)?.as_str();
-    let repeats_action = abstained_verb == main_verb || abstained_verb.strip_suffix("ing")
-        .is_some_and(|stem| stem == main_verb.trim_end_matches('e'));
-    let topics = |word: &String| !matches!(word.as_str(),
-        "a" | "an" | "the" | "that" | "this" | "those" | "these" | "it" | "them" |
-        "anything" | "something" | "about" | "on" | "at" | "in" | "my" | "your" | "their");
-    let separate = object.iter().filter(|word| topics(word)).all(|word| !action[2..].contains(word))
+    let repeats_action = abstained_verb == main_verb
+        || abstained_verb
+            .strip_suffix("ing")
+            .is_some_and(|stem| stem == main_verb.trim_end_matches('e'));
+    let topics = |word: &String| {
+        !matches!(
+            word.as_str(),
+            "a" | "an"
+                | "the"
+                | "that"
+                | "this"
+                | "those"
+                | "these"
+                | "it"
+                | "them"
+                | "anything"
+                | "something"
+                | "about"
+                | "on"
+                | "at"
+                | "in"
+                | "my"
+                | "your"
+                | "their"
+        )
+    };
+    let separate = object
+        .iter()
+        .filter(|word| topics(word))
+        .all(|word| !action[2..].contains(word))
         && object.iter().any(topics);
     (!repeats_action && separate).then_some(action)
 }
@@ -1166,14 +1217,15 @@ fn resolve_checked_change(
         return false;
     }
     let input = words(text).collect::<Vec<_>>();
-    let affirmative = names.recipe.qualified_actions().then(|| action_before_abstention(&input)).flatten();
+    let affirmative = names
+        .recipe
+        .qualified_actions()
+        .then(|| action_before_abstention(&input))
+        .flatten();
     let accepts_player_pledge = names.recipe.player_commitments() || names.recipe.studio_pledges();
     let pledge = match input.as_slice() {
         [i, promise, to, rest @ ..]
-            if accepts_player_pledge
-                && i == "i"
-                && promise == "promise"
-                && to == "to" =>
+            if accepts_player_pledge && i == "i" && promise == "promise" && to == "to" =>
         {
             Some(rest)
         }
@@ -1200,11 +1252,16 @@ fn resolve_checked_change(
     let qualified = affirmative.map(|clause| terms(direct_tokens(clause)));
     // A creator may have authored a more specific placement at this exact
     // destination. Its own permission, costs and outcome take precedence.
-    let exact_authored = names.recipe.located_deeds() && rules.stats.iter().flat_map(|stat| &stat.changes)
-        .filter(|change| change.action.is_some()).any(|change| {
-            let pattern = words(&change.phrase).collect::<Vec<_>>();
-            terms(direct_tokens(&pattern)) == direct
-        });
+    let exact_authored = names.recipe.located_deeds()
+        && rules
+            .stats
+            .iter()
+            .flat_map(|stat| &stat.changes)
+            .filter(|change| change.action.is_some())
+            .any(|change| {
+                let pattern = words(&change.phrase).collect::<Vec<_>>();
+                terms(direct_tokens(&pattern)) == direct
+            });
     for (stat, definition) in state.stats.iter().zip(&rules.stats) {
         for change in &definition.changes {
             let Some(check) = &change.action else {
@@ -1217,11 +1274,20 @@ fn resolve_checked_change(
                 &pattern
             };
             let trigger = terms(trigger);
-            let located = if names.recipe.located_deeds() && !exact_authored && request.is_none() && pledge.is_none() &&
-                qualified.is_none() && direct!=trigger {
-                located_deed::assess(names,origin,text,&trigger,&direct)
-            } else { None };
-            if (direct != trigger && qualified.as_ref() != Some(&trigger) && located.is_none()) || request.is_some() && check.promise.is_none() {
+            let located = if names.recipe.located_deeds()
+                && !exact_authored
+                && request.is_none()
+                && pledge.is_none()
+                && qualified.is_none()
+                && direct != trigger
+            {
+                located_deed::assess(names, origin, text, &trigger, &direct)
+            } else {
+                None
+            };
+            if (direct != trigger && qualified.as_ref() != Some(&trigger) && located.is_none())
+                || request.is_some() && check.promise.is_none()
+            {
                 continue;
             }
             turn.input_kind = if request.is_some() || pledge.is_some() {
@@ -1536,41 +1602,84 @@ fn direct_handback_subject(input: &[String], recipe: CreatorRecipe) -> Option<&[
 /// Match the party, verb and subject of the same request. A purpose such as
 /// "so people can collect their parcels" does not ask the speaker to return
 /// a reserve, even when another sentence contains "I can" or ends in "?".
-fn requested_reserve_clause(text: &str, speaker: &str, recipe: CreatorRecipe) -> Option<Vec<String>> {
+fn requested_reserve_clause(
+    text: &str,
+    speaker: &str,
+    recipe: CreatorRecipe,
+) -> Option<Vec<String>> {
     let name = words(speaker).collect::<Vec<_>>();
     for clause in clauses(text) {
-        if clause.trim_start().starts_with(['"', '“', '\'', '‘']) {continue;}
+        if clause.trim_start().starts_with(['"', '“', '\'', '‘']) {
+            continue;
+        }
         let input = words(clause).collect::<Vec<_>>();
         let mut w = input.as_slice();
-        if let Some(rest) = w.strip_prefix(name.as_slice()) {w = rest;}
-        else if let Some(first) = name.first() {
-            if let Some(rest) = w.strip_prefix(std::slice::from_ref(first)) {w=rest;}
+        if let Some(rest) = w.strip_prefix(name.as_slice()) {
+            w = rest;
+        } else if let Some(first) = name.first() {
+            if let Some(rest) = w.strip_prefix(std::slice::from_ref(first)) {
+                w = rest;
+            }
         }
         let head = w.iter().map(String::as_str).collect::<Vec<_>>();
         let head = head.strip_prefix(&["please"]).unwrap_or(&head);
         let verb_phrase = match head {
             ["can" | "could" | "may" | "would" | "will", "you" | "i" | "we", tail @ ..] => tail,
-            ["i","ask","you","to",tail @ ..] | ["i","ask","for",tail @ ..] => tail,
-            ["i",tail @ ..] => tail,
+            ["i", "ask", "you", "to", tail @ ..] | ["i", "ask", "for", tail @ ..] => tail,
+            ["i", tail @ ..] => tail,
             tail => tail,
         };
         let verb_phrase = verb_phrase.strip_prefix(&["please"]).unwrap_or(verb_phrase);
-        let [verb, subject @ ..] = verb_phrase else {continue;};
-        if subject.is_empty() || matches!(subject.first(),Some(&"to" | &"from" | &"if" | &"when"))
-            || subject.iter().any(|w|matches!(*w,"if" | "unless" | "later" | "tomorrow")) {continue;}
+        let [verb, subject @ ..] = verb_phrase else {
+            continue;
+        };
+        if subject.is_empty()
+            || matches!(subject.first(), Some(&"to" | &"from" | &"if" | &"when"))
+            || subject
+                .iter()
+                .any(|w| matches!(*w, "if" | "unless" | "later" | "tomorrow"))
+        {
+            continue;
+        }
         let handback = if recipe.observer_setup() {
             // "Take the card to the back row" names a destination. A handback
             // needs "back" as a particle and must not redirect the item elsewhere.
-            let end = subject.iter().position(|w| matches!(*w, "while" | "and" | "so" | "because" | "before")).unwrap_or(subject.len());
+            let end = subject
+                .iter()
+                .position(|w| matches!(*w, "while" | "and" | "so" | "because" | "before"))
+                .unwrap_or(subject.len());
             let object = &subject[..end];
             let recipient = object.windows(2).find(|pair| pair[0] == "to");
-            recipient.is_none_or(|pair| matches!(pair[1], "me" | "us")) &&
-                object.iter().enumerate().any(|(i, word)| *word == "back" &&
-                    (i == 0 || !matches!(object[i-1], "the" | "a" | "my" | "your" | "our" | "its" | "at" | "in" | "on" | "to" | "from")))
-        } else { subject.contains(&"back") };
-        let custody = matches!(*verb,"return" | "retrieve" | "reclaim" | "collect") ||
-            matches!(*verb,"hand" | "give" | "get" | "bring" | "take" | "have" | "want" | "need") && handback;
-        if custody {return Some(verb_phrase.iter().map(|w|w.to_string()).collect());}
+            recipient.is_none_or(|pair| matches!(pair[1], "me" | "us"))
+                && object.iter().enumerate().any(|(i, word)| {
+                    *word == "back"
+                        && (i == 0
+                            || !matches!(
+                                object[i - 1],
+                                "the"
+                                    | "a"
+                                    | "my"
+                                    | "your"
+                                    | "our"
+                                    | "its"
+                                    | "at"
+                                    | "in"
+                                    | "on"
+                                    | "to"
+                                    | "from"
+                            ))
+                })
+        } else {
+            subject.contains(&"back")
+        };
+        let custody = matches!(*verb, "return" | "retrieve" | "reclaim" | "collect")
+            || matches!(
+                *verb,
+                "hand" | "give" | "get" | "bring" | "take" | "have" | "want" | "need"
+            ) && handback;
+        if custody {
+            return Some(verb_phrase.iter().map(|w| w.to_string()).collect());
+        }
     }
     None
 }
@@ -1582,9 +1691,14 @@ fn request_for_return(input: &[String], text: &str, recipe: CreatorRecipe) -> bo
     {
         return !future_or_conditional(input) && !negated(input, recipe);
     }
-    if recipe.situated_requests() && has(input, "back")
-        && !["give", "hand", "get", "have", "take", "bring", "return", "collect", "retrieve", "reclaim"]
-            .iter().any(|verb| has(input, verb))
+    if recipe.situated_requests()
+        && has(input, "back")
+        && ![
+            "give", "hand", "get", "have", "take", "bring", "return", "collect", "retrieve",
+            "reclaim",
+        ]
+        .iter()
+        .any(|verb| has(input, verb))
     {
         return false;
     }
@@ -1640,6 +1754,10 @@ fn goal_start_for(text: &str, input: &[String], next_job: bool) -> Option<(Strin
 
 /// Stage a stated goal and one affirmative checked action in order. Declining
 /// either interpretation leaves the ordinary whole-turn routes untouched.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 fn resolve_goal_checked_action(
     rules: &crate::story_authoring::CreatorRulesV1,
     state: &mut CreatorState,
@@ -1674,9 +1792,23 @@ fn resolve_goal_checked_action(
     let mut next = state.clone();
     let mut goal_turn = GameplayTurn::dialogue(goal, &goal_words, names.recipe);
     let mut action_turn = GameplayTurn::dialogue(action, &action_words, names.recipe);
-    if !resolve_player_goal(&mut next, names, world, goal, &goal_words, source, &mut goal_turn)
-        || !resolve_checked_change(rules, &mut next, origin, names, action, source, &mut action_turn)
-        || action_turn.input_kind != CreatorInputKind::Action
+    if !resolve_player_goal(
+        &mut next,
+        names,
+        world,
+        goal,
+        &goal_words,
+        source,
+        &mut goal_turn,
+    ) || !resolve_checked_change(
+        rules,
+        &mut next,
+        origin,
+        names,
+        action,
+        source,
+        &mut action_turn,
+    ) || action_turn.input_kind != CreatorInputKind::Action
     {
         return false;
     }
@@ -1700,11 +1832,28 @@ fn resolve_player_goal(
 ) -> bool {
     let recipe = names.recipe;
     // A chosen purpose can contain a negative constraint ("ask them not to ring").
-    let explicit_goal = recipe.directed_scene().then(|| text.get(..14)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("My goal is to "))
-        .map(|_| if recipe.witness_direction() { text[14..].trim().trim_end_matches(['.', '?', '!']).to_owned() } else { compact(&text[14..]) }).filter(|title| !title.is_empty())
-        .map(|title| (title, 4))).flatten();
-    if let Some((title, prefix)) = explicit_goal.or_else(|| goal_start_for(text, input, recipe.open_cooperation())) {
+    let explicit_goal = recipe
+        .directed_scene()
+        .then(|| {
+            text.get(..14)
+                .filter(|prefix| prefix.eq_ignore_ascii_case("My goal is to "))
+                .map(|_| {
+                    if recipe.witness_direction() {
+                        text[14..]
+                            .trim()
+                            .trim_end_matches(['.', '?', '!'])
+                            .to_owned()
+                    } else {
+                        compact(&text[14..])
+                    }
+                })
+                .filter(|title| !title.is_empty())
+                .map(|title| (title, 4))
+        })
+        .flatten();
+    if let Some((title, prefix)) =
+        explicit_goal.or_else(|| goal_start_for(text, input, recipe.open_cooperation()))
+    {
         let terms = &input[prefix..];
         let action = parse_action(terms, world, None, recipe).or_else(|| {
             recipe
@@ -2552,20 +2701,43 @@ impl Engine {
         if recipe.named_deeds() {
             let question = Self::deed_and_question(text);
             let first = question.map_or(text, |(action, _)| action);
-            if let Some(rules) = self.seed.initial_world.as_ref().and_then(|world| world.creator_rules.as_ref()) {
-                let mut matches = rules.stats.iter().flat_map(|stat| &stat.changes).filter(|change| {
-                    change.action.is_some() && (Self::nominal_task_performed(first, &change.phrase)
-                        || question.is_some() && first.strip_prefix("I ").is_some_and(|raw| raw.eq_ignore_ascii_case(&change.phrase)))
-                });
+            if let Some(rules) = self
+                .seed
+                .initial_world
+                .as_ref()
+                .and_then(|world| world.creator_rules.as_ref())
+            {
+                let mut matches =
+                    rules
+                        .stats
+                        .iter()
+                        .flat_map(|stat| &stat.changes)
+                        .filter(|change| {
+                            change.action.is_some()
+                                && (Self::nominal_task_performed(first, &change.phrase)
+                                    || question.is_some()
+                                        && first.strip_prefix("I ").is_some_and(|raw| {
+                                            raw.eq_ignore_ascii_case(&change.phrase)
+                                        }))
+                        });
                 if let Some(change) = matches.next().filter(|_| matches.next().is_none()) {
                     let canonical = format!("I {}", change.phrase);
                     if canonical != text {
                         let mut next = state.clone();
-                        let mut checked = self.creator_gameplay(&mut next, speaker, audience, &canonical, source, recipe)?;
+                        let mut checked = self.creator_gameplay(
+                            &mut next, speaker, audience, &canonical, source, recipe,
+                        )?;
                         if checked.checked_change.is_some() {
                             if question.is_some() {
-                                let detail = "I can confirm that step. Your question is still open.";
-                                checked.record(CreatorGameplayKind::Lead, "Follow-up still open", detail, source, None);
+                                let detail =
+                                    "I can confirm that step. Your question is still open.";
+                                checked.record(
+                                    CreatorGameplayKind::Lead,
+                                    "Follow-up still open",
+                                    detail,
+                                    source,
+                                    None,
+                                );
                                 checked.reply = Some(detail.into());
                             }
                             *state = next;
@@ -2584,9 +2756,13 @@ impl Engine {
         // A named lesson or performance keeps its authored prerequisites and
         // cost even when an earlier companion's open job could also be recalled.
         if recipe.named_signals() {
-            if let Some(course) = self.seed.initial_world.as_ref()
+            if let Some(course) = self
+                .seed
+                .initial_world
+                .as_ref()
                 .and_then(|world| world.creator_rules.as_ref())
-                .and_then(|rules| rules.advancement.as_ref()) {
+                .and_then(|rules| rules.advancement.as_ref())
+            {
                 if recipe.training_invitation_recall() {
                     if let Some(turn) = advancement::recall_invitation(
                         self, state, course, speaker, audience, text, source, recipe,
@@ -2596,52 +2772,80 @@ impl Engine {
                 }
                 if advancement::addresses_technique(text, &course.ability)
                     || recipe.explicit_training_invitations()
-                        && advancement::pending_invitation_addressed(self, state, course, speaker, text)
+                        && advancement::pending_invitation_addressed(
+                            self, state, course, speaker, text,
+                        )
                 {
-                    if let Some(turn) = advancement::lesson(self, state, course, speaker, text, source, recipe) {
+                    if let Some(turn) =
+                        advancement::lesson(self, state, course, speaker, text, source, recipe)
+                    {
                         return Ok(turn);
                     }
                 }
             }
         }
         if recipe.directed_scene() {
-            if text.get(..14).is_some_and(|s| s.eq_ignore_ascii_case("My goal is to ")) {
+            if text
+                .get(..14)
+                .is_some_and(|s| s.eq_ignore_ascii_case("My goal is to "))
+            {
                 return self.creator_player_turn(state, speaker, audience, text, source, recipe);
             }
             if recipe.open_episode() {
-                if let Some(turn) = testimony::resolve(self, state, speaker, audience, text, source, recipe) { return Ok(turn); }
+                if let Some(turn) =
+                    testimony::resolve(self, state, speaker, audience, text, source, recipe)
+                {
+                    return Ok(turn);
+                }
             }
-            if let Some(turn) = direction::conversation(self, state, speaker, audience, text, source, recipe) {
+            if let Some(turn) =
+                direction::conversation(self, state, speaker, audience, text, source, recipe)
+            {
                 return Ok(turn);
             }
         }
         // A passage read aloud is a player's account, even if the quoted
         // sentence itself describes training, a job or a physical action.
         if recipe.review_passages() {
-            let context = trust::Context { engine: self, audience };
+            let context = trust::Context {
+                engine: self,
+                audience,
+            };
             if let Some(turn) = context.read_offered_passage(speaker, text, source, recipe) {
                 return Ok(turn);
             }
         }
-        let course = self.seed.initial_world.as_ref()
+        let course = self
+            .seed
+            .initial_world
+            .as_ref()
             .and_then(|o| o.creator_rules.as_ref())
             .and_then(|r| r.advancement.as_ref())
             .filter(|_| recipe.academy_term());
         if recipe.later_assignment_count() > 0 {
-            if let Some(turn) = watch::resolve(self, state, speaker, audience, text, source, recipe) {
+            if let Some(turn) = watch::resolve(self, state, speaker, audience, text, source, recipe)
+            {
                 return Ok(turn);
             }
         }
-        let returning_loan = recipe.active_loan_return() && state.follow_on.as_ref().is_some_and(|loan| {
-            self.state.actors.get(speaker).is_some_and(|actor| loan.returning_to_keeper(text, &actor.name))
-        });
+        let returning_loan = recipe.active_loan_return()
+            && state.follow_on.as_ref().is_some_and(|loan| {
+                self.state
+                    .actors
+                    .get(speaker)
+                    .is_some_and(|actor| loan.returning_to_keeper(text, &actor.name))
+            });
         if recipe.follow_on_assignments() || returning_loan {
-            if let Some(turn) = follow_on::resolve(self, state, speaker, audience, text, source, recipe) {
+            if let Some(turn) =
+                follow_on::resolve(self, state, speaker, audience, text, source, recipe)
+            {
                 return Ok(turn);
             }
         }
         if recipe.mark_comparisons() {
-            if let Some(mut turn) = field_comparison::marks::resolve(self, state, speaker, audience, text, source, recipe) {
+            if let Some(mut turn) = field_comparison::marks::resolve(
+                self, state, speaker, audience, text, source, recipe,
+            ) {
                 if let Some(course) = course {
                     advancement::assess(self, state, course, audience, source, &mut turn);
                 }
@@ -2649,10 +2853,13 @@ impl Engine {
             }
         }
         if let Some(course) = course {
-            if let Some(turn) = advancement::lesson(self, state, course, speaker, text, source, recipe) {
+            if let Some(turn) =
+                advancement::lesson(self, state, course, speaker, text, source, recipe)
+            {
                 return Ok(turn);
             }
-            let mut turn = self.creator_ordinary_turn(state, speaker, audience, text, source, recipe)?;
+            let mut turn =
+                self.creator_ordinary_turn(state, speaker, audience, text, source, recipe)?;
             advancement::assess(self, state, course, audience, source, &mut turn);
             return Ok(turn);
         }
@@ -3057,10 +3264,15 @@ impl Engine {
 
         let checked_rules = origin.creator_rules.as_ref().filter(|rules| {
             recipe.goal_checked_actions()
-                && rules.stats.iter().any(|stat| stat.changes.iter().any(|change| change.action.is_some()))
+                && rules
+                    .stats
+                    .iter()
+                    .any(|stat| stat.changes.iter().any(|change| change.action.is_some()))
         });
         if let Some(rules) = checked_rules {
-            if resolve_goal_checked_action(rules, state, origin, &names, &world, text, source, &mut turn) {
+            if resolve_goal_checked_action(
+                rules, state, origin, &names, &world, text, source, &mut turn,
+            ) {
                 if recipe.portable_handoffs() {
                     handoff::apply(self, speaker, audience, source, &mut turn);
                 }
@@ -3078,7 +3290,9 @@ impl Engine {
         // A named Studio instrument has authored uses and a keeper. Give that
         // trial its own reading before general comparison or scene narration.
         if recipe.checked_title_tools()
-            && practical::declared_title_turn(state, origin, &names, &world, text, source, &mut turn)
+            && practical::declared_title_turn(
+                state, origin, &names, &world, text, source, &mut turn,
+            )
         {
             if recipe.assess_checked_practical() {
                 advancement::assess_checked_practical(self, state, audience, source, &mut turn);
@@ -3086,31 +3300,53 @@ impl Engine {
             return Ok(turn);
         }
         if recipe.scene_account() {
-            let here = origin.accepted.locations.iter().enumerate()
+            let here = origin
+                .accepted
+                .locations
+                .iter()
+                .enumerate()
                 .find(|(index, _)| names.location == format!("l-{prefix}-{index}"));
             if let Some((index, place)) = here {
-                let scene = alternative.filter(|_| index == usize::from(origin.accepted.player_location))
-                    .map_or(place.description.as_str(), |opening| opening.opening.as_str());
+                let scene = alternative
+                    .filter(|_| index == usize::from(origin.accepted.player_location))
+                    .map_or(place.description.as_str(), |opening| {
+                        opening.opening.as_str()
+                    });
                 // Only consult authored facts everyone is entitled to know. A
                 // private confidence or a persona description is not scenery.
-                let public = origin.accepted.facts.iter()
+                let public = origin
+                    .accepted
+                    .facts
+                    .iter()
                     .filter(|fact| fact.known_by.len() == origin.accepted.characters.len() + 1)
                     .map(|fact| fact.text.as_str());
                 if let Some(reply) = scene_account::answer(text, scene, public, recipe) {
                     // A speaker who participated at the requested position can cite
                     // that completed setup. A public sightline alone cannot grant it.
-                    let account = recipe.situated_requests().then(|| practical::sight_account(
-                        state, &names, &input,
-                    )).flatten();
-                    let reply = account.as_ref().map_or(reply, |(finding, _)| finding.clone());
+                    let account = recipe
+                        .situated_requests()
+                        .then(|| practical::sight_account(state, &names, &input))
+                        .flatten();
+                    let reply = account
+                        .as_ref()
+                        .map_or(reply, |(finding, _)| finding.clone());
                     turn.quiet_rules = true;
                     turn.read_only = true;
                     turn.ending_text = None;
-                    turn.record(CreatorGameplayKind::Lead, "Scene observation", &reply, source, None);
+                    turn.record(
+                        CreatorGameplayKind::Lead,
+                        "Scene observation",
+                        &reply,
+                        source,
+                        None,
+                    );
                     if let Some((_, basis)) = account {
                         turn.effects.last_mut().unwrap().conduct = Some(conduct::Conduct {
-                            kind: conduct::ConductKind::AccountRecalled, observer: names.listener.into(),
-                            basis, account: None, goal: None,
+                            kind: conduct::ConductKind::AccountRecalled,
+                            observer: names.listener.into(),
+                            basis,
+                            account: None,
+                            goal: None,
                         });
                     }
                     turn.reply = Some(reply);
@@ -3267,18 +3503,16 @@ impl Engine {
                         && (target == item.subject || target == item.display_name.to_lowercase())
                 })
         });
-        let scoped = (!open_inquiry && recipe.scoped_return()).then(||requested_reserve_clause(text,names.speaker_name,recipe)).flatten();
-        let old_request = !recipe.scoped_return() && !open_inquiry && request_for_return(&input,text,recipe);
-        let requested = direct_handback.or(scoped.as_deref()).or_else(||old_request.then_some(input.as_slice()));
+        let scoped = (!open_inquiry && recipe.scoped_return())
+            .then(|| requested_reserve_clause(text, names.speaker_name, recipe))
+            .flatten();
+        let old_request =
+            !recipe.scoped_return() && !open_inquiry && request_for_return(&input, text, recipe);
+        let requested = direct_handback
+            .or(scoped.as_deref())
+            .or_else(|| old_request.then_some(input.as_slice()));
         if let Some(handback) = requested {
-            if returned(
-                state,
-                &names,
-                None,
-                handback,
-                &mut turn,
-                source,
-            ) {
+            if returned(state, &names, None, handback, &mut turn, source) {
                 turn.input_kind = CreatorInputKind::Mixed;
                 turn.quiet_rules = true;
                 turn.ending_text = None;
@@ -3504,7 +3738,8 @@ impl Engine {
         let farewell = recipe.scoped_trial()
             && turn.ending_text.is_some()
             && (starts(&first_words, &["goodbye"]) || starts(&first_words, &["farewell"]))
-            && !open_inquiry && !negated(&input, recipe);
+            && !open_inquiry
+            && !negated(&input, recipe);
         if future_or_conditional(&input) && !farewell {
             turn.ending_text = None;
         }

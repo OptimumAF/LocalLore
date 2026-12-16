@@ -40,6 +40,7 @@ fn verified(engine: &Engine, observer: &str, packet: &TypedPacket) -> VerifiedCo
     let bytes = packet.bytes().unwrap();
     match verify_coverage(engine, &request(engine, observer), &[&bytes], &|| false).unwrap() {
         CoverageRead::Verified(verified) => verified,
+        CoverageRead::VerifiedActor(_) => panic!("unexpected verified actor coverage"),
         CoverageRead::RawFallback(reason) => panic!("unexpected raw fallback: {reason:?}"),
     }
 }
@@ -112,6 +113,7 @@ fn entirely_hidden_sealed_prefix_remains_coverage_only_of_its_original_boundary(
         .unwrap()
     {
         CoverageRead::Verified(checked) => checked,
+        CoverageRead::VerifiedActor(_) => panic!("unexpected verified actor coverage"),
         CoverageRead::RawFallback(reason) => panic!("unexpected raw fallback: {reason:?}"),
     };
     assert_eq!(checked.verified_head(), 130);

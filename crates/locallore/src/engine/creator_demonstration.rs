@@ -706,50 +706,104 @@ fn contact_clause(clause: &str) -> Option<String> {
     let clause = clause.trim();
     let lower = clause.to_ascii_lowercase();
     let tail = lower.strip_prefix("i ")?;
-    let (direct, support) = tail.split_once(" and ")
-        .filter(|(first, _)| matches!(first.split_whitespace().next(), Some("hook" | "rest" | "lean")))
+    let (direct, support) = tail
+        .split_once(" and ")
+        .filter(|(first, _)| {
+            matches!(
+                first.split_whitespace().next(),
+                Some("hook" | "rest" | "lean")
+            )
+        })
         .map_or((tail, None), |(first, next)| {
-            let support = first.split_whitespace().last().filter(|word| contact_surface(word));
+            let support = first
+                .split_whitespace()
+                .last()
+                .filter(|word| contact_surface(word));
             (next, support)
         });
-    let direct = [" and ask ", " and say ", " and tell ", ", saying ", ", asking "]
-        .iter()
-        .filter_map(|marker| direct.find(marker))
-        .min()
-        .map_or(direct, |at| direct[..at].trim_end());
+    let direct = [
+        " and ask ",
+        " and say ",
+        " and tell ",
+        ", saying ",
+        ", asking ",
+    ]
+    .iter()
+    .filter_map(|marker| direct.find(marker))
+    .min()
+    .map_or(direct, |at| direct[..at].trim_end());
     let (verb, rest) = direct.split_once(' ')?;
     let past = match verb {
         "tap" | "tapped" => "tapped",
         "knock" | "knocked" => "knocked",
         _ => return None,
     };
-    let (cadence, rest) = ["once", "twice"].into_iter()
-        .find_map(|count| rest.strip_prefix(count).and_then(|tail| tail.strip_prefix(' '))
-            .map(|tail| (Some(count), tail)))
+    let (cadence, rest) = ["once", "twice"]
+        .into_iter()
+        .find_map(|count| {
+            rest.strip_prefix(count)
+                .and_then(|tail| tail.strip_prefix(' '))
+                .map(|tail| (Some(count), tail))
+        })
         .unwrap_or((None, rest));
     let object = rest
         .trim_start_matches("on ")
         .trim_start_matches("against ")
         .strip_prefix("the ")?;
     let (target, suffix) = object.split_once(' ').unwrap_or((object, ""));
-    let is_part = matches!(target, "edge" | "underside" | "side" | "top" | "rim" | "back");
-    let explicit_surface = suffix.strip_prefix("of the ").and_then(|s| s.split_whitespace().next());
-    let implicit_surface = if is_part && explicit_surface.is_none() { support } else { None };
-    let surface = if is_part { explicit_surface.or(implicit_surface)? } else { target };
+    let is_part = matches!(
+        target,
+        "edge" | "underside" | "side" | "top" | "rim" | "back"
+    );
+    let explicit_surface = suffix
+        .strip_prefix("of the ")
+        .and_then(|s| s.split_whitespace().next());
+    let implicit_surface = if is_part && explicit_surface.is_none() {
+        support
+    } else {
+        None
+    };
+    let surface = if is_part {
+        explicit_surface.or(implicit_surface)?
+    } else {
+        target
+    };
     // Preserve the actual modifiers from the player's clause. Decline words
     // that turn this into a distinct deed, an unreal action or a test result.
-    if !contact_surface(surface) ||
-        !suffix.split_whitespace().all(|w| w == surface || matches!(w.trim_end_matches('s'),
-            "of" | "the" | "once" | "twice" | "two" | "three" | "time" | "with" | "a" |
-            "my" | "knuckle" | "finger" | "fingertip" |
-            "palm" | "hand" | "lightly" | "gently" | "softly" | "again"))
+    if !contact_surface(surface)
+        || !suffix.split_whitespace().all(|w| {
+            w == surface
+                || matches!(
+                    w.trim_end_matches('s'),
+                    "of" | "the"
+                        | "once"
+                        | "twice"
+                        | "two"
+                        | "three"
+                        | "time"
+                        | "with"
+                        | "a"
+                        | "my"
+                        | "knuckle"
+                        | "finger"
+                        | "fingertip"
+                        | "palm"
+                        | "hand"
+                        | "lightly"
+                        | "gently"
+                        | "softly"
+                        | "again"
+                )
+        })
     {
         return None;
     }
     let action = match implicit_surface {
         Some(fixture) => {
             let (head, end) = rest.split_at(rest.len() - suffix.len());
-            format!("{} of the {fixture} {end}", head.trim_end()).trim_end().to_owned()
+            format!("{} of the {fixture} {end}", head.trim_end())
+                .trim_end()
+                .to_owned()
         }
         None => rest.to_owned(),
     };
@@ -758,22 +812,51 @@ fn contact_clause(clause: &str) -> Option<String> {
 }
 
 fn contact_surface(word: &str) -> bool {
-    matches!(word, "bench" | "workbench" | "desk" | "table" | "counter" | "wall" |
-        "panel" | "rail" | "door" | "sill" | "floor" | "beam" | "post" | "frame" | "board")
+    matches!(
+        word,
+        "bench"
+            | "workbench"
+            | "desk"
+            | "table"
+            | "counter"
+            | "wall"
+            | "panel"
+            | "rail"
+            | "door"
+            | "sill"
+            | "floor"
+            | "beam"
+            | "post"
+            | "frame"
+            | "board"
+    )
 }
 
 fn anchored_hand_pose(clause: &str) -> Option<String> {
     // Split the trailing consequence or spoken words, but keep a
     // conjunction between personally owned body parts.
     let physical = clause.split_once(',').map_or(clause, |(body, _)| body);
-    if words(clause).any(|word| matches!(word.as_str(),
-        "through" | "locked" | "behind" | "yesterday" | "pretend" | "imagine"
-            | "could" | "might" | "would" | "instead"))
-    {
+    if words(clause).any(|word| {
+        matches!(
+            word.as_str(),
+            "through"
+                | "locked"
+                | "behind"
+                | "yesterday"
+                | "pretend"
+                | "imagine"
+                | "could"
+                | "might"
+                | "would"
+                | "instead"
+        )
+    }) {
         return None;
     }
     let tokens = words(physical).collect::<Vec<_>>();
-    let [subject, verb, rest @ ..] = tokens.as_slice() else { return None };
+    let [subject, verb, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
     if subject != "i" {
         return None;
     }
@@ -786,16 +869,24 @@ fn anchored_hand_pose(clause: &str) -> Option<String> {
         "pinch" | "pinched" => "pinched",
         _ => return None,
     };
-    let at = rest.iter().position(|word| matches!(word.as_str(), "above" | "over" | "beside" | "near"))?;
+    let at = rest
+        .iter()
+        .position(|word| matches!(word.as_str(), "above" | "over" | "beside" | "near"))?;
     let (body, place) = rest.split_at(at);
-    let [_, article, fixture @ ..] = place else { return None };
-    if article != "the" || !(1..=3).contains(&fixture.len())
+    let [_, article, fixture @ ..] = place else {
+        return None;
+    };
+    if article != "the"
+        || !(1..=3).contains(&fixture.len())
         || !fixture.last().is_some_and(|name| contact_surface(name))
     {
         return None;
     }
-    let (parts, relation) = if body.last().is_some_and(|word| matches!(word.as_str(), "apart" | "together")) {
-        (&body[..body.len()-1], Some(body.last()?.as_str()))
+    let (parts, relation) = if body
+        .last()
+        .is_some_and(|word| matches!(word.as_str(), "apart" | "together"))
+    {
+        (&body[..body.len() - 1], Some(body.last()?.as_str()))
     } else {
         (body, None)
     };
@@ -811,7 +902,10 @@ fn anchored_hand_pose(clause: &str) -> Option<String> {
         format!("your {}", owned_surface(parts)?)
     };
     let relation = relation.map_or(String::new(), |position| format!(" {position}"));
-    Some(format!("you {past} {combined}{relation} {}", place.join(" ")))
+    Some(format!(
+        "you {past} {combined}{relation} {}",
+        place.join(" ")
+    ))
 }
 
 fn surface_from_contact(action: &str) -> Option<&str> {
@@ -826,18 +920,45 @@ impl Engine {
     /// A witness can count an explicit, visible sequence. Hearing the same
     /// count without looking or from a different position is a separate test.
     pub fn creator_contact_count(draft: &str, action: &str) -> Option<u8> {
-        let question = draft.split(['.', '!', ';', '\n'])
-            .find(|part| part.trim_end().ends_with('?'))?.to_ascii_lowercase();
+        let question = draft
+            .split(['.', '!', ';', '\n'])
+            .find(|part| part.trim_end().ends_with('?'))?
+            .to_ascii_lowercase();
         let asks_count = ["how many", "tell the", "distinguish", "count", "tell apart"]
-            .iter().any(|phrase| question.contains(phrase));
-        let asks_about_contact = words(&question).any(|word| matches!(word.as_str(),
-            "tap" | "taps" | "knock" | "knocks" | "beat" | "beats" | "pulse" | "pulses" |
-            "sound" | "sounds" | "contact" | "contacts" | "strike" | "strikes"));
+            .iter()
+            .any(|phrase| question.contains(phrase));
+        let asks_about_contact = words(&question).any(|word| {
+            matches!(
+                word.as_str(),
+                "tap"
+                    | "taps"
+                    | "knock"
+                    | "knocks"
+                    | "beat"
+                    | "beats"
+                    | "pulse"
+                    | "pulses"
+                    | "sound"
+                    | "sounds"
+                    | "contact"
+                    | "contacts"
+                    | "strike"
+                    | "strikes"
+            )
+        });
         if !asks_count || !asks_about_contact {
             return None;
         }
-        if ["if ", "would happen", "elsewhere", "from outside", "behind the screen", "past the"]
-            .iter().any(|condition| question.contains(condition))
+        if [
+            "if ",
+            "would happen",
+            "elsewhere",
+            "from outside",
+            "behind the screen",
+            "past the",
+        ]
+        .iter()
+        .any(|condition| question.contains(condition))
         {
             return None;
         }
@@ -845,14 +966,18 @@ impl Engine {
     }
 
     fn counted_contacts(action: &str) -> Option<u8> {
-        let mut counts = action.split_whitespace().filter_map(|word| match word {
-            "once" => Some(1),
-            "twice" => Some(2),
-            _ => None,
-        }).chain(
-            [(" two times", 2), (" three times", 3)].into_iter()
-                .filter_map(|(words, count)| action.contains(words).then_some(count)),
-        );
+        let mut counts = action
+            .split_whitespace()
+            .filter_map(|word| match word {
+                "once" => Some(1),
+                "twice" => Some(2),
+                _ => None,
+            })
+            .chain(
+                [(" two times", 2), (" three times", 3)]
+                    .into_iter()
+                    .filter_map(|(words, count)| action.contains(words).then_some(count)),
+            );
         let count = counts.next()?;
         counts.next().is_none().then_some(count)
     }
@@ -864,16 +989,27 @@ impl Engine {
         let is_query = draft.split_inclusive('?').any(|part| {
             let speech = part.to_ascii_lowercase();
             speech.ends_with('?')
-                && ["tell ", "vouch", "count", "how many", "remember", "describe"]
-                    .iter().any(|phrase| speech.contains(phrase))
-                && words(&speech).any(|word| matches!(word.as_str(),
-                    "taps" | "tap" | "knock" | "knocks" | "beat" | "beats" | "pulses"))
-                && !["what if ", "if i ", "if we "].iter().any(|phrase| speech.contains(phrase))
+                && [
+                    "tell ", "vouch", "count", "how many", "remember", "describe",
+                ]
+                .iter()
+                .any(|phrase| speech.contains(phrase))
+                && words(&speech).any(|word| {
+                    matches!(
+                        word.as_str(),
+                        "taps" | "tap" | "knock" | "knocks" | "beat" | "beats" | "pulses"
+                    )
+                })
+                && !["what if ", "if i ", "if we "]
+                    .iter()
+                    .any(|phrase| speech.contains(phrase))
         });
         if !is_query || physical_clauses(draft, contact_clause).is_some() {
             return None;
         }
-        let named_surfaces = words(draft).filter(|word| contact_surface(word)).collect::<Vec<_>>();
+        let named_surfaces = words(draft)
+            .filter(|word| contact_surface(word))
+            .collect::<Vec<_>>();
         // Stop on the latest matching performed contact. If no count was
         // taken for it, do not substitute a result from another attempt.
         for receipt in self.receipts().iter().rev() {
@@ -881,16 +1017,31 @@ impl Engine {
                 if !event.witnesses().contains(speaker) {
                     continue;
                 }
-                let Effect::CreatorDialogue(effects) = event.outcome() else { continue };
-                let Some(action) = effects.gameplay.iter()
+                let Effect::CreatorDialogue(effects) = event.outcome() else {
+                    continue;
+                };
+                let Some(action) = effects
+                    .gameplay
+                    .iter()
                     .filter_map(|effect| effect.demonstration.as_deref())
-                    .find(|action| action.starts_with("you tapped ") || action.starts_with("you knocked "))
-                else { continue };
-                let Some(surface) = surface_from_contact(action) else { continue };
-                if !named_surfaces.is_empty() && !named_surfaces.iter().any(|named| named == surface) {
+                    .find(|action| {
+                        action.starts_with("you tapped ") || action.starts_with("you knocked ")
+                    })
+                else {
+                    continue;
+                };
+                let Some(surface) = surface_from_contact(action) else {
+                    continue;
+                };
+                if !named_surfaces.is_empty()
+                    && !named_surfaces.iter().any(|named| named == surface)
+                {
                     continue;
                 }
-                return effects.gameplay.iter().any(|effect| effect.title == "Visual cue count")
+                return effects
+                    .gameplay
+                    .iter()
+                    .any(|effect| effect.title == "Visual cue count")
                     .then(|| Self::counted_contacts(action))
                     .flatten()
                     .map(|count| (event.sequence(), count));
@@ -902,12 +1053,18 @@ impl Engine {
     /// Resolve a simple pose used in an observation task. The motion can
     /// establish where the player's hands are, but never what it changed
     /// elsewhere in the scene.
-    pub(in crate::engine) fn observation_motion(&self, speaker: &str, draft: &str) -> Option<String> {
+    pub(in crate::engine) fn observation_motion(
+        &self,
+        speaker: &str,
+        draft: &str,
+    ) -> Option<String> {
         if let Some(motion) = physical_clauses(draft, anchored_hand_pose) {
             // The last phrase of an anchored pose is the named fixture.
             let (_, fixture) = motion.rsplit_once(" the ")?;
             let fixture = words(fixture).collect::<Vec<_>>();
-            return self.fixture_in_current_scene(speaker, &fixture).then_some(motion);
+            return self
+                .fixture_in_current_scene(speaker, &fixture)
+                .then_some(motion);
         }
         Self::visible_player_action(draft)
     }
@@ -918,29 +1075,61 @@ impl Engine {
     pub fn creator_surface_contact(&self, speaker: &str, text: &str) -> Option<String> {
         let action = physical_clauses(text, contact_clause)?;
         let surface = surface_from_contact(&action)?;
-        self.fixture_in_current_scene(speaker, &[surface.to_owned()]).then_some(action)
+        self.fixture_in_current_scene(speaker, &[surface.to_owned()])
+            .then_some(action)
     }
 
-    pub(in crate::engine) fn proposed_fixed_reference(&self, speaker: &str, query: &str) -> Option<String> {
-        let mut candidates = words(query).filter(|word| contact_surface(word)
-            && self.fixture_in_current_scene(speaker, std::slice::from_ref(word)));
-        candidates.next().filter(|first| candidates.all(|word| &word == first))
+    pub(in crate::engine) fn proposed_fixed_reference(
+        &self,
+        speaker: &str,
+        query: &str,
+    ) -> Option<String> {
+        let mut candidates = words(query).filter(|word| {
+            contact_surface(word)
+                && self.fixture_in_current_scene(speaker, std::slice::from_ref(word))
+        });
+        candidates
+            .next()
+            .filter(|first| candidates.all(|word| &word == first))
     }
 
-    pub(in crate::engine) fn fixture_in_current_scene(&self, speaker: &str, label: &[String]) -> bool {
+    pub(in crate::engine) fn fixture_in_current_scene(
+        &self,
+        speaker: &str,
+        label: &[String],
+    ) -> bool {
         self.current_fixture_scene(speaker).is_some_and(|scene| {
             // A fixture must occur in present scene prose, not a quoted
             // description of somewhere else or something unavailable.
             let normalized = scene.replace(['“', '”'], "\"");
-            normalized.split('"').step_by(2)
+            normalized
+                .split('"')
+                .step_by(2)
                 .flat_map(|prose| prose.split(['.', '!', '?', ';']))
                 .any(|clause| {
                     let tokens = words(clause).collect::<Vec<_>>();
-                    !tokens.iter().any(|word| matches!(word.as_str(),
-                        "no" | "not" | "never" | "without" | "other" | "another" |
-                        "missing" | "broken" | "removed" | "outside" | "beyond" |
-                        "locked" | "used" | "could" | "might" | "if" | "would"))
-                        && !label.is_empty() && tokens.windows(label.len()).any(|span| span == label)
+                    !tokens.iter().any(|word| {
+                        matches!(
+                            word.as_str(),
+                            "no" | "not"
+                                | "never"
+                                | "without"
+                                | "other"
+                                | "another"
+                                | "missing"
+                                | "broken"
+                                | "removed"
+                                | "outside"
+                                | "beyond"
+                                | "locked"
+                                | "used"
+                                | "could"
+                                | "might"
+                                | "if"
+                                | "would"
+                        )
+                    }) && !label.is_empty()
+                        && tokens.windows(label.len()).any(|span| span == label)
                 })
         })
     }
@@ -955,12 +1144,21 @@ impl Engine {
         let slot: usize = player.location.rsplit('-').next()?.parse().ok()?;
         let room = origin.accepted.locations.get(slot)?;
         let scene = if slot == usize::from(origin.accepted.player_location) {
-            ["session-o-", "reply-o-", "continue-o-"].into_iter()
+            ["session-o-", "reply-o-", "continue-o-"]
+                .into_iter()
                 .find_map(|prefix| self.scope.branch.strip_prefix(prefix))
                 .and_then(|branch| branch.rsplit_once('-'))
-                .and_then(|(id, _)| origin.creator_rules.as_ref()?.alternate_openings
-                    .iter().find(|opening| opening.id == id))
-                .map_or(room.description.as_str(), |opening| opening.opening.as_str())
+                .and_then(|(id, _)| {
+                    origin
+                        .creator_rules
+                        .as_ref()?
+                        .alternate_openings
+                        .iter()
+                        .find(|opening| opening.id == id)
+                })
+                .map_or(room.description.as_str(), |opening| {
+                    opening.opening.as_str()
+                })
         } else {
             room.description.as_str()
         };
@@ -1075,9 +1273,13 @@ pub(in crate::engine) fn record(
                 kind: CreatorGameplayKind::Performed,
                 title: "Visible demonstration".into(),
                 detail: if contact.is_some() {
-                    format!("Those present saw that {action}. What reached each witness is still open.")
+                    format!(
+                        "Those present saw that {action}. What reached each witness is still open."
+                    )
                 } else {
-                    format!("Those present saw that {action}. Its meaning is still yours to explain.")
+                    format!(
+                        "Those present saw that {action}. Its meaning is still yours to explain."
+                    )
                 },
                 source: event.sequence,
                 agreement: None,

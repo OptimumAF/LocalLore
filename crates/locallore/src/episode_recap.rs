@@ -4,8 +4,7 @@ use crate::{
     contracts::{AcceptedEvent, Effect, Error, Scope},
     engine::{
         creator_timed_arrival::is_witnessed_arrival, CreatorAgreementStatus, CreatorGameplayEffect,
-        CreatorGameplayKind, CreatorGoalStatus, CreatorInputKind,
-        Engine,
+        CreatorGameplayKind, CreatorGoalStatus, CreatorInputKind, Engine,
     },
     player_presentation_v2::player_visible_receipts,
 };
@@ -33,7 +32,12 @@ pub struct EpisodeRecap {
 
 /// The selected branch's earned ending, if its source is a complete player-visible turn.
 pub fn earned_ending_id(engine: &Engine) -> Result<Option<&str>, Error> {
-    let Some(ending) = engine.state().creator.as_ref().and_then(|creator| creator.ending.as_ref()) else {
+    let Some(ending) = engine
+        .state()
+        .creator
+        .as_ref()
+        .and_then(|creator| creator.ending.as_ref())
+    else {
         return Ok(None);
     };
     let visible = player_visible_receipts(engine)?.into_iter().any(|receipt| {
@@ -578,9 +582,16 @@ pub fn project_with_suggestion(
                 )
         })
         .collect();
-    let assignment = creator.follow_on.as_ref().filter(|job| observed.contains(&job.source));
-    let watch = creator.watch.as_ref().filter(|watch| observed.contains(&watch.source));
-    let handoff_sources: BTreeMap<_, _> = creator.trial_handoff_sources()
+    let assignment = creator
+        .follow_on
+        .as_ref()
+        .filter(|job| observed.contains(&job.source));
+    let watch = creator
+        .watch
+        .as_ref()
+        .filter(|watch| observed.contains(&watch.source));
+    let handoff_sources: BTreeMap<_, _> = creator
+        .trial_handoff_sources()
         .filter(|(source, work)| observed.contains(source) && observed.contains(work))
         .collect();
     let mut handoffs = BTreeMap::new();
@@ -593,7 +604,8 @@ pub fn project_with_suggestion(
             };
             for effect in &turn.gameplay {
                 if effect.kind == CreatorGameplayKind::GoalAbandoned
-                    && goal.is_some_and(|g| g.source == effect.source) {
+                    && goal.is_some_and(|g| g.source == effect.source)
+                {
                     withdrawn_goal = true;
                 }
                 if let Some(work) = effect.division.as_ref().filter(|work| {
@@ -604,46 +616,91 @@ pub fn project_with_suggestion(
                     }
                     latest_division = Some((work, effect.kind));
                 }
-                if matches!(effect.title.as_str(), "Witness demonstrates the movement" | "Witness keeps the account verbal" | "Witness considers the demonstration")
-                    && observed.contains(&effect.source)
+                if matches!(
+                    effect.title.as_str(),
+                    "Witness demonstrates the movement"
+                        | "Witness keeps the account verbal"
+                        | "Witness considers the demonstration"
+                ) && observed.contains(&effect.source)
                 {
                     if let Some(actor) = address.and_then(|(_, id, _)| state.actors.get(id)) {
                         witness_decision = Some((effect, &actor.name));
                     }
                 }
-                if let Some(job) = assignment.filter(|job| job.history_source == Some(effect.source)) {
-                    if matches!(effect.title.as_str(), "Watch kept" | "Watch released" | "Handoff missed") {
+                if let Some(job) =
+                    assignment.filter(|job| job.history_source == Some(effect.source))
+                {
+                    if matches!(
+                        effect.title.as_str(),
+                        "Watch kept" | "Watch released" | "Handoff missed"
+                    ) {
                         keeper_memory = Some(format!("{} · “{}”", job.keeper, effect.detail));
                     }
                 }
-                let unsigned_delivery = matches!(effect.title.as_str(), "Unsigned account awaiting recipient"
-                    | "Unsigned delivery awaits recipient" | "Unsigned account delivered");
-                let unsigned_work = effect.agreement.filter(|source| unsigned_delivery
-                    && observed.contains(&effect.source) && observed.contains(source));
-                if let (Some(work), Some(speaker)) = (unsigned_work, address.and_then(|(_, id, _)| state.actors.get(id))) {
-                    let recipient = effect.testimony.as_ref().and_then(|report| report.listeners.first())
+                let unsigned_delivery = matches!(
+                    effect.title.as_str(),
+                    "Unsigned account awaiting recipient"
+                        | "Unsigned delivery awaits recipient"
+                        | "Unsigned account delivered"
+                );
+                let unsigned_work = effect.agreement.filter(|source| {
+                    unsigned_delivery
+                        && observed.contains(&effect.source)
+                        && observed.contains(source)
+                });
+                if let (Some(work), Some(speaker)) = (
+                    unsigned_work,
+                    address.and_then(|(_, id, _)| state.actors.get(id)),
+                ) {
+                    let recipient = effect
+                        .testimony
+                        .as_ref()
+                        .and_then(|report| report.listeners.first())
                         .and_then(|id| state.actors.get(id));
                     let (waiting, next, finished) = if let Some(recipient) = recipient {
-                        (format!("{} heard {}’s unsigned account.", recipient.name, speaker.name),
-                            "Decide what to do with the unsigned account.".to_owned(), true)
+                        (
+                            format!(
+                                "{} heard {}’s unsigned account.",
+                                recipient.name, speaker.name
+                            ),
+                            "Decide what to do with the unsigned account.".to_owned(),
+                            true,
+                        )
                     } else {
-                        (if effect.title == "Unsigned account awaiting recipient" {
-                            format!("{} is waiting to hear who should receive the unsigned account.", speaker.name)
-                        } else { format!("{} still needs to speak with the recipient.", speaker.name) },
-                            effect.detail.clone(), false)
+                        (
+                            if effect.title == "Unsigned account awaiting recipient" {
+                                format!("{} is waiting to hear who should receive the unsigned account.", speaker.name)
+                            } else {
+                                format!("{} still needs to speak with the recipient.", speaker.name)
+                            },
+                            effect.detail.clone(),
+                            false,
+                        )
                     };
-                    handoffs.insert(work, EpisodeProgress {
-                        quoted_by: None,
-                        summary: OpenThread { waiting, next, source: effect.source },
-                        finished,
-                    });
+                    handoffs.insert(
+                        work,
+                        EpisodeProgress {
+                            quoted_by: None,
+                            summary: OpenThread {
+                                waiting,
+                                next,
+                                source: effect.source,
+                            },
+                            finished,
+                        },
+                    );
                     continue;
                 }
                 if let Some(work) = handoff_sources.get(&effect.source) {
                     if let Some(speaker) = address.and_then(|(_, id, _)| state.actors.get(id)) {
-                        let finding = visible.iter().flat_map(|r| r.events()).find(|e| e.sequence() == *work)
+                        let finding = visible
+                            .iter()
+                            .flat_map(|r| r.events())
+                            .find(|e| e.sequence() == *work)
                             .and_then(|e| match e.outcome() {
-                                Effect::CreatorDialogue(t) => t.gameplay.iter().find_map(|g| g.practical.as_ref()),
+                                Effect::CreatorDialogue(t) => {
+                                    t.gameplay.iter().find_map(|g| g.practical.as_ref())
+                                }
                                 _ => None,
                             });
                         if let Some(finding) = finding {
@@ -661,14 +718,25 @@ pub fn project_with_suggestion(
                                 _ => None,
                             };
                             if let Some((waiting, mut next, finished)) = progress {
-                                if let Some(ending) = turn.ending.as_ref().filter(|end| finished && observed.contains(&end.source)) {
+                                if let Some(ending) = turn
+                                    .ending
+                                    .as_ref()
+                                    .filter(|end| finished && observed.contains(&end.source))
+                                {
                                     next = format!("You reached “{}”. Continue here or try another decision on a fork.", ending.title);
                                 }
-                                handoffs.insert(*work, EpisodeProgress {
-                                    quoted_by: None,
-                                    summary: OpenThread { waiting, next, source: effect.source },
-                                    finished,
-                                });
+                                handoffs.insert(
+                                    *work,
+                                    EpisodeProgress {
+                                        quoted_by: None,
+                                        summary: OpenThread {
+                                            waiting,
+                                            next,
+                                            source: effect.source,
+                                        },
+                                        finished,
+                                    },
+                                );
                                 continue;
                             }
                         }
@@ -721,16 +789,35 @@ pub fn project_with_suggestion(
                         .filter(|_| event.witnesses().contains(id))
                     {
                         history.remember(id, &actor.name, effect);
-                        if observed.contains(&effect.source) && matches!(effect.title.as_str(),
-                            "Witness recalls demonstration" | "Listener recalls the account" | "Account unheard" | "Work account")
+                        if observed.contains(&effect.source)
+                            && matches!(
+                                effect.title.as_str(),
+                                "Witness recalls demonstration"
+                                    | "Listener recalls the account"
+                                    | "Account unheard"
+                                    | "Work account"
+                            )
                         {
-                            witnessed_change = Some((effect.source, format!("{} said “{}”", actor.name, effect.detail)));
+                            witnessed_change = Some((
+                                effect.source,
+                                format!("{} said “{}”", actor.name, effect.detail),
+                            ));
                         } else if observed.contains(&effect.source)
-                            && (effect.division.as_ref().is_some_and(|work| work.relay.is_some())
-                                || matches!(effect.title.as_str(), "Advice about the account" |
-                                    "Permission to report" | "Report kept private" | "Account delivered" |
-                                    "Account needs checking" | "Attributed account" | "Acted on the account" |
-                                    "Next task begun"))
+                            && (effect
+                                .division
+                                .as_ref()
+                                .is_some_and(|work| work.relay.is_some())
+                                || matches!(
+                                    effect.title.as_str(),
+                                    "Advice about the account"
+                                        | "Permission to report"
+                                        | "Report kept private"
+                                        | "Account delivered"
+                                        | "Account needs checking"
+                                        | "Attributed account"
+                                        | "Acted on the account"
+                                        | "Next task begun"
+                                ))
                         {
                             witnessed_change = Some((effect.source, effect.detail.clone()));
                         }
@@ -769,9 +856,13 @@ pub fn project_with_suggestion(
                             .filter_map(|id| state.actors.get(id).map(|a| a.name.as_str()))
                             .collect();
                         let text = if let Some(movement) = &effect.demonstration {
-                            let observers: Vec<_> = event.witnesses().iter()
+                            let observers: Vec<_> = event
+                                .witnesses()
+                                .iter()
                                 .filter(|id| *id != player)
-                                .filter_map(|id| state.actors.get(id).map(|actor| actor.name.as_str()))
+                                .filter_map(|id| {
+                                    state.actors.get(id).map(|actor| actor.name.as_str())
+                                })
                                 .collect();
                             let names = match observers.split_last() {
                                 Some((last, [])) => (*last).to_owned(),
@@ -780,14 +871,22 @@ pub fn project_with_suggestion(
                             };
                             format!("{names} saw that {movement}.")
                         } else if let Some(account) = &effect.testimony {
-                            let listeners: Vec<_> = account.listeners.iter()
+                            let listeners: Vec<_> = account
+                                .listeners
+                                .iter()
                                 .filter(|id| event.witnesses().contains(*id))
-                                .filter_map(|id| state.actors.get(id).map(|actor| actor.name.as_str()))
+                                .filter_map(|id| {
+                                    state.actors.get(id).map(|actor| actor.name.as_str())
+                                })
                                 .collect();
                             if listeners.is_empty() {
                                 format!("{speaker_name} said “{}”", account.evidence)
                             } else {
-                                format!("{} heard {speaker_name} say “{}”", listeners.join(" and "), account.evidence)
+                                format!(
+                                    "{} heard {speaker_name} say “{}”",
+                                    listeners.join(" and "),
+                                    account.evidence
+                                )
                             }
                         } else if witnesses.is_empty() {
                             format!("Ask {speaker_name} about this: {}", effect.detail)
@@ -872,8 +971,11 @@ pub fn project_with_suggestion(
     }
     // A subsequent or unrelated open thread can coexist with completed work.
     if last_change.is_none() {
-        last_change = handoffs.values().filter(|p| p.finished)
-            .max_by_key(|p| p.summary.source).map(|p| p.summary.waiting.clone());
+        last_change = handoffs
+            .values()
+            .filter(|p| p.finished)
+            .max_by_key(|p| p.summary.source)
+            .map(|p| p.summary.waiting.clone());
     }
     let mut remaining: Vec<_> = agreements
         .iter()
@@ -889,14 +991,18 @@ pub fn project_with_suggestion(
         remaining.push((thread.source, format!("{} {}", thread.waiting, thread.next)));
     }
     if let Some(advancement) = &creator.advancement {
-        if advancement.last_source.is_some_and(|source| observed.contains(&source)) {
+        if advancement
+            .last_source
+            .is_some_and(|source| observed.contains(&source))
+        {
             last_change.clone_from(&advancement.last_change);
         }
         // The instructor offers the watch during the lesson. The invitation's
         // own source is recorded later, when the player answers it.
-        if let Some(source) = advancement.training_source.filter(|source| {
-            advancement.invitation_answer.is_none() && observed.contains(source)
-        }) {
+        if let Some(source) = advancement
+            .training_source
+            .filter(|source| advancement.invitation_answer.is_none() && observed.contains(source))
+        {
             let invitation = format!("{} is waiting for your answer.", advancement.instructor);
             if let Some(prior) = waiting.replace(invitation) {
                 if !remaining.iter().any(|(_, text)| text == &prior) {
@@ -916,9 +1022,10 @@ pub fn project_with_suggestion(
         } else {
             format!("{} is holding the {}.", job.holder, job.object)
         };
-        let terms = job.obligation.as_deref().filter(|_| {
-            job.terms_source.is_some_and(|s| observed.contains(&s))
-        });
+        let terms = job
+            .obligation
+            .as_deref()
+            .filter(|_| job.terms_source.is_some_and(|s| observed.contains(&s)));
         if let Some(prior) = waiting.take() {
             if !remaining.iter().any(|(_, text)| text == &prior)
                 && !terms.is_some_and(|t| prior.contains(t))
@@ -935,13 +1042,37 @@ pub fn project_with_suggestion(
     }
     if let Some(watch) = watch {
         let custody = assignment.map(|j| format!("{} holds the {}.", j.holder, j.object));
-        let terms = watch.terms.as_ref().filter(|_| watch.outcome.is_none() && watch.terms_source.is_some_and(|s|observed.contains(&s))).cloned();
-        waiting = Some([(!watch.waiting.is_empty()).then(|| format!("{} is waiting.", watch.waiting)), custody, terms].into_iter().flatten().collect::<Vec<_>>().join(" "));
-        last_change = watch.outcome.clone().or_else(|| Some(format!("{} {}", watch.responsibility, watch.prior_condition)));
+        let terms = watch
+            .terms
+            .as_ref()
+            .filter(|_| {
+                watch.outcome.is_none() && watch.terms_source.is_some_and(|s| observed.contains(&s))
+            })
+            .cloned();
+        waiting = Some(
+            [
+                (!watch.waiting.is_empty()).then(|| format!("{} is waiting.", watch.waiting)),
+                custody,
+                terms,
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" "),
+        );
+        last_change = watch.outcome.clone().or_else(|| {
+            Some(format!(
+                "{} {}",
+                watch.responsibility, watch.prior_condition
+            ))
+        });
         lead = Some((watch.source, watch.next.clone()));
         lead_speaker = None;
     }
-    if waiting.is_none() && last_change.is_none() && !goal.is_some_and(|g| g.status == CreatorGoalStatus::Completed) {
+    if waiting.is_none()
+        && last_change.is_none()
+        && !goal.is_some_and(|g| g.status == CreatorGoalStatus::Completed)
+    {
         if let Some(receipt) = visible.last() {
             let req = receipt.request();
             if let Some((_, id, _)) = req.intent.addressed_dialogue() {
@@ -961,8 +1092,14 @@ pub fn project_with_suggestion(
     }
     // A player's current purpose owns the return card. Keep older promises accessible
     // without treating them as an instruction to return to a previous assignment.
-    let direction = creator.direction.as_ref().filter(|d| d.source > 0 && observed.contains(&d.source));
-    let last_open = creator.open_scenes.last().filter(|beat| observed.contains(&beat.source));
+    let direction = creator
+        .direction
+        .as_ref()
+        .filter(|d| d.source > 0 && observed.contains(&d.source));
+    let last_open = creator
+        .open_scenes
+        .last()
+        .filter(|beat| observed.contains(&beat.source));
     // Earlier versions store a withdrawn goal as terminal. The witnessed
     // withdrawal, not the terminal status alone, distinguishes it from success.
     let goal = goal.filter(|_| !withdrawn_goal);
@@ -973,8 +1110,12 @@ pub fn project_with_suggestion(
             lead = (!direction.next.is_empty()).then(|| (direction.source, direction.next.clone()));
         }
     }
-    let closed = last_open.is_some_and(|beat| goal.is_some_and(|g|g.source == beat.source && g.status == CreatorGoalStatus::Completed));
-    let player_focus = direction.zip(goal).filter(|(_, g)| g.status == CreatorGoalStatus::Active || closed);
+    let closed = last_open.is_some_and(|beat| {
+        goal.is_some_and(|g| g.source == beat.source && g.status == CreatorGoalStatus::Completed)
+    });
+    let player_focus = direction
+        .zip(goal)
+        .filter(|(_, g)| g.status == CreatorGoalStatus::Active || closed);
     if let Some((direction, focus)) = player_focus {
         if let Some(prior) = waiting.take() {
             if !remaining.iter().any(|(_, text)| text == &prior) {
@@ -988,7 +1129,8 @@ pub fn project_with_suggestion(
         } else {
             lead.filter(|(source, _)| *source > focus.source)
         };
-        if let Some((source, change)) = witnessed_change.as_ref()
+        if let Some((source, change)) = witnessed_change
+            .as_ref()
             .filter(|(source, _)| *source >= direction.source && *source >= focus.source)
         {
             last_change = Some(change.clone());
@@ -1001,21 +1143,29 @@ pub fn project_with_suggestion(
     // is the latest decision, retain the larger goal and surface the actual reply.
     if let Some((effect, name)) = witness_decision.filter(|(effect, name)| {
         player_focus.is_some_and(|(d, _)| effect.source > d.source)
-            && witnessed_change.as_ref().is_none_or(|(at, _)| *at <= effect.source)
-            && lead.as_ref().is_none_or(|(source, _)| effect.source >= *source)
+            && witnessed_change
+                .as_ref()
+                .is_none_or(|(at, _)| *at <= effect.source)
+            && lead
+                .as_ref()
+                .is_none_or(|(source, _)| effect.source >= *source)
             && last_speaker.is_some_and(|actor| &actor.name == *name)
     }) {
         last_change = Some(format!("{name} · {}", effect.detail));
         lead_speaker = Some(name.clone());
         let next = match effect.title.as_str() {
-            "Witness keeps the account verbal" => "Decide whether to explain what the movement meant to you.".to_owned(),
-            "Witness considers the demonstration" => format!("Decide whether to ask {name} to demonstrate."),
+            "Witness keeps the account verbal" => {
+                "Decide whether to explain what the movement meant to you.".to_owned()
+            }
+            "Witness considers the demonstration" => {
+                format!("Decide whether to ask {name} to demonstrate.")
+            }
             _ => format!("Decide what to do with {name}’s demonstration."),
         };
         lead = Some((effect.source, next));
     }
-    let latest_division = latest_division.filter(|(work, _)|
-        !engine.assessment_fulfills_practical_role(work, &observed));
+    let latest_division = latest_division
+        .filter(|(work, _)| !engine.assessment_fulfills_practical_role(work, &observed));
     // A new firsthand account can become the last change while an earlier
     // counteroffer or delivered question is still unanswered.
     if let Some((work, kind)) = latest_division {
@@ -1032,10 +1182,16 @@ pub fn project_with_suggestion(
             && (player_focus.is_some() || watch.is_none() && assignment.is_none())
             && goal.is_none_or(|g| g.status == CreatorGoalStatus::Active && g.source <= work.source)
             && direction.is_none_or(|d| d.source <= work.source)
-            && witnessed_change.as_ref().is_none_or(|(at, _)| *at <= work.source)
+            && witnessed_change
+                .as_ref()
+                .is_none_or(|(at, _)| *at <= work.source)
             && lead.as_ref().is_none_or(|(at, _)| *at <= work.source)
         {
-            let action = if work.step == "cover" { "took the post" } else { "reported back" };
+            let action = if work.step == "cover" {
+                "took the post"
+            } else {
+                "reported back"
+            };
             last_change = Some(format!("{} {action}. “{}”", work.speaker, work.answer));
             let next = player_parts.get(&work.origin).map_or_else(
                 || format!("Decide what to do with {}’s account.", work.speaker),
@@ -1044,12 +1200,20 @@ pub fn project_with_suggestion(
             lead = Some((work.source, next));
             lead_speaker = None;
         }
-        let part = player_parts.get(&work.origin).map(|task| format!("Your part is “{task}”."));
-        if (matches!(work.step.as_str(), "inspect_relay" | "decide_relay" | "reinspect_relay") || work.step.ends_with("_place_relay"))
+        let part = player_parts
+            .get(&work.origin)
+            .map(|task| format!("Your part is “{task}”."));
+        if (matches!(
+            work.step.as_str(),
+            "inspect_relay" | "decide_relay" | "reinspect_relay"
+        ) || work.step.ends_with("_place_relay"))
             && direction.is_none_or(|d| d.source <= work.source)
             && lead.as_ref().is_none_or(|(at, _)| *at <= work.source)
         {
-            if let Some((_, change)) = witnessed_change.as_ref().filter(|(at, _)| *at == work.source) {
+            if let Some((_, change)) = witnessed_change
+                .as_ref()
+                .filter(|(at, _)| *at == work.source)
+            {
                 last_change = Some(change.clone());
             }
         }
@@ -1103,23 +1267,44 @@ pub fn project_with_suggestion(
             })
         });
         let open = match (work.step.as_str(), work.recipient.as_ref()) {
-            ("accept", _) => Some(format!("{} agreed to “{}”. Your part is “{}”.", work.helper, work.helper_task, work.player_task)),
-            ("counter", _) => Some(format!("{} is waiting to hear whether their terms work for you.", work.helper)),
-            ("carry", Some(recipient)) => Some(format!("{recipient} has heard {}’s question and has yet to answer.", work.helper)),
+            ("accept", _) => Some(format!(
+                "{} agreed to “{}”. Your part is “{}”.",
+                work.helper, work.helper_task, work.player_task
+            )),
+            ("counter", _) => Some(format!(
+                "{} is waiting to hear whether their terms work for you.",
+                work.helper
+            )),
+            ("carry", Some(recipient)) => Some(format!(
+                "{recipient} has heard {}’s question and has yet to answer.",
+                work.helper
+            )),
             ("choose", Some(recipient)) => Some(format!("{recipient} answered “{}”", work.answer)),
-            ("cover" | "reported", _) => Some(format!("{} took the post to {}.", work.helper, work.helper_task)),
+            ("cover" | "reported", _) => Some(format!(
+                "{} took the post to {}.",
+                work.helper, work.helper_task
+            )),
             _ => None,
         };
-        let lead_covers_stage = lead.as_ref().is_some_and(|(source, _)| *source == work.source);
+        let lead_covers_stage = lead
+            .as_ref()
+            .is_some_and(|(source, _)| *source == work.source);
         let open = if let Some(decision) = relay_decision {
             // The permission or decision still applies when a later conversation
             // becomes the last change. The words alone never finish a physical job.
-            if lead_covers_stage { lead = None; }
+            if lead_covers_stage {
+                lead = None;
+            }
             Some(decision)
-        } else if matches!(work.step.as_str(), "carry" | "choose" | "cover" | "reported") {
+        } else if matches!(
+            work.step.as_str(),
+            "carry" | "choose" | "cover" | "reported"
+        ) {
             // The latest conversation can replace a lead without releasing the
             // player's part of an earlier agreement. Only reuse terms heard on this fork.
-            let part = part.filter(|_| !matches!(work.step.as_str(), "cover" | "reported") || !lead_covers_stage);
+            let part = part.filter(|_| {
+                !matches!(work.step.as_str(), "cover" | "reported") || !lead_covers_stage
+            });
             match (lead_covers_stage, part, open) {
                 (true, part, _) => part,
                 (false, Some(part), Some(pending)) => Some(format!("{pending} {part}")),
@@ -1129,7 +1314,9 @@ pub fn project_with_suggestion(
             open.filter(|_| !lead_covers_stage)
         };
         if let Some(thread) = open {
-            if goal.is_none_or(|g| g.status == CreatorGoalStatus::Active && g.source <= work.source) && waiting.is_none() {
+            if goal.is_none_or(|g| g.status == CreatorGoalStatus::Active && g.source <= work.source)
+                && waiting.is_none()
+            {
                 waiting = Some(thread);
             } else {
                 remaining.push((work.source, thread));
@@ -1139,14 +1326,18 @@ pub fn project_with_suggestion(
     // A completed lesson is more recent than the proposed division of
     // work it fulfilled. Keep active objectives and other promises in
     // their own fields, and only use progress the player witnessed.
-    if let Some(advancement) = creator.advancement.as_ref()
+    if let Some(advancement) = creator
+        .advancement
+        .as_ref()
         .filter(|_| assignment.is_none() && watch.is_none())
     {
         let known_change = advancement.last_source.filter(|source| {
             observed.contains(source)
                 && direction.is_none_or(|d| d.source <= *source)
                 && latest_division.is_none_or(|(work, _)| work.source <= *source)
-                && witnessed_change.as_ref().is_none_or(|(at, _)| *at <= *source)
+                && witnessed_change
+                    .as_ref()
+                    .is_none_or(|(at, _)| *at <= *source)
         });
         if known_change.is_some() {
             last_change.clone_from(&advancement.last_change);
@@ -1157,24 +1348,40 @@ pub fn project_with_suggestion(
                 && direction.is_none_or(|d| d.source <= *source)
                 && lead.as_ref().is_none_or(|(at, _)| *at <= *source)
         }) {
-            lead = Some((source, format!(
-                "Use {} at {} when you are ready.",
-                advancement.ability, advancement.assignment_place
-            )));
+            lead = Some((
+                source,
+                format!(
+                    "Use {} at {} when you are ready.",
+                    advancement.ability, advancement.assignment_place
+                ),
+            ));
             lead_speaker = None;
         }
     }
     // A witnessed pause is the latest lead only while the same duty remains
     // open. The agreement's original words still belong in its source record.
-    if let Some((work, _)) = latest_division.filter(|(work, _)| work.step == "accept" && work.recipient.is_none()) {
-        let hold = visible.iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+    if let Some((work, _)) =
+        latest_division.filter(|(work, _)| work.step == "accept" && work.recipient.is_none())
+    {
+        let hold = visible
+            .iter()
+            .rev()
+            .flat_map(|receipt| receipt.events().iter().rev())
             .filter(|event| observed.contains(&event.sequence()))
             .find_map(|event| {
-                let Effect::CreatorDialogue(fx) = event.outcome() else { return None };
-                fx.gameplay.iter().find(|effect| matches!(effect.title.as_str(), "Duty on hold"
-                    | crate::engine::DUTY_EVENT | crate::engine::DUTY_EVENT_RELEASED)
-                    && effect.agreement == Some(work.source))
-            }).filter(|effect| effect.title != crate::engine::DUTY_EVENT_RELEASED);
+                let Effect::CreatorDialogue(fx) = event.outcome() else {
+                    return None;
+                };
+                fx.gameplay.iter().find(|effect| {
+                    matches!(
+                        effect.title.as_str(),
+                        "Duty on hold"
+                            | crate::engine::DUTY_EVENT
+                            | crate::engine::DUTY_EVENT_RELEASED
+                    ) && effect.agreement == Some(work.source)
+                })
+            })
+            .filter(|effect| effect.title != crate::engine::DUTY_EVENT_RELEASED);
         if let Some(hold) = hold.filter(|effect| {
             direction.is_none_or(|direction| direction.source <= effect.source)
                 && lead.as_ref().is_none_or(|(source, _)| *source <= effect.source ||
@@ -1211,21 +1418,57 @@ pub fn project_with_suggestion(
     if let Some(receipt) = visible.last() {
         if let Some((_, speaker, _)) = receipt.request().intent.addressed_dialogue() {
             let report = receipt.events().iter().find_map(|event| {
-                let Effect::CreatorDialogue(fx) = event.outcome() else { return None };
-                fx.gameplay.iter().find(|g| matches!(g.title.as_str(), "Heard the player's account" |
-                    "Passed on the visitor's account" | "Agreed to wait before sharing" |
-                    "Source of the relayed account" | "Views compared" | "Comparison recalled" |
-                    "Witness recalls trial" | "Witness offers a handoff" | "Handoff scope confirmed" | "Witness signs the handoff" |
-                    "Possible fixed reference" | "Comparison awaiting observation" | "Player reports comparison" | "Player reports trial sighting" |
-                    "Unsigned account awaiting recipient" | "Unsigned delivery awaits recipient" | "Unsigned account delivered" |
-                    "Shared their own preference" | "Source of the personal choice" | "Kept the preference private" |
-                    "View check discussed" | "Observer move discussed" | "Observer suggests another spot" | "Observer alternative paused" | "Observer check awaits witness" | "View checked from position" | "View check paused" | "Account of the view check"))
+                let Effect::CreatorDialogue(fx) = event.outcome() else {
+                    return None;
+                };
+                fx.gameplay.iter().find(|g| {
+                    matches!(
+                        g.title.as_str(),
+                        "Heard the player's account"
+                            | "Passed on the visitor's account"
+                            | "Agreed to wait before sharing"
+                            | "Source of the relayed account"
+                            | "Views compared"
+                            | "Comparison recalled"
+                            | "Witness recalls trial"
+                            | "Witness offers a handoff"
+                            | "Handoff scope confirmed"
+                            | "Witness signs the handoff"
+                            | "Possible fixed reference"
+                            | "Comparison awaiting observation"
+                            | "Player reports comparison"
+                            | "Player reports trial sighting"
+                            | "Unsigned account awaiting recipient"
+                            | "Unsigned delivery awaits recipient"
+                            | "Unsigned account delivered"
+                            | "Shared their own preference"
+                            | "Source of the personal choice"
+                            | "Kept the preference private"
+                            | "View check discussed"
+                            | "Observer move discussed"
+                            | "Observer suggests another spot"
+                            | "Observer alternative paused"
+                            | "Observer check awaits witness"
+                            | "View checked from position"
+                            | "View check paused"
+                            | "Account of the view check"
+                    )
+                })
             });
-            let answer = receipt.events().last().and_then(|event| match event.outcome() {
-                Effect::Said(claim) if &claim.speaker == speaker && claim.audience.contains(player) => Some(claim),
-                _ => None,
-            });
-            if let (Some(report), Some(answer), Some(person)) = (report, answer, state.actors.get(speaker)) {
+            let answer = receipt
+                .events()
+                .last()
+                .and_then(|event| match event.outcome() {
+                    Effect::Said(claim)
+                        if &claim.speaker == speaker && claim.audience.contains(player) =>
+                    {
+                        Some(claim)
+                    }
+                    _ => None,
+                });
+            if let (Some(report), Some(answer), Some(person)) =
+                (report, answer, state.actors.get(speaker))
+            {
                 let attribution = format!("You told me, “{}.”", report.detail);
                 let summary = match report.title.as_str() {
                     "Heard the player's account" => Some(format!("You told {}: “{}.”", person.name, report.detail)),
@@ -1276,9 +1519,15 @@ pub fn project_with_suggestion(
                 };
                 if let Some(summary) = summary {
                     last_change = Some(summary);
-                    let reaction = answer.text.strip_prefix(&attribution).unwrap_or(&answer.text).trim();
+                    let reaction = answer
+                        .text
+                        .strip_prefix(&attribution)
+                        .unwrap_or(&answer.text)
+                        .trim();
                     let next = if report.title == "Comparison awaiting observation" {
-                        reaction.rsplit_once(". ").map_or(reaction, |(_, question)| question)
+                        reaction
+                            .rsplit_once(". ")
+                            .map_or(reaction, |(_, question)| question)
                     } else {
                         reaction
                     };
@@ -1294,13 +1543,20 @@ pub fn project_with_suggestion(
         let (_, speaker, _) = receipt.request().intent.addressed_dialogue()?;
         let person = state.actors.get(speaker)?;
         let compared = receipt.events().iter().find_map(|event| {
-            let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
+            let Effect::CreatorDialogue(turn) = event.outcome() else {
+                return None;
+            };
             if !observed.contains(&event.sequence())
-                || !turn.gameplay.iter().any(|effect| effect.title == "Player’s earlier reading")
+                || !turn
+                    .gameplay
+                    .iter()
+                    .any(|effect| effect.title == "Player’s earlier reading")
             {
                 return None;
             }
-            turn.gameplay.iter().find(|effect| effect.title == "What the trial can show")
+            turn.gameplay
+                .iter()
+                .find(|effect| effect.title == "What the trial can show")
         })?;
         Some((compared.source, &person.name))
     });
@@ -1309,24 +1565,42 @@ pub fn project_with_suggestion(
             && goal.is_none_or(|g| g.status == CreatorGoalStatus::Active && g.source <= *source)
             && direction.is_none_or(|d| d.source <= *source)
             && latest_division.is_none_or(|(work, _)| work.source <= *source)
-            && witnessed_change.as_ref().is_none_or(|(change, _)| change <= source)
+            && witnessed_change
+                .as_ref()
+                .is_none_or(|(change, _)| change <= source)
     }) {
-        last_change = Some(format!("{person} compared your two readings. The cause is still uncertain."));
-        lead = Some((source, "Decide whether to share the readings or make another check.".into()));
+        last_change = Some(format!(
+            "{person} compared your two readings. The cause is still uncertain."
+        ));
+        lead = Some((
+            source,
+            "Decide whether to share the readings or make another check.".into(),
+        ));
         lead_speaker = None;
     }
-    if let Some((position, source)) = engine.latest_scene_position(player, &BTreeSet::from([player.clone()])) {
-        let posture = visible.iter().rev().flat_map(|receipt| receipt.events().iter().rev())
+    if let Some((position, source)) =
+        engine.latest_scene_position(player, &BTreeSet::from([player.clone()]))
+    {
+        let posture = visible
+            .iter()
+            .rev()
+            .flat_map(|receipt| receipt.events().iter().rev())
             .take_while(|event| event.sequence() > source)
             .filter(|event| observed.contains(&event.sequence()))
             .find_map(|event| {
-                let Effect::CreatorDialogue(fx) = event.outcome() else { return None };
-                fx.gameplay.iter().find(|effect| effect.title == "Posture witnessed"
-                    && effect.agreement == Some(source))
+                let Effect::CreatorDialogue(fx) = event.outcome() else {
+                    return None;
+                };
+                fx.gameplay.iter().find(|effect| {
+                    effect.title == "Posture witnessed" && effect.agreement == Some(source)
+                })
             });
         let newest = posture.map_or(source, |effect| effect.source);
         if lead.as_ref().is_none_or(|(next, _)| *next <= newest) {
-            let company = position.actors.iter().find(|actor| *actor != player)
+            let company = position
+                .actors
+                .iter()
+                .find(|actor| *actor != player)
                 .and_then(|actor| state.actors.get(actor));
             last_change = Some(company.map_or_else(
                 || format!("You went to {}.", position.anchor),
@@ -1335,7 +1609,10 @@ pub fn project_with_suggestion(
             if let Some(posture) = posture {
                 last_change = Some(posture.detail.clone());
             }
-            lead = Some((newest, format!("Decide what to check from {}.", position.anchor)));
+            lead = Some((
+                newest,
+                format!("Decide what to check from {}.", position.anchor),
+            ));
             lead_speaker = None;
         }
     }
@@ -1350,7 +1627,9 @@ pub fn project_with_suggestion(
                             || effect.title == "Account of the view check" && effect.agreement == Some(check.source))))
             })
         });
-        let plan_source = timing.as_ref().map_or(check.source, |(_, source, _)| *source);
+        let plan_source = timing
+            .as_ref()
+            .map_or(check.source, |(_, source, _)| *source);
         if answered_question || lead.as_ref().is_none_or(|(next, _)| *next <= plan_source) {
             let (summary, next) = match check.title.as_str() {
                 "Observer suggests another spot" => (
@@ -1362,15 +1641,23 @@ pub fn project_with_suggestion(
                     format!("Decide when {person} should move."),
                 ),
                 _ => (
-                    format!("{person} agreed to check {} from their position.", check.detail),
+                    format!(
+                        "{person} agreed to check {} from their position.",
+                        check.detail
+                    ),
                     format!("Decide when {person} should look."),
                 ),
             };
-            let waiting_for_cue = visible.iter().rev().flat_map(|receipt| receipt.events().iter().rev()).any(|event| {
-                event.sequence() == check.source && matches!(event.outcome(), Effect::CreatorDialogue(dialogue)
+            let waiting_for_cue = visible
+                .iter()
+                .rev()
+                .flat_map(|receipt| receipt.events().iter().rev())
+                .any(|event| {
+                    event.sequence() == check.source
+                        && matches!(event.outcome(), Effect::CreatorDialogue(dialogue)
                     if dialogue.gameplay.iter().any(|effect| effect.title == "View check paused"
                         && effect.agreement == Some(check.source)))
-            });
+                });
             last_change = Some(summary);
             let next = if let Some(witness) = engine.waits_for_observer_witness(check.source) {
                 format!("Ask {witness} whether they’re ready for the check.")
@@ -1429,12 +1716,22 @@ pub fn project_with_suggestion(
         revision: engine.revision(),
         location: location.clone(),
         speaker: last_speaker.map(|a| a.name.clone()),
-        goal: player_focus.map(|(_,g)|g.title.clone()).or_else(|| watch.map(|w| w.name.clone())).or_else(|| assignment.map(|j| j.name.clone()))
+        goal: player_focus
+            .map(|(_, g)| g.title.clone())
+            .or_else(|| watch.map(|w| w.name.clone()))
+            .or_else(|| assignment.map(|j| j.name.clone()))
             .or_else(|| goal.map(|g| g.title.clone())),
-        completed: closed || player_focus.is_none() && watch.map_or_else(|| assignment.map_or_else(
-            || goal.is_some_and(|g| g.status == CreatorGoalStatus::Completed),
-            |j| j.completed,
-        ), |w| w.outcome.is_some()),
+        completed: closed
+            || player_focus.is_none()
+                && watch.map_or_else(
+                    || {
+                        assignment.map_or_else(
+                            || goal.is_some_and(|g| g.status == CreatorGoalStatus::Completed),
+                            |j| j.completed,
+                        )
+                    },
+                    |w| w.outcome.is_some(),
+                ),
         waiting,
         last_change,
         other_business: remaining.into_iter().map(|(_, text)| text).collect(),

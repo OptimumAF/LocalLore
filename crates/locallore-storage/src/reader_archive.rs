@@ -36,16 +36,28 @@ fn fields(value: &Value, allowed: &[&str]) -> bool {
 }
 
 fn valid_witnessed_event(value: &Value) -> bool {
-    value.get("witnessed_event").is_none_or(|event|event.as_u64().is_some_and(|n| n > 0 && n <= (1u64<<53)-1))
+    value
+        .get("witnessed_event")
+        .is_none_or(|event| event.as_u64().is_some_and(|n| n > 0 && n < (1u64 << 53)))
 }
 
 fn generated(value: &Value) -> bool {
     fields(
         value,
-        &["provenance", "text", "model_profile", "presentation", "suggested_lead", "witnessed_event"],
-    ) && valid_witnessed_event(value) && value["provenance"] == "local_model"
+        &[
+            "provenance",
+            "text",
+            "model_profile",
+            "presentation",
+            "suggested_lead",
+            "witnessed_event",
+        ],
+    ) && valid_witnessed_event(value)
+        && value["provenance"] == "local_model"
         && value["text"].as_str().is_some_and(valid_text)
-        && value.get("suggested_lead").is_none_or(|v| v.as_str().is_some_and(valid_text))
+        && value
+            .get("suggested_lead")
+            .is_none_or(|v| v.as_str().is_some_and(valid_text))
         && value["model_profile"].as_str().is_some_and(|id| {
             !id.is_empty()
                 && id.len() <= 64
@@ -64,7 +76,8 @@ fn valid_response(raw: &str, variant: bool) -> bool {
     };
     if !variant {
         return generated(&value)
-            || (fields(&value, &["provenance", "text", "reason", "witnessed_event"]) && valid_witnessed_event(&value)
+            || (fields(&value, &["provenance", "text", "reason", "witnessed_event"])
+                && valid_witnessed_event(&value)
                 && value["provenance"] == "authored_fallback"
                 && matches!(
                     value["reason"].as_str(),

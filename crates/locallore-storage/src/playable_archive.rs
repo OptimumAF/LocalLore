@@ -45,7 +45,10 @@ fn supports_source_database_schema(version: u16, schema: u32) -> bool {
         (ARCHIVE_VERSION_V1, 1..=5)
             | (ARCHIVE_VERSION_V2, 3..=5)
             | (ARCHIVE_VERSION_V3, 5)
-            | (ARCHIVE_VERSION_V1 | ARCHIVE_VERSION_V2 | ARCHIVE_VERSION_V3, 6)
+            | (
+                ARCHIVE_VERSION_V1 | ARCHIVE_VERSION_V2 | ARCHIVE_VERSION_V3,
+                6
+            )
     )
 }
 
@@ -856,7 +859,7 @@ impl Store {
         )
         .map_err(|_| ArchiveError::Integrity)?;
         let source_database_schema_version =
-            crate::identity(&tx).map_err(|_| ArchiveError::Database)?.1;
+            crate::identity(tx).map_err(|_| ArchiveError::Database)?.1;
         let retired_branch_ids = if source_database_schema_version >= 3 {
             let mut query = tx.prepare(
                 "SELECT branch_id FROM branch_retention WHERE story_id=?1 ORDER BY branch_id LIMIT ?2",
@@ -896,7 +899,7 @@ impl Store {
                     story: story.into(),
                     branch: id.clone(),
                 };
-                let engine = turns::read_engine_retained(&tx, &scope)?.engine;
+                let engine = turns::read_engine_retained(tx, &scope)?.engine;
                 mixed |= engine.domain_version() == 2;
                 for record in engine
                     .canonical_records()

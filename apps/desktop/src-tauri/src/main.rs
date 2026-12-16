@@ -18,7 +18,6 @@ mod author_ipc;
 mod author_ipc_review;
 mod capture_exports;
 mod close_gate;
-mod timeline_retirement;
 mod comparison_commands;
 mod comparison_native_commands;
 #[cfg(feature = "dev-harness")]
@@ -60,6 +59,7 @@ mod selected_story_preference;
 mod shutdown;
 #[cfg(feature = "dev-harness")]
 mod shutdown_harness;
+mod timeline_retirement;
 use lease::WindowLease;
 #[cfg(feature = "dev-harness")]
 mod domain2_fork_harness;
@@ -162,12 +162,7 @@ async fn host_call(
     permits: tauri::State<'_, Arc<tokio::sync::Semaphore>>,
     input: String,
 ) -> Result<Value, String> {
-    host_call_for_player(
-        window.label(),
-        workspace.inner(),
-        permits.inner(),
-        input,
-    ).await
+    host_call_for_player(window.label(), workspace.inner(), permits.inner(), input).await
 }
 
 pub(crate) async fn host_call_for_player(
@@ -176,10 +171,7 @@ pub(crate) async fn host_call_for_player(
     permits: &Arc<tokio::sync::Semaphore>,
     input: String,
 ) -> Result<Value, String> {
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     if input.len() > locallore::host::MAX_INPUT {
         return Err("TooLarge".into());
     }
@@ -188,7 +180,8 @@ pub(crate) async fn host_call_for_player(
     // Only generation consumes the bounded permit; cancel/status can still run.
     let permit = if preparing {
         Some(
-            permits.clone()
+            permits
+                .clone()
                 .try_acquire_owned()
                 .map_err(|_| "Busy".to_owned())?,
         )
@@ -232,19 +225,27 @@ fn player_data_dir(
     // Keep the original location for existing players. A named profile isolates
     // the entire catalog, including its WebView, drafts and model preferences.
     for arg in std::env::args_os() {
-        let Some(name) = arg.to_str().and_then(|s| s.strip_prefix("--player-profile=")) else {
+        let Some(name) = arg
+            .to_str()
+            .and_then(|s| s.strip_prefix("--player-profile="))
+        else {
             continue;
         };
         if name.is_empty()
             || name.len() > 40
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "Player profile names need 1â€“40 letters, digits, hyphens or underscores.",
-            ).into());
+            )
+            .into());
         }
-        return Ok(root.join("Profiles").join(format!("player-{}", name.to_ascii_lowercase())));
+        return Ok(root
+            .join("Profiles")
+            .join(format!("player-{}", name.to_ascii_lowercase())));
     }
     Ok(root)
 }
@@ -370,13 +371,24 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
         script
     };
     let episode = std::env::args_os().find_map(|arg| {
-        let (story, branch) = arg.to_str()?.strip_prefix("--continue-episode=")?.split_once('/')?;
-        let valid = |id: &str| !id.is_empty() && id.len() <= 128
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        let (story, branch) = arg
+            .to_str()?
+            .strip_prefix("--continue-episode=")?
+            .split_once('/')?;
+        let valid = |id: &str| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
         (valid(story) && valid(branch)).then(|| format!("{story}/{branch}"))
     });
     let script = match episode {
-        Some(target) if !testing => format!("{script}window.__LOCALLORE_CONTINUE__={};", serde_json::json!(target)),
+        Some(target) if !testing => format!(
+            "{script}window.__LOCALLORE_CONTINUE__={};",
+            serde_json::json!(target)
+        ),
         _ => script,
     };
     let builder =
@@ -729,7 +741,7 @@ fn main() {
         creator_portrait::creator_portrait_pick,
         creator_voice::creator_turn_voice,
         creator_voice::creator_turn_interpret,
-            creator_voice::named_parties::creator_named_parties,
+        creator_voice::named_parties::creator_named_parties,
         portable_title::portable_workshop_list,
         portable_title::portable_title_select,
         portable_title::portable_title_export,

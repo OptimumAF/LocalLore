@@ -387,12 +387,9 @@ pub(super) fn resolve(
         );
         return true;
     }
-    if participating
-        && !addressed
-        && !timed(&t, f)
-        && !(ability && saved.is_some_and(|s| s.contact))
-        && !(saved.is_some() && mentions("again repeat arrangement agreed run retry"))
-    {
+    let refers_to_saved = ability && saved.is_some_and(|s| s.contact)
+        || saved.is_some() && mentions("again repeat arrangement agreed run retry");
+    if participating && !addressed && !timed(&t, f) && !refers_to_saved {
         receipt(
             turn,
             K::Lead,

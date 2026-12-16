@@ -189,7 +189,7 @@ impl Context<'_> {
                 && effect.title == "Loan repaid"
                 && state.custody.iter().any(|item| {
                     item.supplier_id == who
-                        && item.subject.len() > 0
+                        && !item.subject.is_empty()
                         && effect
                             .detail
                             .to_lowercase()
@@ -282,13 +282,10 @@ impl Context<'_> {
             if let Some(existing) = self.assigned_credit(&self.engine.seed.player, &work.id) {
                 if existing.trust.as_ref().is_some_and(|t| t.observer == who) {
                     "My name is already on that work.".into()
+                } else if self.assigned_credit(who, &work.id).is_some() {
+                    "I witnessed the original signature. I won’t put a different name on it.".into()
                 } else {
-                    if self.assigned_credit(who, &work.id).is_some() {
-                        "I witnessed the original signature. I won’t put a different name on it."
-                            .into()
-                    } else {
-                        "I won’t sign for that work.".into()
-                    }
+                    "I won’t sign for that work.".into()
                 }
             } else if let Some(basis) = self.checked_work(who, work) {
                 let detail = format!(

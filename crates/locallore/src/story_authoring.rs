@@ -231,7 +231,11 @@ pub struct InitialWorldOriginV1 {
 impl InitialWorldOriginV1 {
     pub(crate) fn timed_arrival_route(&self) -> Option<(u16, u16)> {
         let arrival = self.creator_rules.as_ref()?.timed_arrival()?;
-        let origin = self.accepted.characters.get(arrival.actor.index())?.location;
+        let origin = self
+            .accepted
+            .characters
+            .get(arrival.actor.index())?
+            .location;
         let name = arrival.destination.to_lowercase();
         let destination = self
             .accepted
@@ -604,22 +608,35 @@ fn validate_record(origin: &InitialWorldOriginV1) -> Result<(), String> {
         }
         if let Some(rule) = &rules.follow_on {
             let keeper = &origin.accepted.characters[rule.keeper.index()];
-            if !origin.accepted.locations.get(usize::from(keeper.location))
-                .is_some_and(|place| place.name.eq_ignore_ascii_case(&rule.place)) {
+            if !origin
+                .accepted
+                .locations
+                .get(usize::from(keeper.location))
+                .is_some_and(|place| place.name.eq_ignore_ascii_case(&rule.place))
+            {
                 return fail("UnknownKeeperLocation");
             }
         }
         for job in &rules.later_assignments {
             for role in &job.crew {
                 let actor = &origin.accepted.characters[role.index()];
-                if !origin.accepted.locations.get(usize::from(actor.location))
-                    .is_some_and(|place| place.name.eq_ignore_ascii_case(&job.place)) {
+                if !origin
+                    .accepted
+                    .locations
+                    .get(usize::from(actor.location))
+                    .is_some_and(|place| place.name.eq_ignore_ascii_case(&job.place))
+                {
                     return fail("AssignmentCrewLocationMismatch");
                 }
             }
         }
-        if rules.advancement.as_ref().is_some_and(|course|
-            !origin.accepted.locations.iter().any(|place| place.name.eq_ignore_ascii_case(&course.assignment_place))) {
+        if rules.advancement.as_ref().is_some_and(|course| {
+            !origin
+                .accepted
+                .locations
+                .iter()
+                .any(|place| place.name.eq_ignore_ascii_case(&course.assignment_place))
+        }) {
             return fail("UnknownAssignmentLocation");
         }
     }
@@ -704,7 +721,11 @@ pub fn materialize(origin: &InitialWorldOriginV1, scope: Scope) -> Result<Seed, 
     }
     // Actors, places and opening evidence retain the identity they had at enrollment.
     // The review hash still covers the entire supplement as published.
-    let hash = if origin.creator_rules.as_ref().is_some_and(|rules| rules.follow_on.is_some()) {
+    let hash = if origin
+        .creator_rules
+        .as_ref()
+        .is_some_and(|rules| rules.follow_on.is_some())
+    {
         validate_record(origin)?;
         let mut opening = origin.clone();
         if let Some(rules) = &mut opening.creator_rules {

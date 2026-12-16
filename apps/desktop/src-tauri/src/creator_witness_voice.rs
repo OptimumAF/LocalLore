@@ -11,9 +11,17 @@ pub(super) fn answer(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let question = draft.to_lowercase();
-    let asks_source = ["did you hear", "hear it yourself", "were you there", "who told",
-        "how do you know", "how did you learn", "tell you what"]
-        .iter().any(|part| question.contains(part));
+    let asks_source = [
+        "did you hear",
+        "hear it yourself",
+        "were you there",
+        "who told",
+        "how do you know",
+        "how did you learn",
+        "tell you what",
+    ]
+    .iter()
+    .any(|part| question.contains(part));
     if let Some(prompt) = scene.witnessed_prompt.as_deref().filter(|_| asks_source) {
         // A witness to an earlier choice may have missed a later one. The
         // question they actually heard distinguishes two identical answers.
@@ -21,7 +29,10 @@ pub(super) fn answer(
             format!("What I heard was your question, “{prompt}” {who} answered, “{words}” That's all I can speak to."),
             format!("I can speak to the exchange when you asked, “{prompt}” I'd leave the rest for {who} to say."),
         ];
-        let options = replies.iter().filter(|line| line.len() <= 320).collect::<Vec<_>>();
+        let options = replies
+            .iter()
+            .filter(|line| line.len() <= 320)
+            .collect::<Vec<_>>();
         if !options.is_empty() {
             let raw = generate(Generation {
                 role: Role::Narrator, max_tokens: 20,
@@ -30,7 +41,9 @@ pub(super) fn answer(
                     "minimum":0,"maximum":options.len()-1}},"required":["index"],"additionalProperties":false})),
             }).ok()?;
             let parsed: Value = serde_json::from_str(&raw).ok()?;
-            return options.get(parsed["index"].as_u64()? as usize).map(|line| line.to_string());
+            return options
+                .get(parsed["index"].as_u64()? as usize)
+                .map(|line| line.to_string());
         }
     }
     let stance = generate(Generation {
@@ -45,11 +58,24 @@ pub(super) fn answer(
     }).ok()?;
     let stance: Value = serde_json::from_str(&stance).ok()?;
     let first = who.split_whitespace().next()?;
-    let escaped = first.chars().flat_map(|c| {
-        if r"\.^$|?*+()[]{}".contains(c) { vec!['\\', c] } else { vec![c] }
-    }).collect::<String>();
-    let defer = format!(r"^(I'd rather let {0} speak|Let {0} (speak|explain|answer)|I'd like {0} to (speak|answer)|Please ask {0})(\.| (for|about|to|first|that) [^,.!?\n]{{2,47}}\.)$", escaped);
-    let decline = format!(r"^(I won't (speak|choose) for {0}|I can't (speak|choose) for {0}|I'd rather not repeat {0}'s words)(\.| (because|until|without) [^,.!?\n]{{2,52}}\.)$", escaped);
+    let escaped = first
+        .chars()
+        .flat_map(|c| {
+            if r"\.^$|?*+()[]{}".contains(c) {
+                vec!['\\', c]
+            } else {
+                vec![c]
+            }
+        })
+        .collect::<String>();
+    let defer = format!(
+        r"^(I'd rather let {0} speak|Let {0} (speak|explain|answer)|I'd like {0} to (speak|answer)|Please ask {0})(\.| (for|about|to|first|that) [^,.!?\n]{{2,47}}\.)$",
+        escaped
+    );
+    let decline = format!(
+        r"^(I won't (speak|choose) for {0}|I can't (speak|choose) for {0}|I'd rather not repeat {0}'s words)(\.| (because|until|without) [^,.!?\n]{{2,52}}\.)$",
+        escaped
+    );
     let (opening, direction, pattern) = match stance["stance"].as_str()? {
         "report" => (
             format!("{who} said, “{words}”"),
@@ -82,12 +108,20 @@ pub(super) fn answer(
     if same_statement(&line, words) {
         return None;
     }
-    let speech = if opening.is_empty() { line } else { format!("{opening} {line}") };
+    let speech = if opening.is_empty() {
+        line
+    } else {
+        format!("{opening} {line}")
+    };
     (speech.len() <= 320).then_some(speech)
 }
 
 pub(super) fn same_statement(a: &str, b: &str) -> bool {
-    let words = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
-        .map(str::to_lowercase).collect::<Vec<_>>();
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
     words(a) == words(b)
 }

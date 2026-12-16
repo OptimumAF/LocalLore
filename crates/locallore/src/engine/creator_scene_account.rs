@@ -2,9 +2,9 @@
 //! experiment. A shared world fact can constrain that view without becoming
 //! a measurement or a firsthand memory.
 use super::{
-    clauses, noun_key, CreatorRecipe,
+    clauses, noun_key,
     practical::{any, contains},
-    words,
+    words, CreatorRecipe,
 };
 
 fn topic_word(w: &str) -> bool {
@@ -83,12 +83,16 @@ pub(super) fn answer<'a>(
             || w == "make" && contains(&query, "make out")
     })?;
     let testimony = if recipe.situated_requests() {
-        any(&query, "difference changed witnessed trial experiment result")
+        any(
+            &query,
+            "difference changed witnessed trial experiment result",
+        )
     } else {
         any(&query, "firsthand personally difference changed")
     };
-    if recipe.attestation() && (testimony
-        || (query[perception] != "visible" && !any(&query[..perception], "you"))) {
+    if recipe.attestation()
+        && (testimony || (query[perception] != "visible" && !any(&query[..perception], "you")))
+    {
         return None;
     }
     if !any(&query, "what which where can")

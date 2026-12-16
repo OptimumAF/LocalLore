@@ -28,7 +28,8 @@ pub(super) fn meaning(draft: &str) -> Generation {
 pub(super) fn only_questions(draft: &str) -> bool {
     let draft = draft.trim_end();
     draft.ends_with('?')
-        && draft.split_inclusive(['.', '!', '?', ';', '\n'])
+        && draft
+            .split_inclusive(['.', '!', '?', ';', '\n'])
             .all(|clause| clause.trim().is_empty() || clause.trim_end().ends_with('?'))
 }
 
@@ -123,11 +124,16 @@ pub(super) fn invites_companion(scene: &WayfindingScene, draft: &str) -> bool {
     // The visitor may explain their change of mind before issuing the invitation.
     // Quoted or rehearsed speech still cannot enlist anyone.
     let spoken = draft.split(['"', '“']).next().unwrap_or(draft);
-    let mut clauses = spoken.split(['.', '!', '?']).filter(|s| !s.trim().is_empty());
+    let mut clauses = spoken
+        .split(['.', '!', '?'])
+        .filter(|s| !s.trim().is_empty());
     let first = clauses.next().unwrap_or(spoken);
     let last = clauses.next_back().unwrap_or(first);
-    if last != first && ["never mind", "changed my mind", "don't come", "stay here"]
-        .iter().any(|stop| last.to_lowercase().contains(stop)) {
+    if last != first
+        && ["never mind", "changed my mind", "don't come", "stay here"]
+            .iter()
+            .any(|stop| last.to_lowercase().contains(stop))
+    {
         return false;
     }
     invitation_clause(scene, last) || (last != first && invitation_clause(scene, first))
@@ -136,11 +142,21 @@ pub(super) fn invites_companion(scene: &WayfindingScene, draft: &str) -> bool {
 fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
     let parts = tokens(clause);
     let address = tokens(&scene.speaker);
-    let words = parts.strip_prefix(address.as_slice())
-        .or_else(|| address.first().and_then(|name| parts.strip_prefix(std::slice::from_ref(name))))
+    let words = parts
+        .strip_prefix(address.as_slice())
+        .or_else(|| {
+            address
+                .first()
+                .and_then(|name| parts.strip_prefix(std::slice::from_ref(name)))
+        })
         .unwrap_or(&parts);
     let has = |word: &str| words.iter().any(|part| part == word);
-    if words.iter().any(|word| matches!(word.as_str(), "not" | "never" | "don" | "didn" | "wouldn" | "couldn")) {
+    if words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "not" | "never" | "don" | "didn" | "wouldn" | "couldn"
+        )
+    }) {
         return false;
     }
     // A proposal to go somewhere together for a conversation invites the
@@ -148,22 +164,33 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
     if let [modal, we, motion, rest @ ..] = words {
         let jointly = we == "we" && matches!(modal.as_str(), "could" | "can" | "shall" | "should");
         let visit = matches!(motion.as_str(), "go" | "walk" | "head" | "come" | "stop");
-        let social_purpose = rest.windows(2).any(|pair|
-            matches!(pair[0].as_str(), "and" | "to") &&
-            matches!(pair[1].as_str(), "ask" | "speak" | "talk" | "meet" | "hear" | "listen" | "tell" | "invite"));
+        let social_purpose = rest.windows(2).any(|pair| {
+            matches!(pair[0].as_str(), "and" | "to")
+                && matches!(
+                    pair[1].as_str(),
+                    "ask" | "speak" | "talk" | "meet" | "hear" | "listen" | "tell" | "invite"
+                )
+        });
         if jointly && visit && social_purpose {
             return true;
         }
     }
     let accompanies = |word: &str| matches!(word, "join" | "come" | "accompany");
     let explicit = match words {
-        [first, second, rest @ ..] if first == "i" && second == "invite" =>
-            rest.first().is_some_and(|word| word == "you") || rest.starts_with(&address),
-        [modal, you, rest @ ..] if matches!(modal.as_str(), "will" | "would" | "can" | "could") && you == "you" => {
+        [first, second, rest @ ..] if first == "i" && second == "invite" => {
+            rest.first().is_some_and(|word| word == "you") || rest.starts_with(&address)
+        }
+        [modal, you, rest @ ..]
+            if matches!(modal.as_str(), "will" | "would" | "can" | "could") && you == "you" =>
+        {
             let rest = rest.strip_prefix(&["please".into()]).unwrap_or(rest);
             let action = match rest {
                 [like, to, action @ ..] if like == "like" && to == "to" => action,
-                [be, willing, to, action @ ..] if be == "be" && willing == "willing" && to == "to" => action,
+                [be, willing, to, action @ ..]
+                    if be == "be" && willing == "willing" && to == "to" =>
+                {
+                    action
+                }
                 _ => rest,
             };
             action.first().is_some_and(|word| accompanies(word))
@@ -171,7 +198,9 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
         [first, ..] => accompanies(first),
         _ => false,
     };
-    explicit && has("me") && ((has("come") && (has("with") || has("along"))) || has("join") || has("accompany"))
+    explicit
+        && has("me")
+        && ((has("come") && (has("with") || has("along"))) || has("join") || has("accompany"))
 }
 
 pub(super) fn grounded_route(
@@ -207,8 +236,7 @@ pub(super) fn grounded_route(
             .filter(|clause| clause.ends_with('?'))
             .any(|clause| {
                 tokens(clause).windows(2).any(|pair| {
-                    matches!(pair[0].as_str(), "may" | "can" | "could" | "should")
-                        && pair[1] == "i"
+                    matches!(pair[0].as_str(), "may" | "can" | "could" | "should") && pair[1] == "i"
                 })
             });
         if asks_about
@@ -407,7 +435,8 @@ pub(super) fn read(
     });
     // A model-inferred refusal can abandon an active goal. Show that reading
     // before committing so a quoted instruction cannot silently retire the job.
-    let review = intent == Intent::Decline || (unquoted_terms && !explicit_invitation)
+    let review = intent == Intent::Decline
+        || (unquoted_terms && !explicit_invitation)
         || intent == Intent::Travel
         || intent == Intent::Trial
         || intent == Intent::Goal && !chosen_goal

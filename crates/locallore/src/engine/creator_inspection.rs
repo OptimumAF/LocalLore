@@ -490,6 +490,10 @@ fn go_ahead(text: &str, r: &RelayView) -> bool {
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn intent(
     e: &Engine,
     speaker: &str,

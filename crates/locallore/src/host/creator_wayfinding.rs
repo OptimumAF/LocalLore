@@ -121,7 +121,7 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub witnessed_prompt: Option<String>,
     #[serde(skip)]
-    pub reported_preference: Option<(u64,String,bool)>,
+    pub reported_preference: Option<(u64, String, bool)>,
     #[serde(skip)]
     pub report_reply: Option<crate::engine::ReportReply>,
     #[serde(skip)]
@@ -187,10 +187,14 @@ fn quote<'a>(draft: &'a str, phrase: &str) -> Option<&'a str> {
 fn witnessed_scheduled_arrival(engine: &Engine, speaker: &str) -> Option<(String, bool)> {
     engine.receipts().iter().rev().find_map(|receipt| {
         let (arrival, public) = receipt.events().split_last()?;
-        if !arrival.witnesses().contains(speaker) || !engine.is_unseen_timed_arrival(public, arrival) {
+        if !arrival.witnesses().contains(speaker)
+            || !engine.is_unseen_timed_arrival(public, arrival)
+        {
             return None;
         }
-        let crate::contracts::Effect::Moved { actor, .. } = arrival.outcome() else { return None };
+        let crate::contracts::Effect::Moved { actor, .. } = arrival.outcome() else {
+            return None;
+        };
         let traveler = engine.state().actors.get(actor)?;
         Some((bounded(&traveler.name, 64), actor == speaker))
     })
@@ -310,9 +314,19 @@ impl Host {
                 Some((named_location(to)?, residents))
             })
             .collect();
-        let present_helpers = engine.state().actors.iter()
-            .filter(|(id, actor)| *id != &seed.player && id.as_str() != speaker && actor.alive && &actor.location == here)
-            .map(|(_, actor)| actor.name.clone()).take(6).collect();
+        let present_helpers = engine
+            .state()
+            .actors
+            .iter()
+            .filter(|(id, actor)| {
+                *id != &seed.player
+                    && id.as_str() != speaker
+                    && actor.alive
+                    && &actor.location == here
+            })
+            .map(|(_, actor)| actor.name.clone())
+            .take(6)
+            .collect();
         let props = origin
             .creator_rules
             .as_ref()
@@ -343,32 +357,70 @@ impl Host {
         // and the private accounts of absent characters are never their speech.
         let mut own_scene_statements = Vec::new();
         if let Some(scene) = character.scene.as_deref() {
-            let normalized = scene.replace('“', "\"").replace('”', "\"");
+            let normalized = scene.replace(['“', '”'], "\"");
             let pieces: Vec<_> = normalized.split('"').collect();
             for at in (1..pieces.len()).step_by(2) {
-                let prior = pieces[at-1].trim_end().trim_end_matches(['.', '!', '?', ':', ',']);
-                let before = prior.rsplit(['.', '!', '?']).next().unwrap_or("").trim().to_lowercase();
-                let after = pieces.get(at+1).copied().unwrap_or("").trim_start().to_lowercase();
-                let names: Vec<_> = engine.state().actors.iter().filter(|(_, actor)| {
-                    actor.name.split_whitespace().next().is_some_and(|first|
-                        before.split(|c:char| !c.is_alphanumeric()).any(|w| w == first.to_lowercase()))
-                }).map(|(id,_)| id.as_str()).collect();
-                let says_after = engine.state().actors.iter().find_map(|(id,actor)| {
+                let prior = pieces[at - 1]
+                    .trim_end()
+                    .trim_end_matches(['.', '!', '?', ':', ',']);
+                let before = prior
+                    .rsplit(['.', '!', '?'])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_lowercase();
+                let after = pieces
+                    .get(at + 1)
+                    .copied()
+                    .unwrap_or("")
+                    .trim_start()
+                    .to_lowercase();
+                let names: Vec<_> = engine
+                    .state()
+                    .actors
+                    .iter()
+                    .filter(|(_, actor)| {
+                        actor.name.split_whitespace().next().is_some_and(|first| {
+                            before
+                                .split(|c: char| !c.is_alphanumeric())
+                                .any(|w| w == first.to_lowercase())
+                        })
+                    })
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                let says_after = engine.state().actors.iter().find_map(|(id, actor)| {
                     let first = actor.name.split_whitespace().next()?.to_lowercase();
-                    ["says", "asks", "answers", "replies", "whispers"].iter().any(|verb|
-                        after.starts_with(&format!("{first} {verb}")) || after.starts_with(&format!("{verb} {first}"))).then_some(id.as_str())
+                    ["says", "asks", "answers", "replies", "whispers"]
+                        .iter()
+                        .any(|verb| {
+                            after.starts_with(&format!("{first} {verb}"))
+                                || after.starts_with(&format!("{verb} {first}"))
+                        })
+                        .then_some(id.as_str())
                 });
                 if says_after.map_or(names.as_slice() == [speaker], |id| id == speaker) {
                     let mut previous: Option<&str> = None;
-                    for line in pieces[at].split_inclusive(['.', '?', '!']).map(str::trim).take(5) {
-                        if line.len() > 180 || !line.ends_with(['.', '!']) { previous = None; continue; }
+                    for line in pieces[at]
+                        .split_inclusive(['.', '?', '!'])
+                        .map(str::trim)
+                        .take(5)
+                    {
+                        if line.len() > 180 || !line.ends_with(['.', '!']) {
+                            previous = None;
+                            continue;
+                        }
                         // “I missed it” is not a standalone account. Keep the
                         // antecedent from this uninterrupted speech by the same
                         // person when offering a sentence with a reference.
-                        let refers_back = line.split(|c:char| !c.is_alphanumeric())
-                            .any(|w| matches!(w.to_lowercase().as_str(), "it" | "that" | "them" | "him" | "her" | "there"));
-                        let account = previous.filter(|p| refers_back && p.len()+line.len()<225)
-                            .map_or_else(||line.to_owned(), |p|format!("{p} {line}"));
+                        let refers_back = line.split(|c: char| !c.is_alphanumeric()).any(|w| {
+                            matches!(
+                                w.to_lowercase().as_str(),
+                                "it" | "that" | "them" | "him" | "her" | "there"
+                            )
+                        });
+                        let account = previous
+                            .filter(|p| refers_back && p.len() + line.len() < 225)
+                            .map_or_else(|| line.to_owned(), |p| format!("{p} {line}"));
                         own_scene_statements.push(account);
                         previous = Some(line);
                     }
@@ -403,7 +455,10 @@ impl Host {
                 .map(|s| bounded(s, 160)),
         );
         let performed = Engine::deed_and_question(draft).map_or(draft, |(clause, _)| clause);
-        let mentioned_tasks = origin.creator_rules.iter().flat_map(|rules| &rules.stats)
+        let mentioned_tasks = origin
+            .creator_rules
+            .iter()
+            .flat_map(|rules| &rules.stats)
             .flat_map(|stat| &stat.changes)
             .filter(|change| change.action.is_some())
             .filter(|change| {
@@ -412,55 +467,126 @@ impl Host {
                 }
                 let pattern: Vec<_> = words(&change.phrase).collect();
                 !pattern.is_empty()
-                    && std::iter::once(draft).chain(evidence.iter().chain(&recent).map(String::as_str))
-                        .any(|text| words(text).collect::<Vec<_>>().windows(pattern.len()).any(|span| span == pattern))
+                    && std::iter::once(draft)
+                        .chain(evidence.iter().chain(&recent).map(String::as_str))
+                        .any(|text| {
+                            words(text)
+                                .collect::<Vec<_>>()
+                                .windows(pattern.len())
+                                .any(|span| span == pattern)
+                        })
             })
-            .map(|change| change.phrase.clone()).take(12).collect();
-        let shared = |e: &crate::contracts::AcceptedEvent| e.witnesses().contains(&seed.player) && audience.is_subset(e.witnesses());
-        let last_shared_movement = engine.receipts().iter().rev()
-            .filter(|r|r.events().iter().any(|e| shared(e) && matches!(e.outcome(),Effect::Said(_))))
+            .map(|change| change.phrase.clone())
+            .take(12)
+            .collect();
+        let shared = |e: &crate::contracts::AcceptedEvent| {
+            e.witnesses().contains(&seed.player) && audience.is_subset(e.witnesses())
+        };
+        let last_shared_movement = engine
+            .receipts()
+            .iter()
+            .rev()
+            .filter(|r| {
+                r.events()
+                    .iter()
+                    .any(|e| shared(e) && matches!(e.outcome(), Effect::Said(_)))
+            })
             .take(4)
-            .flat_map(|r|r.events().iter().rev())
-            .filter(|e|shared(e))
+            .flat_map(|r| r.events().iter().rev())
+            .filter(|e| shared(e))
             .find_map(|e| {
-                let Effect::CreatorDialogue(fx)=e.outcome() else {return None};
-                fx.gameplay.iter().rev().find_map(|g|g.demonstration.as_deref().or_else(||{
-                    let account=g.testimony.as_ref()?;
-                    (account.observer==speaker).then(||account.evidence.strip_prefix("I saw that ")).flatten()
-                })).map(|movement|bounded(movement.trim_end_matches('.'),160))
+                let Effect::CreatorDialogue(fx) = e.outcome() else {
+                    return None;
+                };
+                fx.gameplay
+                    .iter()
+                    .rev()
+                    .find_map(|g| {
+                        g.demonstration.as_deref().or_else(|| {
+                            let account = g.testimony.as_ref()?;
+                            (account.observer == speaker)
+                                .then(|| account.evidence.strip_prefix("I saw that "))
+                                .flatten()
+                        })
+                    })
+                    .map(|movement| bounded(movement.trim_end_matches('.'), 160))
             });
-        let division=engine.relay_conversation(speaker,&audience,draft).or_else(||engine.work_conversation(speaker,&audience,draft));
-        let needs_recipient_in_audience=division.as_ref().filter(|d|d.recipient_here).and_then(|d|d.recipient.as_ref())
-            .is_some_and(|name|engine.state().actors.iter().any(|(id,actor)|&actor.name==name && !audience.contains(id)));
+        let division = engine
+            .relay_conversation(speaker, &audience, draft)
+            .or_else(|| engine.work_conversation(speaker, &audience, draft));
+        let needs_recipient_in_audience = division
+            .as_ref()
+            .filter(|d| d.recipient_here)
+            .and_then(|d| d.recipient.as_ref())
+            .is_some_and(|name| {
+                engine
+                    .state()
+                    .actors
+                    .iter()
+                    .any(|(id, actor)| &actor.name == name && !audience.contains(id))
+            });
         let personal_words = {
-                let words = draft.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect::<Vec<_>>();
-                let reports = words.iter().any(|word| matches!(word.as_str(),
-                    "introduce" | "repeat" | "recount" | "quote" | "read" | "announce" | "say" | "tell" | "explain"));
-                let refers_to_another = words.iter().any(|word| matches!(word.as_str(),
-                    "she" | "he" | "they" | "their" | "her" | "his"))
-                    || engine.state().actors.iter().any(|(id, person)| id != speaker && audience.contains(id)
-                        && person.name.split_whitespace().next().is_some_and(|name| words.contains(&name.to_lowercase())));
-                if reports && refers_to_another {
-                    engine.select_shared_words(&audience, Some(speaker))
-                } else {
-                    engine.shared_personal_words(&audience)
-                }
-            };
+            let words = draft
+                .split(|c: char| !c.is_alphanumeric())
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>();
+            let reports = words.iter().any(|word| {
+                matches!(
+                    word.as_str(),
+                    "introduce"
+                        | "repeat"
+                        | "recount"
+                        | "quote"
+                        | "read"
+                        | "announce"
+                        | "say"
+                        | "tell"
+                        | "explain"
+                )
+            });
+            let refers_to_another = words.iter().any(|word| {
+                matches!(
+                    word.as_str(),
+                    "she" | "he" | "they" | "their" | "her" | "his"
+                )
+            }) || engine.state().actors.iter().any(|(id, person)| {
+                id != speaker
+                    && audience.contains(id)
+                    && person
+                        .name
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|name| words.contains(&name.to_lowercase()))
+            });
+            if reports && refers_to_another {
+                engine.select_shared_words(&audience, Some(speaker))
+            } else {
+                engine.shared_personal_words(&audience)
+            }
+        };
         let witnessed_prompt = personal_words.as_ref().and_then(|(source, _, _)| {
-            let receipt = engine.receipts().iter().find(|r|
-                r.events().iter().any(|e| e.sequence() == *source && shared(e)))?;
+            let receipt = engine.receipts().iter().find(|r| {
+                r.events()
+                    .iter()
+                    .any(|e| e.sequence() == *source && shared(e))
+            })?;
             receipt.events().iter().find_map(|e| match e.outcome() {
-                Effect::Said(claim) if claim.speaker == seed.player && shared(e)
-                    && claim.source < *source => Some(claim.text.clone()),
+                Effect::Said(claim)
+                    if claim.speaker == seed.player && shared(e) && claim.source < *source =>
+                {
+                    Some(claim.text.clone())
+                }
                 _ => None,
             })
         });
         Ok(WayfindingScene {
             speaker: character.speaker,
             disposition: character.persona.unwrap_or_default(),
-            reported_preference: engine.reported_preference(speaker,&audience,draft)
+            reported_preference: engine
+                .reported_preference(speaker, &audience, draft)
                 .or_else(|| engine.current_trial_report(speaker, draft)),
-            report_reply: engine.personal_choice_reply(speaker, &audience, draft)
+            report_reply: engine
+                .personal_choice_reply(speaker, &audience, draft)
                 .or_else(|| engine.report_reply(speaker, &audience, draft))
                 .or_else(|| engine.unsigned_handoff_reply(speaker, &audience, draft)),
             own_scene_statements,
@@ -473,7 +599,8 @@ impl Host {
             declared_cost: character.declared_cost,
             position_question: engine.scene_position_question(speaker, &audience, draft),
             own_suggestion: engine.own_suggestion_followup(speaker, &audience, draft),
-            inquiry: engine.creator_scoped_inquiry(speaker, &audience, draft)
+            inquiry: engine
+                .creator_scoped_inquiry(speaker, &audience, draft)
                 .map(|answer| (answer.validated_title().to_owned(), answer.lines)),
             observation_under_constraint: character.observation_under_constraint,
             personal_words,
@@ -481,8 +608,11 @@ impl Host {
             // The speaker can use their own public character sheet before
             // every listener has seen it. This excludes confidences and
             // private exchanges, which have separate witness records.
-            own_persona: character_slot(engine,speaker).and_then(|slot| slot.checked_sub(1))
-                .and_then(|slot| origin.accepted.characters.get(slot)).map(|person|bounded(&person.description,280)).unwrap_or_default(),
+            own_persona: character_slot(engine, speaker)
+                .and_then(|slot| slot.checked_sub(1))
+                .and_then(|slot| origin.accepted.characters.get(slot))
+                .map(|person| bounded(&person.description, 280))
+                .unwrap_or_default(),
             division,
             mentioned_tasks,
             needs_recipient_in_audience,
@@ -493,7 +623,9 @@ impl Host {
                 .as_ref()
                 .map(|s| s.open_threads_for(speaker, &audience))
                 .unwrap_or_default(),
-            own_detail_acknowledgment: own_detail_acknowledgment(engine, speaker, here, &audience, draft),
+            own_detail_acknowledgment: own_detail_acknowledgment(
+                engine, speaker, here, &audience, draft,
+            ),
             witnessed_scheduled_arrival: witnessed_scheduled_arrival(engine, speaker),
             active_player_goal: engine
                 .state()
@@ -506,7 +638,8 @@ impl Host {
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,
-            surface_contact: engine.creator_surface_contact(speaker, draft)
+            surface_contact: engine
+                .creator_surface_contact(speaker, draft)
                 .map(|action| action.replace(" with my ", " with your ")),
             contact_report: engine.creator_contact_report(speaker, draft),
             observation_attempt: engine.agreed_observation_attempt(speaker, &audience, draft),
@@ -530,15 +663,22 @@ impl Host {
             completed_duty_account: engine.completed_duty_account(speaker, &audience, draft),
             listening_duty_account: engine.listening_duty_account(speaker, &audience, draft),
             recent_comparison_account: engine.recent_comparison_account(speaker, &audience, draft),
-            hypothetical_contact: draft.trim().to_lowercase().strip_suffix('?')
-                .and_then(|question| {
-                    let contact = ["what would happen if i ", "what could happen if i ", "what if i "]
-                        .into_iter().find_map(|prefix| question.strip_prefix(prefix))?;
+            hypothetical_contact: draft.trim().to_lowercase().strip_suffix('?').and_then(
+                |question| {
+                    let contact = [
+                        "what would happen if i ",
+                        "what could happen if i ",
+                        "what if i ",
+                    ]
+                    .into_iter()
+                    .find_map(|prefix| question.strip_prefix(prefix))?;
                     // A would-be act supplies vocabulary for an answer only.
                     // It never enters the action wire or the witness record.
-                    engine.creator_surface_contact(speaker, &format!("I {contact}"))
+                    engine
+                        .creator_surface_contact(speaker, &format!("I {contact}"))
                         .map(|action| action.replace(" with my ", " with your "))
-                }),
+                },
+            ),
             here: here_name,
             exits,
             present_helpers,
@@ -566,6 +706,10 @@ impl Host {
 
     /// Preview an interpreted utterance with precisely the provenance that the
     /// ordinary Send request will use. The preview writes no dialogue or state.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_checked_dialogue_effect(
         &self,
         session: &str,
@@ -588,6 +732,10 @@ impl Host {
         .map(|effect| effect.title)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_checked_dialogue_record(
         &self,
         session: &str,
@@ -598,9 +746,22 @@ impl Host {
         candidate: &str,
         interpretation: Option<crate::contracts::DialogueInterpretation>,
     ) -> Option<crate::engine::CreatorGameplayEffect> {
-        self.creator_checked_dialogue_summary(session,scope,revision,speaker,listeners,candidate,interpretation).map(|(effect,_)|effect)
+        self.creator_checked_dialogue_summary(
+            session,
+            scope,
+            revision,
+            speaker,
+            listeners,
+            candidate,
+            interpretation,
+        )
+        .map(|(effect, _)| effect)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_checked_dialogue_summary(
         &self,
         session: &str,
@@ -610,11 +771,23 @@ impl Host {
         listeners: &[String],
         candidate: &str,
         interpretation: Option<crate::contracts::DialogueInterpretation>,
-    ) -> Option<(crate::engine::CreatorGameplayEffect,bool)> {
-        self.creator_dialogue_preview(session, scope, revision, speaker, listeners, candidate, interpretation)
-            .and_then(|preview| preview.last_effect)
+    ) -> Option<(crate::engine::CreatorGameplayEffect, bool)> {
+        self.creator_dialogue_preview(
+            session,
+            scope,
+            revision,
+            speaker,
+            listeners,
+            candidate,
+            interpretation,
+        )
+        .and_then(|preview| preview.last_effect)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Match the host call signature including scope and revision."
+    )]
     pub fn creator_dialogue_preview(
         &self,
         session: &str,
@@ -630,30 +803,44 @@ impl Host {
         let audience = std::iter::once(speaker.to_owned())
             .chain(listeners.iter().cloned())
             .collect();
-        if let Some(wire) = candidate.strip_prefix("Open scene: ").and_then(|wire|serde_json::from_str::<serde_json::Value>(wire).ok()) {
+        if let Some(wire) = candidate
+            .strip_prefix("Open scene: ")
+            .and_then(|wire| serde_json::from_str::<serde_json::Value>(wire).ok())
+        {
             if let Some(line) = wire["line"].as_str() {
-                let person=engine.state().actors.get(speaker)?;
-                let shared=engine.state().actors.iter().any(|(id,other)|id!=speaker && other.name.split_whitespace().next()==person.name.split_whitespace().next());
-                if !shared && uses_own_vocative(line,&person.name) {return None;}
+                let person = engine.state().actors.get(speaker)?;
+                let shared = engine.state().actors.iter().any(|(id, other)| {
+                    id != speaker
+                        && other.name.split_whitespace().next()
+                            == person.name.split_whitespace().next()
+                });
+                if !shared && uses_own_vocative(line, &person.name) {
+                    return None;
+                }
                 // A lightly edited copy can exchange the roles even if one
                 // extra word defeats the exact-substring check. Attributed
                 // evidence in a reported choice is deliberately quoted.
                 if wire["report_source"].is_null() {
-                    if let Some(original)=wire["original"].as_str() {
-                        let response:Vec<_>=words(line).collect();
-                        let player:Vec<_>=words(original).collect();
-                        let copied = response.windows(3).filter(|part|player.windows(3).any(|span|span==*part)).count();
+                    if let Some(original) = wire["original"].as_str() {
+                        let response: Vec<_> = words(line).collect();
+                        let player: Vec<_> = words(original).collect();
+                        let copied = response
+                            .windows(3)
+                            .filter(|part| player.windows(3).any(|span| span == *part))
+                            .count();
                         if response.len() >= 8 && copied * 4 >= (response.len() - 2) * 3 {
                             // An explicit agreement must be able to read back
                             // the work verbatim. Only the helper's validated
                             // clause can qualify. The engine still verifies
                             // the original, both roles and the commitment.
                             let work = &wire["division"];
-                            let own_role = wire["act"] == "respond" && work["step"] == "accept"
+                            let own_role = wire["act"] == "respond"
+                                && work["step"] == "accept"
                                 && work["source"].is_null()
                                 && work["helper_task"].as_str().is_some_and(|task| {
                                     Engine::work_acceptance_lines(task, &person.name)
-                                        .iter().any(|form| form == line)
+                                        .iter()
+                                        .any(|form| form == line)
                                 });
                             if !own_role {
                                 return None;
@@ -688,9 +875,13 @@ impl Host {
             .preview(&request, &Engine::proposal(&request).ok()?)
             .ok()?;
         let earns_ending = creator_effects(&receipt).any(|effect| effect.ending.is_some());
-        let last_effect = creator_effects(&receipt).flat_map(|fx| {
-            fx.gameplay.iter().map(move |effect| (effect.clone(),fx.checked_action.is_some()))
-        }).last();
+        let last_effect = creator_effects(&receipt)
+            .flat_map(|fx| {
+                fx.gameplay
+                    .iter()
+                    .map(move |effect| (effect.clone(), fx.checked_action.is_some()))
+            })
+            .last();
         let witnessed_reply = engine.witnessed_answer(&request).is_some();
         let practical = creator_effects(&receipt).any(|effect| effect.practical);
         Some(CreatorDialoguePreview {
@@ -772,9 +963,9 @@ pub(super) fn gratitude_only(draft: &str, speaker: &str) -> bool {
         .filter(|clause| {
             !clause.is_empty()
                 && clause != &name
-                && !name
+                && name
                     .first()
-                    .is_some_and(|first| clause.as_slice() == std::slice::from_ref(first))
+                    .is_none_or(|first| clause.as_slice() != std::slice::from_ref(first))
         })
         .peekable();
     clauses.peek().is_some()

@@ -11,7 +11,9 @@ fn parts(draft: &str) -> Option<(&str, &str)> {
     let split = [", and ", " and ", "? ", "; ", ". ", "\n"]
         .into_iter()
         .flat_map(|delimiter| {
-            lower.match_indices(delimiter).map(move |(i, _)| (i, delimiter.len()))
+            lower
+                .match_indices(delimiter)
+                .map(move |(i, _)| (i, delimiter.len()))
         })
         .find(|(i, n)| {
             let second = lower[i + n..].trim_start();
@@ -31,8 +33,15 @@ fn parts(draft: &str) -> Option<(&str, &str)> {
         })?;
     let first = draft[..split.0].trim();
     let first_lower = first.to_ascii_lowercase();
-    let asking =
-        ["what ", "which ", "how ", "can you tell", "can you see", "can you read", "do you know"];
+    let asking = [
+        "what ",
+        "which ",
+        "how ",
+        "can you tell",
+        "can you see",
+        "can you read",
+        "do you know",
+    ];
     if !asking.iter().any(|q| first_lower.contains(q)) {
         return None;
     }
@@ -102,16 +111,31 @@ fn supported_possessions(question: &str, evidence: &str) -> bool {
 /// A request to suggest a question is addressed to this speaker. Quoting the
 /// question here does not deliver it to its eventual recipient.
 fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
-    let question = draft.trim_end().strip_suffix('?')?.rsplit([',', '.', '!', '?', ';', '\n']).next()?.trim();
+    let question = draft
+        .trim_end()
+        .strip_suffix('?')?
+        .rsplit([',', '.', '!', '?', ';', '\n'])
+        .next()?
+        .trim();
     let lower = question.to_ascii_lowercase();
-    let lead = ["what do you want to ask ", "what would you like to ask ", "what would you ask ",
-        "what will you ask ", "what might you ask ", "which question would you ask "]
-        .iter().find(|lead| lower.starts_with(**lead))?;
+    let lead = [
+        "what do you want to ask ",
+        "what would you like to ask ",
+        "what would you ask ",
+        "what will you ask ",
+        "what might you ask ",
+        "which question would you ask ",
+    ]
+    .iter()
+    .find(|lead| lower.starts_with(**lead))?;
     let (recipient, _) = lower[lead.len()..].split_once(" about ")?;
-    if recipient.is_empty() || recipient.split_whitespace().count() > 6 { return None; }
+    if recipient.is_empty() || recipient.split_whitespace().count() > 6 {
+        return None;
+    }
     let end = lead.len() + recipient.len();
     let topic = &question[end + 7..];
-    (!topic.is_empty() && topic.split_whitespace().count() <= 12).then_some((&question[lead.len()..end], topic))
+    (!topic.is_empty() && topic.split_whitespace().count() <= 12)
+        .then_some((&question[lead.len()..end], topic))
 }
 
 pub(super) fn answer(
@@ -144,22 +168,35 @@ pub(super) fn answer(
     if paired.is_none() && proposed_question.is_none() && !(contextual && perspective) {
         return None;
     }
-    let wants_question =
-        proposed_question.is_some() || paired.is_some() || lower.contains("would you like") && lower.contains("show");
-    let inquiry = paired.map_or_else(|| proposed_question.map_or(draft, |(_, topic)| topic), |(first, _)| first);
+    let wants_question = proposed_question.is_some()
+        || paired.is_some()
+        || lower.contains("would you like") && lower.contains("show");
+    let inquiry = paired.map_or_else(
+        || proposed_question.map_or(draft, |(_, topic)| topic),
+        |(first, _)| first,
+    );
     // A timing preface tells us when the visitor asks. It is not the
     // object they want the speaker to describe.
     let subject = if contextual {
-        inquiry.split_once(',').filter(|(frame, _)| {
-            let frame = frame.trim().to_ascii_lowercase();
-            frame.starts_with("before ") || frame.starts_with("while ")
-        }).map_or(inquiry, |(_, question)| question.trim_start())
+        inquiry
+            .split_once(',')
+            .filter(|(frame, _)| {
+                let frame = frame.trim().to_ascii_lowercase();
+                frame.starts_with("before ") || frame.starts_with("while ")
+            })
+            .map_or(inquiry, |(_, question)| question.trim_start())
     } else {
         inquiry
     };
     let topic: Vec<_> = observation_topic(subject)
         .into_iter()
-        .filter(|term| !scene.speaker.to_lowercase().split_whitespace().any(|name| name == term))
+        .filter(|term| {
+            !scene
+                .speaker
+                .to_lowercase()
+                .split_whitespace()
+                .any(|name| name == term)
+        })
         .collect();
     let place = scene.current_place.as_deref()?;
     let mut facts = opening_question::opening_sentences(place)
@@ -176,23 +213,30 @@ pub(super) fn answer(
             .count()
     };
     let best = facts.iter().map(|fact| score(fact)).max()?;
-    if best == 0 && proposed_question.is_some() { return None; }
-    let asks_for_detail = contextual && topic.iter().any(|term| {
-        matches!(term.as_str(), "part" | "side" | "detail" | "mark" | "read")
-    });
-    let descriptive_detail = asks_for_detail.then(|| {
-        facts.windows(2).find_map(|pair| {
-            let [object, detail] = pair else { return None };
-            // In "A ticket ... . On the back ...", the second sentence
-            // describes the visible part of the object in the first.
-            let adjacent = place.find(object).and_then(|offset| {
-                place.get(offset + object.len()..)
-            }).is_some_and(|rest| rest.trim_start().starts_with(detail));
-            let surface = ["on the back ", "on the front ", "on its surface "]
-                .iter().any(|prefix| detail.to_ascii_lowercase().starts_with(prefix));
-            (adjacent && surface && best > 0 && score(object) == best).then_some(*detail)
+    if best == 0 && proposed_question.is_some() {
+        return None;
+    }
+    let asks_for_detail = contextual
+        && topic
+            .iter()
+            .any(|term| matches!(term.as_str(), "part" | "side" | "detail" | "mark" | "read"));
+    let descriptive_detail = asks_for_detail
+        .then(|| {
+            facts.windows(2).find_map(|pair| {
+                let [object, detail] = pair else { return None };
+                // In "A ticket ... . On the back ...", the second sentence
+                // describes the visible part of the object in the first.
+                let adjacent = place
+                    .find(object)
+                    .and_then(|offset| place.get(offset + object.len()..))
+                    .is_some_and(|rest| rest.trim_start().starts_with(detail));
+                let surface = ["on the back ", "on the front ", "on its surface "]
+                    .iter()
+                    .any(|prefix| detail.to_ascii_lowercase().starts_with(prefix));
+                (adjacent && surface && best > 0 && score(object) == best).then_some(*detail)
+            })
         })
-    }).flatten();
+        .flatten();
     if let Some(detail) = descriptive_detail {
         facts = vec![detail];
     } else if best > 0 {
@@ -206,7 +250,10 @@ pub(super) fn answer(
             prompt:format!("At {}, which of these visible facts is the most useful answer to {}? Choose the full fact from {}.",scene.here,json!(inquiry),json!(facts)),
             schema:Some(json!({"type":"object","properties":{"seen":{"enum":facts}},"required":["seen"],"additionalProperties":false}))}).ok()?;
         let v: Value = serde_json::from_str(&raw).ok()?;
-        facts.iter().find(|f| Some(**f) == v["seen"].as_str()).copied()?
+        facts
+            .iter()
+            .find(|f| Some(**f) == v["seen"].as_str())
+            .copied()?
     };
     let known = observation_topic(fact);
     let reply = if wants_question {
@@ -215,7 +262,9 @@ pub(super) fn answer(
         let prompt=format!("You are {} at {}. Here is what you personally have to go on: {}. Speak to the person with firsthand knowledge. Ask them ONE short question about the visible detail. What did THEY see, intend or notice? Use “you” for the maker or witness. Ask what they noticed without assuming any other physical detail. Say just your own direct question.",scene.speaker,scene.here,json!(fact));
         let prompt = if let Some((recipient, topic)) = proposed_question {
             format!("You are {}. Your own evidence is {}. You want to ask {} about {}. What do YOU want to learn from them about that subject? Write your exact proposed question as if speaking to them directly. Use the subject in the question. Stick to the facts you have.", scene.speaker, json!(fact), json!(recipient), json!(topic))
-        } else { prompt };
+        } else {
+            prompt
+        };
         let form = r"^(What did you|What was|Where did you|Which part|How did you|Did you|Was the|When did you|Could you show me) [^.!?\n]{5,93}\?$";
         let gen=generate(Generation{role:Role::Narrator,prompt,max_tokens:70,schema:Some(json!({"type":"object","properties":{"ask":{"type":"string","pattern":form}},"required":["ask"],"additionalProperties":false}))}).ok();
         let free = gen
@@ -224,12 +273,17 @@ pub(super) fn answer(
             .filter(|ask| {
                 let words = observation_topic(ask);
                 let low = ask.to_lowercase();
-                proposed_question.is_none_or(|_| words.iter().any(|w| topic.iter().any(|t| stem(t)==stem(w))))
-                    && supported_possessions(ask, fact)
+                proposed_question.is_none_or(|_| {
+                    words
+                        .iter()
+                        .any(|w| topic.iter().any(|t| stem(t) == stem(w)))
+                }) && supported_possessions(ask, fact)
                     && !low.contains("the person")
                     && !low.contains("would you like to")
                     && !low.contains("what did you mean")
-                    && words.iter().any(|w| known.iter().any(|n| stem(n) == stem(w)))
+                    && words
+                        .iter()
+                        .any(|w| known.iter().any(|n| stem(n) == stem(w)))
                     && !spoken_question::echoes_player(draft, ask)
                     && spoken_question::displayable_speech(ask, &scene.own_persona)
             });
@@ -237,29 +291,43 @@ pub(super) fn answer(
             Some(q) => q,
             None => {
                 let options = if let Some((_, topic)) = proposed_question {
-                    [format!("What do you want me to know about {topic}?"),
+                    [
+                        format!("What do you want me to know about {topic}?"),
                         format!("Which detail about {topic} matters most to you?"),
-                        format!("What did you notice about {topic}?")]
-                } else { [
-                    "Which part would you show me first?",
-                    "Could you show me exactly where you noticed it?",
-                    "What did it look like from where you were?",
-                ].map(String::from) };
+                        format!("What did you notice about {topic}?"),
+                    ]
+                } else {
+                    [
+                        "Which part would you show me first?",
+                        "Could you show me exactly where you noticed it?",
+                        "What did it look like from where you were?",
+                    ]
+                    .map(String::from)
+                };
                 let r=generate(Generation{role:Role::Narrator,max_tokens:48,prompt:format!("You are {}. You have this observation: {}. Choose what you most want the other person to show or explain.",scene.speaker,json!(fact)),
                     schema:Some(json!({"type":"object","properties":{"ask":{"enum":options}},"required":["ask"],"additionalProperties":false}))}).ok()?;
                 let v: Value = serde_json::from_str(&r).ok()?;
-                options.into_iter().find(|s| Some(s.as_str()) == v["ask"].as_str())?
+                options
+                    .into_iter()
+                    .find(|s| Some(s.as_str()) == v["ask"].as_str())?
             }
         };
-        if let Some((recipient, _))=proposed_question.filter(|_| paired.is_none()) {
+        if let Some((recipient, _)) = proposed_question.filter(|_| paired.is_none()) {
             format!("I'd ask {recipient}: {question}")
-        } else { format!("{fact} I'd ask: {question}") }
+        } else {
+            format!("{fact} I'd ask: {question}")
+        }
     } else {
-        let choices = [fact.to_string(), format!("Here's what I can point to: {fact}")];
+        let choices = [
+            fact.to_string(),
+            format!("Here's what I can point to: {fact}"),
+        ];
         let r=generate(Generation{role:Role::Narrator,max_tokens:90,prompt:format!("You are {}. Answer {} using the visible evidence {}. Choose the phrasing that fits without guessing what anybody else saw.",scene.speaker,json!(draft),json!(fact)),
             schema:Some(json!({"type":"object","properties":{"line":{"enum":choices}},"required":["line"],"additionalProperties":false}))}).ok()?;
         let v: Value = serde_json::from_str(&r).ok()?;
-        choices.into_iter().find(|s| Some(s.as_str()) == v["line"].as_str())?
+        choices
+            .into_iter()
+            .find(|s| Some(s.as_str()) == v["line"].as_str())?
     };
     if reply.len() > 300 {
         return None;

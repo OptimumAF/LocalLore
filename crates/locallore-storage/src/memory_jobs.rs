@@ -843,15 +843,27 @@ impl Store {
         if engine.domain_version() != 1 {
             // Use only the selected player's completed job. A newer head can
             // reuse its independently verified prefix with an exact raw tail.
-            let coverage = match find_job(&tx, request, &self.memory_job_owner, JobMethod::ActorObservations) {
+            let coverage = match find_job(
+                &tx,
+                request,
+                &self.memory_job_owner,
+                JobMethod::ActorObservations,
+            ) {
                 Ok(Some(job)) if job.info.status == MemoryJobStatus::Complete => {
                     let encoded = packets(&tx, &job.info.handle)?;
                     coverage::verify_player_actor_coverage(
-                        &engine, &request.coverage(), job.info.basis_revision, &encoded, cancel,
-                    ).map_err(core_error)?
+                        &engine,
+                        &request.coverage(),
+                        job.info.basis_revision,
+                        &encoded,
+                        cancel,
+                    )
+                    .map_err(core_error)?
                 }
                 Ok(_) => CoverageRead::RawFallback(coverage::FallbackReason::Unsupported),
-                Err(MemoryError::Integrity) => CoverageRead::RawFallback(coverage::FallbackReason::Malformed),
+                Err(MemoryError::Integrity) => {
+                    CoverageRead::RawFallback(coverage::FallbackReason::Malformed)
+                }
                 Err(error) => return Err(error),
             };
             check(cancel)?;

@@ -71,10 +71,10 @@ pub(super) fn interaction(
             SAIL | RETURN => {
                 if id == SAIL
                     && !state.actors[player].abilities.contains_key(SOUNDINGS)
-                    && !state
+                    && state
                         .items
                         .get(KIT)
-                        .is_some_and(|item| item.owner == *player)
+                        .is_none_or(|item| item.owner != *player)
                 {
                     return Err(Error::Rule);
                 }

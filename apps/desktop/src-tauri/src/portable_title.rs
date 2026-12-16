@@ -300,12 +300,18 @@ struct EndingLink {
 }
 
 fn public_title_id(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn authored_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 32
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    !value.is_empty()
+        && value.len() <= 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 impl Definition {
@@ -322,21 +328,34 @@ impl Definition {
 
     fn validate(&self) -> Result<(), String> {
         let field = |name: &str, value: &str, chars, bytes| {
-            if canonical_line(value, chars, bytes) { Ok(()) } else {
+            if canonical_line(value, chars, bytes) {
+                Ok(())
+            } else {
                 Err(format!("TitleField: {name} must be a nonempty single line of at most {chars} characters and {bytes} UTF-8 bytes, with single spaces between words."))
             }
         };
         if let Some(meta) = &self.publication {
             if let Some(id) = &meta.creator_id {
-                if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+                if id.len() != 32
+                    || !id
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                {
                     return Err("TitleField: publication.creatorId must be a 32-digit lower-case hexadecimal public identifier.".into());
                 }
             }
-            if meta.title_id.len() != 32 || !meta.title_id.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            if meta.title_id.len() != 32
+                || !meta
+                    .title_id
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            {
                 return Err("TitleField: publication.titleId must be a 32-digit lower-case hexadecimal Studio title identifier.".into());
             }
             if !(1..=1_000_000).contains(&meta.edition) {
-                return Err("TitleField: publication.edition must be between 1 and 1000000.".into());
+                return Err(
+                    "TitleField: publication.edition must be between 1 and 1000000.".into(),
+                );
             }
             if let Some(creator) = &meta.creator {
                 field("publication.creator", creator, 48, 128)?;
@@ -347,52 +366,85 @@ impl Definition {
                 ("publication.advisories", &meta.advisories, 160, 320),
                 ("publication.credits", &meta.credits, 240, 480),
             ] {
-                if let Some(text) = value { field(name, text, characters, bytes)?; }
+                if let Some(text) = value {
+                    field(name, text, characters, bytes)?;
+                }
             }
         }
         if !self.ending_links.is_empty() {
-            if self.kind != CreatorKindV1::Story || self.publication.is_none()
+            if self.kind != CreatorKindV1::Story
+                || self.publication.is_none()
                 || self.ending_links.len() > MAX_ENDING_LINKS
             {
-                return Err("TitleField: endingLinks requires a published story and at most eight links.".into());
+                return Err(
+                    "TitleField: endingLinks requires a published story and at most eight links."
+                        .into(),
+                );
             }
             let mut keys = std::collections::BTreeSet::new();
             for link in &self.ending_links {
                 let source_publication_valid = match (&link.source_title_id, link.source_edition) {
                     (None, None) => true,
-                    (Some(id), Some(edition)) => public_title_id(id)
-                        && (1..=1_000_000).contains(&edition)
-                        && self.publication.as_ref().is_some_and(|own| &own.title_id != id),
+                    (Some(id), Some(edition)) => {
+                        public_title_id(id)
+                            && (1..=1_000_000).contains(&edition)
+                            && self
+                                .publication
+                                .as_ref()
+                                .is_some_and(|own| &own.title_id != id)
+                    }
                     _ => false,
                 };
-                if !source_publication_valid || !public_title_id(&link.source_edition_key)
+                if !source_publication_valid
+                    || !public_title_id(&link.source_edition_key)
                     || !authored_id(&link.source_ending_id)
                 {
-                    return Err("TitleField: endingLinks contains an invalid source edition or ending ID.".into());
+                    return Err(
+                        "TitleField: endingLinks contains an invalid source edition or ending ID."
+                            .into(),
+                    );
                 }
-                if !self.creator_rules.as_ref().is_some_and(|rules| rules.alternate_openings.iter()
-                    .any(|opening| opening.id == link.opening_id))
-                {
-                    return Err("TitleField: endingLinks must point to alternate openings in this title.".into());
+                if !self.creator_rules.as_ref().is_some_and(|rules| {
+                    rules
+                        .alternate_openings
+                        .iter()
+                        .any(|opening| opening.id == link.opening_id)
+                }) {
+                    return Err(
+                        "TitleField: endingLinks must point to alternate openings in this title."
+                            .into(),
+                    );
                 }
                 if !keys.insert((&link.source_edition_key, &link.source_ending_id)) {
-                    return Err("TitleField: endingLinks may map a source edition and ending only once.".into());
+                    return Err(
+                        "TitleField: endingLinks may map a source edition and ending only once."
+                            .into(),
+                    );
                 }
             }
         }
         if self.kind == CreatorKindV1::Character && self.title != self.character_name {
-            return Err("TitleField: characterName must match the title of a standalone character.".into());
+            return Err(
+                "TitleField: characterName must match the title of a standalone character.".into(),
+            );
         }
         if self.shared_world && self.supporting_character.is_none() {
             return Err("TitleField: sharedWorld requires a supportingCharacter.".into());
         }
         for (name, value, chars, bytes) in [
-            ("title", &self.title, 80, 320), ("description", &self.description, 240, 480),
-            ("characterName", &self.character_name, 40, 160), ("persona", &self.persona, 280, 512),
-            ("opening", &self.opening, 400, 512), ("place", &self.place, 48, 192),
+            ("title", &self.title, 80, 320),
+            ("description", &self.description, 240, 480),
+            ("characterName", &self.character_name, 40, 160),
+            ("persona", &self.persona, 280, 512),
+            ("opening", &self.opening, 400, 512),
+            ("place", &self.place, 48, 192),
             ("world", &self.world, 400, 512),
-        ] { field(name, value, chars, bytes)?; }
-        if let Some(fact) = &self.confidence { field("confidence", fact, 240, 480)?; }
+        ] {
+            field(name, value, chars, bytes)?;
+        }
+        if let Some(fact) = &self.confidence {
+            field("confidence", fact, 240, 480)?;
+        }
         if let Some(portrait) = &self.portrait {
             check_cast_portrait(portrait)?;
         }
@@ -403,23 +455,44 @@ impl Definition {
         }
         let mut names = BTreeSet::from([self.character_name.to_lowercase()]);
         let mut places = BTreeSet::from([self.place.as_str()]);
-        for (index, character) in self.supporting_character.iter().chain(&self.ensemble).enumerate() {
-            let prefix = if index == 0 { "supportingCharacter".to_owned() } else { format!("ensemble[{}]",index-1) };
+        for (index, character) in self
+            .supporting_character
+            .iter()
+            .chain(&self.ensemble)
+            .enumerate()
+        {
+            let prefix = if index == 0 {
+                "supportingCharacter".to_owned()
+            } else {
+                format!("ensemble[{}]", index - 1)
+            };
             if let Some(portrait) = &character.portrait {
-                check_cast_portrait(portrait).map_err(|_|format!("TitleField: {prefix}.portrait must be a supported WebP portrait."))?;
+                check_cast_portrait(portrait).map_err(|_| {
+                    format!("TitleField: {prefix}.portrait must be a supported WebP portrait.")
+                })?;
             }
             if self.kind != CreatorKindV1::Story {
-                return Err(format!("TitleField: {prefix} is available only on a story."));
+                return Err(format!(
+                    "TitleField: {prefix} is available only on a story."
+                ));
             }
             if !names.insert(character.name.to_lowercase()) {
-                return Err(format!("TitleField: {prefix}.name duplicates another cast member."));
+                return Err(format!(
+                    "TitleField: {prefix}.name duplicates another cast member."
+                ));
             }
             for (name, value, chars, bytes) in [
-                ("name", &character.name, 40, 160), ("persona", &character.persona, 280, 512), ("place", &character.place, 48, 192),
-            ] { field(&format!("{prefix}.{name}"), value, chars, bytes)?; }
-            if let Some(fact) = &character.confidence { field(&format!("{prefix}.confidence"),fact,240,480)?; }
+                ("name", &character.name, 40, 160),
+                ("persona", &character.persona, 280, 512),
+                ("place", &character.place, 48, 192),
+            ] {
+                field(&format!("{prefix}.{name}"), value, chars, bytes)?;
+            }
+            if let Some(fact) = &character.confidence {
+                field(&format!("{prefix}.confidence"), fact, 240, 480)?;
+            }
             if !character.opening.is_empty() || !places.contains(character.place.as_str()) {
-                field(&format!("{prefix}.opening"), &character.opening,400,512)?;
+                field(&format!("{prefix}.opening"), &character.opening, 400, 512)?;
             }
             places.insert(character.place.as_str());
         }
@@ -428,15 +501,19 @@ impl Definition {
         }
         if !self.cast_directory.is_empty() {
             if self.kind != CreatorKindV1::Story || self.cast_directory.len() > 32 {
-                return Err("TitleField: castDirectory is limited to 32 profiles on a story.".into());
+                return Err(
+                    "TitleField: castDirectory is limited to 32 profiles on a story.".into(),
+                );
             }
 
             let mut art_bytes = 0;
-            for (i,member) in self.cast_directory.iter().enumerate() {
-                field(&format!("castDirectory[{i}].name"),&member.name,40,160)?;
-                field(&format!("castDirectory[{i}].role"),&member.role,160,480)?;
+            for (i, member) in self.cast_directory.iter().enumerate() {
+                field(&format!("castDirectory[{i}].name"), &member.name, 40, 160)?;
+                field(&format!("castDirectory[{i}].role"), &member.role, 160, 480)?;
                 if !names.insert(member.name.to_lowercase()) {
-                    return Err(format!("TitleField: castDirectory[{i}].name duplicates another cast member."));
+                    return Err(format!(
+                        "TitleField: castDirectory[{i}].name duplicates another cast member."
+                    ));
                 }
                 if let Some(portrait) = &member.portrait {
                     art_bytes += portrait.len();
@@ -458,7 +535,7 @@ impl Definition {
             return Err(format!("TitleField: sceneImages allows up to {MAX_SCENE_IMAGES} images totaling {MAX_SCENE_IMAGE_BYTES} encoded bytes."));
         }
         let mut image_ids = BTreeSet::new();
-        for (i,image) in self.scene_images.iter().enumerate() {
+        for (i, image) in self.scene_images.iter().enumerate() {
             if !(1..=32).contains(&image.id.len())
                 || !image
                     .id
@@ -468,18 +545,26 @@ impl Definition {
             {
                 return Err(format!("TitleField: sceneImages[{i}].id must be unique, with 1–32 letters, digits, hyphens or underscores."));
             }
-            field(&format!("sceneImages[{i}].label"), &image.label,40,120)?;
+            field(&format!("sceneImages[{i}].label"), &image.label, 40, 120)?;
             check_portrait(&image.src).map_err(|_| format!("TitleField: sceneImages[{i}].src requires an embedded WebP up to 600 × 600 pixels."))?;
         }
         if let Some(rules) = &self.creator_rules {
-            rules.validate_for_creator().map_err(|issue|format!("TitleField: {issue}"))?;
+            rules
+                .validate_for_creator()
+                .map_err(|issue| format!("TitleField: {issue}"))?;
             if rules.required_cast()
                 > 1 + usize::from(self.supporting_character.is_some()) + self.ensemble.len()
             {
-                return Err("TitleField: creator_rules refers to a speaking role missing from this cast.".into());
+                return Err(
+                    "TitleField: creator_rules refers to a speaking role missing from this cast."
+                        .into(),
+                );
             }
             if rules.image_ids().any(|id| !image_ids.contains(id)) {
-                return Err("TitleField: creator_rules references an image ID missing from sceneImages.".into());
+                return Err(
+                    "TitleField: creator_rules references an image ID missing from sceneImages."
+                        .into(),
+                );
             }
         }
         Ok(())
@@ -514,7 +599,10 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
     if header.format != FORMAT {
         return Err("InvalidTitleFile".into());
     }
-    if !matches!(header.version, LEGACY_VERSION | PUBLICATION_VERSION | CREATOR_ID_VERSION | ENDING_LINKS_VERSION) {
+    if !matches!(
+        header.version,
+        LEGACY_VERSION | PUBLICATION_VERSION | CREATOR_ID_VERSION | ENDING_LINKS_VERSION
+    ) {
         return Err("UnsupportedTitleVersion".into());
     }
     let file: TitleFile = serde_json::from_slice(bytes).map_err(|error| {
@@ -536,7 +624,10 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
         return Err("TitleField: version 1 requires no publication metadata, version 2 requires publication without a public creator ID, version 3 requires publication.creatorId, and version 4 requires endingLinks.".into());
     }
     let key = edition_key(&file.definition)?;
-    Ok(TitleImport { definition: file.definition, key })
+    Ok(TitleImport {
+        definition: file.definition,
+        key,
+    })
 }
 
 // Use the same canonical identity for a Studio publication and a file import.
@@ -709,16 +800,28 @@ fn steam_workshop_cache() -> Option<PathBuf> {
     let common = exe.parent()?.parent()?;
     let apps = common.parent()?;
     if !common.file_name()?.to_str()?.eq_ignore_ascii_case("common")
-        || !apps.file_name()?.to_str()?.eq_ignore_ascii_case("steamapps")
-        || !apps.join("appmanifest_5780070.acf").is_file() { return None; }
+        || !apps
+            .file_name()?
+            .to_str()?
+            .eq_ignore_ascii_case("steamapps")
+        || !apps.join("appmanifest_5780070.acf").is_file()
+    {
+        return None;
+    }
     Some(apps.join("workshop").join("content").join("5780070"))
 }
 
-pub(crate) fn workshop_item(root: &Path, id: &str) -> Result<TitleImport,String> {
+pub(crate) fn workshop_item(root: &Path, id: &str) -> Result<TitleImport, String> {
     let number: u64 = id.parse().map_err(|_| "InvalidWorkshopItem")?;
-    if number == 0 || number.to_string() != id { return Err("InvalidWorkshopItem".into()); }
+    if number == 0 || number.to_string() != id {
+        return Err("InvalidWorkshopItem".into());
+    }
     read_file(&root.join(id).join("story.locallore-title")).map_err(|error| {
-        if error == "TitleReadFailed" { "WorkshopDownloadUnavailable".into() } else { error }
+        if error == "TitleReadFailed" {
+            "WorkshopDownloadUnavailable".into()
+        } else {
+            error
+        }
     })
 }
 
@@ -735,19 +838,28 @@ pub(crate) fn workshop_preview(
     Ok(current)
 }
 
-pub(crate) fn cached_workshop_titles(root: Option<&Path>, after: u64) -> Result<serde_json::Value,String> {
+pub(crate) fn cached_workshop_titles(
+    root: Option<&Path>,
+    after: u64,
+) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let empty = json!({"items":[],"more":false});
     let Some(root) = root else { return Ok(empty) };
-    if !root.exists() { return Ok(empty); }
+    if !root.exists() {
+        return Ok(empty);
+    }
     let _pins = archive::pin(root)?;
     let mut ids = Vec::new();
-    for entry in std::fs::read_dir(root).map_err(|_|"WorkshopReadFailed")? {
-        let entry = entry.map_err(|_|"WorkshopReadFailed")?;
+    for entry in std::fs::read_dir(root).map_err(|_| "WorkshopReadFailed")? {
+        let entry = entry.map_err(|_| "WorkshopReadFailed")?;
         let key = entry.file_name();
         let Some(name) = key.to_str() else { continue };
-        let Ok(id) = name.parse::<u64>() else { continue };
-        if id > after && id.to_string() == name { ids.push(id); }
+        let Ok(id) = name.parse::<u64>() else {
+            continue;
+        };
+        if id > after && id.to_string() == name {
+            ids.push(id);
+        }
     }
     ids.sort_unstable();
     let more = ids.len() > 20;
@@ -768,18 +880,31 @@ pub(crate) fn cached_workshop_titles(root: Option<&Path>, after: u64) -> Result<
 
 #[tauri::command]
 pub(crate) async fn portable_workshop_list(
-    window: WebviewWindow, workspace: State<'_,WorkspaceState>, after: Option<String>,
-) -> Result<serde_json::Value,String> {
+    window: WebviewWindow,
+    workspace: State<'_, WorkspaceState>,
+    after: Option<String>,
+) -> Result<serde_json::Value, String> {
     let epoch = workspace.lease.capture(window.label())?;
     let lease = workspace.lease.clone();
-    let after = after.as_deref().unwrap_or("0").parse().map_err(|_|"InvalidWorkshopItem")?;
+    let after = after
+        .as_deref()
+        .unwrap_or("0")
+        .parse()
+        .map_err(|_| "InvalidWorkshopItem")?;
     tauri::async_runtime::spawn_blocking(move || {
         let value = cached_workshop_titles(steam_workshop_cache().as_deref(), after)?;
         lease.dispatch(epoch, || Ok(value))
-    }).await.map_err(|_|"WorkshopReadFailed".to_owned())?
+    })
+    .await
+    .map_err(|_| "WorkshopReadFailed".to_owned())?
 }
 
-pub(crate) fn write_file(target: &Path, bytes: &[u8], lease: &WindowLease, epoch: u64) -> Result<(), String> {
+pub(crate) fn write_file(
+    target: &Path,
+    bytes: &[u8],
+    lease: &WindowLease,
+    epoch: u64,
+) -> Result<(), String> {
     if !title_extension(target) {
         return Err("InvalidTitleExtension".into());
     }
@@ -790,7 +915,8 @@ pub(crate) fn write_file(target: &Path, bytes: &[u8], lease: &WindowLease, epoch
 
 /// The backup caller already holds the player's lease throughout its SQLite transaction.
 pub(crate) fn write_checked_file(
-    target: &Path, bytes: &[u8],
+    target: &Path,
+    bytes: &[u8],
     publish: impl FnOnce(&File, &Path, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let parent = target.parent().ok_or("TitleWriteFailed")?;
@@ -880,7 +1006,11 @@ pub(crate) async fn portable_title_select(
         }
         let title = if let Some(id) = workshop_item_id {
             let root = steam_workshop_cache().ok_or("WorkshopUnavailable")?;
-            Some(workshop_preview(&root, &id, workshop_edition_key.as_deref())?)
+            Some(workshop_preview(
+                &root,
+                &id,
+                workshop_edition_key.as_deref(),
+            )?)
         } else {
             choose(owner, None)?.as_deref().map(read_file).transpose()?
         };
@@ -931,12 +1061,29 @@ fn owner_handle(_: &WebviewWindow) -> Result<isize, String> {
 
 fn export_filename(title: &str) -> String {
     let title = title.trim().trim_end_matches(['.', ' ']);
-    let device = title.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let port = device.strip_prefix("COM").or_else(|| device.strip_prefix("LPT"));
-    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || port.is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
-    let unusable = title.is_empty() || reserved
-        || title.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c));
+    let device = title
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let port = device
+        .strip_prefix("COM")
+        .or_else(|| device.strip_prefix("LPT"));
+    let reserved = matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || port.is_some_and(|n| {
+        matches!(
+            n,
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    });
+    let unusable = title.is_empty()
+        || reserved
+        || title
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c));
     let stem = if unusable { "LocalLore Title" } else { title };
     format!("{stem}.{EXTENSION}")
 }

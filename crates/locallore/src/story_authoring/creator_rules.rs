@@ -409,15 +409,43 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 // A modal or subject before `watch for` can still introduce an observation.
 fn watch_used_as_noun(prefix: &[String]) -> bool {
     let introduces_noun = |word: &str| {
-        matches!(word,
-            "a" | "an" | "the" | "this" | "that" | "my" | "your" | "our" | "their"
-                | "his" | "her" | "its" | "about" | "during" | "after" | "before")
+        matches!(
+            word,
+            "a" | "an"
+                | "the"
+                | "this"
+                | "that"
+                | "my"
+                | "your"
+                | "our"
+                | "their"
+                | "his"
+                | "her"
+                | "its"
+                | "about"
+                | "during"
+                | "after"
+                | "before"
+        )
     };
     match prefix {
         [] => true,
-        [.., before, modifier] if matches!(modifier.as_str(),
-            "next" | "last" | "first" | "second" | "previous" | "night" | "day"
-                | "morning" | "evening") => introduces_noun(before),
+        [.., before, modifier]
+            if matches!(
+                modifier.as_str(),
+                "next"
+                    | "last"
+                    | "first"
+                    | "second"
+                    | "previous"
+                    | "night"
+                    | "day"
+                    | "morning"
+                    | "evening"
+            ) =>
+        {
+            introduces_noun(before)
+        }
         [.., before] => introduces_noun(before),
     }
 }
@@ -429,15 +457,19 @@ pub(crate) fn asks_about_observation(query: &[String], include_possessives: bool
         .position(|word| matches!(word.as_str(), "what" | "which"))
         .is_some_and(|at| {
             let question = &query[at + 1..];
-            question.iter().enumerate().any(|(at, word)| match word.as_str() {
-                "watch" => !watch_used_as_noun(&question[..at]),
-                "look" | "notice" | "check" | "compare" | "measure" | "listen"
-                | "examine" | "try" | "test" => true,
-                _ => false,
-            }) && question.iter().any(|word| {
-                matches!(word.as_str(), "you" | "i" | "we")
-                    || include_possessives && matches!(word.as_str(), "your" | "my" | "our")
-            })
+            question
+                .iter()
+                .enumerate()
+                .any(|(at, word)| match word.as_str() {
+                    "watch" => !watch_used_as_noun(&question[..at]),
+                    "look" | "notice" | "check" | "compare" | "measure" | "listen" | "examine"
+                    | "try" | "test" => true,
+                    _ => false,
+                })
+                && question.iter().any(|word| {
+                    matches!(word.as_str(), "you" | "i" | "we")
+                        || include_possessives && matches!(word.as_str(), "your" | "my" | "our")
+                })
         })
 }
 
@@ -461,7 +493,9 @@ fn unique_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> bool {
 
 impl CreatorRulesV1 {
     pub(crate) fn timed_arrival(&self) -> Option<&CreatorTimedArrivalV1> {
-        self.timed_arrival_v2.as_ref().or(self.timed_arrival_v1.as_ref())
+        self.timed_arrival_v2
+            .as_ref()
+            .or(self.timed_arrival_v1.as_ref())
     }
 
     pub fn required_cast(&self) -> usize {
@@ -475,11 +509,19 @@ impl CreatorRulesV1 {
                     .flat_map(|action| [action.speaker, action.trust_witness].into_iter().flatten())
             })
             .chain(self.follow_on.iter().map(|a| a.keeper))
-            .chain(self.later_assignments.iter().flat_map(|a| a.crew.iter().copied()))
+            .chain(
+                self.later_assignments
+                    .iter()
+                    .flat_map(|a| a.crew.iter().copied()),
+            )
             .chain(self.advancement.iter().map(|a| a.instructor))
             .chain(self.advancement.iter().filter_map(|a| a.beneficiary))
             .chain(self.keeper_loan.iter().map(|loan| loan.keeper))
-            .chain(self.timed_arrival().into_iter().map(|arrival| arrival.actor))
+            .chain(
+                self.timed_arrival()
+                    .into_iter()
+                    .map(|arrival| arrival.actor),
+            )
             .chain(self.practical_objects.iter().filter_map(|tool| tool.keeper))
             .chain(CreatorKeeperRoleV1::ALL.into_iter().filter(|role| {
                 self.speaker_agendas
@@ -519,14 +561,22 @@ impl CreatorRulesV1 {
 
     fn check_rules(&self, explain: bool) -> Result<(), String> {
         let reject = |code: &str, issue: &str| {
-            if explain { issue.to_owned() } else { code.to_owned() }
+            if explain {
+                issue.to_owned()
+            } else {
+                code.to_owned()
+            }
         };
         if self.timed_arrival_v1.is_some() && self.timed_arrival_v2.is_some() {
-            return Err(reject("InvalidTimedArrival", "Choose one timed cast arrival rule."));
+            return Err(reject(
+                "InvalidTimedArrival",
+                "Choose one timed cast arrival rule.",
+            ));
         }
-        if self.timed_arrival().is_some_and(|arrival| {
-            arrival.at == 0 || !name(&arrival.destination)
-        }) {
+        if self
+            .timed_arrival()
+            .is_some_and(|arrival| arrival.at == 0 || !name(&arrival.destination))
+        {
             return Err(reject(
                 "InvalidTimedArrival",
                 "A timed cast arrival requires a positive story tick and a destination name.",
@@ -534,44 +584,91 @@ impl CreatorRulesV1 {
         }
         if let Some(rule) = &self.follow_on {
             let short = [&rule.name, &rule.place, &rule.object];
-            let long = [&rule.problem, &rule.evidence, &rule.limit,
-                        &rule.independent_result, &rule.supervised_result];
+            let long = [
+                &rule.problem,
+                &rule.evidence,
+                &rule.limit,
+                &rule.independent_result,
+                &rule.supervised_result,
+            ];
             if self.advancement.is_none()
                 || !(1..=1000).contains(&rule.xp)
                 || short.iter().any(|v| !safe_text(v, 240, 60, false))
                 || long.iter().any(|v| !safe_text(v, 640, 200, false))
             {
-                return Err(reject("InvalidFollowOnAssignment", "follow_on requires advancement, 1–1000 XP and valid assignment fields."));
+                return Err(reject(
+                    "InvalidFollowOnAssignment",
+                    "follow_on requires advancement, 1–1000 XP and valid assignment fields.",
+                ));
             }
         }
-        if self.later_assignments.len() > 8 || (!self.later_assignments.is_empty() && self.follow_on.is_none()) {
-            return Err(reject("InvalidAssignmentSequence", "later_assignments requires follow_on and allows up to eight assignments."));
+        if self.later_assignments.len() > 8
+            || (!self.later_assignments.is_empty() && self.follow_on.is_none())
+        {
+            return Err(reject(
+                "InvalidAssignmentSequence",
+                "later_assignments requires follow_on and allows up to eight assignments.",
+            ));
         }
-        let mut names: BTreeSet<_> = self.follow_on.iter().map(|a| a.name.to_lowercase()).collect();
+        let mut names: BTreeSet<_> = self
+            .follow_on
+            .iter()
+            .map(|a| a.name.to_lowercase())
+            .collect();
         for job in &self.later_assignments {
             let roles: BTreeSet<_> = job.crew.iter().map(|role| role.index()).collect();
-            if roles.len() != job.crew.len() || !job.crew.contains(&job.authority)
-                || !names.insert(job.name.to_lowercase()) || !(1..=1000).contains(&job.xp)
-                || [&job.name, &job.place].iter().any(|s| !safe_text(s, 240, 60, false))
-                || [&job.problem, &job.evidence, &job.limit, &job.released_consequence, &job.held_consequence]
-                    .iter().any(|s| !safe_text(s, 640, 200, false)) {
-                return Err(reject("InvalidLaterAssignment", "later_assignments has an invalid authority, crew, name, XP or evidence field."));
+            if roles.len() != job.crew.len()
+                || !job.crew.contains(&job.authority)
+                || !names.insert(job.name.to_lowercase())
+                || !(1..=1000).contains(&job.xp)
+                || [&job.name, &job.place]
+                    .iter()
+                    .any(|s| !safe_text(s, 240, 60, false))
+                || [
+                    &job.problem,
+                    &job.evidence,
+                    &job.limit,
+                    &job.released_consequence,
+                    &job.held_consequence,
+                ]
+                .iter()
+                .any(|s| !safe_text(s, 640, 200, false))
+            {
+                return Err(reject(
+                    "InvalidLaterAssignment",
+                    "later_assignments has an invalid authority, crew, name, XP or evidence field.",
+                ));
             }
         }
         if let Some(a) = &self.advancement {
             let award = self.stats.iter().find(|s| s.id == a.award_stat);
             let effort = self.stats.iter().find(|s| s.id == a.effort_stat);
-            let allowed: BTreeSet<_> = self.practical_objects.iter().map(|t| &t.name)
-                .chain(self.field_equipment.iter().map(|t| &t.name)).collect();
-            if a.evidence_objects.len() > 14 || a.evidence_objects.iter().collect::<BTreeSet<_>>().len() != a.evidence_objects.len()
-                || a.evidence_objects.iter().any(|name| !allowed.contains(name))
+            let allowed: BTreeSet<_> = self
+                .practical_objects
+                .iter()
+                .map(|t| &t.name)
+                .chain(self.field_equipment.iter().map(|t| &t.name))
+                .collect();
+            if a.evidence_objects.len() > 14
+                || a.evidence_objects.iter().collect::<BTreeSet<_>>().len()
+                    != a.evidence_objects.len()
+                || a.evidence_objects
+                    .iter()
+                    .any(|name| !allowed.contains(name))
                 || a.beneficiary == Some(a.instructor)
-                || ![&a.assessment, &a.ability, &a.assignment_place].iter().all(|text| safe_text(text, 240, 60, false))
-                || ![&a.evidence, &a.result, &a.invitation].iter().all(|text| safe_text(text, 600, 200, false))
-                || a.award_stat == a.effort_stat || !(1..=100).contains(&a.marks)
-                || !(1..=1000).contains(&a.xp) || !(1..=1000).contains(&a.xp_per_level)
-                || !award.is_some_and(|s| s.max.saturating_sub(s.initial) >= a.marks)
-                || !effort.is_some_and(|s| s.initial > s.min) {
+                || ![&a.assessment, &a.ability, &a.assignment_place]
+                    .iter()
+                    .all(|text| safe_text(text, 240, 60, false))
+                || ![&a.evidence, &a.result, &a.invitation]
+                    .iter()
+                    .all(|text| safe_text(text, 600, 200, false))
+                || a.award_stat == a.effort_stat
+                || !(1..=100).contains(&a.marks)
+                || !(1..=1000).contains(&a.xp)
+                || !(1..=1000).contains(&a.xp_per_level)
+                || award.is_none_or(|s| s.max.saturating_sub(s.initial) < a.marks)
+                || effort.is_none_or(|s| s.initial <= s.min)
+            {
                 return Err(reject("InvalidCreatorAdvancement", "advancement has invalid evidence, instructor, stat references or award bounds."));
             }
         }
@@ -606,7 +703,8 @@ impl CreatorRulesV1 {
         if studies > 6
             || sized(
                 self,
-                8192 + extra + (self.follow_on.iter().count() + self.later_assignments.len()) * 4096
+                8192 + extra
+                    + (self.follow_on.iter().count() + self.later_assignments.len()) * 4096
                     + 768 * studies
                     + 720 * self.field_equipment.len()
                     + 680 * self.practical_objects.len(),
@@ -639,7 +737,7 @@ impl CreatorRulesV1 {
         {
             return Err(reject("InvalidCreatorRules", "creator_rules exceeds its size or collection limits, repeats an ID, or references an invalid image ID."));
         }
-        for (index,note) in self.keyword_book.iter().enumerate() {
+        for (index, note) in self.keyword_book.iter().enumerate() {
             if !safe_text(&note.note, 240, 240, false) {
                 return Err(reject("InvalidCreatorRules", &format!("keyword_book[{index}].note must be a nonempty single line up to 240 characters and 240 bytes.")));
             }
@@ -707,7 +805,7 @@ impl CreatorRulesV1 {
         let mut names = BTreeSet::new();
         let mut action_phrases = BTreeSet::new();
         let mut observables = BTreeSet::new();
-        for (index,stat) in self.stats.iter().enumerate() {
+        for (index, stat) in self.stats.iter().enumerate() {
             if !safe_text(&stat.name, 80, 20, false) {
                 return Err(reject("InvalidCreatorRules", &format!("stats[{index}].name must be a nonempty single line up to 20 characters and 80 bytes.")));
             }
@@ -742,7 +840,10 @@ impl CreatorRulesV1 {
                     if action.trust_witness.is_some()
                         && (action.speaker.is_none() || action.trust_witness == action.speaker)
                     {
-                        return Err(reject("InvalidCreatorRules", "stats.changes.action.trust_witness must differ from the speaker."));
+                        return Err(reject(
+                            "InvalidCreatorRules",
+                            "stats.changes.action.trust_witness must differ from the speaker.",
+                        ));
                     }
                     if !action_phrases.insert(
                         words(&change.phrase)
@@ -795,12 +896,24 @@ impl CreatorRulesV1 {
                 }
             }
         }
-        for (index,ending) in self.endings.iter().enumerate() {
+        for (index, ending) in self.endings.iter().enumerate() {
             if !safe_text(&ending.epilogue, 512, 400, false) {
-                return Err(reject("InvalidCreatorRules", &format!("endings[{index}].epilogue allows 1–400 characters and up to 512 bytes.")));
+                return Err(reject(
+                    "InvalidCreatorRules",
+                    &format!(
+                        "endings[{index}].epilogue allows 1–400 characters and up to 512 bytes."
+                    ),
+                ));
             }
-            if ending.hint.as_ref().is_some_and(|hint| !safe_text(hint, 320, 160, false)) {
-                return Err(reject("InvalidCreatorRules", &format!("endings[{index}].hint allows 1–160 characters and up to 320 bytes.")));
+            if ending
+                .hint
+                .as_ref()
+                .is_some_and(|hint| !safe_text(hint, 320, 160, false))
+            {
+                return Err(reject(
+                    "InvalidCreatorRules",
+                    &format!("endings[{index}].hint allows 1–160 characters and up to 320 bytes."),
+                ));
             }
             if let Some(condition) = &ending.condition {
                 let Some(stat) = self.stats.iter().find(|stat| stat.id == condition.stat) else {
@@ -813,12 +926,18 @@ impl CreatorRulesV1 {
                     let guidance = if self.stats.is_empty() {
                         "Create a stat in Studio first or remove this condition.".to_owned()
                     } else {
-                        let choices = self.stats.iter()
+                        let choices = self
+                            .stats
+                            .iter()
                             .map(|stat| format!("{} ({})", stat.name, stat.id))
-                            .collect::<Vec<_>>().join(", ");
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         format!("Choose an existing stat: {choices}.")
                     };
-                    return Err(reject("InvalidCreatorRules", &format!("{field}{missing} {guidance}")));
+                    return Err(reject(
+                        "InvalidCreatorRules",
+                        &format!("{field}{missing} {guidance}"),
+                    ));
                 };
                 if !(stat.min..=stat.max).contains(&condition.value) {
                     return Err(reject("InvalidCreatorRules", &format!(
@@ -830,7 +949,8 @@ impl CreatorRulesV1 {
             if !safe_text(&ending.title, 120, 40, false)
                 || !(1..=100).contains(&ending.min_turns)
                 || !(phrase(&ending.phrase)
-                    || ending.phrase.is_empty() && (ending.condition.is_some() || ending.decision.is_some()))
+                    || ending.phrase.is_empty()
+                        && (ending.condition.is_some() || ending.decision.is_some()))
                 || (ending.decision.is_some() && !ending.phrase.is_empty())
             {
                 return Err(reject("InvalidCreatorRules", "endings requires a title up to 40 characters, an epilogue up to 400 characters / 512 bytes, a hint up to 160 characters / 320 bytes and a valid trigger."));
@@ -872,7 +992,10 @@ impl CreatorRulesV1 {
                 .iter()
                 .any(|label| !phrase(label))
             {
-                return Err(reject("InvalidCreatorRules", "keeper_loan needs a short phrase for the resource, repair and target."));
+                return Err(reject(
+                    "InvalidCreatorRules",
+                    "keeper_loan needs a short phrase for the resource, repair and target.",
+                ));
             }
             let resource = subject(&loan.resource);
             if resource == subject(&loan.repair) || resource == subject(&loan.use_on) {

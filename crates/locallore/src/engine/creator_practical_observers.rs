@@ -215,7 +215,11 @@ fn receive_report(
     // A question after firsthand testimony is not itself an observation.
     let mut parts = clauses(text).map(str::trim).filter(|s| !s.is_empty());
     let first = parts.next().unwrap_or(text);
-    let follow_up = n.recipe.attributed_report_questions().then(|| parts.next()).flatten()
+    let follow_up = n
+        .recipe
+        .attributed_report_questions()
+        .then(|| parts.next())
+        .flatten()
         .filter(|q| !first.ends_with('?') && q.ends_with('?') && parts.next().is_none());
     let statement = if follow_up.is_some() { first } else { text };
     let words = tokens(statement);
@@ -251,9 +255,8 @@ fn receive_report(
             _ => false,
         })
     });
-    if !contains(&words, &view.position)
-        && !(immediately_after && !any(&words, "yesterday earlier before"))
-    {
+    let current_view = immediately_after && !any(&words, "yesterday earlier before");
+    if !contains(&words, &view.position) && !current_view {
         return false;
     }
     let mut reply = format!(
@@ -262,10 +265,22 @@ fn receive_report(
     );
     if let Some(question) = follow_up {
         let asking = tokens(question);
-        if any(&asking, "compare comparison match matched comparing same align") {
+        if any(
+            &asking,
+            "compare comparison match matched comparing same align",
+        ) {
             reply.push_str(&format!(" For a fair comparison, choose one detail you can identify from the {}. I'll check that same detail from the {} before I say it matches.", view.position, past.plan.subject));
         } else if any(&asking, "see saw notice heard hear observed") {
-            reply.push_str(&format!(" I used the {} to {} at the {}. I can only speak for that position.", past.plan.tool, past.plan.declared.as_deref().unwrap_or("make the observation").to_lowercase(), past.plan.subject));
+            reply.push_str(&format!(
+                " I used the {} to {} at the {}. I can only speak for that position.",
+                past.plan.tool,
+                past.plan
+                    .declared
+                    .as_deref()
+                    .unwrap_or("make the observation")
+                    .to_lowercase(),
+                past.plan.subject
+            ));
         } else {
             reply.push_str(&format!(" I can't settle that from my position alone. What would you like me to check from the {}?", past.plan.subject));
         }
@@ -336,8 +351,10 @@ pub(in super::super) fn observer_trial(
             .collect();
         let [tool] = tools.as_slice() else { continue };
         let op = operation(request, tool);
-        let carrying = n.recipe.observer_setup() && any(request, "take carry bring")
-            && request.iter().any(|w| w == "to") && !tool.declared.is_empty();
+        let carrying = n.recipe.observer_setup()
+            && any(request, "take carry bring")
+            && request.iter().any(|w| w == "to")
+            && !tool.declared.is_empty();
         if op.is_none() && !carrying {
             continue;
         }
@@ -354,7 +371,9 @@ pub(in super::super) fn observer_trial(
             );
             return true;
         }
-        let destination = carrying.then(|| position(request)).flatten()
+        let destination = carrying
+            .then(|| position(request))
+            .flatten()
             .filter(|place| sources.iter().any(|s| contains(&tokens(s), place)));
         let Some(site) = destination.or_else(|| reference(request, tool, sources, n.recipe)) else {
             note(
@@ -383,18 +402,20 @@ pub(in super::super) fn observer_trial(
             ask_for_relay(turn, source);
             return true;
         }
-        let purpose = said
-            .get(idx + 1)
-            .and_then(|part| {
-                let w = tokens(part);
-                let reason: String = part.chars().take(210).collect();
-                if part.ends_with('?') { return None; }
-                if contains(&w, "we can") || contains(&w, "so we") || contains(&w, "so that") {
-                    Some(reason)
-                } else if n.recipe.observer_setup() && starts(&w, &["i", "want"]) {
-                    Some(format!("You said, “{reason}”"))
-                } else { None }
-            });
+        let purpose = said.get(idx + 1).and_then(|part| {
+            let w = tokens(part);
+            let reason: String = part.chars().take(210).collect();
+            if part.ends_with('?') {
+                return None;
+            }
+            if contains(&w, "we can") || contains(&w, "so we") || contains(&w, "so that") {
+                Some(reason)
+            } else if n.recipe.observer_setup() && starts(&w, &["i", "want"]) {
+                Some(format!("You said, “{reason}”"))
+            } else {
+                None
+            }
+        });
         let view = PlayerView {
             actor: n.player.into(),
             position: player_site,
@@ -446,7 +467,13 @@ pub(in super::super) fn observer_trial(
                 agreed.source = source;
                 let reply = agreement(&agreed, view);
                 state.practical.pending = Some(agreed);
-                note(turn, K::Agreed, "Observers agree on a method", reply, source);
+                note(
+                    turn,
+                    K::Agreed,
+                    "Observers agree on a method",
+                    reply,
+                    source,
+                );
                 return true;
             }
         }
@@ -487,7 +514,13 @@ pub(in super::super) fn observer_trial(
                         || contains(&w, "let s try it"))
             {
                 if p.declared.is_none() && n.recipe.observer_setup() {
-                    note(turn, K::Lead, "Choose what to observe", agreement(p, view), source);
+                    note(
+                        turn,
+                        K::Lead,
+                        "Choose what to observe",
+                        agreement(p, view),
+                        source,
+                    );
                     return true;
                 }
                 if !operator_has_tool(state, origin, n, tool) {

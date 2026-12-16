@@ -127,17 +127,31 @@ fn place_of<'a>(e: &'a Engine, id: &str) -> Option<(&'a str, &'a str)> {
     Some((&loc.name, &loc.description))
 }
 pub(super) fn staying_at_current_place(e: &Engine, here: &str, task: &str) -> bool {
-    let Some((place, _)) = place_of(e, here) else { return false; };
+    let Some((place, _)) = place_of(e, here) else {
+        return false;
+    };
     let words: Vec<_> = super::words(task).collect();
     let words: Vec<_> = words.iter().map(String::as_str).collect();
-    let [verb, rest @ ..] = words.as_slice() else { return false; };
-    if !matches!(*verb, "stay" | "remain" | "wait" | "stand") { return false; }
-    if matches!(rest, ["here"] | ["behind"] | ["put"]) { return true; }
+    let [verb, rest @ ..] = words.as_slice() else {
+        return false;
+    };
+    if !matches!(*verb, "stay" | "remain" | "wait" | "stand") {
+        return false;
+    }
+    if matches!(rest, ["here"] | ["behind"] | ["put"]) {
+        return true;
+    }
     let rest = rest.strip_prefix(&["here"]).unwrap_or(rest);
-    let ["in" | "at", named @ ..] = rest else { return false; };
+    let ["in" | "at", named @ ..] = rest else {
+        return false;
+    };
     let named = named.strip_prefix(&["the"]).unwrap_or(named);
     let place: Vec<_> = super::words(place).collect();
-    !named.is_empty() && named.iter().copied().eq(place.iter().map(String::as_str).skip_while(|s| *s == "the"))
+    !named.is_empty()
+        && named
+            .iter()
+            .copied()
+            .eq(place.iter().map(String::as_str).skip_while(|s| *s == "the"))
 }
 
 fn post(e: &Engine, state: &Projection, id: &str, job: &str) -> Option<Post> {
@@ -381,10 +395,9 @@ fn asks(draft: &str, subject: &str) -> bool {
 fn active_cover<'a>(e: &'a Engine, id: &str) -> Option<&'a WorkDivisionView> {
     let name = &e.state.actors.get(id)?.name;
     e.division_history()
-        .filter(|(v, _)| {
+        .find(|(v, _)| {
             &v.helper == name && matches!(v.step.as_str(), "cover" | "accept" | "perform")
         })
-        .next()
         .and_then(|(v, _)| (v.step == "cover").then_some(v))
 }
 fn travel_check(e: &Engine, started: u64, id: &str) -> Option<u64> {
@@ -582,6 +595,10 @@ fn answer(e: &Engine, speaker: &str, v: &WorkDivisionView) -> Option<String> {
         shift.keeper
     ))
 }
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn read(
     e: &Engine,
     _state: &mut CreatorState,
@@ -771,6 +788,10 @@ pub(in crate::engine) fn stays_on_post(
                 && place_of(e, from).is_some_and(|(name, _)| name == s.place)
         })
 }
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(in crate::engine) fn departure_checkpoint(
     e: &Engine,
     state: &Projection,

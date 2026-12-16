@@ -113,7 +113,10 @@ fn assert_workspace(reply: &Value) {
     assert_eq!(reply["data"]["persistent"], true, "{reply}");
     // The workspace protocol and SQLite schema use separate version numbers.
     assert_eq!(reply["data"]["schema_version"], 1, "{reply}");
-    assert_eq!(reply["data"]["database_schema_version"], SCHEMA_VERSION, "{reply}");
+    assert_eq!(
+        reply["data"]["database_schema_version"], SCHEMA_VERSION,
+        "{reply}"
+    );
     assert_eq!(reply["data"]["stories"].as_array().unwrap().len(), 2);
 }
 

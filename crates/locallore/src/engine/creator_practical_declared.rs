@@ -3,8 +3,8 @@
 use super::*;
 #[path = "creator_practical_observers.rs"]
 mod observers;
-pub(super) use observers::{observer_trial, account as observer_account};
 use crate::story_authoring::CreatorEndingDecisionV1;
+pub(super) use observers::{account as observer_account, observer_trial};
 
 /// A controlled change to a previously witnessed setup. Keep the variable
 /// separate from the declared operation: moving a tool establishes a second
@@ -27,34 +27,55 @@ impl Variable {
         if recipe.controlled_trial() {
             // A held control is not a second experimental setting. Consider
             // the requested motion before references to a fixed dimension.
-            for clause in w.split(|word| matches!(word.as_str(), "and" | "while" | "but" | "then" | "keeping")) {
+            for clause in w
+                .split(|word| matches!(word.as_str(), "and" | "while" | "but" | "then" | "keeping"))
+            {
                 if any(clause, "fixed constant unchanged stationary steady same") {
                     continue;
                 }
-                if any(clause, "slide sliding shift shifting move moving nudge translate")
-                    && (any(clause, "sideways laterally across left right along horizontally")
-                        || contains(clause, "side to side"))
+                if any(
+                    clause,
+                    "slide sliding shift shifting move moving nudge translate",
+                ) && (any(
+                    clause,
+                    "sideways laterally across left right along horizontally",
+                ) || contains(clause, "side to side"))
                 {
                     return Some(Self::LateralPosition);
                 }
             }
         }
         if recipe.bound_role_assent() {
-            if any(w, "edgewise edgeways endwise") || contains(w, "edge on") || contains(w, "on edge") {
+            if any(w, "edgewise edgeways endwise")
+                || contains(w, "edge on")
+                || contains(w, "on edge")
+            {
                 return Some(Self::EndOn);
             }
             if any(w, "upright vertically vertical") {
                 return Some(Self::Upright);
             }
         }
-        if any(w, "rotate rotated rotating twist tilt pivot swivel flip turn") &&
-            (any(w, "tool object it angle sideways edge quarter half degrees over")
-                || any(w, "rotate rotating pivot swivel")) {
-            Some(if contains(w, "quarter turn") || contains(w, "ninety degrees") || contains(w, "90 degrees") {
-                Self::QuarterTurn
-            } else if contains(w, "half turn") {
-                Self::HalfTurn
-            } else { Self::Orientation })
+        if any(
+            w,
+            "rotate rotated rotating twist tilt pivot swivel flip turn",
+        ) && (any(
+            w,
+            "tool object it angle sideways edge quarter half degrees over",
+        ) || any(w, "rotate rotating pivot swivel"))
+        {
+            Some(
+                if contains(w, "quarter turn")
+                    || contains(w, "ninety degrees")
+                    || contains(w, "90 degrees")
+                {
+                    Self::QuarterTurn
+                } else if contains(w, "half turn") {
+                    Self::HalfTurn
+                } else {
+                    Self::Orientation
+                },
+            )
         } else if any(w, "nearer closer farther further distance spacing") {
             Some(Self::Distance)
         } else if any(w, "raise lower higher height lift elevated") {
@@ -76,7 +97,9 @@ impl Variable {
             Self::Distance => "the original distance and the changed distance",
             Self::Height => "the original height and the changed height",
             Self::Side => "one side and the other side",
-            Self::LateralPosition => "its starting position and its shifted position along the surface",
+            Self::LateralPosition => {
+                "its starting position and its shifted position along the surface"
+            }
         }
     }
 }
@@ -88,10 +111,13 @@ pub(super) struct Comparison {
 }
 
 impl Comparison {
-    fn settings(self) -> &'static str { self.variable.settings() }
+    fn settings(self) -> &'static str {
+        self.variable.settings()
+    }
 
     fn focus(self) -> String {
-        self.observable.map(|feature| format!(" We were looking for a difference in {feature}."))
+        self.observable
+            .map(|feature| format!(" We were looking for a difference in {feature}."))
             .unwrap_or_default()
     }
 }
@@ -99,15 +125,28 @@ impl Comparison {
 // A player can name the tool and the variable in the opening proposal.
 // Resolve it through the same keeper and capability checks as a one-position trial.
 pub(super) fn initial_comparison(input: &[String], recipe: CreatorRecipe) -> Option<Comparison> {
-    if !recipe.initial_setup() || !any(input, "compare comparing comparison difference changes")
+    if !recipe.initial_setup()
+        || !any(input, "compare comparing comparison difference changes")
         || any(input, "borrow lend cancel pretend rehearse promise")
         || negated(input, recipe)
-        || !["could we", "can we", "could you", "can you", "let s", "how about", "i propose"]
-            .iter().any(|phrase| contains(input, phrase))
+        || ![
+            "could we",
+            "can we",
+            "could you",
+            "can you",
+            "let s",
+            "how about",
+            "i propose",
+        ]
+        .iter()
+        .any(|phrase| contains(input, phrase))
     {
         return None;
     }
-    Some(Comparison { variable: Variable::proposed(input, recipe)?, observable: observable(input, recipe) })
+    Some(Comparison {
+        variable: Variable::proposed(input, recipe)?,
+        observable: observable(input, recipe),
+    })
 }
 
 fn observable(words: &[String], recipe: CreatorRecipe) -> Option<&'static str> {
@@ -117,18 +156,32 @@ fn observable(words: &[String], recipe: CreatorRecipe) -> Option<&'static str> {
     // Controls such as the edge of a stool do not identify the feature
     // being measured. Look inside an explicit observation or comparison.
     let selectors = [
-        ["difference", "in"], ["change", "in"], ["look", "for"],
-        ["listen", "for"], ["see", "whether"], ["check", "whether"],
+        ["difference", "in"],
+        ["change", "in"],
+        ["look", "for"],
+        ["listen", "for"],
+        ["see", "whether"],
+        ["check", "whether"],
         ["compare", "the"],
     ];
     for (at, pair) in words.windows(2).enumerate() {
-        if !selectors.iter().any(|selector| pair.iter().map(String::as_str).eq(*selector)) {
+        if !selectors
+            .iter()
+            .any(|selector| pair.iter().map(String::as_str).eq(*selector))
+        {
             continue;
         }
         let remainder = &words[at + 2..];
-        let end = remainder.iter().take(8).position(|word| {
-            matches!(word.as_str(), "using" | "with" | "against" | "at" | "from" | "while" | "by" | "and" | "as")
-        }).unwrap_or(remainder.len().min(8));
+        let end = remainder
+            .iter()
+            .take(8)
+            .position(|word| {
+                matches!(
+                    word.as_str(),
+                    "using" | "with" | "against" | "at" | "from" | "while" | "by" | "and" | "as"
+                )
+            })
+            .unwrap_or(remainder.len().min(8));
         let feature = &remainder[..end];
         if !any(feature, "reference control landmark") {
             if any(feature, "interval intervals timing tempo rhythm duration") {
@@ -143,12 +196,15 @@ fn observable(words: &[String], recipe: CreatorRecipe) -> Option<&'static str> {
 }
 
 fn named_feature(words: &[String]) -> Option<&'static str> {
-    [("edge edges outline contour shape silhouette", "the outline"),
-     ("brightness intensity contrast", "the contrast"),
-     ("width size span", "the width"),
-     ("pitch tone sound", "the sound"),
-     ("spacing gap clearance", "the spacing")]
-        .into_iter().find_map(|(terms, name)| any(words, terms).then_some(name))
+    [
+        ("edge edges outline contour shape silhouette", "the outline"),
+        ("brightness intensity contrast", "the contrast"),
+        ("width size span", "the width"),
+        ("pitch tone sound", "the sound"),
+        ("spacing gap clearance", "the spacing"),
+    ]
+    .into_iter()
+    .find_map(|(terms, name)| any(words, terms).then_some(name))
 }
 
 fn informative(word: &str) -> bool {
@@ -239,7 +295,12 @@ fn operation<'a>(input: &[String], tool: &'a Tool) -> Option<&'a str> {
 
 /// Prefer an identified position or material over a noun merely repeated in
 /// the player's explanation. Both the player and listener must know it.
-fn reference(input: &[String], tool: &Tool, sources: &[&str], recipe: CreatorRecipe) -> Option<String> {
+fn reference(
+    input: &[String],
+    tool: &Tool,
+    sources: &[&str],
+    recipe: CreatorRecipe,
+) -> Option<String> {
     let excluded: BTreeSet<_> = words(&tool.name)
         .chain(tool.declared.iter().flat_map(|s| words(s)))
         .collect();
@@ -250,7 +311,9 @@ fn reference(input: &[String], tool: &Tool, sources: &[&str], recipe: CreatorRec
         // The reference can be a visible part of a shared object. Confirm
         // the object from the scene, with no claim about a measured result.
         let mut references = input.windows(2).enumerate().filter_map(|(at, phrase)| {
-            if phrase[1] != "of" || !matches!(phrase[0].as_str(), "edge" | "side" | "corner" | "end") {
+            if phrase[1] != "of"
+                || !matches!(phrase[0].as_str(), "edge" | "side" | "corner" | "end")
+            {
                 return None;
             }
             let mut name = &input[at + 2..];
@@ -261,8 +324,10 @@ fn reference(input: &[String], tool: &Tool, sources: &[&str], recipe: CreatorRec
                 let candidate = &name[..len];
                 (candidate.iter().all(|word| !excluded.contains(word))
                     && candidate.last().is_some_and(|word| informative(word))
-                    && positions.iter().any(|words| words.windows(len).any(|part| part == candidate)))
-                    .then(|| format!("{} of the {}", phrase[0], candidate.join(" ")))
+                    && positions
+                        .iter()
+                        .any(|words| words.windows(len).any(|part| part == candidate)))
+                .then(|| format!("{} of the {}", phrase[0], candidate.join(" ")))
             })
         });
         if let Some(named) = references.next() {
@@ -340,10 +405,15 @@ fn present_cue(text: &str, plan: &Plan, tool: &Tool, n: &Participants<'_>) -> bo
             return false;
         }
         let addressed = if n.recipe.mixed_trial_cues() {
-            sentence.split_once(',').filter(|(name, _)| {
-                n.speaker_name.eq_ignore_ascii_case(name.trim())
-                    || words(n.speaker_name).next().is_some_and(|first| first.eq_ignore_ascii_case(name.trim()))
-            }).map_or(sentence, |(_, cue)| cue.trim())
+            sentence
+                .split_once(',')
+                .filter(|(name, _)| {
+                    n.speaker_name.eq_ignore_ascii_case(name.trim())
+                        || words(n.speaker_name)
+                            .next()
+                            .is_some_and(|first| first.eq_ignore_ascii_case(name.trim()))
+                })
+                .map_or(sentence, |(_, cue)| cue.trim())
         } else {
             sentence
         };
@@ -380,18 +450,24 @@ fn present_cue(text: &str, plan: &Plan, tool: &Tool, n: &Participants<'_>) -> bo
                     .as_ref()
                     .is_some_and(|op| words(op).next().is_some_and(|verb| w.contains(&verb)))
                     && (tool_named(&w, tool) || any(&w, "it")));
-        let resume_comparison = plan.comparison.is_some() && (
-            contains(&w, "go ahead") || contains(&w, "carry on") || contains(&w, "go on")
-            || contains(&w, "back to it") || contains(&w, "let s do it")
-            || contains(&w, "let s compare") && !(n.recipe.prepares_comparison() && text.contains('?'))
-            || (any(&w, "run make resume do") && any(&w, "comparison experiment"))
-        );
+        let resume_comparison = plan.comparison.is_some()
+            && (contains(&w, "go ahead")
+                || contains(&w, "carry on")
+                || contains(&w, "go on")
+                || contains(&w, "back to it")
+                || contains(&w, "let s do it")
+                || contains(&w, "let s compare")
+                    && !(n.recipe.prepares_comparison() && text.contains('?'))
+                || (any(&w, "run make resume do") && any(&w, "comparison experiment")));
         let agreed_action = n.recipe.mixed_trial_cues()
             && matches!(w[0].as_str(), "run" | "perform" | "start" | "begin")
             && any(&w, "agreed")
             && (any(&w, "trial test check experiment")
-                || any(&w, "measurement") && plan.declared.as_deref()
-                    .is_some_and(|op| words(op).next().as_deref() == Some("measure")));
+                || any(&w, "measurement")
+                    && plan
+                        .declared
+                        .as_deref()
+                        .is_some_and(|op| words(op).next().as_deref() == Some("measure")));
         simple || immediate || resume_comparison || agreed_action
     })
 }
@@ -402,7 +478,9 @@ fn leave_with_holder(sentence: &str, tool: &Tool, speaker: &str) -> Option<bool>
     let input = tokens(sentence);
     let leave = input.iter().position(|word| word == "leave")?;
     let rest = &input[leave + 1..];
-    let at = rest.iter().position(|word| matches!(word.as_str(), "with" | "in"))?;
+    let at = rest
+        .iter()
+        .position(|word| matches!(word.as_str(), "with" | "in"))?;
     let object = &rest[..at];
     if !(object.len() == 1 && object[0] == "it" || tool_named(object, tool)) {
         return None;
@@ -463,14 +541,28 @@ fn asks_to_change_trial(w: &[String]) -> bool {
 
 /// Resolve an operator request by the active tool's authored verbs as well as
 /// the common trial vocabulary. A mere mention of its operation is not a cue.
-fn changes_declared_trial(input: &[String], recipe: CreatorRecipe, pending: Option<&Plan>,
-    available: &[Tool], named: &[&Tool]) -> bool {
-    if asks_to_change_trial(input) { return true; }
-    let (Some(plan), Some(verb)) = (pending, requested_verb(input)) else { return false; };
-    recipe.situated_requests() && available.iter().any(|tool| {
-        tool.name == plan.tool && (named.is_empty() || named.contains(&tool))
-            && tool.declared.iter().any(|op| words(op).next().as_deref() == Some(verb))
-    })
+fn changes_declared_trial(
+    input: &[String],
+    recipe: CreatorRecipe,
+    pending: Option<&Plan>,
+    available: &[Tool],
+    named: &[&Tool],
+) -> bool {
+    if asks_to_change_trial(input) {
+        return true;
+    }
+    let (Some(plan), Some(verb)) = (pending, requested_verb(input)) else {
+        return false;
+    };
+    recipe.situated_requests()
+        && available.iter().any(|tool| {
+            tool.name == plan.tool
+                && (named.is_empty() || named.contains(&tool))
+                && tool
+                    .declared
+                    .iter()
+                    .any(|op| words(op).next().as_deref() == Some(verb))
+        })
 }
 
 fn asks_about_result(w: &[String], plan: &Plan) -> bool {
@@ -504,45 +596,109 @@ pub(super) fn finding(plan: &Plan, n: &Participants<'_>) -> String {
 /// Use an authored, audience-visible observation only if it answers the
 /// requested activity and place. A person mentioned near a door is not a count.
 fn scene_inquiry(input: &[String], sources: &[&str], plan: &Plan) -> Option<(bool, String)> {
-    let at = input.iter().position(|word| matches!(word.as_str(),
-        "who" | "how" | "is" | "are" | "did" | "does" | "can" | "what" | "has" | "have"))?;
+    let at = input.iter().position(|word| {
+        matches!(
+            word.as_str(),
+            "who" | "how" | "is" | "are" | "did" | "does" | "can" | "what" | "has" | "have"
+        )
+    })?;
     let question = &input[at..];
     let count = contains(question, "how many");
     let counting_people = any(question, "people persons visitors parents children families hands spectators customers guests crew stewards families voices") || any(question, "waiting queued gathered arrived");
-    if count && !counting_people { return None; }
+    if count && !counting_people {
+        return None;
+    }
     let sound = any(question, "hear heard sound noise sounds voices");
     let people = any(question, "waiting gathered gathering arrived arriving queued queue crowd outside anyone someone everybody");
     if !(count || sound || people)
-        || any(question, "should propose rotate borrow lend permission promise")
+        || any(
+            question,
+            "should propose rotate borrow lend permission promise",
+        )
         || asks_for_cue(question)
     {
         return None;
     }
-    let loc = question.iter().rposition(|word| matches!(word.as_str(),
-        "by" | "near" | "outside" | "beyond" | "at" | "behind" | "through" | "from" | "under" | "inside"));
+    let loc = question.iter().rposition(|word| {
+        matches!(
+            word.as_str(),
+            "by" | "near"
+                | "outside"
+                | "beyond"
+                | "at"
+                | "behind"
+                | "through"
+                | "from"
+                | "under"
+                | "inside"
+        )
+    });
     let site = loc.and_then(|idx| {
-        let tail = &question[idx+1..];
-        let phrase = tail.iter().skip_while(|w| matches!(w.as_str(),"the"|"a"|"our"|"that"|"those"))
-            .take_while(|w| !matches!(w.as_str(),"while"|"as"|"now"|"yet"|"before"|"and"|"for"|"to"|"or"|"who"|"is"|"are"))
-            .take(4).cloned().collect::<Vec<_>>();
+        let tail = &question[idx + 1..];
+        let phrase = tail
+            .iter()
+            .skip_while(|w| matches!(w.as_str(), "the" | "a" | "our" | "that" | "those"))
+            .take_while(|w| {
+                !matches!(
+                    w.as_str(),
+                    "while"
+                        | "as"
+                        | "now"
+                        | "yet"
+                        | "before"
+                        | "and"
+                        | "for"
+                        | "to"
+                        | "or"
+                        | "who"
+                        | "is"
+                        | "are"
+                )
+            })
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>();
         (!phrase.is_empty()).then(|| phrase.join(" "))
     });
-    if site.is_none() && !people && !sound { return None; }
-    if site.is_none() && !sound && !any(question, "who waiting arrived outside queued") { return None; }
-    let clause = site.as_ref().and_then(|site| sources.iter().flat_map(|s| s.split_inclusive(['.','!','?']))
-        .map(str::trim).find(|sentence| {
-            let w = tokens(sentence);
-            contains(&w, site) && sentence.chars().count() <= 200
-                && !sentence.contains('?') && !any(&w,"may might if wants will could")
-                && (if sound { any(&w,"heard audible rings ringing knocks knocking voices") }
-                    else {any(&w,"waiting queued gathered arrived")})
-                && (!count || w.iter().any(|w| w.parse::<u32>().is_ok())
-                    || any(&w,"one two three four five six seven eight nine ten nobody none"))
-        }));
-    if let Some(clause) = clause {
-        return Some((true, format!("The account I have is this: {clause} I haven't made a fresh check.")));
+    if site.is_none() && !people && !sound {
+        return None;
     }
-    let place = site.map(|s| format!(" at the {s}")).unwrap_or_else(|| " there".to_owned());
+    if site.is_none() && !sound && !any(question, "who waiting arrived outside queued") {
+        return None;
+    }
+    let clause = site.as_ref().and_then(|site| {
+        sources
+            .iter()
+            .flat_map(|s| s.split_inclusive(['.', '!', '?']))
+            .map(str::trim)
+            .find(|sentence| {
+                let w = tokens(sentence);
+                contains(&w, site)
+                    && sentence.chars().count() <= 200
+                    && !sentence.contains('?')
+                    && !any(&w, "may might if wants will could")
+                    && (if sound {
+                        any(&w, "heard audible rings ringing knocks knocking voices")
+                    } else {
+                        any(&w, "waiting queued gathered arrived")
+                    })
+                    && (!count
+                        || w.iter().any(|w| w.parse::<u32>().is_ok())
+                        || any(
+                            &w,
+                            "one two three four five six seven eight nine ten nobody none",
+                        ))
+            })
+    });
+    if let Some(clause) = clause {
+        return Some((
+            true,
+            format!("The account I have is this: {clause} I haven't made a fresh check."),
+        ));
+    }
+    let place = site
+        .map(|s| format!(" at the {s}"))
+        .unwrap_or_else(|| " there".to_owned());
     let limit = if sound {
         format!("I haven't checked what can be heard{place}.")
     } else if count {
@@ -550,46 +706,92 @@ fn scene_inquiry(input: &[String], sources: &[&str], plan: &Plan) -> Option<(boo
     } else {
         format!("I don't know who is waiting{place}.")
     };
-    Some((false, format!("{limit} I can speak for our check with the {} here.", plan.tool)))
+    Some((
+        false,
+        format!(
+            "{limit} I can speak for our check with the {} here.",
+            plan.tool
+        ),
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compare(state: &mut CreatorState, n: &Participants<'_>, sources: &[&str],
-    available: &[Tool], text: &str, source: u64, turn: &mut GameplayTurn) -> bool {
+pub(super) fn compare(
+    state: &mut CreatorState,
+    n: &Participants<'_>,
+    sources: &[&str],
+    available: &[Tool],
+    text: &str,
+    source: u64,
+    turn: &mut GameplayTurn,
+) -> bool {
     use CreatorGameplayKind as K;
     let input = tokens(text);
-    if text.trim_start().starts_with(['“', '"', '‘', '\'', '(']) || any(&input,"promise rehearse imagine pretend cancel abandon") {
+    if text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
+        || any(&input, "promise rehearse imagine pretend cancel abandon")
+    {
         return false;
     }
-    let question = text.contains('?') || input.first().is_some_and(|w| matches!(w.as_str(),
-        "what" | "who" | "how" | "can" | "will" | "would" | "could" | "shall"));
-    let borrowing = any(&input,"borrow lend loan");
-    let retell = contains(&input,"i heard") || contains(&input,"i told") || any(&input,"yesterday");
-    let pending = state.practical.pending.as_ref().filter(|p| p.method == Method::Declared && p_is_known(p, n));
-    let named: Vec<_> = available.iter().filter(|t| tool_named(&input,t)).collect();
+    let question = text.contains('?')
+        || input.first().is_some_and(|w| {
+            matches!(
+                w.as_str(),
+                "what" | "who" | "how" | "can" | "will" | "would" | "could" | "shall"
+            )
+        });
+    let borrowing = any(&input, "borrow lend loan");
+    let retell =
+        contains(&input, "i heard") || contains(&input, "i told") || any(&input, "yesterday");
+    let pending = state
+        .practical
+        .pending
+        .as_ref()
+        .filter(|p| p.method == Method::Declared && p_is_known(p, n));
+    let named: Vec<_> = available.iter().filter(|t| tool_named(&input, t)).collect();
 
     let changes_trial = changes_declared_trial(&input, n.recipe, pending, available, &named);
     // The player can refer back to their trial in a different conversation.
     // Resolve the referenced work first. Looking up the speaker's latest work
     // instead can silently substitute a different check for the one asked about.
-    let named_trial = || state.practical.finished.iter().rev().find(|past|
-        contains(&input, &past.plan.tool));
+    let named_trial = || {
+        state
+            .practical
+            .finished
+            .iter()
+            .rev()
+            .find(|past| contains(&input, &past.plan.tool))
+    };
     // Reporting a completed check to someone else still asks about this speaker's
     // evidence. The intended recipient does not become a witness to this turn.
-    let referring_to_trial = !named.is_empty() || named_trial().is_some()
+    let referring_to_trial = !named.is_empty()
+        || named_trial().is_some()
         || any(&input, "trial experiment test check inspection");
     let reporting = n.recipe.report_to_others()
         && report_about_work(&input)
-        && (referring_to_trial || any(&input, "comparison setup attempt demonstration result findings"));
-    let testimony = contains(&input, "vouch for") || any(&input, "witness witnessed firsthand")
+        && (referring_to_trial
+            || any(
+                &input,
+                "comparison setup attempt demonstration result findings",
+            ));
+    let testimony = contains(&input, "vouch for")
+        || any(&input, "witness witnessed firsthand")
         || any(&input, "personally") && any(&input, "see saw hear heard observe observed");
-    if n.recipe.attestation() && question && !borrowing && any(&input, "you your")
-        && (testimony && referring_to_trial || reporting) && !changes_trial
+    if n.recipe.attestation()
+        && question
+        && !borrowing
+        && any(&input, "you your")
+        && (testimony && referring_to_trial || reporting)
+        && !changes_trial
     {
-        let trial = named_trial().or_else(|| state.practical.finished.iter().rev()
-            .find(|past| named.iter().all(|tool| tool.name == past.plan.tool)));
-        if let Some(past) = trial.filter(|past| shared_trial_account(past, n))
-        {
+        let trial = named_trial().or_else(|| {
+            state
+                .practical
+                .finished
+                .iter()
+                .rev()
+                .find(|past| named.iter().all(|tool| tool.name == past.plan.tool))
+        });
+        if let Some(past) = trial.filter(|past| shared_trial_account(past, n)) {
             let reply = if past.plan.operator == n.listener {
                 observers::account(past, n).unwrap_or_else(|| past.result.clone())
             } else if n.recipe.practical_witness_readback() {
@@ -600,8 +802,11 @@ pub(super) fn compare(state: &mut CreatorState, n: &Participants<'_>, sources: &
             };
             note(turn, K::Lead, "Firsthand trial account", reply, source);
             turn.effects.last_mut().unwrap().conduct = Some(conduct::Conduct {
-                kind: conduct::ConductKind::AccountRecalled, observer: n.listener.into(),
-                basis: past.source, account: None, goal: None,
+                kind: conduct::ConductKind::AccountRecalled,
+                observer: n.listener.into(),
+                basis: past.source,
+                account: None,
+                goal: None,
             });
         } else {
             let reply = if trial.is_some_and(|p| p.plan.audience.contains(n.listener)) {
@@ -611,83 +816,125 @@ pub(super) fn compare(state: &mut CreatorState, n: &Participants<'_>, sources: &
             } else {
                 "I don't have a firsthand account of that check. I'd need to hear from someone who saw it."
             };
-            note(turn, K::Lead, "Firsthand account unavailable", reply.into(), source);
+            note(
+                turn,
+                K::Lead,
+                "Firsthand account unavailable",
+                reply.into(),
+                source,
+            );
         }
         return true;
     }
-        let previous = state.practical.finished.iter().rev().find(|past| {
-            past.plan.method == Method::Declared && p_is_known(&past.plan, n)
-        });
-        let basis = pending.or_else(|| previous.map(|past| &past.plan));
-        if let Some((plan, tool)) = basis.and_then(|plan| {
-            available.iter().find(|tool| tool.name == plan.tool).map(|tool| (plan, tool))
-        }) {
-            if n.recipe.scene_inquiry() && question && !borrowing && !changes_trial {
-                if let Some((known, reply)) = scene_inquiry(&input, sources, plan) {
-                    note(turn, K::Lead, if known { "Shared scene account" } else { "Observation still needed" }, reply, source);
-                    return true;
-                }
+    let previous = state
+        .practical
+        .finished
+        .iter()
+        .rev()
+        .find(|past| past.plan.method == Method::Declared && p_is_known(&past.plan, n));
+    let basis = pending.or_else(|| previous.map(|past| &past.plan));
+    if let Some((plan, tool)) = basis.and_then(|plan| {
+        available
+            .iter()
+            .find(|tool| tool.name == plan.tool)
+            .map(|tool| (plan, tool))
+    }) {
+        if n.recipe.scene_inquiry() && question && !borrowing && !changes_trial {
+            if let Some((known, reply)) = scene_inquiry(&input, sources, plan) {
+                note(
+                    turn,
+                    K::Lead,
+                    if known {
+                        "Shared scene account"
+                    } else {
+                        "Observation still needed"
+                    },
+                    reply,
+                    source,
+                );
+                return true;
             }
-            let change = Variable::proposed(&input, n.recipe);
-            let refers = tool_named(&input, tool) || any(&input, "it angle orientations positions")
-                || pending.is_some() && changes_trial;
-            let explicit_change = change.is_some() && refers && (changes_trial
-                || !question || any(&input, "try shall could will ll compare"));
-            let comparing = contains(&input, "before and after") || contains(&input, "side by side")
-                || any(&input, "compare comparison baseline repeat");
-            let reporting = asks_about_result(&input, plan)
-                || any(&input, "changed difference conclude establish")
-                || contains(&input, "tell a parent") || contains(&input, "tell the parents");
-            if !borrowing && !negated(&input, n.recipe) && !retell
-                && (explicit_change || comparing && plan.comparison.is_some() && !reporting)
-                && named.iter().all(|t| t.name == plan.tool)
-            {
-                if let Some(change) = change.or(plan.comparison.map(|c| c.variable)) {
-                    let mut revised = plan.clone();
-                    let comparison = Comparison {
-                        variable: change,
-                        observable: observable(&input, n.recipe).or_else(|| plan.comparison.and_then(|c| c.observable)),
-                    };
-                    revised.comparison = Some(comparison);
-                    if let Some(site) = reference(&input, tool, sources, n.recipe) { revised.subject = site; }
-                    revised.audience = n.social.audience.clone();
-                    revised.source = source;
-                    revised.revised = true;
-                    if n.recipe.prepares_comparison() {
-                        if let Some(use_named) = operation(&input, tool)
-                            .filter(|value| contains(&input, value) && custom(value, n.recipe))
-                        {
-                            revised.declared = Some(use_named.into());
-                        }
-                    }
-                    if revised.declared.is_none() {
-                        revised.declared = operation(&input, tool).map(str::to_owned)
-                            .or_else(|| previous.filter(|p| p.plan.tool == tool.name)
-                                .and_then(|p| p.plan.declared.clone()));
-                    }
-                    if revised.declared.is_some() {
-                        let reply = format!("Keep the {} as our reference. I'll use the {} at {}. Give me a cue and I'll check both with you.{} We can report the comparison even if it doesn't settle the cause.", revised.subject, tool.name, change.settings(), comparison.focus());
-                        state.practical.pending = Some(revised);
-                        note(turn, K::Agreed, "Comparison agreed", reply, source);
-                        return true;
+        }
+        let change = Variable::proposed(&input, n.recipe);
+        let refers = tool_named(&input, tool)
+            || any(&input, "it angle orientations positions")
+            || pending.is_some() && changes_trial;
+        let explicit_change = change.is_some()
+            && refers
+            && (changes_trial || !question || any(&input, "try shall could will ll compare"));
+        let comparing = contains(&input, "before and after")
+            || contains(&input, "side by side")
+            || any(&input, "compare comparison baseline repeat");
+        let reporting = asks_about_result(&input, plan)
+            || any(&input, "changed difference conclude establish")
+            || contains(&input, "tell a parent")
+            || contains(&input, "tell the parents");
+        if !borrowing
+            && !negated(&input, n.recipe)
+            && !retell
+            && (explicit_change || comparing && plan.comparison.is_some() && !reporting)
+            && named.iter().all(|t| t.name == plan.tool)
+        {
+            if let Some(change) = change.or(plan.comparison.map(|c| c.variable)) {
+                let mut revised = plan.clone();
+                let comparison = Comparison {
+                    variable: change,
+                    observable: observable(&input, n.recipe)
+                        .or_else(|| plan.comparison.and_then(|c| c.observable)),
+                };
+                revised.comparison = Some(comparison);
+                if let Some(site) = reference(&input, tool, sources, n.recipe) {
+                    revised.subject = site;
+                }
+                revised.audience = n.social.audience.clone();
+                revised.source = source;
+                revised.revised = true;
+                if n.recipe.prepares_comparison() {
+                    if let Some(use_named) = operation(&input, tool)
+                        .filter(|value| contains(&input, value) && custom(value, n.recipe))
+                    {
+                        revised.declared = Some(use_named.into());
                     }
                 }
-            }
-            if question && reporting && !changes_trial && !borrowing {
-                if let Some(past) = previous.filter(|past| past.plan.comparison.is_some()) {
-                    note(turn, K::Lead, "Witness recalls trial", past.result.clone(), source);
-                    turn.effects.last_mut().unwrap().conduct = Some(conduct::Conduct {
-                        kind: conduct::ConductKind::AccountRecalled, observer: n.listener.into(),
-                        basis: past.source, account: None, goal: None,
+                if revised.declared.is_none() {
+                    revised.declared = operation(&input, tool).map(str::to_owned).or_else(|| {
+                        previous
+                            .filter(|p| p.plan.tool == tool.name)
+                            .and_then(|p| p.plan.declared.clone())
                     });
-                    return true;
                 }
-                if pending.is_some() && plan.comparison.is_some() {
-                    note(turn, K::Lead, "Comparison pending", format!("I've only seen the first setup. Give me the cue to compare {} with the {} before we make a claim.", plan.comparison.unwrap().settings(), plan.tool), source);
+                if revised.declared.is_some() {
+                    let reply = format!("Keep the {} as our reference. I'll use the {} at {}. Give me a cue and I'll check both with you.{} We can report the comparison even if it doesn't settle the cause.", revised.subject, tool.name, change.settings(), comparison.focus());
+                    state.practical.pending = Some(revised);
+                    note(turn, K::Agreed, "Comparison agreed", reply, source);
                     return true;
                 }
             }
         }
+        if question && reporting && !changes_trial && !borrowing {
+            if let Some(past) = previous.filter(|past| past.plan.comparison.is_some()) {
+                note(
+                    turn,
+                    K::Lead,
+                    "Witness recalls trial",
+                    past.result.clone(),
+                    source,
+                );
+                turn.effects.last_mut().unwrap().conduct = Some(conduct::Conduct {
+                    kind: conduct::ConductKind::AccountRecalled,
+                    observer: n.listener.into(),
+                    basis: past.source,
+                    account: None,
+                    goal: None,
+                });
+                return true;
+            }
+            if let (Some(_), Some(comparison)) = (pending, plan.comparison) {
+                note(turn, K::Lead, "Comparison pending", format!("I've only seen the first setup. Give me the cue to compare {} with the {} before we make a claim.", comparison.settings(), plan.tool), source);
+                return true;
+            }
+        }
+    }
     false
 }
 fn due(keeper: &str, tool: &Tool) -> String {
@@ -701,31 +948,58 @@ fn due(keeper: &str, tool: &Tool) -> String {
 /// After a scope check, a bare assent still answers that offer. A new
 /// instruction may change what the player wants and needs its own handling.
 fn accepts_confirmed_handoff(text: &str, speaker: &str, plan: &Plan, answers_offer: bool) -> bool {
-    let text = text.split_once(',').filter(|(name, _)| {
-        name.trim().eq_ignore_ascii_case(speaker) || speaker.split_whitespace().next()
-            .is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
-    }).map_or(text, |(_, rest)| rest);
+    let text = text
+        .split_once(',')
+        .filter(|(name, _)| {
+            name.trim().eq_ignore_ascii_case(speaker)
+                || speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
+        })
+        .map_or(text, |(_, rest)| rest);
     let input = tokens(text);
-    let bare = ["go ahead", "yes", "yes please", "please do", "i accept", "agreed", "absolutely"];
+    let bare = [
+        "go ahead",
+        "yes",
+        "yes please",
+        "please do",
+        "i accept",
+        "agreed",
+        "absolutely",
+    ];
     if bare.contains(&input.join(" ").as_str()) {
         return answers_offer;
     }
     if any(&input, "unsigned without after before wait later") {
         return false;
     }
-    let instruction = input.iter().skip_while(|word| matches!(word.as_str(), "yes" | "please"))
-        .map(String::as_str).collect::<Vec<_>>();
-    if !matches!(instruction.as_slice(), ["sign", ..] | ["go", "ahead", "and", "sign", ..])
-        || !any(&input, "account report note handoff it")
+    let instruction = input
+        .iter()
+        .skip_while(|word| matches!(word.as_str(), "yes" | "please"))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !matches!(
+        instruction.as_slice(),
+        ["sign", ..] | ["go", "ahead", "and", "sign", ..]
+    ) || !any(&input, "account report note handoff it")
     {
         return false;
     }
-    input.iter().enumerate()
+    input
+        .iter()
+        .enumerate()
         .filter(|(_, word)| matches!(word.as_str(), "at" | "from" | "about"))
-        .all(|(at, _)| contains(&input[at + 1..], &plan.subject)
-            || starts(&input[at + 1..], &["what", "you", "checked"]))
+        .all(|(at, _)| {
+            contains(&input[at + 1..], &plan.subject)
+                || starts(&input[at + 1..], &["what", "you", "checked"])
+        })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn resolve(
     state: &mut CreatorState,
     origin: &InitialWorldOriginV1,
@@ -816,30 +1090,44 @@ pub(super) fn resolve(
                 e.witnesses().contains(n.listener) && n.social.audience.is_subset(e.witnesses())
             })
             .find_map(|e| match e.outcome() {
-                Effect::CreatorDialogue(fx) => fx
-                    .gameplay
-                    .iter()
-                    .find_map(|g| match g.title.as_str() {
-                        "Witness offers a handoff" | "Crew offers a hand" | "Witness reopens the handoff" =>
-                            Some((g.source, None)),
-                        "Handoff scope confirmed" =>
-                            g.conduct.as_ref().filter(|account| account.observer == n.listener)
-                                .map(|account| (account.basis, Some(g.agreement.is_some()))),
+                Effect::CreatorDialogue(fx) => {
+                    fx.gameplay.iter().find_map(|g| match g.title.as_str() {
+                        "Witness offers a handoff"
+                        | "Crew offers a hand"
+                        | "Witness reopens the handoff" => Some((g.source, None)),
+                        "Handoff scope confirmed" => g
+                            .conduct
+                            .as_ref()
+                            .filter(|account| account.observer == n.listener)
+                            .map(|account| (account.basis, Some(g.agreement.is_some()))),
                         _ => None,
-                    }),
+                    })
+                }
                 _ => None,
             })
     });
     let last_offer = latest_handoff.map(|(source, _)| source);
-    let confirmed_scope = latest_handoff.and_then(|(source, strict)| strict.map(|strict| (source, strict)));
+    let confirmed_scope =
+        latest_handoff.and_then(|(source, strict)| strict.map(|strict| (source, strict)));
     let report_topic = any(&input, "report account handoff findings")
         && any(&input, "share sign carry pass take tell release send");
     let discussing_handoff = n.recipe.deliberative_handoffs()
-        && (question || future_or_conditional(&input)
+        && (question
+            || future_or_conditional(&input)
             || text.contains(['"', '“', '”'])
             || input.iter().take(3).any(|word| {
-                matches!(word.as_str(), "said" | "says" | "asked" | "asks" | "told"
-                    | "reported" | "suggested" | "suggests" | "proposed")
+                matches!(
+                    word.as_str(),
+                    "said"
+                        | "says"
+                        | "asked"
+                        | "asks"
+                        | "told"
+                        | "reported"
+                        | "suggested"
+                        | "suggests"
+                        | "proposed"
+                )
             }));
     if n.recipe.explicit_handoffs() && !discussing_handoff {
         let refuse = input.first().is_some_and(|w| w == "no")
@@ -881,7 +1169,9 @@ pub(super) fn resolve(
             return true;
         }
     }
-    if n.recipe.trial_follow_through() && !question && !discussing_handoff
+    if n.recipe.trial_follow_through()
+        && !question
+        && !discussing_handoff
         && !future_or_conditional(&input)
     {
         let assent = any(&input, "yes agreed absolutely")
@@ -890,21 +1180,41 @@ pub(super) fn resolve(
             || contains(&input, "i accept");
         let referring =
             any(&input, "take carry sign enter share") && any(&input, "account handoff report");
-        let affirmative = assent && input.len() <= 4
-            || referring && (assent || any(&input, "please"));
+        let affirmative =
+            assent && input.len() <= 4 || referring && (assent || any(&input, "please"));
         if !negated(&input, n.recipe) && !any(&input, "but unless instead maybe") {
             let mut checked_scopes = BTreeMap::new();
-            for event in n.social.engine.receipts().iter().flat_map(|receipt| receipt.events()) {
-                let Effect::CreatorDialogue(dialogue) = event.outcome() else { continue };
-                for scope in dialogue.gameplay.iter().filter(|effect| effect.title == "Handoff scope confirmed") {
-                    let Some(account) = scope.conduct.as_ref().filter(|account| account.observer == n.listener)
-                    else { continue };
+            for event in n
+                .social
+                .engine
+                .receipts()
+                .iter()
+                .flat_map(|receipt| receipt.events())
+            {
+                let Effect::CreatorDialogue(dialogue) = event.outcome() else {
+                    continue;
+                };
+                for scope in dialogue
+                    .gameplay
+                    .iter()
+                    .filter(|effect| effect.title == "Handoff scope confirmed")
+                {
+                    let Some(account) = scope
+                        .conduct
+                        .as_ref()
+                        .filter(|account| account.observer == n.listener)
+                    else {
+                        continue;
+                    };
                     if scope.agreement != Some(account.basis) {
                         continue;
                     }
                     let visible = event.witnesses().contains(n.listener)
                         && n.social.audience.is_subset(event.witnesses());
-                    checked_scopes.entry(account.basis).and_modify(|seen| *seen |= visible).or_insert(visible);
+                    checked_scopes
+                        .entry(account.basis)
+                        .and_modify(|seen| *seen |= visible)
+                        .or_insert(visible);
                 }
             }
             if let Some(past) = state.practical.finished.iter_mut().rev().find(|f| {
@@ -916,14 +1226,30 @@ pub(super) fn resolve(
                         || last_offer.is_some()
                             && (f.offered_at == last_offer || f.offered_at.is_none()))
                     && confirmed_scope.is_none_or(|(source, _)| f.offered_at == Some(source))
-                    && match f.offered_at.and_then(|source| checked_scopes.get(&source).copied()) {
-                        Some(visible) => visible && accepts_confirmed_handoff(
-                            text, n.speaker_name, &f.plan, f.offered_at == last_offer,
-                        ),
-                        None => affirmative && confirmed_scope.is_none_or(|_| {
-                            input.iter().rposition(|word| matches!(word.as_str(), "at" | "from"))
-                                .is_none_or(|at| contains(&input[at + 1..], &f.plan.subject))
-                        }),
+                    && match f
+                        .offered_at
+                        .and_then(|source| checked_scopes.get(&source).copied())
+                    {
+                        Some(visible) => {
+                            visible
+                                && accepts_confirmed_handoff(
+                                    text,
+                                    n.speaker_name,
+                                    &f.plan,
+                                    f.offered_at == last_offer,
+                                )
+                        }
+                        None => {
+                            affirmative
+                                && confirmed_scope.is_none_or(|_| {
+                                    input
+                                        .iter()
+                                        .rposition(|word| matches!(word.as_str(), "at" | "from"))
+                                        .is_none_or(|at| {
+                                            contains(&input[at + 1..], &f.plan.subject)
+                                        })
+                                })
+                        }
                     }
                     && f.signed.is_none()
                     && p_is_known(&f.plan, n)
@@ -986,12 +1312,16 @@ pub(super) fn resolve(
             return true;
         }
     }
-    if n.recipe.reported_trial_accounts() && question && !borrowing && !changes_trial
+    if n.recipe.reported_trial_accounts()
+        && question
+        && !borrowing
+        && !changes_trial
         && any(&input, "witness witnessed firsthand personally")
         && state.practical.finished.iter().any(|past| {
             let engine = n.social.engine;
-            let named_tool = contains(&input, &past.plan.tool) || n.recipe.accepts_trial_object_alias()
-                && engine.refers_to_trial_object(&input, &past.plan.tool);
+            let named_tool = contains(&input, &past.plan.tool)
+                || n.recipe.accepts_trial_object_alias()
+                    && engine.refers_to_trial_object(&input, &past.plan.tool);
             if past.plan.method != Method::Declared || !named_tool {
                 return false;
             }
@@ -999,11 +1329,15 @@ pub(super) fn resolve(
             if n.recipe.verified_trial_witness_limits() {
                 // The plan records its addressed audience. The player is a witness
                 // in the committed event, rather than an addressee in that plan.
-                engine.receipts().iter().flat_map(|receipt| receipt.events()).any(|event| {
-                    event.sequence() == past.source
-                        && event.witnesses().contains(player)
-                        && !event.witnesses().contains(n.listener)
-                })
+                engine
+                    .receipts()
+                    .iter()
+                    .flat_map(|receipt| receipt.events())
+                    .any(|event| {
+                        event.sequence() == past.source
+                            && event.witnesses().contains(player)
+                            && !event.witnesses().contains(n.listener)
+                    })
             } else {
                 past.plan.audience.contains(player) && !past.plan.audience.contains(n.listener)
             }
@@ -1013,7 +1347,8 @@ pub(super) fn resolve(
             turn,
             K::Lead,
             "Firsthand account unavailable",
-            "I didn't witness that check. I'd ask someone who was there before relying on it.".into(),
+            "I didn't witness that check. I'd ask someone who was there before relying on it."
+                .into(),
             source,
         );
         return true;
@@ -1024,8 +1359,10 @@ pub(super) fn resolve(
         && !any(&input, "but instead");
     let small_talk = !question
         && input.len() < 12
-        && (gratitude || input.first()
-            .is_some_and(|w| matches!(w.as_str(), "hello" | "thanks" | "morning" | "cheers")))
+        && (gratitude
+            || input
+                .first()
+                .is_some_and(|w| matches!(w.as_str(), "hello" | "thanks" | "morning" | "cheers")))
         && !any(&input, "please need want");
     let open_question = n.recipe.open_trial_conversation() && pending.is_some() && question;
     // Report what this audience saw in a completed attempt. A different trial
@@ -1163,10 +1500,16 @@ pub(super) fn resolve(
         }
         if let Some(tool) = tool.filter(|t| named.is_empty() || named.contains(t)) {
             if let Some(with_operator) = keeper_clause {
-                let held = state.custody.iter().find(|c| c.display_name.eq_ignore_ascii_case(&tool.name) && c.quantity > 0);
+                let held = state
+                    .custody
+                    .iter()
+                    .find(|c| c.display_name.eq_ignore_ascii_case(&tool.name) && c.quantity > 0);
                 let operator_holds_tool = held.map_or_else(
-                    || tool.keeper.and_then(|role| origin.accepted.characters.get(role.index()))
-                        .is_some_and(|keeper| keeper.name == n.speaker_name),
+                    || {
+                        tool.keeper
+                            .and_then(|role| origin.accepted.characters.get(role.index()))
+                            .is_some_and(|keeper| keeper.name == n.speaker_name)
+                    },
                     |item| item.holder_id == n.listener,
                 );
                 if !with_operator || !operator_holds_tool {
@@ -1176,8 +1519,16 @@ pub(super) fn resolve(
                     let agreed_plan = plan.clone();
                     finish(state, n, sources, tool, agreed_plan, source, turn);
                 } else {
-                    note(turn, K::Lead, "Keeper retains custody", format!(
-                        "I'll keep hold of the {}. I'll wait for your cue.", tool.name), source);
+                    note(
+                        turn,
+                        K::Lead,
+                        "Keeper retains custody",
+                        format!(
+                            "I'll keep hold of the {}. I'll wait for your cue.",
+                            tool.name
+                        ),
+                        source,
+                    );
                 }
                 return true;
             }
@@ -1241,9 +1592,15 @@ pub(super) fn resolve(
                     &input,
                     "it there trial method hold put keep position steady use mark",
                 );
-            let selected_use = n.recipe.prepares_comparison() && plan.declared.is_none()
-                && !question && op.is_some_and(|operation| tokens(operation) == input);
-            if reference.is_some() && setting_position || performing || op.is_some() && request || selected_use {
+            let selected_use = n.recipe.prepares_comparison()
+                && plan.declared.is_none()
+                && !question
+                && op.is_some_and(|operation| tokens(operation) == input);
+            if reference.is_some() && setting_position
+                || performing
+                || op.is_some() && request
+                || selected_use
+            {
                 let mut plan = plan.clone();
                 if let Some(operation) = op {
                     if custom(operation, n.recipe) {
@@ -1271,7 +1628,10 @@ pub(super) fn resolve(
                     finish(state, n, sources, tool, plan, source, turn);
                 } else {
                     let action = plan.declared.as_deref().unwrap_or_default();
-                    let reply = if let Some(comparison) = plan.comparison.filter(|_| n.recipe.initial_setup() && plan.revised) {
+                    let reply = if let Some(comparison) = plan
+                        .comparison
+                        .filter(|_| n.recipe.initial_setup() && plan.revised)
+                    {
                         format!("I'll keep the {} at the {} to {}. We'll compare {}.{} Give me the cue when you're ready.", tool.name, plan.subject, action.to_lowercase(), comparison.settings(), comparison.focus())
                     } else if plan.revised {
                         format!("I'll keep the {} at the {} for “{action}”. Give me the cue when you're ready. We're checking that position alone.",tool.name,plan.subject)
@@ -1432,7 +1792,14 @@ pub(super) fn resolve(
     }
     let op = proposed.unwrap();
     let reply = if let Some(comparison) = opening_comparison {
-        format!("I'll use the {} to {} at {}. We'll compare {}.{} Give me the cue when you're ready.", tool.name, op.to_lowercase(), plan.subject, comparison.settings(), comparison.focus())
+        format!(
+            "I'll use the {} to {} at {}. We'll compare {}.{} Give me the cue when you're ready.",
+            tool.name,
+            op.to_lowercase(),
+            plan.subject,
+            comparison.settings(),
+            comparison.focus()
+        )
     } else if let Some(site) = reference {
         format!("I'll work the {} with you at the {site}. We can try “{op}” there; I can answer for that position alone. Give me the cue when you're ready.",tool.name)
     } else {

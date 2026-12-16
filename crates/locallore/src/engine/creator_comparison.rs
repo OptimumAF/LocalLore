@@ -346,28 +346,26 @@ fn snapshot(
     }
 }
 fn reading_number(line: &str, input: &[String]) -> Option<u8> {
-    if line.ends_with("reading")
+    if (line.ends_with("reading")
         || line.contains("reading ")
         || any(input, "sample capture exposure")
         || line.contains("run the comparison")
         || line.contains("run the experiment")
-        || line == "i try it"
+        || line == "i try it")
+        && line.starts_with("i ")
+        && any(input, "take record capture run make try collect log")
+        && !any(
+            input,
+            "would could might promise plan if or pretend rehearse never not don",
+        )
     {
-        if line.starts_with("i ")
-            && any(input, "take record capture run make try collect log")
-            && !any(
-                input,
-                "would could might promise plan if or pretend rehearse never not don",
-            )
-        {
-            return Some(if any(input, "first baseline initial") {
-                1
-            } else if any(input, "second next final") {
-                2
-            } else {
-                0
-            });
-        }
+        return Some(if any(input, "first baseline initial") {
+            1
+        } else if any(input, "second next final") {
+            2
+        } else {
+            0
+        });
     }
     None
 }

@@ -83,7 +83,15 @@ const MEMBER_PREFIX: &str = "Someone in the line: ";
 fn group_in_scene(e: &Engine, speaker: &str) -> Option<String> {
     let origin = e.seed.initial_world.as_ref()?;
     let who: usize = speaker.rsplit('-').next()?.parse().ok()?;
-    let room: usize = e.state.actors.get(speaker)?.location.rsplit('-').next()?.parse().ok()?;
+    let room: usize = e
+        .state
+        .actors
+        .get(speaker)?
+        .location
+        .rsplit('-')
+        .next()?
+        .parse()
+        .ok()?;
     let description = &origin.accepted.locations.get(room)?.description;
     let agenda = origin
         .creator_rules
@@ -148,7 +156,13 @@ fn public_speech(text: &str, group: &str) -> bool {
         || has_name(text, group)
         || says(
             text,
-            &["another person", "the next person", "anyone else", "anyone waiting", "anyone here"],
+            &[
+                "another person",
+                "the next person",
+                "anyone else",
+                "anyone waiting",
+                "anyone here",
+            ],
         );
     if !reporting
         || !explicitly_addressed
@@ -178,7 +192,10 @@ fn public_speech(text: &str, group: &str) -> bool {
         return false;
     }
     // Addressing the keeper ABOUT the queue is not addressing the queue.
-    let first = text.find("i ").and_then(|at| text.get(at..)).unwrap_or(text);
+    let first = text
+        .find("i ")
+        .and_then(|at| text.get(at..))
+        .unwrap_or(text);
     let end = [" about ", " whether ", " if ", " that ", " why "]
         .iter()
         .filter_map(|term| first.find(term))
@@ -189,7 +206,13 @@ fn public_speech(text: &str, group: &str) -> bool {
         || has_name(before_topic, group)
         || says(
             before_topic,
-            &["another person", "the next person", "anyone else", "anyone waiting", "anyone here"],
+            &[
+                "another person",
+                "the next person",
+                "anyone else",
+                "anyone waiting",
+                "anyone here",
+            ],
         )
 }
 
@@ -232,9 +255,17 @@ fn offer_addressee(text: &str, group: &str, indirect: bool) -> Option<bool> {
         })
         .filter_map(|verb| text.find(verb).map(|at| (at, *verb)))
         .min_by_key(|(at, verb)| (*at, std::cmp::Reverse(verb.len())))?;
-    let prefix = text[..at].rsplit(['.', '?', '!', ';']).next().unwrap_or("").trim();
-    if has(prefix, &["if", "before", "should", "can", "could", "shall", "when", "might", "unless"])
-    {
+    let prefix = text[..at]
+        .rsplit(['.', '?', '!', ';'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if has(
+        prefix,
+        &[
+            "if", "before", "should", "can", "could", "shall", "when", "might", "unless",
+        ],
+    ) {
         return None;
     }
     let rest = &text[at + verb.len()..];
@@ -302,7 +333,10 @@ fn offer_addressee(text: &str, group: &str, indirect: bool) -> Option<bool> {
         "someone",
     ];
     if individual.iter().any(|name| {
-        target == *name || target.strip_prefix(name).is_some_and(|rest| rest.starts_with(' '))
+        target == *name
+            || target
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with(' '))
     }) {
         return Some(true);
     }
@@ -321,29 +355,46 @@ fn offer_addressee(text: &str, group: &str, indirect: bool) -> Option<bool> {
             "anyone here",
         ])
         .find(|name| {
-            target == *name || target.strip_prefix(name).is_some_and(|rest| rest.starts_with(' '))
+            target == *name
+                || target
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with(' '))
         })
         .map(|_| false)
 }
 
 fn holding_a_place(text: &str) -> bool {
-    has(text, &["place", "places", "spot", "spots", "position", "turn", "priority", "slot"])
-        && has(
-            text,
-            &[
-                "hold",
-                "keep",
-                "save",
-                "reserve",
-                "guarantee",
-                "promise",
-                "reclaim",
-                "honor",
-                "honour",
-            ],
-        )
-        || has(text, &["someone", "one person", "they", "the person", "a person"])
-            && has(text, &["rejoin", "come back", "comes back", "return later", "have their turn"])
+    has(
+        text,
+        &[
+            "place", "places", "spot", "spots", "position", "turn", "priority", "slot",
+        ],
+    ) && has(
+        text,
+        &[
+            "hold",
+            "keep",
+            "save",
+            "reserve",
+            "guarantee",
+            "promise",
+            "reclaim",
+            "honor",
+            "honour",
+        ],
+    ) || has(
+        text,
+        &["someone", "one person", "they", "the person", "a person"],
+    ) && has(
+        text,
+        &[
+            "rejoin",
+            "come back",
+            "comes back",
+            "return later",
+            "have their turn",
+        ],
+    )
 }
 fn capacity_exceeded(text: &str) -> bool {
     says(
@@ -369,7 +420,11 @@ fn capacity_exceeded(text: &str) -> bool {
         ],
     ) || text
         .split_whitespace()
-        .filter_map(|w| w.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok())
+        .filter_map(|w| {
+            w.trim_matches(|c: char| !c.is_ascii_digit())
+                .parse::<u32>()
+                .ok()
+        })
         .any(|n| n > 1)
 }
 fn actual_return(text: &str) -> bool {
@@ -426,42 +481,102 @@ fn actual_return(text: &str) -> bool {
 /// The person who left never agreed to memorize a passphrase. The player
 /// proposes to give a particular cue to the keeper after recognizing them.
 fn proposed_signal(text: &str) -> Option<&str> {
-    let spoken_by_player = has(text, &["my signal", "our signal", "my cue", "our cue", "our word", "our codeword", "our passphrase", "from me"])
-        || has(text, &["i", "i'll", "i'd", "me", "my"]) && has(text,
-            &["whisper","murmur","say","tell","give","call","word","words","cue","signal","listen","hear","sound"]);
-    if !spoken_by_player {return None;}
-    let cue = if let Some((at, open, close)) = [("“","”"), ("\"", "\""), ("‘","'")].into_iter()
-        .filter_map(|(open,close)| text.find(open).map(|at| (at,open,close))).min_by_key(|v| v.0) {
+    let spoken_by_player = has(
+        text,
+        &[
+            "my signal",
+            "our signal",
+            "my cue",
+            "our cue",
+            "our word",
+            "our codeword",
+            "our passphrase",
+            "from me",
+        ],
+    ) || has(text, &["i", "i'll", "i'd", "me", "my"])
+        && has(
+            text,
+            &[
+                "whisper", "murmur", "say", "tell", "give", "call", "word", "words", "cue",
+                "signal", "listen", "hear", "sound",
+            ],
+        );
+    if !spoken_by_player {
+        return None;
+    }
+    let cue = if let Some((at, open, close)) = [("“", "”"), ("\"", "\""), ("‘", "'")]
+        .into_iter()
+        .filter_map(|(open, close)| text.find(open).map(|at| (at, open, close)))
+        .min_by_key(|v| v.0)
+    {
         text[at + open.len()..].split_once(close)?.0
     } else {
         // An unquoted "listen for half moon from me" is as specific as a quotation.
         let end = text.find(" from me")?;
         let before = &text[..end];
-        let (_, phrase) = ["listen for ", "you hear ", "you'll hear ", "you hear me say "]
-            .iter().filter_map(|lead| before.rsplit_once(lead).map(|(prefix, tail)| (prefix.len(), tail)))
-            .max_by_key(|pair| pair.0)?;
+        let (_, phrase) = [
+            "listen for ",
+            "you hear ",
+            "you'll hear ",
+            "you hear me say ",
+        ]
+        .iter()
+        .filter_map(|lead| {
+            before
+                .rsplit_once(lead)
+                .map(|(prefix, tail)| (prefix.len(), tail))
+        })
+        .max_by_key(|pair| pair.0)?;
         phrase
     };
     let cue = cue.trim();
-    (cue.len() <= 48 && (1..=5).contains(&cue.split_whitespace().count())
-        && cue.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-'))).then_some(cue)
+    (cue.len() <= 48
+        && (1..=5).contains(&cue.split_whitespace().count())
+        && cue
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-')))
+    .then_some(cue)
 }
 
 fn original_signal(text: &str) -> Option<&str> {
-    let at = ["my signal", "our signal", "my cue", "our cue", "our word", "our codeword",
-        "our passphrase", "i could say", "i'll say", "i can say", "i'll whisper", "i can whisper"]
-        .iter().filter_map(|intro| text.find(intro)).min()?;
+    let at = [
+        "my signal",
+        "our signal",
+        "my cue",
+        "our cue",
+        "our word",
+        "our codeword",
+        "our passphrase",
+        "i could say",
+        "i'll say",
+        "i can say",
+        "i'll whisper",
+        "i can whisper",
+    ]
+    .iter()
+    .filter_map(|intro| text.find(intro))
+    .min()?;
     let clause = text[at..].split(['.', '?', '!']).next()?;
-    let (at, open, close) = [("“","”"), ("\"", "\""), ("‘","'")].into_iter()
-        .filter_map(|(open,close)| clause.find(open).map(|at| (at,open,close))).min_by_key(|v| v.0)?;
+    let (at, open, close) = [("“", "”"), ("\"", "\""), ("‘", "'")]
+        .into_iter()
+        .filter_map(|(open, close)| clause.find(open).map(|at| (at, open, close)))
+        .min_by_key(|v| v.0)?;
     let (cue, _) = clause[at + open.len()..].split_once(close)?;
     let cue = cue.trim();
-    (cue.len() <= 48 && (1..=5).contains(&cue.split_whitespace().count())
-        && cue.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-'))).then_some(cue)
+    (cue.len() <= 48
+        && (1..=5).contains(&cue.split_whitespace().count())
+        && cue
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-')))
+    .then_some(cue)
 }
 
 fn interpreted_signal(text: &str, recipe: CreatorRecipe) -> Option<&str> {
-    if recipe.named_signals() { proposed_signal(text) } else { original_signal(text) }
+    if recipe.named_signals() {
+        proposed_signal(text)
+    } else {
+        original_signal(text)
+    }
 }
 
 impl PlaceOfferView {
@@ -471,21 +586,47 @@ impl PlaceOfferView {
 }
 
 fn gave_signal(text: &str, cue: &str) -> bool {
-    if query(text) { return false; }
-    if text.trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case(cue) {return true;}
+    if query(text) {
+        return false;
+    }
+    if text
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .eq_ignore_ascii_case(cue)
+    {
+        return true;
+    }
     text.split(['.', '!', '?', ';']).any(|line| {
-        !has(line, &["if", "unless", "might", "could", "would", "should", "will", "not"])
-            && !says(line, &["i'll ", "i plan ", "before i ", "when i ", "don't "])
-            && ["i say ", "i quietly say ", "i whisper ", "i murmur ", "i tell you "]
-                .iter().any(|lead| line.trim().starts_with(lead) && has_name(line, cue))
+        !has(
+            line,
+            &[
+                "if", "unless", "might", "could", "would", "should", "will", "not",
+            ],
+        ) && !says(
+            line,
+            &["i'll ", "i plan ", "before i ", "when i ", "don't "],
+        ) && [
+            "i say ",
+            "i quietly say ",
+            "i whisper ",
+            "i murmur ",
+            "i tell you ",
+        ]
+        .iter()
+        .any(|lead| line.trim().starts_with(lead) && has_name(line, cue))
     })
 }
 
 fn private_finding_in_announcement(text: &str, relay: &RelayView) -> bool {
     // Prevent the private inspection and condition of the examined object from
     // hitching a ride on an offer. The bounded public act conveys only its terms.
-    let inspection = relay.next_task.as_deref().is_some_and(|t| has_name(text, t))
-        || relay.inspection_part.as_deref().is_some_and(|t| has_name(text, t));
+    let inspection = relay
+        .next_task
+        .as_deref()
+        .is_some_and(|t| has_name(text, t))
+        || relay
+            .inspection_part
+            .as_deref()
+            .is_some_and(|t| has_name(text, t));
     inspection
         || says(
             text,
@@ -530,10 +671,14 @@ pub(super) fn conversation(
         return None;
     }
     let adjacent = prior.step == "advice_place_relay"
-        && heard.iter().all(|a| a == &e.seed.player || audience.contains(a))
-        && e.receipts()
-            .last()
-            .is_some_and(|r| r.events().iter().any(|event| event.sequence() == prior.source));
+        && heard
+            .iter()
+            .all(|a| a == &e.seed.player || audience.contains(a))
+        && e.receipts().last().is_some_and(|r| {
+            r.events()
+                .iter()
+                .any(|event| event.sequence() == prior.source)
+        });
     let elliptical = adjacent
         && matches!(
             text.trim().trim_end_matches(['?', '!', '.']).trim(),
@@ -571,24 +716,57 @@ pub(super) fn conversation(
     });
     let place = has(text, PLACE);
     let group_ref = has(text, GROUP) || has_name(text, &group);
-    let addressing_keeper =
-        ["i tell", "i ask", "i say to", "i turn to", "i explain to", "i let", "i offer"]
-            .iter()
-            .any(|verb| has_name(text, &format!("{verb} {}", actor.name)));
-    let target =
-        if addressed { offer_addressee(text, &group, recipe.spoken_terms()) } else { None };
+    let addressing_keeper = [
+        "i tell",
+        "i ask",
+        "i say to",
+        "i turn to",
+        "i explain to",
+        "i let",
+        "i offer",
+    ]
+    .iter()
+    .any(|verb| has_name(text, &format!("{verb} {}", actor.name)));
+    let target = if addressed {
+        offer_addressee(text, &group, recipe.spoken_terms())
+    } else {
+        None
+    };
     let public = !addressing_keeper
-        && if addressed { target.is_some() } else { public_speech(text, &group) };
-    let terms_subject = if addressed { holding_a_place(text) || elliptical } else { place };
+        && if addressed {
+            target.is_some()
+        } else {
+            public_speech(text, &group)
+        };
+    let terms_subject = if addressed {
+        holding_a_place(text) || elliptical
+    } else {
+        place
+    };
     let on_topic = !addressed
         || place
             && has(
                 text,
-                &["someone", "person", "who left", "visitor", "one", "their", "who", "returning"],
+                &[
+                    "someone",
+                    "person",
+                    "who left",
+                    "visitor",
+                    "one",
+                    "their",
+                    "who",
+                    "returning",
+                ],
             )
         || has(
             text,
-            &["the person", "the arrangement", "the agreement", "the volunteer", "that job"],
+            &[
+                "the person",
+                "the arrangement",
+                "the agreement",
+                "the volunteer",
+                "that job",
+            ],
         )
         || elliptical;
     let speaks_about_offer = place
@@ -649,17 +827,34 @@ pub(super) fn conversation(
     {
         state.individual = target == Some(true);
         "place_announce"
-    } else if !state.returned && !public && state.return_signal.as_ref().is_some_and(|cue|
-        (actual_return(text) || state.awaiting_signal) && gave_signal(text, cue)) {
+    } else if !state.returned
+        && !public
+        && state.return_signal.as_ref().is_some_and(|cue| {
+            (actual_return(text) || state.awaiting_signal) && gave_signal(text, cue)
+        })
+    {
         "place_return"
-    } else if !state.returned && !public && state.return_signal.as_ref().is_some_and(|cue|
-        recipe.named_signals() && has_name(text, cue) && (query(text) || has(text, &["if", "suppose", "hypothetically", "whether"]))) {
+    } else if !state.returned
+        && !public
+        && state.return_signal.as_ref().is_some_and(|cue| {
+            recipe.named_signals()
+                && has_name(text, cue)
+                && (query(text) || has(text, &["if", "suppose", "hypothetically", "whether"]))
+        })
+    {
         "place_recall"
     } else if !state.returned && state.return_signal.is_some() && actual_return(text) {
         "place_arrival"
-    } else if state.volunteer.is_some() && !state.returned && !public
-        && audience.iter().all(|id| id == speaker || id == &e.seed.player)
-        && recipe.return_signals() && interpreted_signal(text, recipe).is_some() && (recognition || on_topic) {
+    } else if state.volunteer.is_some()
+        && !state.returned
+        && !public
+        && audience
+            .iter()
+            .all(|id| id == speaker || id == &e.seed.player)
+        && recipe.return_signals()
+        && interpreted_signal(text, recipe).is_some()
+        && (recognition || on_topic)
+    {
         "place_signal"
     } else if state.assigned_to.is_some() && !state.returned && actual_return(text) {
         "place_return"
@@ -669,7 +864,17 @@ pub(super) fn conversation(
         && recognition
         && on_topic
         && (query(text)
-            || has(text, &["let me", "leave it to", "my job", "take over", "i can", "put me"]))
+            || has(
+                text,
+                &[
+                    "let me",
+                    "leave it to",
+                    "my job",
+                    "take over",
+                    "i can",
+                    "put me",
+                ],
+            ))
     {
         "place_role"
     } else if !public
@@ -719,20 +924,54 @@ pub(super) fn conversation(
 }
 
 const STEPS: &[(&str, &str, &str)] = &[
-    ("place_advice", "advice_place_relay", "An option for the people waiting"),
-    ("place_terms", "offer_place_relay", "Terms for a return place"),
-    ("place_announce", "announce_place_relay", "The waiting group heard the offer"),
-    ("place_role", "assign_place_relay", "Responsibility for the return"),
-    ("place_signal", "signal_place_relay", "A discreet signal for the return"),
-    ("place_arrival", "arrive_place_relay", "The returning person is waiting"),
-    ("place_return", "return_place_relay", "Return place resolved"),
-    ("place_recall", "recall_place_relay", "Account of the return place"),
+    (
+        "place_advice",
+        "advice_place_relay",
+        "An option for the people waiting",
+    ),
+    (
+        "place_terms",
+        "offer_place_relay",
+        "Terms for a return place",
+    ),
+    (
+        "place_announce",
+        "announce_place_relay",
+        "The waiting group heard the offer",
+    ),
+    (
+        "place_role",
+        "assign_place_relay",
+        "Responsibility for the return",
+    ),
+    (
+        "place_signal",
+        "signal_place_relay",
+        "A discreet signal for the return",
+    ),
+    (
+        "place_arrival",
+        "arrive_place_relay",
+        "The returning person is waiting",
+    ),
+    (
+        "place_return",
+        "return_place_relay",
+        "Return place resolved",
+    ),
+    (
+        "place_recall",
+        "recall_place_relay",
+        "Account of the return place",
+    ),
 ];
 pub(super) fn is_step(step: &str) -> bool {
     STEPS.iter().any(|(_, s, _)| step == *s)
 }
 pub(super) fn matched_step(v: &WorkDivisionView, step: &str) -> bool {
-    STEPS.iter().any(|(i, s, _)| v.relay_intent.as_deref() == Some(*i) && step == *s)
+    STEPS
+        .iter()
+        .any(|(i, s, _)| v.relay_intent.as_deref() == Some(*i) && step == *s)
 }
 
 fn refuses(text: &str) -> bool {
@@ -760,7 +999,10 @@ fn refuses(text: &str) -> bool {
 }
 
 fn member_words(line: &str) -> Option<&str> {
-    let l = line.strip_prefix(MEMBER_PREFIX)?.trim().trim_matches(['"', '“', '”']);
+    let l = line
+        .strip_prefix(MEMBER_PREFIX)?
+        .trim()
+        .trim_matches(['"', '“', '”']);
     (l.len() > 4
         && !l.contains(['“', '”', '"'])
         && has(&normalized(l), &["i", "i'll", "i'd", "my", "i'm"]))
@@ -850,8 +1092,14 @@ fn holding_terms(text: &str) -> Option<bool> {
         "i'm willing to ",
         "i am willing to ",
     ];
-    const REFUSE: &[&str] =
-        &["i can't ", "i cannot ", "i won't ", "i will not ", "i'm unable to ", "i'd rather not "];
+    const REFUSE: &[&str] = &[
+        "i can't ",
+        "i cannot ",
+        "i won't ",
+        "i will not ",
+        "i'm unable to ",
+        "i'd rather not ",
+    ];
     for clause in text.split(['.', ';', '!', '?', ',']) {
         let clause = clause.trim();
         let Some((willing, task)) = REFUSE
@@ -862,10 +1110,14 @@ fn holding_terms(text: &str) -> Option<bool> {
         else {
             continue;
         };
-        let after_verb = ["hold ", "keep ", "save ", "reserve ", "honor ", "honour ", "protect "]
-            .iter()
-            .find_map(|verb| task.strip_prefix(verb));
-        let Some(after_verb) = after_verb else { continue };
+        let after_verb = [
+            "hold ", "keep ", "save ", "reserve ", "honor ", "honour ", "protect ",
+        ]
+        .iter()
+        .find_map(|verb| task.strip_prefix(verb));
+        let Some(after_verb) = after_verb else {
+            continue;
+        };
         let mut object = words(after_verb);
         let Some(det) = object.next() else {
             continue;
@@ -887,10 +1139,12 @@ fn holding_terms(text: &str) -> Option<bool> {
         }
         // Accept e.g. "keep one place", "hold someone's spot", "save them a place".
         // "Keep looking for the best position" remains an observation.
-        if object
-            .take(3)
-            .any(|word| matches!(word.as_str(), "place" | "spot" | "turn" | "position" | "slot"))
-        {
+        if object.take(3).any(|word| {
+            matches!(
+                word.as_str(),
+                "place" | "spot" | "turn" | "position" | "slot"
+            )
+        }) {
             return Some(willing);
         }
     }
@@ -1007,7 +1261,12 @@ fn takes_return(text: &str) -> Option<bool> {
 fn honors_return(text: &str) -> bool {
     // A fresh promise to save a place if they come back cannot settle an actual return.
     if text.contains('?')
-        || has(text, &["if", "unless", "until", "when", "later", "tomorrow", "maybe", "might"])
+        || has(
+            text,
+            &[
+                "if", "unless", "until", "when", "later", "tomorrow", "maybe", "might",
+            ],
+        )
         || says(
             text,
             &[
@@ -1024,8 +1283,14 @@ fn honors_return(text: &str) -> bool {
     {
         return false;
     }
-    let addressed =
-        ["your place", "your spot", "your turn", "their place", "their spot", "their turn"];
+    let addressed = [
+        "your place",
+        "your spot",
+        "your turn",
+        "their place",
+        "their spot",
+        "their turn",
+    ];
     addressed.iter().any(|object| {
         [
             "i kept ",
@@ -1109,7 +1374,9 @@ pub(super) fn valid_line(step: &str, line: &str, relay: &RelayView, recipe: Crea
                 && (refuses(&text)
                     || (has(
                         &text,
-                        &["place", "spot", "position", "turn", "queue", "line", "space"],
+                        &[
+                            "place", "spot", "position", "turn", "queue", "line", "space",
+                        ],
                     ) && says(
                         &text,
                         &[
@@ -1145,11 +1412,43 @@ pub(super) fn valid_line(step: &str, line: &str, relay: &RelayView, recipe: Crea
             let s = normalized(s);
             stays(&s) || leaves(&s)
         }),
-        "signal_place_relay" => !query(&text) && (!recipe.named_signals() || !says(&text, &["recognize you", "recognise you", "identify you"])) && (refuses(&text)
-            || says(&text, &["i'll wait for your", "i will wait for your", "i can wait for your", "i'll listen for your", "use your signal"])),
-        "arrive_place_relay" => !honors_return(&text) && has(&text, &["waiting", "wait", "signal", "word", "cue"]) && !refuses(&text)
-            && (!recipe.named_signals() || has(&text, &["place","turn","visitor","person","return","recognize","recognise"]) ||
-                ["signal","word","cue"].iter().any(|last| text.trim_end_matches(['.', '!']).ends_with(last))),
+        "signal_place_relay" => {
+            !query(&text)
+                && (!recipe.named_signals()
+                    || !says(&text, &["recognize you", "recognise you", "identify you"]))
+                && (refuses(&text)
+                    || says(
+                        &text,
+                        &[
+                            "i'll wait for your",
+                            "i will wait for your",
+                            "i can wait for your",
+                            "i'll listen for your",
+                            "use your signal",
+                        ],
+                    ))
+        }
+        "arrive_place_relay" => {
+            !honors_return(&text)
+                && has(&text, &["waiting", "wait", "signal", "word", "cue"])
+                && !refuses(&text)
+                && (!recipe.named_signals()
+                    || has(
+                        &text,
+                        &[
+                            "place",
+                            "turn",
+                            "visitor",
+                            "person",
+                            "return",
+                            "recognize",
+                            "recognise",
+                        ],
+                    )
+                    || ["signal", "word", "cue"]
+                        .iter()
+                        .any(|last| text.trim_end_matches(['.', '!']).ends_with(last)))
+        }
         "assign_place_relay" => {
             !line.ends_with('?')
                 && (refuses(&text)
@@ -1184,7 +1483,15 @@ pub(super) fn valid_line(step: &str, line: &str, relay: &RelayView, recipe: Crea
                 && !p.returned
                 && has(
                     &text,
-                    &["here", "back", "return", "place", "spot", "recognize", "recognise"],
+                    &[
+                        "here",
+                        "back",
+                        "return",
+                        "place",
+                        "spot",
+                        "recognize",
+                        "recognise",
+                    ],
                 )
         }
         "recall_place_relay" => {
@@ -1197,6 +1504,10 @@ pub(super) fn valid_line(step: &str, line: &str, relay: &RelayView, recipe: Crea
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass the witness and source inputs explicitly when building the record."
+)]
 pub(super) fn record(
     e: &Engine,
     speaker: &str,
@@ -1248,14 +1559,18 @@ pub(super) fn record(
             } else {
                 let original = normalized(original);
                 let cue = interpreted_signal(&original, recipe).ok_or(Error::Rule)?;
-                if !has_name(&lower, cue) { return Err(Error::Rule); }
+                if !has_name(&lower, cue) {
+                    return Err(Error::Rule);
+                }
                 p.assigned_to = Some(player.clone());
                 p.return_signal = Some(cue.to_owned());
                 K::Entrusted
             }
         }
         "arrive_place_relay" => {
-            if p.return_signal.is_none() || p.returned { return Err(Error::Rule); }
+            if p.return_signal.is_none() || p.returned {
+                return Err(Error::Rule);
+            }
             p.awaiting_signal = true;
             K::Lead
         }
@@ -1290,13 +1605,26 @@ pub(super) fn record(
         "advice_place_relay" | "recall_place_relay" => K::Lead,
         _ => return Err(Error::Rule),
     };
-    let (_, _, title) = STEPS.iter().find(|(_, s, _)| *s == step).ok_or(Error::Rule)?;
+    let (_, _, title) = STEPS
+        .iter()
+        .find(|(_, s, _)| *s == step)
+        .ok_or(Error::Rule)?;
     let individual = step == "announce_place_relay" && p.individual;
-    let title = if individual { "One person heard the offer" } else { title };
+    let title = if individual {
+        "One person heard the offer"
+    } else {
+        title
+    };
     let detail = if individual {
-        format!("One person heard {}'s offer of a return place. {line}", p.holder)
+        format!(
+            "One person heard {}'s offer of a return place. {line}",
+            p.holder
+        )
     } else if step == "announce_place_relay" {
-        format!("{} heard the offer of one return place from {}. {line}", p.group, p.holder)
+        format!(
+            "{} heard the offer of one return place from {}. {line}",
+            p.group, p.holder
+        )
     } else {
         format!("{name}: “{line}”")
     };
@@ -1340,7 +1668,9 @@ pub(super) fn raw(
         "The person came back and we honored their place.".to_string()
     } else if let Some(cue) = &p.return_signal {
         if p.awaiting_signal {
-            format!("The person is back. Their place is open and I’m waiting to hear “{cue}” from you.")
+            format!(
+                "The person is back. Their place is open and I’m waiting to hear “{cue}” from you."
+            )
         } else {
             format!("I’m holding a place. You agreed to let me know with “{cue}” when you recognize them.")
         }

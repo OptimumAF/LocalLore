@@ -69,18 +69,11 @@ pub async fn author_context(
         .map_err(str::to_owned)?;
     workspace.author_context_value(epoch).await
 }
-fn epoch(
-    label: &str,
-    workspace: &WorkspaceState,
-    request: &str,
-) -> Result<u64, String> {
+fn epoch(label: &str, workspace: &WorkspaceState, request: &str) -> Result<u64, String> {
     if request.len() > MAX_RECEIPT_BYTES {
         return Err("TooLarge".into());
     }
-    workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)
+    workspace.lease.capture(label).map_err(str::to_owned)
 }
 #[tauri::command]
 pub async fn author_prepare_start(
@@ -89,7 +82,8 @@ pub async fn author_prepare_start(
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
     request: String,
 ) -> Result<Value, String> {
-    author_prepare_start_for_player(window.label(), workspace.inner(), broker.inner(), request).await
+    author_prepare_start_for_player(window.label(), workspace.inner(), broker.inner(), request)
+        .await
 }
 
 pub(crate) async fn author_prepare_start_for_player(
@@ -167,7 +161,8 @@ pub async fn author_preview_discard(
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
     request: String,
 ) -> Result<bool, String> {
-    author_preview_discard_for_player(window.label(), workspace.inner(), broker.inner(), request).await
+    author_preview_discard_for_player(window.label(), workspace.inner(), broker.inner(), request)
+        .await
 }
 
 pub(crate) async fn author_preview_discard_for_player(

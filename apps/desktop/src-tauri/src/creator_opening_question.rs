@@ -95,37 +95,70 @@ fn subject_in<'a>(sentence: &'a str, anchors: &[&str]) -> Option<&'a str> {
 /// A read or sightline question may refer to the surface in front of this
 /// character. Leave other locations and hypothetical positions to the reader.
 fn viewed_surface(question: &str) -> Option<&str> {
-    let indirect_detail = ["can you make out what ", "could you make out what ",
-        "can you see what ", "could you see what ", "can you read what "]
-        .iter().find_map(|lead| question.strip_prefix(lead))
-        .and_then(|detail| {
-            let (clause, medium) = detail.split_once(" on ")?;
-            let subject_and_verb = tokens(clause).collect::<Vec<_>>();
-            if !(2..=4).contains(&subject_and_verb.len())
-                || !subject_and_verb.last().is_some_and(|word| matches!(*word,
-                    "drew" | "wrote" | "sketched" | "painted" | "stamped" | "inscribed"))
-                || subject_and_verb.iter().any(|word| matches!(*word,
-                    "never" | "not" | "if" | "might" | "would" | "nobody"))
-            {
-                return None;
-            }
-            Some(medium)
-        });
-    let surface = indirect_detail.or_else(|| ["what can you read on ", "what can you see on ", "what do you see on ",
-        "what can you make out on ", "what can you read from ", "what's visible on ",
-        "what is visible on "].iter().find_map(|lead| question.strip_prefix(lead)))?;
+    let indirect_detail = [
+        "can you make out what ",
+        "could you make out what ",
+        "can you see what ",
+        "could you see what ",
+        "can you read what ",
+    ]
+    .iter()
+    .find_map(|lead| question.strip_prefix(lead))
+    .and_then(|detail| {
+        let (clause, medium) = detail.split_once(" on ")?;
+        let subject_and_verb = tokens(clause).collect::<Vec<_>>();
+        if !(2..=4).contains(&subject_and_verb.len())
+            || !subject_and_verb.last().is_some_and(|word| {
+                matches!(
+                    *word,
+                    "drew" | "wrote" | "sketched" | "painted" | "stamped" | "inscribed"
+                )
+            })
+            || subject_and_verb
+                .iter()
+                .any(|word| matches!(*word, "never" | "not" | "if" | "might" | "would" | "nobody"))
+        {
+            return None;
+        }
+        Some(medium)
+    });
+    let surface = indirect_detail.or_else(|| {
+        [
+            "what can you read on ",
+            "what can you see on ",
+            "what do you see on ",
+            "what can you make out on ",
+            "what can you read from ",
+            "what's visible on ",
+            "what is visible on ",
+        ]
+        .iter()
+        .find_map(|lead| question.strip_prefix(lead))
+    })?;
     let (surface, origin) = surface.split_once(" from ").unwrap_or((surface, "here"));
-    if !["here", "where you are", "where you're standing", "where you’re standing",
-        "where you stand", "this spot", "this seat"].contains(&origin)
+    if ![
+        "here",
+        "where you are",
+        "where you're standing",
+        "where you’re standing",
+        "where you stand",
+        "this spot",
+        "this seat",
+    ]
+    .contains(&origin)
     {
         return None;
     }
     let medium = ["the ", "this ", "that ", "her ", "his ", "their ", "its "]
-        .iter().find_map(|article| surface.strip_prefix(article))?;
+        .iter()
+        .find_map(|article| surface.strip_prefix(article))?;
     let words = tokens(medium).collect::<Vec<_>>();
-    (!words.is_empty() && words.len() <= 5
-        && !words.iter().any(|word| matches!(*word, "if" | "anything" | "or" | "and" | "behind")))
-        .then_some(medium)
+    (!words.is_empty()
+        && words.len() <= 5
+        && !words
+            .iter()
+            .any(|word| matches!(*word, "if" | "anything" | "or" | "and" | "behind")))
+    .then_some(medium)
 }
 
 /// A literal opening detail can answer a question about what was depicted or
@@ -136,27 +169,55 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
     let depicted_on = ["what do ", "what does "]
         .iter()
         .find_map(|prefix| question.strip_prefix(prefix))
-        .and_then(|clause| clause.split_once(" on ").or_else(|| clause.split_once(" in ")))
+        .and_then(|clause| {
+            clause
+                .split_once(" on ")
+                .or_else(|| clause.split_once(" in "))
+        })
         .and_then(|(subject, object)| {
             let subject = tokens(subject).last()?;
             let medium = [" show", " depict"]
                 .iter()
                 .find_map(|verb| object.strip_suffix(verb))?;
             let medium = medium.strip_prefix("the ").unwrap_or(medium);
-            (matches!(subject, "lines" | "marks" | "drawing" | "sketch" | "picture" | "illustration")
-                && !medium.is_empty())
-                .then_some(medium)
-        }).or(visible_medium);
+            (matches!(
+                subject,
+                "lines" | "marks" | "drawing" | "sketch" | "picture" | "illustration"
+            ) && !medium.is_empty())
+            .then_some(medium)
+        })
+        .or(visible_medium);
     let forms: &[&str] = if visible_medium.is_some() {
-        &["drew", "drawn", "draws", "sketched", "painted", "depicts", "shows", "reads", "wrote", "written", "stamped", "inscribed"]
+        &[
+            "drew",
+            "drawn",
+            "draws",
+            "sketched",
+            "painted",
+            "depicts",
+            "shows",
+            "reads",
+            "wrote",
+            "written",
+            "stamped",
+            "inscribed",
+        ]
     } else if depicted_on.is_some() {
-        &["drew", "drawn", "draws", "sketched", "painted", "depicts", "shows"]
-    } else if let Some(prompt) =
-        ["what did ", "what shape did ", "what picture did ", "what words did "]
-            .iter()
-            .find_map(|prefix| question.strip_prefix(prefix))
+        &[
+            "drew", "drawn", "draws", "sketched", "painted", "depicts", "shows",
+        ]
+    } else if let Some(prompt) = [
+        "what did ",
+        "what shape did ",
+        "what picture did ",
+        "what words did ",
+    ]
+    .iter()
+    .find_map(|prefix| question.strip_prefix(prefix))
     {
-        let clause = prompt.split_once(" on ").map_or(prompt, |(clause, _)| clause);
+        let clause = prompt
+            .split_once(" on ")
+            .map_or(prompt, |(clause, _)| clause);
         match tokens(clause).last()? {
             "draw" => &["drew", "drawn", "draws"],
             "sketch" => &["sketched", "sketches"],
@@ -166,16 +227,26 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
             _ => return None,
         }
     } else {
-        let medium = ["what shape do you see ", "what picture do you see ", "what do you see "]
-            .iter()
-            .find_map(|prefix| question.strip_prefix(prefix))?
-            .strip_prefix("on ")
-            .or_else(|| question.split_once(" you see in ").map(|(_, medium)| medium))?;
+        let medium = [
+            "what shape do you see ",
+            "what picture do you see ",
+            "what do you see ",
+        ]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))?
+        .strip_prefix("on ")
+        .or_else(|| {
+            question
+                .split_once(" you see in ")
+                .map(|(_, medium)| medium)
+        })?;
         match tokens(medium).last()? {
             "drawing" => &["drew", "drawn", "draws"],
             "sketch" => &["sketched", "sketches"],
             "painting" => &["painted", "paints"],
-            "illustration" | "picture" => &["drew", "drawn", "sketched", "painted", "depicts", "shows"],
+            "illustration" | "picture" => {
+                &["drew", "drawn", "sketched", "painted", "depicts", "shows"]
+            }
             _ => return None,
         }
     };
@@ -185,11 +256,15 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
         if let Some(medium) = depicted_on {
             let names_medium = |text: &str| {
                 let parts = tokens(medium).collect::<Vec<_>>();
-                !parts.is_empty() && tokens(&text.to_lowercase()).collect::<Vec<_>>()
-                    .windows(parts.len()).any(|words| words == parts.as_slice())
+                !parts.is_empty()
+                    && tokens(&text.to_lowercase())
+                        .collect::<Vec<_>>()
+                        .windows(parts.len())
+                        .any(|words| words == parts.as_slice())
             };
             let on_its_surface = ["on the back ", "on the front ", "on its surface "]
-                .iter().any(|lead| line.to_lowercase().starts_with(lead));
+                .iter()
+                .any(|lead| line.to_lowercase().starts_with(lead));
             if !(names_medium(line) || on_its_surface && before.is_some_and(names_medium)) {
                 return None;
             }
@@ -197,13 +272,17 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
         let mut words = tokens(line);
         let mut negated = false;
         let verb = words.find(|word| {
-            negated |= matches!(word.to_ascii_lowercase().as_str(), "never" | "not" | "didn" | "hadn");
+            negated |= matches!(
+                word.to_ascii_lowercase().as_str(),
+                "never" | "not" | "didn" | "hadn"
+            );
             forms.iter().any(|f| word.eq_ignore_ascii_case(f))
         })?;
         let start = verb.as_ptr() as usize - line.as_ptr() as usize + verb.len();
         let object = line.get(start..)?.trim().trim_end_matches('.');
         let first = tokens(object).next()?.to_ascii_lowercase();
-        (!negated && !matches!(first.as_str(), "it" | "them" | "on" | "at" | "in" | "over")
+        (!negated
+            && !matches!(first.as_str(), "it" | "them" | "on" | "at" | "in" | "over")
             && object.len() <= 125)
             .then_some((line, object))
     });
@@ -211,15 +290,28 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
 }
 
 const OPENING_LOOKBACK: &[&str] = &[
-    "when we arrived", "when we got here", "at the start", "at the beginning",
-    "when i arrived", "when i came in",
+    "when we arrived",
+    "when we got here",
+    "at the start",
+    "at the beginning",
+    "when i arrived",
+    "when i came in",
 ];
 
 fn sound_source_question(question: &str) -> Option<(&'static str, &'static str, Vec<&str>)> {
-    let question = OPENING_LOOKBACK.iter().find_map(|cue| {
-        question.strip_suffix(cue).filter(|head| head.ends_with(char::is_whitespace))
-            .or_else(|| question.strip_prefix(cue).and_then(|tail| tail.trim_start().strip_prefix(',')))
-    }).unwrap_or(question);
+    let question = OPENING_LOOKBACK
+        .iter()
+        .find_map(|cue| {
+            question
+                .strip_suffix(cue)
+                .filter(|head| head.ends_with(char::is_whitespace))
+                .or_else(|| {
+                    question
+                        .strip_prefix(cue)
+                        .and_then(|tail| tail.trim_start().strip_prefix(','))
+                })
+        })
+        .unwrap_or(question);
     let mut words = tokens(question);
     if words.next()? != "who" {
         return None;
@@ -240,18 +332,26 @@ fn sound_source_question(question: &str) -> Option<(&'static str, &'static str, 
         "sang" | "singing" => ("sings", "sang"),
         _ => return None,
     };
-    let qualifier: Vec<_> = words.skip_while(|word| matches!(*word, "the" | "a" | "an")).collect();
-    (!qualifier.iter().any(|word| matches!(*word,
-        "now" | "later" | "if" | "would" | "might" | "again" | "after" | "before" | "today"
-    ))).then_some((present, past, qualifier))
+    let qualifier: Vec<_> = words
+        .skip_while(|word| matches!(*word, "the" | "a" | "an"))
+        .collect();
+    (!qualifier.iter().any(|word| {
+        matches!(
+            *word,
+            "now" | "later" | "if" | "would" | "might" | "again" | "after" | "before" | "today"
+        )
+    }))
+    .then_some((present, past, qualifier))
 }
 
 pub(super) fn explicitly_recalls_opening_sound(draft: &str) -> bool {
     let lower = draft.to_lowercase();
     let question = lower.trim_end().strip_suffix('?');
-    question.is_some_and(|question| OPENING_LOOKBACK.iter().any(|cue| question.contains(cue))
-        && (tokens(question).any(|word| matches!(word, "hear" | "heard" | "hearing"))
-            || sound_source_question(question.rsplit(',').next().unwrap_or(question)).is_some()))
+    question.is_some_and(|question| {
+        OPENING_LOOKBACK.iter().any(|cue| question.contains(cue))
+            && (tokens(question).any(|word| matches!(word, "hear" | "heard" | "hearing"))
+                || sound_source_question(question.rsplit(',').next().unwrap_or(question)).is_some())
+    })
 }
 
 /// The opening identifies only what its unquoted shared account establishes.
@@ -261,18 +361,41 @@ fn opening_sound_source<'a>(opening: &'a str, question: &str) -> Option<OpeningA
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
         let lower = fact.to_lowercase();
         let fact_words: Vec<_> = tokens(&lower).collect();
-        if fact_words.iter().any(|word| matches!(*word,
-            "not" | "never" | "might" | "could" | "would" | "if" | "hears" | "heard" | "says" | "said"
-        )) || !qualifier.is_empty() && !fact_words.windows(qualifier.len()).any(|terms| terms == qualifier.as_slice()) {
+        if fact_words.iter().any(|word| {
+            matches!(
+                *word,
+                "not"
+                    | "never"
+                    | "might"
+                    | "could"
+                    | "would"
+                    | "if"
+                    | "hears"
+                    | "heard"
+                    | "says"
+                    | "said"
+            )
+        }) || !qualifier.is_empty()
+            && !fact_words
+                .windows(qualifier.len())
+                .any(|terms| terms == qualifier.as_slice())
+        {
             return None;
         }
-        let verb = tokens(fact).find(|word| word.eq_ignore_ascii_case(present) || word.eq_ignore_ascii_case(past))?;
+        let verb = tokens(fact)
+            .find(|word| word.eq_ignore_ascii_case(present) || word.eq_ignore_ascii_case(past))?;
         let start = verb.as_ptr() as usize - fact.as_ptr() as usize;
         let subject = tokens(&fact[..start]).last()?.to_ascii_lowercase();
         let spoken = format!("{}{}{}", &fact[..start], past, &fact[start + verb.len()..]);
         let opening = format!("At the start: {spoken}");
-        let options = if matches!(subject.as_str(), "someone" | "somebody" | "something" | "bell" | "chime") {
-            [format!("{opening} I don't know who it was."), format!("I don't know who it was. {opening}")]
+        let options = if matches!(
+            subject.as_str(),
+            "someone" | "somebody" | "something" | "bell" | "chime"
+        ) {
+            [
+                format!("{opening} I don't know who it was."),
+                format!("I don't know who it was. {opening}"),
+            ]
         } else {
             [opening, format!("{spoken} That was at the start.")]
         };
@@ -285,20 +408,45 @@ fn opening_sound_source<'a>(opening: &'a str, question: &str) -> Option<OpeningA
 /// authored reaction establishes that cue, never the silence of everyone else.
 fn opening_sound<'a>(opening: &'a str, question: &str) -> Option<(&'a str, bool)> {
     let phrasing = tokens(question).collect::<Vec<_>>();
-    let hears = phrasing.iter().any(|word| matches!(*word, "hear" | "heard" | "hearing"));
-    let describes_sound = phrasing.iter().any(|word| matches!(*word,
-        "sound" | "sounds" | "noise" | "noises" | "reaction" | "voice" | "clap" | "whistle" | "knock"))
-        || question.starts_with("what did you hear") && !phrasing.contains(&"about");
+    let hears = phrasing
+        .iter()
+        .any(|word| matches!(*word, "hear" | "heard" | "hearing"));
+    let describes_sound = phrasing.iter().any(|word| {
+        matches!(
+            *word,
+            "sound"
+                | "sounds"
+                | "noise"
+                | "noises"
+                | "reaction"
+                | "voice"
+                | "clap"
+                | "whistle"
+                | "knock"
+        )
+    }) || question.starts_with("what did you hear")
+        && !phrasing.contains(&"about");
     let direct = describes_sound
         && matches!(phrasing.first(), Some(&"what" | &"which" | &"whose"))
         && (hears || question.contains("came through") || question.contains("just sound"))
-        && !phrasing.iter().any(|word| matches!(*word,
-            "say" | "said" | "told" | "tell" | "if" | "would" | "might"));
+        && !phrasing.iter().any(|word| {
+            matches!(
+                *word,
+                "say" | "said" | "told" | "tell" | "if" | "would" | "might"
+            )
+        });
     let asks_exclusivity = phrasing.contains(&"only")
-        && phrasing.iter().any(|word| matches!(*word, "person" | "sound" | "voice" | "noise" | "reaction"))
-        && !phrasing.iter().any(|word| matches!(*word, "say" | "said" | "told" | "tell"));
-    let asks_beyond = phrasing.iter().any(|word| matches!(*word, "besides" | "else" | "other"))
-        || question.contains(" apart from ") || asks_exclusivity;
+        && phrasing
+            .iter()
+            .any(|word| matches!(*word, "person" | "sound" | "voice" | "noise" | "reaction"))
+        && !phrasing
+            .iter()
+            .any(|word| matches!(*word, "say" | "said" | "told" | "tell"));
+    let asks_beyond = phrasing
+        .iter()
+        .any(|word| matches!(*word, "besides" | "else" | "other"))
+        || question.contains(" apart from ")
+        || asks_exclusivity;
     if !(hears && asks_beyond || direct) {
         return None;
     }
@@ -311,37 +459,85 @@ fn opening_sound<'a>(opening: &'a str, question: &str) -> Option<(&'a str, bool)
         let lower = fact.to_lowercase();
         let words: Vec<_> = tokens(&lower).collect();
         const SOUND: &[&str] = &[
-            "clap", "claps", "clapped", "applauds", "applauded", "laughs", "laughed",
-            "cries", "cried", "shouts", "shouted", "whispers", "whispered", "rings",
-            "rang", "rattles", "rattled", "creaks", "creaked", "hums", "hummed",
-            "sings", "sang", "knocks", "knocked", "whistles", "whistled",
+            "clap",
+            "claps",
+            "clapped",
+            "applauds",
+            "applauded",
+            "laughs",
+            "laughed",
+            "cries",
+            "cried",
+            "shouts",
+            "shouted",
+            "whispers",
+            "whispered",
+            "rings",
+            "rang",
+            "rattles",
+            "rattled",
+            "creaks",
+            "creaked",
+            "hums",
+            "hummed",
+            "sings",
+            "sang",
+            "knocks",
+            "knocked",
+            "whistles",
+            "whistled",
         ];
-        !words.iter().any(|word| matches!(*word, "not" | "never" | "might" | "could" | "would"))
+        !words
+            .iter()
+            .any(|word| matches!(*word, "not" | "never" | "might" | "could" | "would"))
             && words.iter().any(|word| SOUND.contains(word))
-            && (named.is_none() || tokens(query).filter(|word| word.len() >= 3 && !connective(word))
-                .any(|word| words.contains(&word)))
+            && (named.is_none()
+                || tokens(query)
+                    .filter(|word| word.len() >= 3 && !connective(word))
+                    .any(|word| words.contains(&word)))
     });
-    candidates.next().filter(|_| candidates.next().is_none()).map(|fact| (fact, asks_beyond))
+    candidates
+        .next()
+        .filter(|_| candidates.next().is_none())
+        .map(|fact| (fact, asks_beyond))
 }
 
 fn opening_comparison<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
     let (comparison, other) = question.split_once(" or ")?;
-    let comparison = comparison.trim_end_matches([',', ' ']).rsplit(',').next()?.trim();
+    let comparison = comparison
+        .trim_end_matches([',', ' '])
+        .rsplit(',')
+        .next()?
+        .trim();
     let subject = ["did either ", "did both ", "were both ", "was either "]
-        .into_iter().find_map(|prefix| comparison.strip_prefix(prefix))?;
+        .into_iter()
+        .find_map(|prefix| comparison.strip_prefix(prefix))?;
     let noun = tokens(subject).next()?;
-    if matches!(noun, "of" | "one" | "you" | "they") { return None; }
-    let named = |text: &str| tokens(text).any(|word| {
-        word.to_ascii_lowercase().trim_end_matches('s') == noun.trim_end_matches('s')
-    });
+    if matches!(noun, "of" | "one" | "you" | "they") {
+        return None;
+    }
+    let named = |text: &str| {
+        tokens(text).any(|word| {
+            word.to_ascii_lowercase().trim_end_matches('s') == noun.trim_end_matches('s')
+        })
+    };
     let mut facts = opening_sentences(opening).filter(|fact| named(fact));
     let fact = facts.next()?;
-    if facts.next().is_some() { return None; }
-    let fact_terms = tokens(fact).map(str::to_ascii_lowercase).collect::<Vec<_>>();
+    if facts.next().is_some() {
+        return None;
+    }
+    let fact_terms = tokens(fact)
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
     // If the prose already uses a term from either answer, the comparison
     // may have a known answer. Leave that to the direct grounded routes.
     if tokens(comparison).chain(tokens(other)).any(|word| {
-        word.len() >= 4 && !named(word) && !matches!(word, "both" | "either" | "your" | "against" | "when" | "just")
+        word.len() >= 4
+            && !named(word)
+            && !matches!(
+                word,
+                "both" | "either" | "your" | "against" | "when" | "just"
+            )
             && fact_terms.iter().any(|fact_term| fact_term == word)
     }) {
         return None;
@@ -350,7 +546,9 @@ fn opening_comparison<'a>(opening: &'a str, question: &str) -> Option<OpeningAns
         fact,
         options: [
             "I couldn’t tell which happened. We can check both before we go on.".into(),
-            format!("I can’t say which it was. Let’s check the {noun} before we assume either answer."),
+            format!(
+                "I can’t say which it was. Let’s check the {noun} before we assume either answer."
+            ),
         ],
     })
 }
@@ -364,12 +562,17 @@ fn opening_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer
         .find_map(|suffix| rest.strip_suffix(suffix))?;
     let article = |word: &str| matches!(word, "a" | "an" | "the" | "this" | "that");
     let name: Vec<_> = tokens(object).skip_while(|word| article(word)).collect();
-    if !(1..=5).contains(&name.len()) || name.iter().any(|word| matches!(*word, "it" | "or" | "and")) {
+    if !(1..=5).contains(&name.len())
+        || name.iter().any(|word| matches!(*word, "it" | "or" | "and"))
+    {
         return None;
     }
     let mut arrivals = opening_sentences(opening).filter_map(|fact| {
         let mut words = tokens(fact).peekable();
-        if words.peek().is_some_and(|word| article(&word.to_ascii_lowercase())) {
+        if words
+            .peek()
+            .is_some_and(|word| article(&word.to_ascii_lowercase()))
+        {
             words.next();
         }
         for part in &name {
@@ -391,15 +594,36 @@ fn opening_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer
         let start = verb.as_ptr() as usize - fact.as_ptr() as usize + verb.len();
         let path = fact.get(start..)?.trim().strip_suffix('.')?;
         let mut route = tokens(path);
-        if !matches!(route.next()?, "under" | "through" | "from" | "out" | "down" | "into" | "across" | "off" | "over" | "along" | "past")
-            || path.len() > 90 || path.contains([',', ':', ';'])
-            || route.any(|word| matches!(word, "and" | "or" | "then" | "if" | "not" | "never" | "maybe"))
+        if !matches!(
+            route.next()?,
+            "under"
+                | "through"
+                | "from"
+                | "out"
+                | "down"
+                | "into"
+                | "across"
+                | "off"
+                | "over"
+                | "along"
+                | "past"
+        ) || path.len() > 90
+            || path.contains([',', ':', ';'])
+            || route.any(|word| {
+                matches!(
+                    word,
+                    "and" | "or" | "then" | "if" | "not" | "never" | "maybe"
+                )
+            })
         {
             return None;
         }
         Some(OpeningAnswer {
             fact,
-            options: [format!("It {past} {path}."), format!("As far as I can tell, it {past} {path}.")],
+            options: [
+                format!("It {past} {path}."),
+                format!("As far as I can tell, it {past} {path}."),
+            ],
         })
     });
     arrivals.next().filter(|_| arrivals.next().is_none())
@@ -452,11 +676,23 @@ pub(super) fn answer(
     Some((format!("Open scene: {wire}"), "Ask about the opening"))
 }
 
-pub(super) fn scene_choices<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<OpeningAnswer<'a>> {
+pub(super) fn scene_choices<'a>(
+    scene: &'a WayfindingScene,
+    draft: &str,
+) -> Option<OpeningAnswer<'a>> {
     let opening = scene.opening_evidence.as_deref()?;
     // The location label is not a second observation about a named object.
-    let prose = opening.strip_prefix(&scene.here).and_then(|rest| rest.strip_prefix(". ")).unwrap_or(opening);
-    choices(prose, &scene.speaker, draft, scene.recent.is_empty(), scene.opening_belongs_to_speaker)
+    let prose = opening
+        .strip_prefix(&scene.here)
+        .and_then(|rest| rest.strip_prefix(". "))
+        .unwrap_or(opening);
+    choices(
+        prose,
+        &scene.speaker,
+        draft,
+        scene.recent.is_empty(),
+        scene.opening_belongs_to_speaker,
+    )
 }
 
 pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
@@ -468,17 +704,23 @@ pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<
     let addresses_speaker = |address: &str| {
         address.trim().eq_ignore_ascii_case(name) || address.trim().eq_ignore_ascii_case(speaker)
     };
-    let question = question.split_once(',')
+    let question = question
+        .split_once(',')
         .filter(|(address, _)| addresses_speaker(address))
         .map_or(question, |(_, question)| question.trim());
-    let question = question.rsplit_once(',')
+    let question = question
+        .rsplit_once(',')
         .filter(|(_, address)| addresses_speaker(address))
         .map_or(question, |(question, _)| question.trim());
-    let question = [speaker, name].into_iter().find_map(|address| {
-        let prefix = question.get(..address.len())?;
-        let rest = question.get(address.len()..)?;
-        (prefix.eq_ignore_ascii_case(address) && rest.starts_with(' ')).then(|| rest.trim_start())
-    }).unwrap_or(question);
+    let question = [speaker, name]
+        .into_iter()
+        .find_map(|address| {
+            let prefix = question.get(..address.len())?;
+            let rest = question.get(address.len()..)?;
+            (prefix.eq_ignore_ascii_case(address) && rest.starts_with(' '))
+                .then(|| rest.trim_start())
+        })
+        .unwrap_or(question);
     Some(question)
 }
 
@@ -494,7 +736,9 @@ pub(super) fn readable_status<'a>(
     if !["what should ", "what do ", "what does "]
         .iter()
         .any(|prefix| request.starts_with(prefix))
-        || ![" know", " understand"].iter().any(|last| request.ends_with(last))
+        || ![" know", " understand"]
+            .iter()
+            .any(|last| request.ends_with(last))
         || request.contains([',', ':'])
     {
         return None;
@@ -508,10 +752,15 @@ pub(super) fn readable_status<'a>(
     let object = without_article(object);
     let mut facts = opening_sentences(opening).filter(|fact| {
         let lower = fact.to_lowercase();
-        [" is readable.", " is still readable.", " can be read.", " can still be read."]
-            .iter()
-            .find_map(|suffix| lower.strip_suffix(suffix))
-            .is_some_and(|subject| without_article(subject) == object)
+        [
+            " is readable.",
+            " is still readable.",
+            " can be read.",
+            " can still be read.",
+        ]
+        .iter()
+        .find_map(|suffix| lower.strip_suffix(suffix))
+        .is_some_and(|subject| without_article(subject) == object)
     });
     let fact = facts.next()?;
     if facts.next().is_some() {
@@ -527,16 +776,33 @@ pub(super) fn readable_status<'a>(
 }
 
 fn placement_target(question: &str) -> Option<(&str, &str)> {
-    let rest = ["what is ", "what’s ", "what's ", "what rests ", "what sits ", "what lies ",
-          "what is resting ", "what is sitting ", "what is lying "].iter()
-        .find_map(|prefix| question.strip_prefix(prefix).filter(|rest| {
-            ["on ", "under ", "in "].iter().any(|relation| rest.starts_with(relation))
-        }))?;
+    let rest = [
+        "what is ",
+        "what’s ",
+        "what's ",
+        "what rests ",
+        "what sits ",
+        "what lies ",
+        "what is resting ",
+        "what is sitting ",
+        "what is lying ",
+    ]
+    .iter()
+    .find_map(|prefix| {
+        question.strip_prefix(prefix).filter(|rest| {
+            ["on ", "under ", "in "]
+                .iter()
+                .any(|relation| rest.starts_with(relation))
+        })
+    })?;
     let (relation, target) = rest.split_once(' ')?;
     let target = target.strip_prefix("the ").unwrap_or(target);
     let parts = tokens(target).collect::<Vec<_>>();
-    if !(1..=7).contains(&parts.len()) || target.contains([',', ':', '"', '“', '”'])
-        || parts.iter().any(|word| matches!(*word, "and" | "or" | "if" | "now" | "not"))
+    if !(1..=7).contains(&parts.len())
+        || target.contains([',', ':', '"', '“', '”'])
+        || parts
+            .iter()
+            .any(|word| matches!(*word, "and" | "or" | "if" | "now" | "not"))
     {
         return None;
     }
@@ -563,24 +829,56 @@ fn opening_placement<'a>(opening: &'a str, question: &str) -> Option<OpeningAnsw
             return None;
         }
         let words = tokens(subject_and_verb).collect::<Vec<_>>();
-        if words.iter().any(|word| matches!(word.to_ascii_lowercase().as_str(),
-            "and" | "or" | "not" | "never" | "if" | "unless" | "would" | "could"
-            | "might" | "should" | "said" | "appears" | "seems"))
-        {
+        if words.iter().any(|word| {
+            matches!(
+                word.to_ascii_lowercase().as_str(),
+                "and"
+                    | "or"
+                    | "not"
+                    | "never"
+                    | "if"
+                    | "unless"
+                    | "would"
+                    | "could"
+                    | "might"
+                    | "should"
+                    | "said"
+                    | "appears"
+                    | "seems"
+            )
+        }) {
             return None;
         }
-        let verb = words.iter().position(|word| matches!(word.to_ascii_lowercase().as_str(),
-            "puts" | "put" | "set" | "sets" | "places" | "placed" | "lays" | "laid"
-            | "rests" | "rested" | "sits" | "sat" | "lies" | "lay" | "is"))?;
+        let verb = words.iter().position(|word| {
+            matches!(
+                word.to_ascii_lowercase().as_str(),
+                "puts"
+                    | "put"
+                    | "set"
+                    | "sets"
+                    | "places"
+                    | "placed"
+                    | "lays"
+                    | "laid"
+                    | "rests"
+                    | "rested"
+                    | "sits"
+                    | "sat"
+                    | "lies"
+                    | "lay"
+                    | "is"
+            )
+        })?;
         if verb == 0 {
             return None;
         }
         let token = words[verb];
         let offset = token.as_ptr() as usize - subject_and_verb.as_ptr() as usize;
         let follows = subject_and_verb.get(offset + token.len()..)?.trim();
-        let object = if matches!(token.to_ascii_lowercase().as_str(),
-            "rests" | "rested" | "sits" | "sat" | "lies" | "lay" | "is")
-        {
+        let object = if matches!(
+            token.to_ascii_lowercase().as_str(),
+            "rests" | "rested" | "sits" | "sat" | "lies" | "lay" | "is"
+        ) {
             if !follows.is_empty() {
                 return None;
             }
@@ -589,32 +887,51 @@ fn opening_placement<'a>(opening: &'a str, question: &str) -> Option<OpeningAnsw
             follows
         };
         let first = tokens(object).next()?.to_ascii_lowercase();
-        if object.len() > 80 || tokens(object).count() > 8
-            || matches!(first.as_str(), "it" | "them" | "there" | "someone" | "something")
-        { return None; }
-        let answer = if matches!(first.as_str(), "my" | "your" | "his" | "her" | "their" | "our") {
+        if object.len() > 80
+            || tokens(object).count() > 8
+            || matches!(
+                first.as_str(),
+                "it" | "them" | "there" | "someone" | "something"
+            )
+        {
+            return None;
+        }
+        let answer = if matches!(
+            first.as_str(),
+            "my" | "your" | "his" | "her" | "their" | "our"
+        ) {
             format!("The {}", object.get(first.len()..)?.trim_start())
         } else {
             object.to_owned()
         };
-        Some(OpeningAnswer { fact, options: [format!("{answer}."), format!("{answer} is there.")] })
+        Some(OpeningAnswer {
+            fact,
+            options: [format!("{answer}."), format!("{answer} is there.")],
+        })
     });
     matches.next().filter(|_| matches.next().is_none())
 }
 
 fn without_determiner(phrase: &str) -> &str {
-    ["the ", "a ", "an ", "my ", "our ", "your ", "his ", "her ", "their ", "its "]
-        .iter()
-        .find_map(|prefix| phrase.strip_prefix(prefix))
-        .unwrap_or(phrase)
+    [
+        "the ", "a ", "an ", "my ", "our ", "your ", "his ", "her ", "their ", "its ",
+    ]
+    .iter()
+    .find_map(|prefix| phrase.strip_prefix(prefix))
+    .unwrap_or(phrase)
 }
 
 fn location_target(question: &str) -> Option<(&str, bool)> {
-    let placement = question.strip_prefix("where did you ")
-        .and_then(|rest| ["leave ", "put ", "set ", "place ", "lay "]
-            .iter().find_map(|verb| rest.strip_prefix(verb)));
-    let target = placement.or_else(|| ["where is ", "where's ", "where’s ", "where was "]
-        .iter().find_map(|prefix| question.strip_prefix(prefix)))?;
+    let placement = question.strip_prefix("where did you ").and_then(|rest| {
+        ["leave ", "put ", "set ", "place ", "lay "]
+            .iter()
+            .find_map(|verb| rest.strip_prefix(verb))
+    });
+    let target = placement.or_else(|| {
+        ["where is ", "where's ", "where’s ", "where was "]
+            .iter()
+            .find_map(|prefix| question.strip_prefix(prefix))
+    })?;
     let target = [" now", " at the start", " when we arrived"]
         .iter()
         .find_map(|suffix| target.strip_suffix(suffix))
@@ -625,7 +942,8 @@ fn location_target(question: &str) -> Option<(&str, bool)> {
 
 fn named_location_target(question: &str) -> Option<(&str, &str)> {
     let phrase = question.strip_prefix("where did ")?;
-    let phrase = [" at the start", " when we arrived"].iter()
+    let phrase = [" at the start", " when we arrived"]
+        .iter()
         .find_map(|suffix| phrase.strip_suffix(suffix))
         .unwrap_or(phrase);
     let (actor, clause) = named_placement_clause(phrase)?;
@@ -649,9 +967,24 @@ fn named_placement_clause(phrase: &str) -> Option<(&str, &str)> {
 fn bounded_location_target(target: &str) -> bool {
     (1..=6).contains(&tokens(target).count())
         && !target.contains([',', ':', '"', '“', '”'])
-        && !tokens(target).any(|word| matches!(word,
-            "i" | "you" | "we" | "it" | "he" | "she" | "they"
-                | "and" | "or" | "if" | "not" | "going" | "would" | "could"))
+        && !tokens(target).any(|word| {
+            matches!(
+                word,
+                "i" | "you"
+                    | "we"
+                    | "it"
+                    | "he"
+                    | "she"
+                    | "they"
+                    | "and"
+                    | "or"
+                    | "if"
+                    | "not"
+                    | "going"
+                    | "would"
+                    | "could"
+            )
+        })
 }
 
 pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) -> bool {
@@ -668,11 +1001,28 @@ const PLACEMENT_RELATIONS: &[&str] = &["on", "in", "under", "beside", "behind", 
 fn bounded_placement(placement: &str) -> Option<&str> {
     let (relation, place) = placement.split_once(' ')?;
     if !PLACEMENT_RELATIONS.contains(&relation)
-        || !["the ", "a ", "an "].iter().any(|prefix| place.starts_with(prefix))
+        || !["the ", "a ", "an "]
+            .iter()
+            .any(|prefix| place.starts_with(prefix))
         || !(2..=8).contains(&tokens(place).count())
-        || !place.chars().all(|ch| ch.is_alphanumeric() || ch.is_whitespace() || ch == '-')
-        || tokens(place).any(|word| matches!(word,
-            "and" | "or" | "if" | "unless" | "was" | "were" | "not" | "would" | "could" | "might"))
+        || !place
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || ch.is_whitespace() || ch == '-')
+        || tokens(place).any(|word| {
+            matches!(
+                word,
+                "and"
+                    | "or"
+                    | "if"
+                    | "unless"
+                    | "was"
+                    | "were"
+                    | "not"
+                    | "would"
+                    | "could"
+                    | "might"
+            )
+        })
     {
         return None;
     }
@@ -690,21 +1040,33 @@ fn first_person_placement<'a>(sentence: &'a str, target: &str) -> Option<Opening
     if !matches!(verb, "left" | "put" | "set" | "placed" | "laid") {
         return None;
     }
-    let object = ["the ", "a ", "an "].iter().find_map(|article| rest.strip_prefix(article))?;
+    let object = ["the ", "a ", "an "]
+        .iter()
+        .find_map(|article| rest.strip_prefix(article))?;
     let name = object.get(..target.len())?;
     if !name.eq_ignore_ascii_case(target) {
         return None;
     }
     let location = object.get(name.len()..)?.strip_prefix(' ')?;
-    let (location, purpose) = location.match_indices(' ').find_map(|(split, _)| {
-        let tail = &location[split + 1..];
-        ["for ", "so ", "because "].iter().any(|prefix| tail.starts_with(prefix))
-            .then_some((&location[..split], tail))
-    }).map_or((location, None), |(place, purpose)| {
-        let purpose = (tokens(purpose).count() >= 2 && !purpose.contains([';', ':', ','])).then_some(purpose);
-        (place, purpose)
-    });
-    Some(OpeningPlacement { verb, location: bounded_placement(location)?, purpose })
+    let (location, purpose) = location
+        .match_indices(' ')
+        .find_map(|(split, _)| {
+            let tail = &location[split + 1..];
+            ["for ", "so ", "because "]
+                .iter()
+                .any(|prefix| tail.starts_with(prefix))
+                .then_some((&location[..split], tail))
+        })
+        .map_or((location, None), |(place, purpose)| {
+            let purpose = (tokens(purpose).count() >= 2 && !purpose.contains([';', ':', ',']))
+                .then_some(purpose);
+            (place, purpose)
+        });
+    Some(OpeningPlacement {
+        verb,
+        location: bounded_placement(location)?,
+        purpose,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -724,9 +1086,9 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
         let (actor, clause) = named_placement_clause(phrase)?;
         (clause, PlacementQuestionKind::NamedConfirmation(actor))
     } else {
-        let phrase = question.strip_prefix("why did you ").or_else(|| {
-            question.strip_prefix("what did you ")?.strip_suffix(" for")
-        })?;
+        let phrase = question
+            .strip_prefix("why did you ")
+            .or_else(|| question.strip_prefix("what did you ")?.strip_suffix(" for"))?;
         (phrase, PlacementQuestionKind::Purpose)
     };
     let (verb, phrase) = phrase.split_once(' ')?;
@@ -738,9 +1100,12 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
         return None;
     }
     let phrase = without_determiner(phrase.strip_suffix(" at the start").unwrap_or(phrase));
-    let (target, place) = phrase.match_indices(' ').find_map(|(split, _)| {
-        bounded_placement(&phrase[split + 1..]).map(|place| (&phrase[..split], Some(place)))
-    }).unwrap_or((phrase.strip_suffix(" there").unwrap_or(phrase), None));
+    let (target, place) = phrase
+        .match_indices(' ')
+        .find_map(|(split, _)| {
+            bounded_placement(&phrase[split + 1..]).map(|place| (&phrase[..split], Some(place)))
+        })
+        .unwrap_or((phrase.strip_suffix(" there").unwrap_or(phrase), None));
     if matches!(kind, PlacementQuestionKind::NamedConfirmation(_)) && place.is_none() {
         return None;
     }
@@ -773,8 +1138,13 @@ fn named_opening_placement<'a>(
             _ => return None,
         };
         if subject_in(sentence, &[verb]) != Some(actor)
-            || !actor.split_whitespace().all(|word| word.starts_with(char::is_uppercase))
-            || matches!(actor, "Someone" | "Anyone" | "Nobody" | "Everybody" | "No One")
+            || !actor
+                .split_whitespace()
+                .all(|word| word.starts_with(char::is_uppercase))
+            || matches!(
+                actor,
+                "Someone" | "Anyone" | "Nobody" | "Everybody" | "No One"
+            )
         {
             return None;
         }
@@ -783,8 +1153,11 @@ fn named_opening_placement<'a>(
                 return None;
             }
             let query = &rest[split + 1..];
-            let location = [" for ", " so ", " because "].iter()
-                .filter_map(|tail| query.find(tail)).min().map_or(query, |end| &query[..end]);
+            let location = [" for ", " so ", " because "]
+                .iter()
+                .filter_map(|tail| query.find(tail))
+                .min()
+                .map_or(query, |end| &query[..end]);
             bounded_placement(location)
         })?;
         if asked_place.is_some_and(|asked| !placement_matches(location, asked)) {
@@ -796,13 +1169,19 @@ fn named_opening_placement<'a>(
 
 fn placement_matches(known: &str, asked: &str) -> bool {
     let (Some((relation, known)), Some((asked_relation, asked))) =
-        (known.split_once(' '), asked.split_once(' ')) else { return false; };
+        (known.split_once(' '), asked.split_once(' '))
+    else {
+        return false;
+    };
     relation == asked_relation && placement_phrase_matches(known, asked)
 }
 
 fn placement_actor_matches(known: &str, asked: &str) -> bool {
     known.eq_ignore_ascii_case(asked)
-        || known.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(asked))
+        || known
+            .split_whitespace()
+            .next()
+            .is_some_and(|first| first.eq_ignore_ascii_case(asked))
 }
 
 fn named_placement_confirmation<'a>(
@@ -813,21 +1192,36 @@ fn named_placement_confirmation<'a>(
     asked_place: &str,
 ) -> Option<OpeningAnswer<'a>> {
     let mut placements = opening_sentences(opening).filter_map(|fact| {
-        let (actor, verb, location) = named_opening_placement(fact.strip_suffix('.')?, target, None)?;
+        let (actor, verb, location) =
+            named_opening_placement(fact.strip_suffix('.')?, target, None)?;
         Some((fact, actor, verb, location))
     });
     let first = placements.next()?;
     let confirms = |(_, actor, _, location): &(&str, &str, &str, &str)| {
         placement_actor_matches(actor, asked_actor) && placement_matches(location, asked_place)
     };
-    let confirmed = if confirms(&first) { Some(first) } else { placements.find(confirms) };
+    let confirmed = if confirms(&first) {
+        Some(first)
+    } else {
+        placements.find(confirms)
+    };
     let (fact, actor, verb, location) = confirmed.unwrap_or(first);
-    let subject = if placement_actor_matches(speaker, actor) { "I" } else { actor };
+    let subject = if placement_actor_matches(speaker, actor) {
+        "I"
+    } else {
+        actor
+    };
     let account = format!("At the start, {subject} {verb} it {location}.");
     let options = if confirmed.is_some() {
-        [format!("Yes. {account}"), format!("That's right. {account}")]
+        [
+            format!("Yes. {account}"),
+            format!("That's right. {account}"),
+        ]
     } else {
-        [format!("I can't confirm that. {account}"), format!("{account} That's the placement I can confirm.")]
+        [
+            format!("I can't confirm that. {account}"),
+            format!("{account} That's the placement I can confirm."),
+        ]
     };
     Some(OpeningAnswer { fact, options })
 }
@@ -841,7 +1235,8 @@ fn named_opening_location<'a>(
 ) -> Option<OpeningAnswer<'a>> {
     let (asked, target) = named_location_target(question)?;
     let mut placements = opening_sentences(opening).filter_map(|fact| {
-        let (actor, verb, location) = named_opening_placement(fact.strip_suffix('.')?, target, None)?;
+        let (actor, verb, location) =
+            named_opening_placement(fact.strip_suffix('.')?, target, None)?;
         if !placement_actor_matches(actor, asked) {
             return None;
         }
@@ -861,7 +1256,10 @@ fn named_opening_location<'a>(
     } else if at_opening {
         [format!("{account}."), format!("At the start, {account}.")]
     } else {
-        [format!("At the start, {account}."), format!("{account} at the start.")]
+        [
+            format!("At the start, {account}."),
+            format!("{account} at the start."),
+        ]
     };
     Some(OpeningAnswer { fact, options })
 }
@@ -880,29 +1278,53 @@ fn opening_placement_account<'a>(
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
         let sentence = fact.strip_suffix('.')?;
         if matches!(kind, PlacementQuestionKind::Actor) {
-            if let Some((actor, verb, location)) = named_opening_placement(sentence, target, asked_place) {
+            if let Some((actor, verb, location)) =
+                named_opening_placement(sentence, target, asked_place)
+            {
                 let options = if at_opening {
-                    [format!("{actor} {verb} it {location}."), format!("That was {actor}.")]
+                    [
+                        format!("{actor} {verb} it {location}."),
+                        format!("That was {actor}."),
+                    ]
                 } else {
-                    [format!("At the start, {actor} {verb} it {location}."), format!("That was {actor} at the start.")]
+                    [
+                        format!("At the start, {actor} {verb} it {location}."),
+                        format!("That was {actor} at the start."),
+                    ]
                 };
                 return Some(OpeningAnswer { fact, options });
             }
         }
-        let OpeningPlacement { verb, location, purpose } = first_person_placement(sentence, target)?;
+        let OpeningPlacement {
+            verb,
+            location,
+            purpose,
+        } = first_person_placement(sentence, target)?;
         let options = if !belongs_to_speaker {
-            ["I can't say who put it there.".to_owned(), format!("I don't know who handled the {target}.")]
+            [
+                "I can't say who put it there.".to_owned(),
+                format!("I don't know who handled the {target}."),
+            ]
         } else {
             let time = if at_opening { "" } else { "At the start, " };
             let account = format!("{time}I {verb} it {location}.");
             if asked_place.is_some_and(|place| !place.eq_ignore_ascii_case(location)) {
-                [format!("{account} I can't confirm the location you're asking about."), account]
+                [
+                    format!("{account} I can't confirm the location you're asking about."),
+                    account,
+                ]
             } else {
                 match kind {
-                    PlacementQuestionKind::Actor => [account.clone(), format!("That was me. {account}")],
+                    PlacementQuestionKind::Actor => {
+                        [account.clone(), format!("That was me. {account}")]
+                    }
                     PlacementQuestionKind::Confirmation => {
                         // An omitted or deictic location cannot support an unqualified yes.
-                        let confirm = if asked_place.is_some() { "Yes." } else { "Here is what I did." };
+                        let confirm = if asked_place.is_some() {
+                            "Yes."
+                        } else {
+                            "Here is what I did."
+                        };
                         [account.clone(), format!("{confirm} {account}")]
                     }
                     PlacementQuestionKind::NamedConfirmation(_) => return None,
@@ -936,7 +1358,8 @@ fn opening_location<'a>(
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
         let sentence = fact.strip_suffix('.')?;
         let named = (!asks_about_placement)
-            .then(|| named_opening_placement(sentence, target, None)).flatten();
+            .then(|| named_opening_placement(sentence, target, None))
+            .flatten();
         if let Some((_, _, placement)) = named {
             // An observed placement establishes where the object was put,
             // without proving that it stayed there.
@@ -950,7 +1373,8 @@ fn opening_location<'a>(
             });
         }
         let first_person = (belongs_to_speaker || asks_about_placement)
-            .then(|| first_person_placement(sentence, target)).flatten();
+            .then(|| first_person_placement(sentence, target))
+            .flatten();
         let (verb, placement) = match first_person {
             Some(placement) => (Some(placement.verb), placement.location),
             None if !asks_about_placement => {
@@ -958,7 +1382,10 @@ fn opening_location<'a>(
                 if !tokens(without_determiner(&subject.to_lowercase())).eq(tokens(target)) {
                     return None;
                 }
-                (None, bounded_placement(placement.strip_prefix("still ").unwrap_or(placement))?)
+                (
+                    None,
+                    bounded_placement(placement.strip_prefix("still ").unwrap_or(placement))?,
+                )
             }
             None => return None,
         };
@@ -967,7 +1394,10 @@ fn opening_location<'a>(
                 format!("I can't confirm that I handled the {target}."),
                 format!("I can't say who put the {target} there."),
             ],
-            (Some(verb), true) => [format!("I {verb} the {target} {placement}."), format!("I {verb} it {placement}.")],
+            (Some(verb), true) => [
+                format!("I {verb} the {target} {placement}."),
+                format!("I {verb} it {placement}."),
+            ],
             (None, true) => [fact.to_owned(), format!("It's {placement}.")],
             (verb, false) => {
                 let earlier = match verb {
@@ -1003,54 +1433,100 @@ pub(super) fn choices<'a>(
     // A conversational setup can precede the actual question. Keep actions,
     // conditions and attributed quotations outside this narrow opening lookup.
     let asks_at_start = OPENING_LOOKBACK.iter().any(|cue| normalized.contains(cue));
-    let framed = normalized.rsplit_once([',', ':']).and_then(|(frame, next)| {
-        let next = next.trim_start();
-        let preface = ["before ", "while ", "since ", "speaking of ", "as for ", "i'm curious", "i’m curious"]
-            .iter().any(|prefix| frame.starts_with(prefix))
-            || OPENING_LOOKBACK.contains(&frame.trim())
-            || matches!(frame.trim(), "from here" | "from this spot" | "from where we are" |
-                "from where we're sitting" | "from where we’re sitting" |
-                "from where you're standing" | "from where you’re standing");
-        let question = ["what ", "who ", "how ", "did ", "was ", "were ", "could ", "can ", "do "]
-            .iter().any(|prefix| next.starts_with(prefix));
-        (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
-    });
+    let framed = normalized
+        .rsplit_once([',', ':'])
+        .and_then(|(frame, next)| {
+            let next = next.trim_start();
+            let preface = [
+                "before ",
+                "while ",
+                "since ",
+                "speaking of ",
+                "as for ",
+                "i'm curious",
+                "i’m curious",
+            ]
+            .iter()
+            .any(|prefix| frame.starts_with(prefix))
+                || OPENING_LOOKBACK.contains(&frame.trim())
+                || matches!(
+                    frame.trim(),
+                    "from here"
+                        | "from this spot"
+                        | "from where we are"
+                        | "from where we're sitting"
+                        | "from where we’re sitting"
+                        | "from where you're standing"
+                        | "from where you’re standing"
+                );
+            let question = [
+                "what ", "who ", "how ", "did ", "was ", "were ", "could ", "can ", "do ",
+            ]
+            .iter()
+            .any(|prefix| next.starts_with(prefix));
+            (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
+        });
     let normalized = framed.unwrap_or(&normalized);
-    if let Some(answer) = opening_placement_account(opening, speaker, normalized, at_opening, belongs_to_speaker)
-        .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
-        .or_else(|| named_opening_location(opening, normalized, at_opening))
+    if let Some(answer) =
+        opening_placement_account(opening, speaker, normalized, at_opening, belongs_to_speaker)
+            .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
+            .or_else(|| named_opening_location(opening, normalized, at_opening))
     {
         return Some(answer);
     }
     if let Some(answer) = (at_opening || asks_at_start)
-        .then(|| opening_sound_source(opening, normalized)).flatten()
+        .then(|| opening_sound_source(opening, normalized))
+        .flatten()
     {
         return Some(answer);
     }
     if let Some((fact, asks_beyond)) = (at_opening || asks_at_start)
-        .then(|| opening_sound(opening, normalized)).flatten()
+        .then(|| opening_sound(opening, normalized))
+        .flatten()
     {
-        let sound = if !at_opening { format!("At the start: {fact}") } else { fact.to_owned() };
+        let sound = if !at_opening {
+            format!("At the start: {fact}")
+        } else {
+            fact.to_owned()
+        };
         let options = if asks_beyond {
             [
                 format!("{sound} I can't say what else was audible."),
                 format!("I can't tell you about any other sounds. {sound}"),
             ]
         } else {
-            [sound.clone(), format!("{sound} That's the sound I can identify.")]
+            [
+                sound.clone(),
+                format!("{sound} That's the sound I can identify."),
+            ]
         };
         return Some(OpeningAnswer { fact, options });
     }
-    if let Some((fact, object)) = at_opening.then(|| opening_object(opening, normalized)).flatten() {
-        return Some(OpeningAnswer { fact, options: [format!("{object}."), format!("It shows {object}.")] });
+    if let Some((fact, object)) = at_opening
+        .then(|| opening_object(opening, normalized))
+        .flatten()
+    {
+        return Some(OpeningAnswer {
+            fact,
+            options: [format!("{object}."), format!("It shows {object}.")],
+        });
     }
-    if let Some(answer) = at_opening.then(|| opening_placement(opening, normalized)).flatten() {
+    if let Some(answer) = at_opening
+        .then(|| opening_placement(opening, normalized))
+        .flatten()
+    {
         return Some(answer);
     }
-    if let Some(answer) = at_opening.then(|| opening_arrival(opening, normalized)).flatten() {
+    if let Some(answer) = at_opening
+        .then(|| opening_arrival(opening, normalized))
+        .flatten()
+    {
         return Some(answer);
     }
-    if let Some(answer) = at_opening.then(|| opening_comparison(opening, normalized)).flatten() {
+    if let Some(answer) = at_opening
+        .then(|| opening_comparison(opening, normalized))
+        .flatten()
+    {
         return Some(answer);
     }
     let mut words = tokens(normalized);
@@ -1061,8 +1537,8 @@ pub(super) fn choices<'a>(
     if anchors.len() < 2 {
         return None;
     }
-    let mut possible = opening_sentences(opening)
-        .filter_map(|fact| Some((fact, subject_in(fact, &anchors)?)));
+    let mut possible =
+        opening_sentences(opening).filter_map(|fact| Some((fact, subject_in(fact, &anchors)?)));
     let (fact, subject) = possible.next()?;
     if possible.next().is_some() {
         return None;

@@ -218,11 +218,7 @@ pub async fn fork_boundaries(
     workspace: tauri::State<'_, WorkspaceState>,
     input: Value,
 ) -> Result<Value, String> {
-    fork_boundaries_for_player(
-        window.label(),
-        workspace.inner(),
-        input,
-    ).await
+    fork_boundaries_for_player(window.label(), workspace.inner(), input).await
 }
 
 pub(crate) async fn fork_boundaries_for_player(
@@ -232,10 +228,7 @@ pub(crate) async fn fork_boundaries_for_player(
 ) -> Result<Value, String> {
     // Borrow/validate all renderer scalars before copying or entering the owner.
     boundary_input(&input)?;
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -274,8 +267,10 @@ pub async fn fork_start(
         session,
         input,
         consent,
-        #[cfg(feature = "dev-harness")] fixture,
-    ).await
+        #[cfg(feature = "dev-harness")]
+        fixture,
+    )
+    .await
 }
 
 pub(crate) async fn fork_start_for_player(
@@ -294,10 +289,7 @@ pub(crate) async fn fork_start_for_player(
     if session.is_empty() || session.len() > 128 {
         return Err("InvalidForkInput".into());
     }
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     let broker = broker.clone();
@@ -353,11 +345,7 @@ pub async fn fork_lookup(
     workspace: tauri::State<'_, WorkspaceState>,
     input: Value,
 ) -> Result<Value, String> {
-    fork_lookup_for_player(
-        window.label(),
-        workspace.inner(),
-        input,
-    ).await
+    fork_lookup_for_player(window.label(), workspace.inner(), input).await
 }
 
 pub(crate) async fn fork_lookup_for_player(
@@ -366,10 +354,7 @@ pub(crate) async fn fork_lookup_for_player(
     input: Value,
 ) -> Result<Value, String> {
     let input = request(&input)?;
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     tauri::async_runtime::spawn_blocking(move || lease.dispatch(epoch, || lookup(&host, &input)))

@@ -189,8 +189,8 @@ fn conflicts(proposal: &[String], fact: &str) -> bool {
         {
             continue;
         }
-        if !movement
-            && !(unreachable.is_some()
+        if !(movement
+            || unreachable.is_some()
                 && matches!(verb.as_str(), "reach" | "grab" | "touch" | "hold" | "use"))
         {
             continue;
@@ -268,14 +268,17 @@ impl CreatorVoiceContext {
         ) || self
             .player_words
             .split_inclusive(['.', '!'])
-            .last()
+            .next_back()
             .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
         (personal && feeling && personal_question).then_some(history)
     }
 
     pub fn remembered_event(&self) -> Option<u64> {
-        if let Some(source) = self.observer_account_source { return source; }
-        self.comparison_exchange.or_else(|| self.personal_checkin().map(|h| h.source))
+        if let Some(source) = self.observer_account_source {
+            return source;
+        }
+        self.comparison_exchange
+            .or_else(|| self.personal_checkin().map(|h| h.source))
             .or_else(|| self.witnessed_result().map(|h| h.source))
     }
 
@@ -363,7 +366,7 @@ impl CreatorVoiceContext {
         let question = self
             .last_spoken()?
             .split_inclusive(['.', '!', '?'])
-            .last()?
+            .next_back()?
             .trim();
         if !question.ends_with('?')
             || self.player_words.contains('?')
@@ -383,35 +386,55 @@ impl CreatorVoiceContext {
     }
 
     pub fn conversation_move(&self) -> Option<ConversationMove<'_>> {
-        if self.observation_gap().is_some() { return None; }
+        if self.observation_gap().is_some() {
+            return None;
+        }
         // A location greeting can be the engine's original reply to an open
         // exchange. Its quoted questions belong to the opening, not this turn.
         if self.scene_answer || self.directed_work || self.comparison_exchange.is_some() {
             let lead = self.accepted_outcomes.last()?.detail.as_str();
             let mut leads = vec![lead];
             if self.scene_answer {
-                leads.extend(self.character.scene.iter().flat_map(|scene| scene.split_inclusive(['.', '!', '?']))
-                    .map(str::trim).filter(|s| (8..=200).contains(&s.len()) && !s.ends_with('?')).take(6));
+                leads.extend(
+                    self.character
+                        .scene
+                        .iter()
+                        .flat_map(|scene| scene.split_inclusive(['.', '!', '?']))
+                        .map(str::trim)
+                        .filter(|s| (8..=200).contains(&s.len()) && !s.ends_with('?'))
+                        .take(6),
+                );
             }
             return Some(ConversationMove {
-                speaker: self.speaker(), character: self.character.persona.as_deref(),
-                motive: self.want.as_deref(), stake: self.stakes.as_deref(),
-                addressed_request: false, comparison_exchange: self.comparison_exchange.is_some(), scene_answer: self.scene_answer, directed_work: self.directed_work,
-                player: &self.player_words, accepted: self.accepted_reply.as_deref(),
-                witnessed_history: None, leads,
+                speaker: self.speaker(),
+                character: self.character.persona.as_deref(),
+                motive: self.want.as_deref(),
+                stake: self.stakes.as_deref(),
+                addressed_request: false,
+                comparison_exchange: self.comparison_exchange.is_some(),
+                scene_answer: self.scene_answer,
+                directed_work: self.directed_work,
+                player: &self.player_words,
+                accepted: self.accepted_reply.as_deref(),
+                witnessed_history: None,
+                leads,
             });
         }
         let player = words(&self.player_words).collect::<Vec<_>>();
         let addressed_request = player.windows(2).enumerate().any(|(i, pair)| {
             // "Where would you sit?" asks for a preference. It does not ask
             // the speaker to perform or renegotiate the action.
-            let question_word = i > 0 && matches!(
-                player[i - 1].as_str(), "what" | "where" | "when" | "who" | "which" | "why" | "how"
-            );
-            !question_word && matches!(
-                pair[0].as_str(),
-                "can" | "could" | "will" | "would" | "shall" | "may" | "might"
-            ) && matches!(pair[1].as_str(), "we" | "you" | "i")
+            let question_word = i > 0
+                && matches!(
+                    player[i - 1].as_str(),
+                    "what" | "where" | "when" | "who" | "which" | "why" | "how"
+                );
+            !question_word
+                && matches!(
+                    pair[0].as_str(),
+                    "can" | "could" | "will" | "would" | "shall" | "may" | "might"
+                )
+                && matches!(pair[1].as_str(), "we" | "you" | "i")
         }) || player
             .iter()
             .any(|term| matches!(term.as_str(), "permission" | "lend" | "borrow"));
@@ -508,7 +531,8 @@ impl CreatorVoiceContext {
 
 impl ConversationMove<'_> {
     pub fn chosen_direction(&self) -> Option<(&str, &str)> {
-        self.directed_work.then(|| (self.player, self.accepted.unwrap_or(self.leads[0])))
+        self.directed_work
+            .then(|| (self.player, self.accepted.unwrap_or(self.leads[0])))
     }
 
     pub fn observed_scene(&self) -> Option<&str> {
@@ -547,8 +571,13 @@ impl ConversationMove<'_> {
             .map(str::trim)
             .filter(|s| {
                 // Stage directions that name this person belong to the narrator.
-                let names_self = words(self.speaker).next().is_some_and(|name| words(s).any(|word| word == name));
-                !names_self && s.ends_with('.') && s.chars().count() <= 180 && voice_relevance(&topic, s) > 0
+                let names_self = words(self.speaker)
+                    .next()
+                    .is_some_and(|name| words(s).any(|word| word == name));
+                !names_self
+                    && s.ends_with('.')
+                    && s.chars().count() <= 180
+                    && voice_relevance(&topic, s) > 0
             })
             .max_by_key(|s| voice_relevance(&topic, s))?;
         Some(format!(
@@ -598,7 +627,8 @@ impl ConversationMove<'_> {
             return None;
         }
         if voice_relevance(&topic, source) == 0
-            || (self.addressed_request || self.directed_work) && voice_relevance(&topic, self.player) == 0
+            || (self.addressed_request || self.directed_work)
+                && voice_relevance(&topic, self.player) == 0
         {
             return None;
         }

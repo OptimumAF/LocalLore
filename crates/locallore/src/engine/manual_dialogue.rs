@@ -444,6 +444,15 @@ impl CreatorRecipe {
         )
     }
 
+    // Earlier group turns can have speech alone, even for a recognized
+    // report. Never add witnesses or evidence to those turns on replay.
+    fn group_testimony(self) -> bool {
+        matches!(
+            self,
+            Self::ScopedTrial(550..) | Self::CompoundPlacement(99..)
+        )
+    }
+
     pub(super) fn observer_report_recall(self) -> bool {
         matches!(
             self,
@@ -472,15 +481,15 @@ impl CreatorRecipe {
         });
         if placement {
             return match rules.filter(|r| r.follow_on.is_some()) {
-                Some(r) => Self::CompoundPlacement(90 + r.later_assignments.len() as u8),
-                None if has_objects => Self::CompoundPlacement(88),
-                None => Self::CompoundPlacement(89),
+                Some(r) => Self::CompoundPlacement(101 + r.later_assignments.len() as u8),
+                None if has_objects => Self::CompoundPlacement(99),
+                None => Self::CompoundPlacement(100),
             };
         }
         match rules.filter(|r| r.follow_on.is_some()) {
-            Some(rules) => Self::ScopedTrial(541 + rules.later_assignments.len() as u16),
-            None if has_objects => Self::ScopedTrial(539),
-            None => Self::ScopedTrial(540),
+            Some(rules) => Self::ScopedTrial(552 + rules.later_assignments.len() as u16),
+            None if has_objects => Self::ScopedTrial(550),
+            None => Self::ScopedTrial(551),
         }
     }
     pub(super) fn recorded_versions(input_kind: bool, version: Option<u64>) -> &'static [Self] {
@@ -528,9 +537,9 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
-            (true, Some(version @ 700..=1359)) => {
-                const KINDS: [CreatorRecipe; 660] = {
-                    let mut entries = [CreatorRecipe::WitnessedDuty(0); 660];
+            (true, Some(version @ 700..=1370)) => {
+                const KINDS: [CreatorRecipe; 671] = {
+                    let mut entries = [CreatorRecipe::WitnessedDuty(0); 671];
                     let mut kind = 0;
                     while kind < 11 {
                         entries[kind] = CreatorRecipe::WitnessedDuty(kind as u8);
@@ -544,7 +553,7 @@ impl CreatorRecipe {
                         entries[kind + 88] = CreatorRecipe::GroundedReport(kind as u8);
                         entries[kind + 99] = CreatorRecipe::PreparedComparison(kind as u8);
                         let mut scoped_trial = 0;
-                        while scoped_trial < 550 {
+                        while scoped_trial < 561 {
                             entries[kind + 110 + scoped_trial] =
                                 CreatorRecipe::ScopedTrial((kind + scoped_trial) as u16);
                             scoped_trial += 11;
@@ -556,9 +565,9 @@ impl CreatorRecipe {
                 let index = (version - 700) as usize;
                 &KINDS[index..=index]
             }
-            (true, Some(version @ 2000..=2098)) => {
-                const PLACEMENT: [CreatorRecipe; 99] = {
-                    let mut entries = [CreatorRecipe::CompoundPlacement(0); 99];
+            (true, Some(version @ 2000..=2109)) => {
+                const PLACEMENT: [CreatorRecipe; 110] = {
+                    let mut entries = [CreatorRecipe::CompoundPlacement(0); 110];
                     let mut kind = 0;
                     while kind < entries.len() {
                         entries[kind] = CreatorRecipe::CompoundPlacement(kind as u8);
@@ -1760,6 +1769,7 @@ impl CreatorRecipe {
                         | 517
                         | 528
                         | 539
+                        | 550
                 )
         )
     }
@@ -1831,6 +1841,7 @@ impl CreatorRecipe {
                         | 517
                         | 528
                         | 539
+                        | 550
                 )
         )
     }
@@ -1901,6 +1912,7 @@ impl CreatorRecipe {
                         | 517
                         | 528
                         | 539
+                        | 550
                 )
         )
     }
@@ -1970,6 +1982,7 @@ impl CreatorRecipe {
                         | 517
                         | 528
                         | 539
+                        | 550
                 )
         )
     }
@@ -2064,6 +2077,7 @@ impl CreatorRecipe {
                         | 517
                         | 528
                         | 539
+                        | 550
                 )
         )
     }
@@ -2164,10 +2178,11 @@ impl CreatorRecipe {
                         | 517
                         | 528
                         | 539
+                        | 550
                 )
                 | Self::LocatedTitle
                 | Self::ClarifiedTitle
-                | Self::CompoundPlacement(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88)
+                | Self::CompoundPlacement(0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99)
         )
     }
     pub(super) fn practical_methods(self) -> bool {
@@ -3740,7 +3755,14 @@ impl Engine {
                 })
                 .flatten();
             let group_status = status_inquiry.is_some();
-            if standard_group || group_equipment || group_status {
+            // An explicit request for a witness account can reach a group
+            // even in a story with no equipment or authored assignments.
+            let group_account = recipe.group_testimony()
+                && text
+                    .strip_prefix("Share a firsthand account with ")
+                    .and_then(|tail| tail.split_once(": "))
+                    .is_some_and(|(id, _)| id != speaker && audience.contains(id));
+            if standard_group || group_equipment || group_status || group_account {
                 let mut candidate = staged
                     .creator
                     .clone()
@@ -3790,7 +3812,9 @@ impl Engine {
                                 | super::creator_scene_position::view_checks::ACCOUNT
                         )
                     });
-                let shared_method = shared_position
+                let shared_account = group_account && turn.social_reply;
+                let shared_method = shared_account
+                    || shared_position
                     || group_status
                     || recipe.player_methods()
                         && (turn.social_reply
@@ -3813,7 +3837,9 @@ impl Engine {
                                 CreatorGameplayKind::Performed | CreatorGameplayKind::Setback
                             )
                         });
-                    if public_work && (standard_group || group_status || turn.practical) {
+                    if public_work
+                        && (standard_group || group_status || turn.practical || shared_account)
+                    {
                         let opening = self
                             .creator_opening(origin)
                             .map_or("", |opening| opening.id.as_str());

@@ -561,13 +561,19 @@ pub(super) fn pending_answer(
     let role = scene.division.as_ref()?;
     if role.step != "accept"
         || role.helper != scene.speaker
+        || role.answer.is_empty()
         || role.relay.is_some()
         || role.cover_line.is_some()
     {
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-    if let Some((step, lines)) = Engine::offered_signal_response(role, draft) {
+    let withdrawn = Engine::stand_down_reply(role, draft);
+    let releasing = withdrawn.is_some();
+    if let Some((step, lines)) = withdrawn
+        .map(|lines| ("decline", lines))
+        .or_else(|| Engine::offered_signal_response(role, draft))
+    {
         let line = ask_model(
             format!("You are {}. {} Your proposal: {}. The player responds {}. Which line fits how you speak?", scene.speaker,scene.disposition,json!(role.answer),json!(draft)),
             "line",&[&lines[0],&lines[1]],72,&mut generate)?;
@@ -581,23 +587,49 @@ pub(super) fn pending_answer(
         );
         let (label, expected) = if step == "perform" {
             ("Show the agreed signal", "Role carried out")
+        } else if releasing {
+            ("Call off the agreed task", "Task called off")
         } else {
             ("Leave the signal out", "Role declined")
         };
-        return (preview(&text, label).as_deref() == Some(expected)).then(|| {
-            CreatorInterpretation::LocalModel {
+        if preview(&text, label).as_deref() == Some(expected) {
+            return Some(CreatorInterpretation::LocalModel {
                 candidate: CreatorActionCandidate {
                     text,
                     label: label.into(),
                 },
                 model_profile: profile.into(),
-            }
-        });
+            });
+        }
+        // The engine may see that a bare "no" has lost its referent.
+        // Ask about this specific job without changing it.
+        if !releasing {
+            return None;
+        }
     }
     let [acceptance, _] = own_offer(task, &role.helper);
     let part = acceptance.strip_prefix("I will ")?;
     let assent = draft.trim().trim_end_matches(['.', '!']).to_lowercase();
-    let lines = if matches!(
+    let question = assent.trim_end_matches('?').replace('’', "'");
+    let cancellation_question = [
+        "what if you don't ",
+        "what if you didn't ",
+        "what happens if you don't ",
+        "what happens if you skip ",
+        "what if we don't ",
+    ]
+    .iter()
+    .any(|p| {
+        question
+            .strip_prefix(p)
+            .is_some_and(|s| s == task.trim_end_matches(['.', '!']).to_lowercase())
+    });
+    let lines = if releasing
+        || cancellation_question
+        || (open_scene::improv::rethinking(draft) && !draft.contains('?'))
+    {
+        Engine::confirm_current_job(role)
+    } else if matches!(
         assent.as_str(),
         "i accept your offer" | "i accept" | "i agree" | "it's a deal" | "we have a deal"
     ) && role.recipient.is_some()

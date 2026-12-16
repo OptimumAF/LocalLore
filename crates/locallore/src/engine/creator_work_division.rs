@@ -482,6 +482,105 @@ impl Engine {
             .strip_suffix(". You can change your mind.")?;
         Self::SIGNAL_METHODS.contains(&method).then_some(method)
     }
+    fn job_in_own_words(role: &WorkDivisionView) -> String {
+        let action = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let action = if Self::signal_choice(action) {
+            action.trim_end_matches(" for yourself")
+        } else {
+            action
+        };
+        let [first, _] = Self::work_acceptance_lines(action, &role.helper);
+        first
+            .trim_start_matches("I will ")
+            .trim_end_matches('.')
+            .to_owned()
+    }
+
+    pub fn confirm_current_job(role: &WorkDivisionView) -> [String; 2] {
+        let action = Self::job_in_own_words(role);
+        [
+            format!("Should I still {action}?"),
+            format!("Where does that leave my part? Do you still want me to {action}?"),
+        ]
+    }
+
+    fn short_refusal(draft: &str) -> bool {
+        matches!(
+            normalized(draft).trim().trim_end_matches(['.', '!']),
+            "no" | "no thanks"
+                | "no, thanks"
+                | "no, don't"
+                | "please don't"
+                | "no, please don't"
+                | "no, leave it"
+                | "no, drop it"
+        )
+    }
+
+    /// Only a proposal. A short refusal additionally requires the exact
+    /// question on the immediately preceding shared receipt at validation.
+    pub fn stand_down_reply(role: &WorkDivisionView, draft: &str) -> Option<[String; 2]> {
+        if role.step != "accept"
+            || role.answer.is_empty()
+            || role.relay.is_some()
+            || role.shift.is_some()
+            || role.condition.is_some()
+            || role.cover_line.is_some()
+            || draft.contains(['?', '“', '”', '"'])
+        {
+            return None;
+        }
+        let task = Self::work_action_for_helper(&role.helper_task, &role.helper)
+            .trim()
+            .trim_end_matches(['.', '!']);
+        let raw = normalized(draft);
+        let words = raw.trim().trim_end_matches(['.', '!']).trim();
+        let words = words
+            .split_once(',')
+            .filter(|(name, _)| {
+                let n = name.trim();
+                n == "no"
+                    || n == normalized(&role.helper)
+                    || role
+                        .helper
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|first| n == normalized(first))
+            })
+            .map_or(words, |(_, rest)| rest.trim());
+        let words = words.strip_prefix("please ").unwrap_or(words);
+        if !Self::short_refusal(draft) {
+            let target = [
+                "don't ",
+                "do not ",
+                "no need to ",
+                "you don't need to ",
+                "you don't have to ",
+                "you can skip ",
+                "let's not ",
+            ]
+            .iter()
+            .find_map(|p| words.strip_prefix(p))?
+            .trim_end_matches(" anymore")
+            .trim_end_matches(" after all")
+            .trim();
+            if target != normalized(task)
+                && !(Self::signal_choice(task)
+                    && target == normalized(task.trim_end_matches(" for yourself")))
+            {
+                return None;
+            }
+        }
+        if task.is_empty() {
+            return None;
+        }
+        let task = Self::job_in_own_words(role);
+        Some([
+            format!("All right. I won't {task}."),
+            format!("I won't {task}, then. What would you prefer?"),
+        ])
+    }
+
     /// Only the actor's accepted, witnessed proposal can supply a movement.
     /// The visitor can also retire just this tactic without abandoning the aim.
     pub fn offered_signal_response(
@@ -5561,7 +5660,7 @@ pub(super) fn accept(
     {
         return Err(Error::Rule);
     }
-    let (kind, title) = stage_meta(&r.step).ok_or(Error::Rule)?;
+    let (kind, mut title) = stage_meta(&r.step).ok_or(Error::Rule)?;
     let lower = normalized(line);
     let mut rec = if let Some(id) = r.source {
         let visible = engine
@@ -5608,7 +5707,24 @@ pub(super) fn accept(
             && Engine::offered_signal_response(&visible, original).is_some_and(
                 |(step, choices)| step == r.step && choices.iter().any(|reply| reply == line),
             );
+        let released = recipe.proposed_signals()
+            && is_helper
+            && r.step == "decline"
+            && (!Engine::short_refusal(original)
+                || engine
+                    .receipts()
+                    .last()
+                    .and_then(|prior| prior.events().last())
+                    .is_some_and(|event| {
+                        event.sequence() > visible.source
+                            && audience.is_subset(event.witnesses())
+                            && matches!(event.outcome(), Effect::Said(q) if q.speaker == speaker
+                            && Engine::confirm_current_job(&visible).contains(&q.text))
+                    }))
+            && Engine::stand_down_reply(&visible, original)
+                .is_some_and(|lines| lines.iter().any(|l| l == line));
         match (r.step.as_str(), visible.step.as_str()) {
+            ("decline", "accept") if released => title = "Task called off",
             ("decline", "accept") if signal_decision => {}
             ("accept" | "counter" | "decline", "counter") if is_helper => {}
             ("carry", "accept") if is_helper && visible.recipient_here => {}
@@ -6009,6 +6125,10 @@ pub(super) fn accept(
         ),
         "choose" => format!("{} has answered. Decide how to respond.", rec.speaker),
         "counter" => format!("Decide whether {}'s terms work for you.", rec.helper),
+        "decline" if title == "Task called off" => format!(
+            "You asked {} to stand down. What would you like to do instead?",
+            rec.helper
+        ),
         "decline" => format!("{} declined. How would you like to proceed?", rec.helper),
         _ => "Decide what you want to do next.".into(),
     };

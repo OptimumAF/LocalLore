@@ -429,6 +429,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                 | "Attributed account"
                 | "Recalls the player’s view"
                 | "Role carried out"
+                | "Task called off"
                 | "Role declined"
                 | "Visual cue recalled"
                 | "What the duty established"

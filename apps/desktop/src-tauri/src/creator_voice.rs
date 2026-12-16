@@ -1252,7 +1252,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             if current_record.as_ref().is_none_or(|r|matches!(r.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
                 && !invites_companion && scene.division.as_ref().is_none_or(|role|role.relay_intent.is_none())
-                && locallore::engine::Engine::proposed_player_pose(&draft).is_none() {
+                && locallore::engine::Engine::proposed_player_pose(&draft).is_none()
+                && locallore::engine::Engine::visible_player_action(&draft).is_none() {
                 if let Some(reading) = personal_voice::interpret(&scene,&draft,&profile,
                     |r| attempt.generate(r),checked_work) {
                     return if current() {reading} else {fallback(Fallback::Stale)};

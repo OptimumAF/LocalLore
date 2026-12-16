@@ -259,11 +259,7 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
     None
 }
 
-/// Only an explicitly proposed pose can use this reading. Keep the
-/// automatic recorder unchanged when old turns are replayed.
-// A path shown with a bare hand conveys the shape, not a mark on an
-// object. Require a proposal for the exact pose, so existing speech-only
-// receipts and questions never acquire a demonstration during replay.
+// The player shows a shape with a bare hand. Do not infer a physical mark.
 fn air_path(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, article, rest @ ..] = tokens.as_slice() else {
@@ -355,6 +351,7 @@ fn air_path(sentence: &str) -> Option<String> {
     ))
 }
 
+/// Only an explicitly proposed pose can use this reading.
 fn situated_gesture(clause: &str) -> Option<String> {
     let (site, action) = clause.trim().split_once(',')?;
     let terms: Vec<_> = words(site).collect();
@@ -1350,7 +1347,6 @@ impl Engine {
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
             .or_else(|| physical_clauses(text, situated_gesture))
-            .or_else(|| physical_clauses(text, air_path))
     }
     fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)
@@ -1361,6 +1357,9 @@ impl Engine {
         physical_clauses(text, counted_gesture)
     }
     pub fn visible_player_action(text: &str) -> Option<String> {
+        Self::contact_motion(text).or_else(|| physical_clauses(text, air_path))
+    }
+    fn contact_motion(text: &str) -> Option<String> {
         Self::literal_player_action(text)
             .or_else(|| Self::counted_player_signal(text))
             .or_else(|| physical_clauses(text, counted_contact))
@@ -1370,8 +1369,10 @@ impl Engine {
         recipe: CreatorRecipe,
     ) -> Option<String> {
         if recipe.situated_advice() {
-            return if recipe.counted_contact() {
+            return if recipe.air_path() {
                 Self::visible_player_action(text)
+            } else if recipe.counted_contact() {
+                Self::contact_motion(text)
             } else if recipe.counted_references() {
                 Self::literal_player_action(text).or_else(|| Self::counted_player_signal(text))
             } else {

@@ -260,6 +260,68 @@ fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(
     }
 }
 
+// Asking whether an option would be compulsory is neither a request to do
+// it nor a lookup about a named object. Preserve the player's own description
+// of the possible cost. Never turn the condition into a fact or a promise.
+fn conditional_requirement(speaker: &str, draft: &str) -> Option<[String; 2]> {
+    let question = opening_question::question_for_speaker(speaker, draft)?;
+    if question.contains(['“', '”', '"', ':']) {
+        return None;
+    }
+    let folded = question.to_ascii_lowercase();
+    let lower = folded.trim();
+    let lower = lower
+        .split_once(',')
+        .filter(|(aside, _)| matches!(aside.trim(), "wait" | "so" | "but" | "hang on" | "then"))
+        .map_or(lower, |(_, rest)| rest.trim());
+    let clause = if let Some(condition) = lower.strip_prefix("if ") {
+        let (given, ask) = condition.split_once(',')?;
+        if given.trim().is_empty() {
+            return None;
+        }
+        ask.trim()
+    } else {
+        let (ask, given) = lower.split_once(" if ")?;
+        if given.trim().is_empty() {
+            return None;
+        }
+        ask.trim()
+    };
+    let (modal, rest) = clause.split_once(' ')?;
+    if !matches!(modal, "will" | "would" | "do" | "does" | "could" | "might") {
+        return None;
+    }
+    let (subject, action) = [
+        " have to ",
+        " need to ",
+        " be required to ",
+        " be forced to ",
+    ]
+    .iter()
+    .find_map(|sep| rest.split_once(sep))?;
+    let action = action.trim();
+    if subject.is_empty()
+        || subject.split_whitespace().count() > 5
+        || action.is_empty()
+        || action.chars().count() > 68
+        || clause.contains([',', '“', '”'])
+        || clause.contains(" or ")
+    {
+        return None;
+    }
+    // Recover original casing, including proper names, from the same ASCII-folded slice.
+    let start = folded.find(clause)? + clause.len() - action.len();
+    let action = &question[start..start + action.len()];
+    let advice = match subject {
+        "i" | "we" | "you" => "Let's check the terms before we commit.",
+        _ => "I'd explain what we know and ask what they want to do.",
+    };
+    Some([
+        format!("I wouldn't assume anyone has to {action}. {advice}"),
+        format!("Before anyone has to {action}, I'd ask who sets that condition. I can't decide it for them."),
+    ])
+}
+
 pub(super) fn decision_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -269,10 +331,12 @@ pub(super) fn decision_answer(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let consultation = sharing_consultation(scene, draft);
+    let requirement = conditional_requirement(&scene.speaker, draft);
     let advice = advice_on_evidence(&scene.speaker, draft);
     if inspection.is_none()
         && consultation.is_none()
         && advice.is_none()
+        && requirement.is_none()
         && !asks_for_decision(scene, draft)
     {
         return None;
@@ -370,6 +434,8 @@ pub(super) fn decision_answer(
                 format!("Check with {person} first. Let them say what they want passed on."),
             ]
         }
+    } else if let Some(lines) = requirement {
+        lines
     } else if personal_choice {
         [
             "I wouldn’t decide for them from this alone. I’d let them see it and choose.".into(),
@@ -377,8 +443,12 @@ pub(super) fn decision_answer(
         ]
     } else if let (Some(_), Some(person)) = (advice, scene.present_helpers.first()) {
         [
-            format!("I wouldn’t rely on that alone. Ask {person} what they’d check before deciding."),
-            format!("I’d keep that open. Let’s ask {person} for a second opinion before we decide."),
+            format!(
+                "I wouldn’t rely on that alone. Ask {person} what they’d check before deciding."
+            ),
+            format!(
+                "I’d keep that open. Let’s ask {person} for a second opinion before we decide."
+            ),
         ]
     } else if let Some(limit) = relevant_limit {
         [

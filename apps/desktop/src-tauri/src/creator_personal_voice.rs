@@ -95,7 +95,8 @@ pub(super) fn take_floor(
     }
     // A public description can draw from the shared place. A biography
     // may include secrets and is not evidence of what anyone else can see.
-    let facts = opening_sentences(scene.current_place.as_deref()?).collect::<Vec<_>>();
+    let facts =
+        opening_sentences(scene.current_place.as_deref().unwrap_or_default()).collect::<Vec<_>>();
     let anchors: Vec<_> = facts.iter().map(|s| named_parties::tokens(s)).collect();
     let schema = json!({"type":"object","additionalProperties":false,"required":["text"],"properties":{
         "text":{"type":"string","pattern":r"^(Look at |Notice |See |My |The |Watch |I can |Here's )[A-Za-z][^.!?\n]{5,116}\.$"}
@@ -104,6 +105,9 @@ pub(super) fn take_floor(
         "Point out a physical detail in your own words.",
         "Tell them where to look, using specific words from the scene.",
     ] {
+        if facts.is_empty() {
+            break;
+        }
         let prompt = format!("You are {}. You are speaking directly to the people here. {} Describe a detail you can see. Location details: {}. The visitor has asked you to {}. Use one short sentence. Do not ask a question or narrate a new action.",who,guide,json!(facts),json!(ready));
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -143,6 +147,50 @@ pub(super) fn take_floor(
         if let Some(reply) = accepted_words(draft, reply, Some(*source), profile, &checked) {
             return Some(reply);
         }
+    }
+    // A companion may be new to the room. If there's no shared description
+    // to point to, a speaker can still suggest how they would do their part.
+    // The suggestion is speech only, never evidence that anybody acted.
+    if matches!(verb.as_str(), "describe" | "explain") {
+        let prompt=format!("You are {}. Your role: {}. You agreed to {}. Now give the group an original, practical idea in one sentence. Describe what YOU would do, making a proposal, not a command. Use voice or body language, no tools or new props. Mention the subject. No names.",who,json!(scene.own_persona),json!(ready));
+        let schema = json!({"type":"object","additionalProperties":false,"required":["text"],"properties":{
+            "text":{"type":"string","pattern":r"^(I'd |I could |I would |My )[A-Za-z][^.!?\n]{6,100}\.$"}
+        }});
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(schema),
+            max_tokens: 76,
+        })
+        .ok()?;
+        let reply = spoken_question::spoken_reply(&raw, draft, who)?;
+        let terms = named_parties::tokens(&reply);
+        if !terms.iter().any(|w| {
+            w.len() >= 3
+                && planned.contains(w)
+                && !matches!(
+                    w.as_str(),
+                    "the" | "now" | "describe" | "explain" | "your" | "you"
+                )
+        }) || terms.iter().any(|s| {
+            s.eq_ignore_ascii_case(first)
+                || matches!(
+                    s.as_str(),
+                    "you"
+                        | "your"
+                        | "please"
+                        | "agreed"
+                        | "saw"
+                        | "heard"
+                        | "describe"
+                        | "explain"
+                        | "already"
+                )
+        }) || !spoken_question::displayable_speech(&reply, &scene.own_persona)
+        {
+            return None;
+        }
+        return accepted_words(draft, reply, Some(*source), profile, &checked);
     }
     None
 }

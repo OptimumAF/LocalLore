@@ -241,6 +241,7 @@ pub(super) fn resolve(
                 .iter()
                 .any(|t| q.contains(t))));
     let asks_action = scoped_motion
+        || (recipe.indirect_motion_recall() && demonstration::asks_what_was_shown(text))
         || context.is_some()
         || asks_to_recall_movement(text, recipe)
         || recipe.observed_action()

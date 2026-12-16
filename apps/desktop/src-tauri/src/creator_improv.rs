@@ -326,7 +326,9 @@ pub(in super::super) fn answer(
     });
     let giving_voice = question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
-    let prompt = if giving_voice {
+    let prompt = if let Some(ask) = question {
+        format!("Write one surprising line for the visitor's imaginary scene. Earlier line: {}. Full context: {}. Request: {}. Put an impossible, funny image into the action. Give actual dialogue when requested. Make something happen now. Only one sentence, no preamble. Write only the line in reply.", json!(seed), json!(draft), json!(ask))
+    } else if giving_voice {
         format!("The visitor asks {}. Speak AS the thing they are imagining. In one short first-person sentence, give your answer in character. Invent an amusing concrete detail. Output the line itself in reply.", json!(request))
     } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
@@ -338,7 +340,7 @@ pub(in super::super) fn answer(
         let (prompt, pattern) = if !retry && giving_voice {
             (
                 prompt.clone(),
-                r#"^(I |I’m |I'm |My |We |Look |Come |Please |Welcome |You )[^“”"*.!?\n]{6,108}[.!?]$"#,
+                r#"^(I |I'm |I’m |My |We |Let |Look |Come |Welcome |Watch |Hold |Don't |You )[^“”"*.!?\n]{6,96}[.!?]$"#,
             )
         } else if retry {
             // Use a different task on retry. Re-running the same instruction
@@ -376,9 +378,6 @@ pub(in super::super) fn answer(
             continue;
         }
         return wire(draft, &format!("{OFFER}{line}”"));
-    }
-    if !explicit {
-        return None;
     }
     choose_reply(
         scene,

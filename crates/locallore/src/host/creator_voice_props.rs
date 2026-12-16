@@ -126,13 +126,23 @@ impl super::WayfindingScene {
     pub fn unsupported_object(&self, draft: &str, line: &str) -> Option<String> {
         unsupported(line, |key| {
             self.known_terms.contains(key)
-                || [draft, self.here.as_str(), self.disposition.as_str()]
-                    .into_iter()
-                    .chain(self.current_place.as_deref())
-                    .chain(self.evidence.iter().map(String::as_str))
-                    .chain(self.props.iter().map(|p| p.0.as_str()))
-                    .chain(self.last_shared_movement.as_deref())
-                    .any(|source| words(source).any(|w| noun_key(&w) == key))
+                || [
+                    draft,
+                    self.here.as_str(),
+                    self.disposition.as_str(),
+                    self.own_persona.as_str(),
+                ]
+                .into_iter()
+                .chain(self.current_place.as_deref())
+                .chain(
+                    self.opening_evidence
+                        .as_deref()
+                        .filter(|_| self.opening_belongs_to_speaker),
+                )
+                .chain(self.evidence.iter().map(String::as_str))
+                .chain(self.props.iter().map(|p| p.0.as_str()))
+                .chain(self.last_shared_movement.as_deref())
+                .any(|source| words(source).any(|w| noun_key(&w) == key))
         })
     }
 }

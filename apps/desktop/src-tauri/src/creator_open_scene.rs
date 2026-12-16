@@ -1135,6 +1135,8 @@ pub(super) fn propose(
             .iter()
             .any(|article| lower.contains(&format!("{article}{}", selected.to_lowercase())));
     let detail = if !scene.agreed_player_attempt
+        && !lower.contains(&format!("without a {}", selected.to_lowercase()))
+        && !lower.contains(&format!("without an {}", selected.to_lowercase()))
         && matches!(act, Act::Observe | Act::Respond)
         && (!performs_display || explicit_new_prop)
     {
@@ -1223,6 +1225,7 @@ pub(super) fn propose(
         Act::Delegate => {
             "Decide whether to take this job. Say what you personally are willing to do or decline."
         }
+        Act::Respond | Act::Observe if stated.is_some() => "The first part explains the player’s aim. Answer the request that follows. Tell them whether you would try it and what you need, or offer another approach. You have not yet tried the idea.",
         Act::Respond if hypothetical_question(draft) => "This is hypothetical. Explain what you would do. Nobody has performed or agreed to anything.",
         Act::Respond if question.is_some_and(|q| q.to_ascii_lowercase().contains(" you ")) => {
             "Answer the question FIRST. Say whether you are willing, give your terms, or decline. The player's plan is still future. Do not claim anyone has acted or anyone else is present."
@@ -1258,6 +1261,24 @@ pub(super) fn propose(
         })
         .ok()?;
         if let Some(spoken) = spoken_line(&result, draft, scene) {
+            if stated.is_some()
+                && [
+                    "i'm checking",
+                    "i’m checking",
+                    "i tried",
+                    "i was ",
+                    "i did ",
+                    "i've tried",
+                    "i’ve tried",
+                ]
+                .iter()
+                .any(|s| spoken.to_lowercase().starts_with(s))
+            {
+                correction =
+                    "The player is still waiting for your decision. Answer in the conditional."
+                        .into();
+                continue;
+            }
             if let Some(object) = scene.unsupported_object(draft, &spoken) {
                 correction = format!("No shared evidence establishes {object:?}. Use only these shared facts: {}. If a prop is missing ask whether it is available.", json!(scene.evidence));
                 continue;

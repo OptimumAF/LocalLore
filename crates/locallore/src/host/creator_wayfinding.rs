@@ -707,7 +707,7 @@ impl Host {
         // A response to words is tagged Performed for the act of speaking.
         // It says nothing about whether the suggested work took place.
         let pending_suggestion = personal_words.as_ref().is_some_and(|(source,who,line)| {
-            who == &character.speaker && ["i can ", "i could ", "i would ", "we could ", "i'd ", "i'm ready to "].iter()
+            who == &character.speaker && ["i can ", "i could ", "i would ", "we could ", "i'd ", "i'm ready to ", "please ", "i'll ", "i’d "].iter()
                 .any(|p| line.to_lowercase().starts_with(p))
                 && !engine.receipts().iter().rev().flat_map(|r| r.events().iter().rev())
                     .take_while(|e|e.sequence() > *source)

@@ -621,7 +621,13 @@ pub fn project_with_suggestion(
                     if turn.gameplay.iter().any(|e| e.demonstration.is_some()) {
                         if let Some(question) = input
                             .split_inclusive(['.', '!', '?', '\n'])
-                            .map(|s| s.trim().trim_start_matches(['“', '”', '"']))
+                            .map(|s| {
+                                s.rsplit(['“', '"'])
+                                    .next()
+                                    .unwrap_or(s)
+                                    .trim()
+                                    .trim_start_matches('”')
+                            })
                             .find(|s| {
                                 s.ends_with('?')
                                     && (6..=160).contains(&s.chars().count())

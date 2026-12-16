@@ -26,6 +26,8 @@ mod choice_question;
 mod division;
 #[path = "creator_named_parties.rs"]
 pub mod named_parties;
+#[path = "creator_visit_question.rs"]
+mod visit_question;
 #[path = "creator_open_scene.rs"]
 mod open_scene;
 #[path = "creator_opening_question.rs"]
@@ -583,6 +585,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
+            if let Some(text) = visit_question::respond(&scene, &draft, |r| attempt.generate(r)) {
+                let label = "Answer the question I heard";
+                if current() && host.creator_checked_dialogue_record(
+                    &session, &scope, revision, &speaker, &listeners, &text,
+                    Some(locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
+                    }),
+                )
+                    .is_some_and(|e| e.title == "Scene conversation")
+                {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() },
+                        model_profile: profile,
+                    };
+                }
+            }
             // Give a proposed line of fiction a speech-only preview before
             // the general planner can mistake a noun for a physical prop.
             if scene.inquiry.is_none() && scene.position_question.is_none()
@@ -704,6 +722,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     if current() && checked_answer(&text,label).is_some_and(|e| e.title=="Scene conversation") {
                         return CreatorInterpretation::LocalModel {
                             candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
+            if !scene.visit_listeners.is_empty() {
+                if let Some(text) = visit_question::speak(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Let the visitor ask";
+                    if current() && checked_answer(&text, label)
+                        .is_some_and(|e| e.title == "Scene conversation")
+                    {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() },
+                            model_profile: profile,
                         };
                     }
                 }

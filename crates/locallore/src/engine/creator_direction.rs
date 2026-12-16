@@ -306,6 +306,15 @@ pub fn set_focus(state: &mut CreatorState, title: &str, source: u64) {
 }
 
 impl Engine {
+    pub(crate) fn visiting_companion(&self, speaker: &str) -> bool {
+        self.state()
+            .creator
+            .as_ref()
+            .and_then(|s| s.direction.as_ref())
+            .and_then(|d| d.partners.get(speaker))
+            .is_some_and(|p| p.role == Role::Visiting)
+    }
+
     pub(in crate::engine) fn move_companions(
         &self,
         staged: &mut Projection,

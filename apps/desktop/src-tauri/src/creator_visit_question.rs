@@ -1,0 +1,450 @@
+//! Give a visiting partner the floor without making an absent person hear
+//! the invitation. Resolve the same explicit address for preview and Send.
+use super::*;
+use locallore::host::creator_voice::WayfindingScene;
+
+pub(super) fn target<'a>(
+    speaker: &str,
+    others: impl Iterator<Item = &'a str>,
+    draft: &str,
+) -> Option<(&'a str, String)> {
+    let (address, body) = draft.trim().split_once(',')?;
+    if !speaker.eq_ignore_ascii_case(address.trim())
+        && !speaker
+            .split_whitespace()
+            .next()?
+            .eq_ignore_ascii_case(address.trim())
+    {
+        return None;
+    }
+    let mut request = body.trim().trim_end_matches(['.', '!', '?']);
+    if let Some((cue, rest)) = request.split_once(['.', '!', ',']) {
+        if matches!(
+            cue.trim().to_ascii_lowercase().as_str(),
+            "please"
+                | "go ahead"
+                | "you first"
+                | "over to you"
+                | "your turn"
+                | "yes"
+                | "go on"
+                | "speak first"
+                | "take it from here"
+        ) {
+            request = rest.trim();
+        }
+    }
+    if request.contains(['.', ';', '!', '?', ':', ',', '\n', '“', '”', '‘', '"']) {
+        return None;
+    }
+    let words = named_parties::tokens(request);
+    let words = words
+        .strip_prefix(&["please".to_string()])
+        .unwrap_or(&words);
+    let (verb, rest) = words.split_first()?;
+    if verb != "ask"
+        || rest.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "if" | "without"
+                    | "after"
+                    | "later"
+                    | "then"
+                    | "unless"
+                    | "tomorrow"
+                    | "secret"
+                    | "privately"
+                    | "private"
+                    | "alone"
+                    | "afterward"
+                    | "first"
+                    | "eventually"
+                    | "when"
+                    | "before"
+                    | "instead"
+                    | "and"
+            )
+        })
+    {
+        return None;
+    }
+    let mut candidates = others.filter_map(|name| {
+        let names = named_parties::tokens(name);
+        let topic = rest
+            .strip_prefix(names.as_slice())
+            .or_else(|| rest.strip_prefix(names.get(..1)?))?;
+        if topic.len() < 3
+            || !matches!(
+                topic[0].as_str(),
+                "what" | "how" | "whether" | "where" | "why" | "which" | "who" | "about"
+            )
+        {
+            return None;
+        }
+        Some((name, topic.join(" ")))
+    });
+    let result = candidates.next()?;
+    candidates.next().is_none().then_some(result)
+}
+
+pub(super) fn speak(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (listener, topic) = target(
+        &scene.speaker,
+        scene.present_helpers.iter().map(String::as_str),
+        draft,
+    )?;
+    if !scene.visit_listeners.iter().any(|n| n == listener) {
+        return None;
+    }
+    // Only the topic given on this turn. Earlier private instructions and
+    // the partner's private observations aren't shared by making this request.
+    let first = listener.split_whitespace().next()?;
+    // Give the model the topic in direct address. Naming the addressee
+    // in both the prompt and its subject can turn a simple question into
+    // "what do you think you think" or a question about someone else.
+    let mut direct: Vec<_> = topic.split_whitespace().collect();
+    if matches!(direct.get(1), Some(&("he" | "she" | "they"))) {
+        direct[1] = "you";
+        if let Some(verb) = direct.get_mut(2) {
+            *verb = match *verb {
+                "thinks" => "think",
+                "wants" => "want",
+                "knows" => "know",
+                "sees" => "see",
+                "prefers" => "prefer",
+                "is" => "are",
+                "has" => "have",
+                other => other,
+            };
+        }
+    }
+    if let Some(i) = direct
+        .windows(2)
+        .position(|p| p[0] == "we" && matches!(p[1], "should" | "can" | "could" | "would"))
+    {
+        direct.swap(i, i + 1);
+    }
+    let subject = direct.join(" ");
+    let collective = direct.contains(&"we");
+    let schema = json!({"type":"object","properties":{"question":{"type":"string","maxLength":160}},
+        "additionalProperties":false,"required":["question"]});
+    for instruction in [
+        "Ask them in your own words.",
+        "Use the topic words, changing he or she to you.",
+    ] {
+        let prompt = format!(
+            "You are {}. You offered to speak first on a visit. Ask the person beside you one short, natural question. The player wants you to find out {}. {} Keep the same words including we should or should we for a joint decision. Otherwise address the listener as you. No names, answers or stage directions.",
+            scene.speaker,
+            json!(subject),
+            instruction
+        );
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            schema: Some(schema.clone()),
+            prompt,
+            max_tokens: 64,
+        })
+        .ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let q = parsed["question"].as_str()?.trim();
+        let q = q
+            .strip_prefix(first)
+            .and_then(|s| s.strip_prefix(','))
+            .unwrap_or(q)
+            .trim();
+        let normal = q
+            .replace(" do we should ", " should we ")
+            .replace(" do we could ", " could we ");
+        let q = normal.as_str();
+        let Some(stem) = q.strip_suffix('?') else {
+            continue;
+        };
+        let words = named_parties::tokens(stem);
+        if stem.contains(['?', '!', '.', ':', ';', '*', '"', '“', '”'])
+            || stem.chars().any(char::is_control)
+            || !(4..=30).contains(&words.len())
+            || !matches!(
+                words[0].as_str(),
+                "can"
+                    | "would"
+                    | "could"
+                    | "what"
+                    | "why"
+                    | "where"
+                    | "is"
+                    | "which"
+                    | "who"
+                    | "do"
+                    | "does"
+                    | "how"
+                    | "did"
+                    | "have"
+                    | "are"
+            )
+            || words.iter().any(|w| w.eq_ignore_ascii_case(first))
+            || words
+                .iter()
+                .filter(|w| matches!(w.as_str(), "think" | "thinks"))
+                .count()
+                > 1
+            || (collective
+                && !(words.iter().any(|s| s == "we" || s == "us")
+                    && (!direct.contains(&"should")
+                        || words.iter().any(|w| w == "should" || w == "could"))))
+            || (!collective && !words.iter().any(|s| s == "you" || s == "your"))
+            || !words.iter().any(|w| {
+                w.len() >= 4
+                    && !matches!(
+                        w.as_str(),
+                        "what"
+                            | "about"
+                            | "that"
+                            | "your"
+                            | "they"
+                            | "where"
+                            | "which"
+                            | "whether"
+                            | "with"
+                            | "think"
+                            | "want"
+                    )
+                    && topic.split_whitespace().any(|s| s == w)
+            })
+        {
+            continue;
+        }
+        let line = format!(
+            "{first}, {}{}",
+            q.chars().next()?.to_lowercase(),
+            q.get(1..)?
+        );
+        return Some(format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        ));
+    }
+    None
+}
+
+/// "What do you think?" continues the companion's actual question, but
+/// never imports it into a new audience or changes the player's wording.
+pub(super) fn respond(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = scene.question_for_me.as_deref()?;
+    let prompt = draft.trim();
+    let body = prompt
+        .split_once(',')
+        .and_then(|(name, rest)| {
+            let first = scene.speaker.split_whitespace().next()?;
+            (name.eq_ignore_ascii_case(first) || name.eq_ignore_ascii_case(&scene.speaker))
+                .then_some(rest.trim())
+        })
+        .unwrap_or(prompt);
+    let terms = named_parties::tokens(body);
+    if !body.ends_with('?')
+        || terms.is_empty()
+        || terms.len() > 9
+        || !terms.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "and"
+                    | "so"
+                    | "well"
+                    | "your"
+                    | "you"
+                    | "yours"
+                    | "do"
+                    | "would"
+                    | "what"
+                    | "which"
+                    | "of"
+                    | "that"
+                    | "this"
+                    | "about"
+                    | "for"
+                    | "us"
+                    | "then"
+                    | "it"
+                    | "make"
+                    | "think"
+                    | "say"
+                    | "choose"
+                    | "prefer"
+                    | "answer"
+                    | "thoughts"
+                    | "take"
+                    | "opinion"
+                    | "how"
+                    | "feel"
+                    | "decide"
+                    | "me"
+                    | "agree"
+                    | "pick"
+                    | "one"
+            )
+        })
+    {
+        return None;
+    }
+    let subject = named_parties::tokens(question);
+    let anchor = |w: &str| {
+        w.len() >= 4
+            && ![
+                "what", "about", "that", "your", "they", "where", "which", "whether", "with",
+                "think", "want", "wants", "have", "would", "could", "should", "when", "from",
+                "does", "will", "them", "this", "here", "there",
+            ]
+            .contains(&w)
+    };
+    let anchors: Vec<_> = subject.iter().filter(|word| anchor(word)).collect();
+    if anchors.is_empty() {
+        return None;
+    }
+    // Dialogue from the opening is not an example response. Feeding it back
+    // to the small model can make it repeat the opening instead of answering.
+    let known = named_parties::tokens(&format!(
+        "{} {}",
+        scene.own_persona,
+        scene.current_place.as_deref().unwrap_or_default()
+    ));
+    let setting = scene
+        .current_place
+        .as_deref()
+        .unwrap_or_default()
+        .split(['“', '"'])
+        .next()
+        .unwrap_or_default();
+    let self_name = scene.speaker.split_whitespace().next()?;
+    let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
+        "reply":{"type":"string","pattern":r"^(I'd try |I'd ask |I would ask |I don't know |I need |I'd rather |We could |I can't tell |Let's )[A-Za-z][^.!?\n]{6,118}\.$"}}});
+    for guide in [
+        "Give your opinion or suggest a next step.",
+        "Explain what you would need before choosing.",
+    ] {
+        let prompt = format!(
+            "You play {}. Your outlook: {}. Here is what is in front of you: {}. The visitor wants your answer to the question you heard. {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
+            scene.speaker,
+            json!(scene.own_persona),
+            json!(setting),
+            guide,
+            json!(anchors),
+            json!(question)
+        );
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(schema.clone()),
+            max_tokens: 80,
+        })
+        .ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let line = parsed["reply"].as_str()?.trim();
+        let words = named_parties::tokens(line);
+        if !spoken_question::displayable_speech(line, &scene.own_persona)
+            || line.contains(['*', '"', ':', '\n', '“', '”'])
+            || !(4..=35).contains(&words.len())
+            || !words.iter().any(|s| anchor(s) && subject.contains(s))
+            || words.iter().any(|s| {
+                matches!(
+                    s.as_str(),
+                    "saw"
+                        | "did"
+                        | "already"
+                        | "decided"
+                        | "promised"
+                        | "told"
+                        | "agreed"
+                        | "watched"
+                        | "chose"
+                        | "gave"
+                        | "heard"
+                )
+            })
+            || words.windows(2).any(|pair| {
+                matches!(
+                    pair[0].as_str(),
+                    "the" | "a" | "an" | "this" | "that" | "other"
+                ) && anchor(&pair[1])
+                    && !subject.contains(&pair[1])
+                    && !known.contains(&pair[1])
+            })
+            || words.windows(3).any(|p| {
+                matches!(p[0].as_str(), "the" | "a" | "an")
+                    && known.contains(&p[1])
+                    && anchor(&p[2])
+                    && !known.contains(&p[2])
+                    && !subject.contains(&p[2])
+            })
+            || words.iter().any(|w| w.eq_ignore_ascii_case(self_name))
+            || line.eq_ignore_ascii_case(question)
+        {
+            continue;
+        }
+        return Some(format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        ));
+    }
+    // Keep the alternative inside this exchange. Let the listener decide
+    // whether to seek the source or propose another check. Nothing is done yet.
+    let mut options = vec![
+        "I'd like to see it for myself before I make that call.".to_owned(),
+        "I don't want to decide for someone else. Can we ask them first?".to_owned(),
+    ];
+    if let Some(noun) = subject.windows(3).find(|p| {
+        p[0] == "the"
+            && anchor(&p[1])
+            && matches!(
+                p[2].as_str(),
+                "wants" | "thinks" | "wishes" | "prefers" | "means" | "intended" | "intends"
+            )
+    }) {
+        options.insert(
+            0,
+            format!(
+                "I'd rather ask the {} than guess. What caught your eye?",
+                noun[1]
+            ),
+        );
+    } else if subject[0] == "which"
+        && subject
+            .get(1)
+            .is_some_and(|item| anchor(item) && known.contains(item))
+    {
+        let item = &subject[1];
+        options.insert(
+            0,
+            format!("Could we try each {item} in turn? I'd like to compare them first."),
+        );
+    }
+    let prompt = format!(
+        "You are {}. {} Someone asked you {}. Pick your own next step. Keep the decision open. Select one line from {}.",
+        scene.speaker,
+        scene.own_persona,
+        json!(question),
+        json!(options)
+    );
+    let schema = json!({"type":"object","additionalProperties":false,"required":["choice"],"properties":{"choice":{"enum":options}}});
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        schema: Some(schema),
+        max_tokens: 64,
+    })
+    .ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let line = parsed["choice"].as_str()?;
+    options.iter().any(|s| s == line).then(|| {
+        format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        )
+    })
+}

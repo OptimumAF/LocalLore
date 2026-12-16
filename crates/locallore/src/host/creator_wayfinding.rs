@@ -80,6 +80,10 @@ pub struct WayfindingScene {
     pub exits: Vec<(String, Vec<String>)>,
     #[serde(skip)]
     pub present_helpers: Vec<String>,
+    #[serde(skip)]
+    pub visit_listeners: Vec<String>,
+    #[serde(skip)]
+    pub question_for_me: Option<String>,
     pub props: Vec<(String, Vec<String>)>,
     pub evidence: Vec<String>,
     #[serde(skip)]
@@ -574,6 +578,19 @@ impl Host {
         let shared = |e: &crate::contracts::AcceptedEvent| {
             e.witnesses().contains(&seed.player) && audience.is_subset(e.witnesses())
         };
+        // Only the most recent turn can supply an implicit question. All
+        // current listeners must also have witnessed that exact line.
+        let question_for_me = engine.receipts().last().and_then(|receipt| {
+            let event = receipt.events().last()?;
+            let Effect::Said(line) = event.outcome() else { return None };
+            if !shared(event) || line.speaker == speaker || !engine.visiting_companion(&line.speaker) {
+                return None;
+            }
+            let (address, question) = line.text.split_once(',')?;
+            let first = character.speaker.split_whitespace().next()?;
+            (address.eq_ignore_ascii_case(first) && question.ends_with('?'))
+                .then(|| question.trim().to_owned())
+        });
         let last_shared_movement = engine
             .receipts()
             .iter()
@@ -802,6 +819,15 @@ impl Host {
             here: here_name,
             exits,
             present_helpers,
+            question_for_me,
+            visit_listeners: if engine.visiting_companion(speaker) {
+                listeners
+                    .iter()
+                    .filter_map(|id| engine.state().actors.get(id).map(|a| a.name.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
             props,
             evidence,
             recent,

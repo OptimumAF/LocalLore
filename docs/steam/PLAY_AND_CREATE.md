@@ -8,6 +8,8 @@ After scrolling back, choose **Jump to latest** to return to the newest exchange
 
 When the game asks which meaning to use, choose **Edit wording** or press **Escape** in the composer to return to your draft. Your words, selection and audience stay in place until you decide how to continue.
 
+Each speaker has their own draft. After switching speakers, use **Copy my draft for …** to bring your wording into an empty composer. If the new speaker already has a draft, use **Return to my draft for …** to reopen the earlier one. Check the audience shown before choosing **Send**.
+
 Use **Settings → Reading → Text size** to enlarge the reader. In a narrow window at 150% or 200%, character and opening controls move below the title. You can scroll the header if its controls extend past the visible area, and **Skip to reply** moves keyboard focus to the draft.
 
 **Quit and pick up tomorrow.** Let the current reply finish, leave your next question in the composer, then close the game. For Steam Offline Mode, wait until Steam shows **Play** for LocalLore before exiting or restarting Steam. When you reopen it, choose the same profile and **Library → Continue**. If the game reports that its worker stopped but the window stayed open, choose **Retry close**. If the window still stays open, include the exact notice and whether you closed Steam first in your support report.

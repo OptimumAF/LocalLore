@@ -83,10 +83,16 @@ fn considered_advice(
     scene: &WayfindingScene,
     draft: &str,
     action: &str,
+    conditional: bool,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prompt=format!("You are {}. {} Situation: {}. Facts you can use: {}. Recent words: {}. Question: {}. They are weighing the evidence for a choice. Decide whether they should wait, leave the choice reversible, or check first. Propose one concrete way to learn what the evidence means. Mention a person, object or place FROM THE SCENE. Do not discuss availability, repeat their decision or invent facts. Speak directly, as one short suggestion.",
-        scene.speaker, scene.own_persona, json!(scene.opening_evidence),json!(scene.evidence),json!(scene.recent),json!(draft));
+    let prompt = if conditional {
+        format!("Speak as {}. {}. Recent shared conversation: {}. Here: {}. The player asks {}. You cannot assume anyone must {}. Suggest one small practical check before anyone decides. Use a concrete detail from your own recent work. Speak in your voice. Do not invent a rule, people, supplies or a result. Give only a short suggestion beginning I'd or Could we.",
+            scene.speaker, scene.own_persona, json!(scene.recent), json!(scene.current_place), json!(draft), json!(action))
+    } else {
+        format!("You are {}. {} Situation: {}. Facts you can use: {}. Recent words: {}. Question: {}. They are weighing the evidence for a choice. Decide whether they should wait, leave the choice reversible, or check first. Propose one concrete way to learn what the evidence means. Mention a person, object or place FROM THE SCENE. Do not discuss availability, repeat their decision or invent facts. Speak directly, as one short suggestion.",
+        scene.speaker, scene.own_persona, json!(scene.opening_evidence),json!(scene.evidence),json!(scene.recent),json!(draft))
+    };
     let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:92,
         schema:Some(json!({"type":"object","additionalProperties":false,"required":["stance","text"],
             "properties":{"stance":{"enum":["wait","provisional","check"]},
@@ -166,6 +172,32 @@ fn considered_advice(
             && !target.contains(w)
     }) {
         return None;
+    }
+    if conditional {
+        // A suggestion must add a grounded next step, never a new obligation.
+        if [
+            " must ",
+            " need to ",
+            " have to ",
+            " required ",
+            " will ",
+            " already ",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+            || lower.contains(&action.to_lowercase())
+            || !named.iter().any(|word| {
+                word.len() > 3
+                    && !target.contains(word)
+                    && scene
+                        .recent
+                        .iter()
+                        .any(|heard| named_parties::tokens(heard).contains(word))
+            })
+        {
+            return None;
+        }
+        return Some(format!("I wouldn't assume anyone has to {action}. {line}"));
     }
     Some(format!("{stance} {line}"))
 }
@@ -263,7 +295,7 @@ fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(
 // Asking whether an option would be compulsory is neither a request to do
 // it nor a lookup about a named object. Preserve the player's own description
 // of the possible cost. Never turn the condition into a fact or a promise.
-fn conditional_requirement(speaker: &str, draft: &str) -> Option<[String; 2]> {
+fn conditional_requirement<'a>(speaker: &str, draft: &'a str) -> Option<(&'a str, [String; 2])> {
     let question = opening_question::question_for_speaker(speaker, draft)?;
     if question.contains(['“', '”', '"', ':']) {
         return None;
@@ -316,10 +348,10 @@ fn conditional_requirement(speaker: &str, draft: &str) -> Option<[String; 2]> {
         "i" | "we" | "you" => "Let's check the terms before we commit.",
         _ => "I'd explain what we know and ask what they want to do.",
     };
-    Some([
+    Some((action, [
         format!("I wouldn't assume anyone has to {action}. {advice}"),
         format!("Before anyone has to {action}, I'd ask who sets that condition. I can't decide it for them."),
-    ])
+    ]))
 }
 
 pub(super) fn decision_answer(
@@ -341,8 +373,15 @@ pub(super) fn decision_answer(
     {
         return None;
     }
-    if let Some(action) = advice.filter(|_| inspection.is_none() && consultation.is_none()) {
-        if let Some(line) = considered_advice(scene, draft, action, &mut generate) {
+    if let Some(action) = requirement
+        .as_ref()
+        .map(|(action, _)| *action)
+        .or(advice)
+        .filter(|_| inspection.is_none() && consultation.is_none())
+    {
+        if let Some(line) =
+            considered_advice(scene, draft, action, requirement.is_some(), &mut generate)
+        {
             if let Some(answer) =
                 checked_advice(draft, &line, "Ask for a decision", profile, &checked)
             {
@@ -434,7 +473,7 @@ pub(super) fn decision_answer(
                 format!("Check with {person} first. Let them say what they want passed on."),
             ]
         }
-    } else if let Some(lines) = requirement {
+    } else if let Some((_, lines)) = requirement {
         lines
     } else if personal_choice {
         [

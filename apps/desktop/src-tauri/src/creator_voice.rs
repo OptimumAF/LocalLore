@@ -587,6 +587,36 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
+            // A group preview may consist of speech alone. Use the engine's
+            // recall lookup, but never forward a private reply to the group.
+            // Resolve the exact source again through the full audience.
+            if !listeners.is_empty() && draft.trim_end().ends_with('?')
+                && original.as_ref().is_some_and(|p|p.last_effect.is_none() && !p.witnessed_reply && !p.practical && !p.earns_ending)
+            {
+                let basis = host.creator_checked_dialogue_record(&session, &scope, revision, &speaker, &[], &draft, None)
+                    .filter(|e|e.title=="Witness recalls demonstration")
+                    .and_then(|e|e.agreement);
+                if let Some(source) = basis {
+                    let movement = scene.shared_demonstrations.iter()
+                        .find(|(at,_)|*at==source).map(|(_,s)|s.as_str());
+                    let Some(text) = personal_voice::group_recall(&draft, movement, |r|attempt.generate(r)) else {
+                        return fallback(Fallback::Grounded);
+                    };
+                    let label = "Ask what the group witnessed";
+                    if current() && host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, &text,
+                        Some(locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile:Some(profile.clone())
+                        }),
+                    ).is_some_and(|e|e.title=="Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text, label:label.into()},
+                            model_profile:profile,
+                        };
+                    }
+                    return fallback(Fallback::Grounded);
+                }
+            }
             if let Some(answer) = personal_voice::take_floor(
                 &scene, &draft, listeners.len(), &profile, |request| attempt.generate(request),
                 |text, label| host.creator_checked_dialogue_record(

@@ -1753,13 +1753,32 @@ pub fn project_with_suggestion(
         }
     }
     remaining.sort_by_key(|(source, _)| std::cmp::Reverse(*source));
+    // Only the invitation itself can have created this implicit goal.
+    // Preserve any independently stated goal, even if the same person joined.
+    let visiting = player_focus.and_then(|(direction, goal)| {
+        let (id, partner) = direction.partners.iter().find(|(id, partner)| {
+            partner.source == goal.source
+                && partner.terms == goal.title
+                && &partner.location == location
+                && engine.visiting_companion(id)
+        })?;
+        let companion = &state.actors.get(id)?.name;
+        let purpose = partner
+            .terms
+            .split_once(" to ")
+            .map(|(_, purpose)| purpose.trim());
+        Some(match purpose.filter(|text| !text.is_empty()) {
+            Some(purpose) => format!("Visit with {companion} to {purpose}"),
+            None => format!("Visit with {companion}"),
+        })
+    });
     Ok(Some(EpisodeRecap {
         scope: engine.scope().clone(),
         revision: engine.revision(),
         location: location.clone(),
         speaker: last_speaker.map(|a| a.name.clone()),
-        goal: player_focus
-            .map(|(_, g)| g.title.clone())
+        goal: visiting
+            .or_else(|| player_focus.map(|(_, g)| g.title.clone()))
             .or_else(|| watch.map(|w| w.name.clone()))
             .or_else(|| assignment.map(|j| j.name.clone()))
             .or_else(|| goal.map(|g| g.title.clone())),

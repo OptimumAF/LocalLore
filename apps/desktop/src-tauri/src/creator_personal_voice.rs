@@ -6,6 +6,145 @@ use locallore::host::creator_voice::WayfindingScene;
 #[path = "creator_witness_voice.rs"]
 mod witness_voice;
 
+/// The same speaker who volunteered can give their account. Do not turn
+/// readiness into a transfer, a new witness, or another character's words.
+pub(super) fn take_floor(
+    scene: &WayfindingScene,
+    draft: &str,
+    listeners: usize,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, who, line) = scene.personal_words.as_ref()?;
+    if who != &scene.speaker || draft.contains(['?', '"', '“', '”', ';']) {
+        return None;
+    }
+    let ready = line.strip_prefix("I'm ready to ")?;
+    let (address, request) = draft.trim().split_once(',')?;
+    let first = who.split_whitespace().next()?;
+    if !address.eq_ignore_ascii_case(first) && !address.eq_ignore_ascii_case(who) {
+        return None;
+    }
+    let request = request.trim().to_lowercase();
+    let act = [
+        "go ahead and ",
+        "go ahead. ",
+        "go ahead, ",
+        "please ",
+        "your turn. ",
+    ]
+    .into_iter()
+    .find_map(|lead| request.strip_prefix(lead))
+    .unwrap_or(&request);
+    let action = named_parties::tokens(act);
+    let planned = named_parties::tokens(ready);
+    let verb = action.first()?;
+    if !matches!(
+        verb.as_str(),
+        "show" | "describe" | "explain" | "tell" | "share" | "say"
+    ) || planned.first() != Some(verb)
+        || act
+            .trim_end_matches(['.', '!'])
+            .contains(['.', '!', ',', '\n'])
+        || action.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "not"
+                    | "never"
+                    | "unless"
+                    | "later"
+                    | "if"
+                    | "and"
+                    | "after"
+                    | "before"
+                    | "instead"
+                    | "without"
+                    | "except"
+            )
+        })
+        || (listeners == 0
+            && scene.present_helpers.iter().any(|name| {
+                name.split_whitespace()
+                    .next()
+                    .is_some_and(|n| action.iter().any(|s| n.eq_ignore_ascii_case(s)))
+            }))
+    {
+        return None;
+    }
+    let shared_subject = planned.iter().skip(1).any(|s| {
+        s.len() >= 3
+            && !matches!(
+                s.as_str(),
+                "the"
+                    | "now"
+                    | "your"
+                    | "own"
+                    | "this"
+                    | "that"
+                    | "you"
+                    | "with"
+                    | "words"
+                    | "what"
+                    | "how"
+            )
+            && action.contains(s)
+    });
+    if !shared_subject {
+        return None;
+    }
+    let facts = format!(
+        "{} {}",
+        scene.own_persona,
+        scene.current_place.as_deref().unwrap_or_default()
+    );
+    let known = named_parties::tokens(&facts);
+    let prompt=format!("You are {}. Background: {}. You said {}. Your visitor says {}. It's your turn to speak. Describe one specific detail in your own words, directly to those listening. Do not give the visitor a task. No handover, narration, or guesses about other people.",who,json!(facts),json!(line),json!(draft));
+    let schema = json!({"type":"object","additionalProperties":false,"required":["text"],"properties":{
+        "text":{"type":"string","pattern":r"^(Look at |Notice |Here is |See |I |My |The |When I |Watch )[A-Za-z][^.!?\n]{5,116}\.$"}
+    }});
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        schema: Some(schema),
+        max_tokens: 80,
+    })
+    .ok()?;
+    let reply = spoken_question::spoken_reply(&raw, draft, who)?;
+    let words = named_parties::tokens(&reply);
+    if words.iter().any(|s| {
+        s.eq_ignore_ascii_case(first)
+            || matches!(
+                s.as_str(),
+                "handed" | "gave" | "passed" | "will" | "already" | "promised" | "ready" | "agreed"
+            )
+    }) || !words.iter().any(|s| {
+        s.len() >= 4
+            && known.contains(s)
+            && !action.contains(s)
+            && !matches!(
+                s.as_str(),
+                "that"
+                    | "this"
+                    | "your"
+                    | "what"
+                    | "want"
+                    | "need"
+                    | "have"
+                    | "here"
+                    | "with"
+                    | "will"
+                    | "they"
+                    | "from"
+                    | "them"
+            )
+    }) || !spoken_question::displayable_speech(&reply, &scene.own_persona)
+    {
+        return None;
+    }
+    accepted_words(draft, reply, Some(*source), profile, &checked)
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,

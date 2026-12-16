@@ -587,6 +587,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
+            if let Some(answer) = personal_voice::take_floor(
+                &scene, &draft, listeners.len(), &profile, |request| attempt.generate(request),
+                |text, label| host.creator_checked_dialogue_record(
+                    &session, &scope, revision, &speaker, &listeners, text,
+                    Some(locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
+                    }),
+                ).map(|e| e.title),
+            ) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
             let follow = visit_question::respond(&scene, &draft, |r| attempt.generate(r))
                 .map(|text| (text, "Answer the question I heard"))
                 .or_else(|| consult_later::answer(&scene, &draft, |r| attempt.generate(r))

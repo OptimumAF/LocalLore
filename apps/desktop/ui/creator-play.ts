@@ -111,29 +111,52 @@ export function creatorWrittenDestination(
     const travel = clauses[1].trim();
     const following = clauses[2].trim();
     if (/^(?:actually\b|unless\b|if\b|on second thought\b)/iu.test(following)) return;
-    const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:visit|approach)\s+)(.+)$/iu.exec(travel);
+    // The player may lead with an already agreed companion. Resolve that
+    // person here too so "Cora and I" can never imply her consent.
+    const pair = /^([^,;!?]+?)\s+and\s+I\s+(.+)$/iu.exec(travel);
+    const depart = pair ? pair[2] : travel;
+    const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come|make my way|make our way)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:head for|visit|approach|go see|go find)\s+)(.+)$/iu.exec(depart);
     if (!intent) return;
-    const matchPlace = (name: string) => {
-        const label = normalize(name).replace(/^the /u, "");
-        const matches = destinations.filter(({ placeId, place, name }) =>
-            placeId && [place, name].some(value => normalize(value).replace(/^the /u, "") === label));
-        return new Set(matches.map(person => person.placeId)).size === 1 ? matches[0] : undefined;
+    const target = intent[1];
+    if (/^(?:if|unless|when)\b/iu.test(target)) return;
+    const bare = (s: string) => normalize(s).replace(/^the /u, "");
+    const matchPlace = (text: string, purpose = "") => {
+        const label = bare(text);
+        if (!label) return;
+        const exact = destinations.filter(({ placeId, place, name }) =>
+            placeId && (bare(place) === label || bare(name) === label));
+        if (exact.length) {
+            return new Set(exact.map(p => p.placeId)).size === 1 ? exact[0] : undefined;
+        }
+        // Use cast and route names, never a substring of an arbitrary word.
+        // A short place (e.g. "the hall") may name multiple exits. The
+        // addressee of a conversation can distinguish them, not a guess.
+        const called = (person: CreatorActor) => bare(person.name).split(" ")[0];
+        const places = destinations.filter(p => p.placeId && bare(p.place).endsWith(" " + label));
+        const people = destinations.filter(p => p.placeId && called(p) === label);
+        const matches = [...places, ...people];
+        if (!matches.length || present.some(p =>
+            called(p) === label || bare(p.name) === label ||
+            bare(p.place) === label || bare(p.place).endsWith(" " + label))) return;
+        if (new Set(matches.map(p => p.placeId)).size === 1) return matches[0];
+        const recipient = /^(?:ask|meet|tell|see|find|speak to|talk to|talk with)\s+(.+)$/iu.exec(purpose)?.[1];
+        if (!recipient || people.length) return;
+        const subject = normalize(recipient);
+        const named = places.filter(p => bare(p.name) !== bare(p.place) &&
+            [bare(p.name), called(p)].some(n => subject === n || subject.startsWith(n + " ")));
+        return new Set(named.map(p => p.placeId)).size === 1 ? named[0] : undefined;
     };
-    const exact = matchPlace(intent[1]);
-    if (exact) return { ...exact, purpose: following };
-    const solo = /^(.+?)\s+(?:alone|on my own|by myself)$/iu.exec(intent[1]);
-    if (solo) {
-        const destination = matchPlace(solo[1]);
-        if (destination) return { ...destination, purpose: following, alone: true };
-    }
-    if (/\b(if|unless|when|before|after|or)\b/iu.test(intent[1])) return;
-    const parts = /^(.+?)(?:\s+with\s+(.+?))?(?:\s+(?:to|so i can)\s+(.+))?$/iu.exec(intent[1]);
-    if (!parts) return;
-    const destination = matchPlace(parts[1]);
+    const full = matchPlace(target);
+    if (full && !pair) return { ...full, purpose: following };
+    if (/\b(if|unless|when|before|after|or|instead|provided|until)\b/iu.test(target)) return;
+    const parts = /^(.+?)(?:\s+with\s+(.+?)|\s+(alone|on my own|by myself))?(?:\s+(?:to|so i can)\s+(.+))?$/iu.exec(target);
+    if (!parts || (pair && (parts[2] || parts[3]))) return;
+    const destination = full ?? matchPlace(parts[1], parts[4]);
     if (!destination) return;
+    const companion = pair?.[1] ?? parts[2];
     let needsConsent: string | undefined;
-    if (parts[2]) {
-        const named = normalize(parts[2]);
+    if (companion) {
+        const named = normalize(companion);
         const matches = present.filter(person =>
             [person.name, person.name.split(/\s+/u)[0]].some(name => normalize(name) === named));
         if (matches.length !== 1) return;
@@ -142,8 +165,8 @@ export function creatorWrittenDestination(
         if (terms?.role !== "companion" && !(terms?.role === "visiting" && terms.home === destination.placeId))
             needsConsent = person.name;
     }
-    const purpose = parts[3] ? draft.trim().slice(travel.lastIndexOf(parts[3])) : following;
-    return { ...destination, purpose, needsConsent };
+    const purpose = parts[4] ? draft.trim().slice(travel.lastIndexOf(parts[4])) : following;
+    return { ...destination, purpose, needsConsent, alone: parts[3] ? true : undefined };
 }
 
 /** A named trip can be checked now. The ownership clause can wait in the

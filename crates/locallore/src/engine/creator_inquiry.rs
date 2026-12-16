@@ -883,6 +883,22 @@ impl Engine {
             }
         }
         let input = scoped_question(draft, &actor.name)?;
+        if recipe.observer_report_recall() {
+            if let Some((agreement, lines)) = self
+                .state
+                .creator
+                .as_ref()
+                .and_then(|state| state.player_view_recall(speaker, audience, &input))
+            {
+                return Some(ScopedInquiry {
+                    lines,
+                    title: "Recalls the player’s view",
+                    agreement,
+                    control_report: None,
+                    record_detail: None,
+                });
+            }
+        }
         if recipe.inspection_without_assumed_role() {
             if let Some((agreement, lines)) =
                 self.inspection_setup_question(speaker, audience, &input)

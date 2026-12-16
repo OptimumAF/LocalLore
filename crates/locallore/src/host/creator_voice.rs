@@ -2255,6 +2255,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                                     | "Own suggestion recalled"
                                     | "Helper’s next choice"
                                     | "Recalls the player’s trial sighting"
+                                    | "Recalls the player’s view"
                                     | "Sighting account unavailable"
                                     | "What the trial can show"
                                     | "Observer recalls their own check"

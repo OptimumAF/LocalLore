@@ -104,6 +104,75 @@ fn agreement(p: &Plan, view: &PlayerView) -> String {
 }
 
 impl CreatorState {
+    /// Asking the operator to recall the other end is not a new sighting.
+    /// Bind to the latest matching trial before checking its listeners. An
+    /// older public quote must not stand in for a newer private reading.
+    pub(crate) fn player_view_recall(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        input: &[String],
+    ) -> Option<(Option<u64>, Vec<String>)> {
+        if !any(input, "what recall remember remind repeat")
+            || any(input, "would should if instead promise")
+            || ![
+                "did i report",
+                "did i tell you",
+                "did i say",
+                "i reported",
+                "i told you",
+                "i said",
+                "my report",
+                "my reading",
+                "my account",
+            ]
+            .iter()
+            .any(|phrase| contains(input, phrase))
+        {
+            return None;
+        }
+        let (trial, view) = self.practical.finished.iter().rev().find_map(|trial| {
+            let view = trial.plan.observer.as_ref()?;
+            (contains(input, &view.position) || contains(input, "my end")).then_some((trial, view))
+        })?;
+        let unavailable = || {
+            Some((None, vec![
+            "I can't give that account to this group. Let's check with the people who heard it.".into()
+        ]))
+        };
+        if trial.plan.operator != speaker || !trial.plan.audience.contains(speaker) {
+            return None;
+        }
+        if !audience.is_subset(&trial.plan.audience) {
+            return unavailable();
+        }
+        let Some(report) = &trial.player_account else {
+            return Some((
+                Some(trial.source),
+                vec![format!(
+                    "I watched from the {}. I still need your account from the {}.",
+                    trial.plan.subject, view.position
+                )],
+            ));
+        };
+        if !report.listeners.contains(speaker) || !audience.is_subset(&report.listeners) {
+            return unavailable();
+        }
+        Some((
+            Some(report.source),
+            vec![
+                format!(
+                    "From the {} you told me, “{}” I didn't see that end myself.",
+                    view.position, report.statement
+                ),
+                format!(
+                    "You said, “{}” That's your reading from the {}. I was at the {}.",
+                    report.statement, view.position, trial.plan.subject
+                ),
+            ],
+        ))
+    }
+
     /// Only the operator and people present for the report can use it as shared
     /// context. The player's observation always remains attributed testimony.
     pub(crate) fn observer_account(

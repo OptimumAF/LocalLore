@@ -315,7 +315,7 @@ pub(in super::super) fn answer(
         // surrounding action as context without making the named listener
         // into the character who is supposed to be speaking.
         let ask = excerpt.filter(|s| s.ends_with('?')).unwrap_or(draft);
-        format!("Writing game. Previous line: {}. Player's setup: {}. Request: {}. Invent something funny. First choose a NEW surprising image that fits the request in image. Then use it in one short line of actual dialogue or action in reply. Give the creative answer, not a comment on it.", json!(seed),json!(draft),json!(ask))
+        format!("Write one surprising line for the visitor's imaginary scene. Earlier line: {}. Full context: {}. Request: {}. Put an impossible, funny image into the action. Give actual dialogue when requested. Make something happen now. Only one sentence, no preamble.", json!(seed), json!(draft), json!(ask))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
@@ -324,8 +324,13 @@ pub(in super::super) fn answer(
     let schema = if explicit {
         schema
     } else {
+        let pattern = if excerpt.is_some_and(|s| s.ends_with('?')) {
+            r#"^(I |I'm |I’m |My |We |Let |Look |Come |Welcome |Watch |Hold |Don't |You )[^“”"*.!?\n]{6,96}[.!?]$"#
+        } else {
+            r#"^(The |A |An |I |My |We |Suddenly |Instead |Then |It )[^“”"*.!?\n]{6,100}[.!]$"#
+        };
         json!({"type":"object","additionalProperties":false,
-            "properties":{"image":{"type":"string","maxLength":36},"reply":schema["properties"]["reply"]},"required":["image","reply"]})
+            "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})
     };
     for pass in ["", " Try a different idea and keep it very short."] {
         let result = generate(Generation {

@@ -1,6 +1,7 @@
 //! Advice on consulting someone later is a decision for the current
 //! conversation. The proposed interviewee neither hears nor accepts a job.
 use super::*;
+use locallore::host::creator_voice::WayfindingScene;
 
 pub(super) fn answer(
     scene: &WayfindingScene,

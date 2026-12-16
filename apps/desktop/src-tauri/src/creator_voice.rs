@@ -209,6 +209,20 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => fallback(reason, None),
             };
         }
+        if let Some(motion) = &context.witnessed_signal {
+            let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
+            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+            let generated = spoken_question::signal_response(context.speaker(), &context.example_voice_direction(""),
+                motion, context.player_words(), |request| attempt.generate(request));
+            if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            return match generated {
+                Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile, presentation:None,
+                    suggested_lead:None, witnessed_event:context.remembered_event() },
+                Err(reason) => fallback(reason, None),
+            };
+        }
         if let Some((source, evidence)) = &context.witnessed_motion {
             let fallback = |reason| CreatorVoice::AuthoredFallback {
                 reason, text:None, witnessed_event:Some(*source),

@@ -1544,6 +1544,37 @@ pub(super) fn recount_contact(
         .then_some((text, "Recall the visual count"))
 }
 
+pub(super) fn signal_response(
+    speaker: &str,
+    direction: &str,
+    motion: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let speech = spoken_words(draft);
+    let prompt = format!(
+            "You are {}. {} You saw this: {}. The player says {}. Should you check when to respond to their signal (timing), try to see it from farther away (distance), or ask to rehearse it (practice)? Pick a next question without committing anyone.",
+            speaker, direction, json!(motion), json!(speech)
+        );
+    let raw = generate(request(
+        Role::Narrator,
+        prompt,
+        json!({"response":{"enum":["timing","distance","practice"]}}),
+        &["response"],
+    ))?;
+    let selection: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+    let question = match selection["response"]
+        .as_str()
+        .ok_or(Fallback::WordingRejected)?
+    {
+        "timing" => "Do I act the moment I see it, or wait for you to finish?",
+        "distance" => "Could we check whether I can see that from farther back?",
+        "practice" => "Can we try that once together before anyone relies on it?",
+        _ => return Err(Fallback::WordingRejected),
+    };
+    Ok(format!("I saw that {motion}. {question}"))
+}
+
 pub(super) fn respond_to_motion(
     scene: &WayfindingScene,
     draft: &str,
@@ -1642,25 +1673,14 @@ pub(super) fn respond_to_motion(
     if !speech.contains('?')
         && locallore::engine::Engine::counted_player_signal(draft).as_deref() == Some(motion)
     {
-        let prompt = format!(
-            "You are {} in {}. {} You saw this: {}. The player says {}. Should you check when to respond to their signal (timing), try to see it from farther away (distance), or ask to rehearse it (practice)? Pick a next question without committing anyone.",
-            scene.speaker, scene.here, scene.disposition, json!(motion), json!(speech)
-        );
-        let raw = generate(request(
-            Role::Narrator,
-            prompt,
-            json!({"response":{"enum":["timing","distance","practice"]}}),
-            &["response"],
-        ))
+        let line = signal_response(
+            &scene.speaker,
+            &scene.disposition,
+            motion,
+            draft,
+            &mut generate,
+        )
         .ok()?;
-        let selection: Value = serde_json::from_str(&raw).ok()?;
-        let question = match selection["response"].as_str()? {
-            "timing" => "Do I act the moment I see it, or wait for you to finish?",
-            "distance" => "Could we check whether I can see that from farther back?",
-            "practice" => "Can we try that once together before anyone relies on it?",
-            _ => return None,
-        };
-        let line = format!("I saw that {motion}. {question}");
         let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
         let text = format!("Open scene: {wire}");
         return (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some((

@@ -140,6 +140,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub witnessed_motion: Option<(u64, String)>,
     #[serde(skip)]
+    pub witnessed_signal: Option<String>,
+    #[serde(skip)]
     pub checked_trial: Option<String>,
     #[serde(flatten)]
     character: SharedCharacterContext,
@@ -2211,6 +2213,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut visit_invitation = None;
     let mut sourced_account = false;
     let mut witnessed_motion = None;
+    let mut witnessed_signal = None;
     let mut checked_trial = None;
     let mut protected = false;
     let mut authored_response = false;
@@ -2232,6 +2235,14 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             continue;
         }
         if let Effect::CreatorDialogue(effects) = event.outcome() {
+            // Voice-only recovery can use this turn's one visible action. Never
+            // derive a witnessed fact from uncommitted words or another audience.
+            if let [action] = effects.gameplay.as_slice() {
+                if action.title == "Visible demonstration" && !text.contains('?') {
+                    witnessed_signal = Engine::counted_player_signal(text)
+                        .filter(|motion| action.demonstration.as_ref() == Some(motion));
+                }
+            }
             observer_account_source = observer_account_source.or_else(|| {
                 effects
                     .gameplay
@@ -2497,6 +2508,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         spoken_scene,
         sourced_account,
         witnessed_motion,
+        witnessed_signal,
         checked_trial,
         comparison_exchange,
         observer_account_source,

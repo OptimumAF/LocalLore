@@ -180,8 +180,9 @@ function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
                         ) : null}
                         <small>
                             Event {source}
-                            {agreement !== undefined &&
-                                ` · Agreement ${agreement}`}
+                            {agreement !== undefined && (title === "Recalls the player’s view"
+                                ? <> · Account {agreement} <EarlierExchange event={agreement} label="Read the source" /></>
+                                : ` · Agreement ${agreement}`)}
                             {conduct?.account !== undefined && (
                                 <EarlierExchange
                                     event={conduct.account}

@@ -483,6 +483,76 @@ fn preference_line(option: &str, lead: &str) -> String {
     }
 }
 
+/// "Are you ready to … or do you need time?" offers a delay. Treat
+/// readiness as the speaker's preference, not permission to execute work.
+fn timing_options(scene: &WayfindingScene, draft: &str) -> Option<[String; 2]> {
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
+    if question.contains(['"', '“', '”', ':']) {
+        return None;
+    }
+    let lower = question.to_ascii_lowercase();
+    let (left, right) = lower.split_once(" or ")?;
+    let lead = [
+        "are you ready to ",
+        "would you like to ",
+        "do you want to ",
+        "would you rather ",
+        "will you ",
+        "could you ",
+        "can you ",
+    ]
+    .into_iter()
+    .find(|lead| left.starts_with(lead))?;
+    let act = question[lead.len()..left.len()].trim_end_matches([',', ' ']);
+    if act.is_empty()
+        || act.contains(',')
+        || act.len() > 112
+        || named_parties::tokens(act).iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "if" | "unless"
+                    | "instead"
+                    | "not"
+                    | "already"
+                    | "and"
+                    | "then"
+                    | "until"
+                    | "after"
+                    | "before"
+            )
+        })
+    {
+        return None;
+    }
+    let delay = [
+        "do you need ",
+        "would you like ",
+        "do you want ",
+        "would you prefer ",
+        "need ",
+    ]
+    .into_iter()
+    .find_map(|lead| right.strip_prefix(lead))?;
+    if !matches!(
+        delay,
+        "a minute"
+            | "a moment"
+            | "some time"
+            | "more time"
+            | "time"
+            | "a little time"
+            | "a bit more time"
+            | "a little more time"
+            | "a break"
+    ) {
+        return None;
+    }
+    Some([
+        format!("I'm ready to {}.", as_preference(act)),
+        format!("I'd like {delay}."),
+    ])
+}
+
 pub(super) fn offered_preference(
     scene: &WayfindingScene,
     draft: &str,
@@ -490,6 +560,17 @@ pub(super) fn offered_preference(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
+    if let Some([ready, pause]) = timing_options(scene, draft) {
+        let options = [ready, pause, "I'd rather not do that.".to_owned()];
+        let prompt=format!("You are {}. Your motives: {}. Your visitor asks {}. Decide for yourself whether you're ready, would like a pause or want to decline. Nothing has happened yet. Choose your reply.",scene.speaker,scene.own_persona,json!(draft));
+        let raw=generate(Generation {role:Role::Narrator, prompt, max_tokens:80,
+            schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"enum":options}},"required":["reply"]}))}).ok()?;
+        let result: Value = serde_json::from_str(&raw).ok()?;
+        let line = options
+            .iter()
+            .find(|s| Some(s.as_str()) == result["reply"].as_str())?;
+        return record_preference(draft, line, profile, checked);
+    }
     let (first, second, leads) = alternatives(draft)?;
     let visitor_choices = leads.iter().all(|lead| lead.ends_with("i "));
     if let Some([first_line, second_line]) = (!visitor_choices)

@@ -415,7 +415,6 @@ try {
         "set_context_window",
         { mode: "manual", tokens: 32768 },
     ]);
-    await contextMode.uncheck();
     await page.evaluate(() => {
         window.__TAURI_INTERNALS__ = {};
     });
@@ -439,12 +438,38 @@ try {
         await gemmaCard.getByText(gemma.notice, { exact: false }).count(),
         1,
     );
+    assert.equal(await contextMode.isDisabled(), true);
+    assert.equal(await slider.count(), 0);
+
+    const capped = { ...auto, max_tokens: 4096, supported_tokens: undefined };
+    await publish({
+        context_window: { ...capped, mode: "manual", requested_tokens: 8192 },
+    });
+    await refresh.click();
+    await page
+        .getByText("Requested: 8,192 tokens (Manual). In use: 4,096 tokens.")
+        .waitFor();
+    await page.getByText("The larger context window is still saved.").waitFor();
+    await page.getByText(/To save 4,096 tokens instead, choose Auto/).waitFor();
+    assert.equal(await contextMode.isEnabled(), true);
+    assert.equal(await slider.count(), 0);
+    assert.equal(await apply.isDisabled(), true);
+    await contextMode.uncheck();
+    assert.equal(await apply.isEnabled(), true);
     await contextMode.check();
-    assert.equal(
-        await slider.inputValue(),
-        "4096",
-        "manual initial value respects a 4K ceiling",
-    );
+    assert.equal(await apply.isDisabled(), true);
+    await contextMode.uncheck();
+    await apply.click();
+    await complete({ context_window: capped, operation_id: 15 });
+    await page
+        .getByText("Requested: 4,096 tokens (Auto). In use: 4,096 tokens.")
+        .waitFor();
+    assert.deepEqual((await commands()).at(-1), [
+        "set_context_window",
+        { mode: "auto" },
+    ]);
+    assert.equal(await contextMode.isDisabled(), true);
+    assert.equal(await page.getByText("The larger context window is still saved.").count(), 0);
     assert.equal(
         await page.evaluate(() => window.fixture.draft()),
         "Keep this private line.",

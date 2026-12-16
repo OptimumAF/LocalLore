@@ -171,7 +171,11 @@ impl Session {
         Ok(Self {
             _profile_lock: lock,
             workspace,
-            model: Arc::new(models::ModelManager::new(dir.join("models"), runtime)),
+            model: Arc::new(models::ModelManager::desktop(
+                dir.join("models"),
+                runtime,
+                dir.join(selected_story_preference::FILE_NAME),
+            )),
             permits: Arc::new(Semaphore::new(4)),
             archive: Arc::default(),
             label: format!("main-{epoch}"),
@@ -214,6 +218,31 @@ impl Session {
             "model_unload" => model_commands::model_unload_for_player(l, w, m).await,
             "model_cancel" => {
                 model_commands::model_cancel_for_player(l, w, m, arg!("operationId")).await
+            }
+            "set_context_window" => {
+                model_commands::apply_dialogue_setup(
+                    l,
+                    w,
+                    m,
+                    models::SetupRequest::Context(arg!("mode"), arg!("tokens")),
+                    None,
+                )
+                .await
+            }
+            "set_hardware_acceleration" => {
+                model_commands::change_model(
+                    l,
+                    w,
+                    m,
+                    models::ModelLoad::SetAcceleration(arg!("mode")),
+                )
+                .await
+            }
+            "retry_hardware_acceleration" => {
+                model_commands::change_model(l, w, m, models::ModelLoad::RetryAcceleration).await
+            }
+            "use_bundled_model" => {
+                model_commands::change_model(l, w, m, models::ModelLoad::Bundled).await
             }
             "player_preferences" => response(
                 player_preferences::player_preferences_for_player(

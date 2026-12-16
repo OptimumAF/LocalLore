@@ -872,6 +872,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 || matches!(effect.kind,locallore::engine::CreatorGameplayKind::Returned | locallore::engine::CreatorGameplayKind::Fulfilled | locallore::engine::CreatorGameplayKind::Learned | locallore::engine::CreatorGameplayKind::Applied) || effect.kind==locallore::engine::CreatorGameplayKind::Setback && effect.title!="Work still open") {
                 return fallback(Fallback::Grounded);
             }
+            if current_record.is_none() && !explicit_wait && !player_moves() {
+                if let Some(text) = wayfinding::practice_clause(&scene,&draft) {
+                    let label = "Propose this supervised attempt";
+                    let reading = attempt.generate(Generation {
+                        role: Role::Director, max_tokens: 20,
+                        prompt: format!("Player: {}. Are they trying the action {} now, or only discussing it? Refusal, quoted speech and conditions count as discussion.",json!(draft),json!(text)),
+                        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"act":{"enum":["attempt","discussion"]}},"required":["act"]})),
+                    }).ok().and_then(|raw|serde_json::from_str::<Value>(&raw).ok());
+                    if reading.is_some_and(|r|r["act"]=="attempt") && current()
+                        && checked_answer(text,label).is_some_and(|e|
+                        e.title=="Supervised trial offered" && e.kind==locallore::engine::CreatorGameplayKind::Proposed)
+                    {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text:text.into(),label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             let checked_work = |text: &str, label: &str| {
                 let spoken = checked_answer(text, label)?;
                 // An actor's latest job can be unrelated to the question.

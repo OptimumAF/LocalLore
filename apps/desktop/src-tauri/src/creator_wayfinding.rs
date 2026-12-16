@@ -203,6 +203,62 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
         && ((has("come") && (has("with") || has("along"))) || has("join") || has("accompany"))
 }
 
+/// Preserve a literal performed clause that follows a location or an aside.
+/// The caller will only accept an offer awaiting the keeper's supervision.
+pub(super) fn practice_clause<'a>(scene: &WayfindingScene, draft: &'a str) -> Option<&'a str> {
+    if draft.contains(['?', '"', '“', '”', ';', '!']) {
+        return None;
+    }
+    let draft = draft.trim().trim_end_matches('.');
+    let (prefix, action) = draft.rsplit_once([',', '.'])?;
+    let action = action.trim();
+    let introduction = tokens(prefix);
+    let words = tokens(action);
+    if !introduction
+        .iter()
+        .any(|w| matches!(w.as_str(), "at" | "by" | "near" | "beside" | "with" | "in"))
+        || introduction.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "i" | "we"
+                    | "if"
+                    | "unless"
+                    | "when"
+                    | "once"
+                    | "before"
+                    | "after"
+                    | "until"
+                    | "then"
+                    | "without"
+                    | "not"
+                    | "never"
+                    | "would"
+                    | "could"
+                    | "might"
+                    | "instead"
+                    | "don"
+                    | "t"
+                    | "won"
+                    | "pretend"
+            )
+        })
+        || !matches!(words.as_slice(), [subject,_,..] if subject=="i")
+    {
+        return None;
+    }
+    let mut matches = scene.props.iter().filter(|(name, _)| {
+        let name = tokens(name);
+        !name.is_empty() && words.windows(name.len()).any(|w| w == name)
+    });
+    let (_, ops) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    ops.iter()
+        .any(|op| tokens(op).first() == words.get(1))
+        .then_some(action)
+}
+
 /// A request to rehearse with a local tool is not permission to recruit
 /// a traveling companion, spend anything or perform the trial.
 pub(super) fn local_rehearsal(

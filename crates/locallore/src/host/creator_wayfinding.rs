@@ -28,6 +28,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub last_shared_movement: Option<String>,
     #[serde(skip)]
+    pub shared_demonstrations: Vec<(u64, String)>,
+    #[serde(skip)]
     pub surface_contact: Option<String>,
     #[serde(skip)]
     pub hypothetical_contact: Option<String>,
@@ -591,6 +593,26 @@ impl Host {
             (address.eq_ignore_ascii_case(first) && question.ends_with('?'))
                 .then(|| question.trim().to_owned())
         });
+        // Testimony can be heard later. Only the demonstration itself
+        // establishes that every current participant witnessed the act.
+        let shared_demonstrations = engine
+            .receipts()
+            .iter()
+            .rev()
+            .flat_map(|receipt| receipt.events().iter().rev())
+            .filter(|event| shared(event))
+            .filter_map(|event| match event.outcome() {
+                Effect::CreatorDialogue(fx) => fx.gameplay.iter().find_map(|effect| {
+                    effect
+                        .demonstration
+                        .as_ref()
+                        .filter(|s| s.len() <= 160)
+                        .map(|s| (effect.source, s.clone()))
+                }),
+                _ => None,
+            })
+            .take(4)
+            .collect();
         let last_shared_movement = engine
             .receipts()
             .iter()
@@ -775,6 +797,7 @@ impl Host {
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,
+            shared_demonstrations,
             surface_contact: engine
                 .creator_surface_contact(speaker, draft)
                 .map(|action| action.replace(" with my ", " with your ")),

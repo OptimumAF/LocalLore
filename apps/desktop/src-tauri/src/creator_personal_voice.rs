@@ -218,6 +218,44 @@ pub(super) fn take_floor(
     accepted_words(draft, reply, Some(*source), profile, &checked)
 }
 
+/// The model can choose how to distinguish movement from intent. It never
+/// receives a private gesture when a new listener joins the conversation.
+pub(super) fn group_recall(
+    draft: &str,
+    movement: Option<&str>,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let options = if let Some(action) = movement {
+        let action = action.trim_end_matches('.');
+        [
+            format!("I saw that {action}. What did you want me to take from it?"),
+            format!("I can tell you what I saw: {action}. I can't speak for what you meant."),
+        ]
+    } else {
+        [
+            "Can we talk about that privately first?".to_owned(),
+            "What part would you like to share with everyone here?".to_owned(),
+        ]
+    };
+    let prompt=format!("The visitor asks {}. Choose a response for the current audience. Only describe what was observed. The visitor decides what it means. Choose from {}.",json!(draft),json!(options));
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 128,
+        schema: Some(
+            json!({"type":"object","additionalProperties":false,"required":["choice"],
+            "properties":{"choice":{"enum":[0,1]}}}),
+        ),
+    })
+    .ok()?;
+    let result: Value = serde_json::from_str(&raw).ok()?;
+    let line = options.get(usize::try_from(result["choice"].as_u64()?).ok()?)?;
+    Some(format!(
+        "Open scene: {}",
+        json!({"act":"respond","original":draft,"line":line})
+    ))
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,

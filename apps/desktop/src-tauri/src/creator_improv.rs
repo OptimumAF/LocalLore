@@ -132,13 +132,23 @@ pub(in super::super) fn answer(
             &mut generate,
         );
     }
-    if !creative_cue(draft, prior.is_some()) || chooses_time_passage(draft) {
+    if chooses_time_passage(draft) {
+        return None;
+    }
+    // A player can start a scene by putting words in a prop's mouth or
+    // playing a part. Don't require a named literary form or a command.
+    let explicit = creative_cue(draft, prior.is_some());
+    let mixed = draft.contains(['“', '"'])
+        || draft
+            .trim_end_matches(['?', '.', '!'])
+            .contains(['?', '.', '!', ';', '\n']);
+    if !explicit && !mixed && prior.is_none() && draft.split_whitespace().count() < 6 {
         return None;
     }
     let lower = draft.to_lowercase();
     let excerpt = quoted_line(draft);
     let context = format!(
-        "You are {}. Earlier shared verse or tale: {}. Player: {}.",
+        "You are {}. Earlier make-believe shared with these listeners: {}. New player turn: {}.",
         json!(scene.speaker),
         json!(prior),
         json!(draft)
@@ -166,21 +176,21 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|p| lower.contains(p));
-    let open = if yielding && excerpt.is_some() {
+    let open = if explicit && yielding && excerpt.is_some() {
         true
-    } else if cue && (excerpt.is_some() || prior.is_some()) {
+    } else if explicit && cue && (excerpt.is_some() || prior.is_some()) {
         false
     } else {
         let schema = json!({"type":"object","additionalProperties":false,
             "properties":{"kind":{"enum":["other","listen","contribute"]}},"required":["kind"]});
         let kind = generate(Generation {
             role: Role::Director,
-            prompt: format!("{context} Is the player making up fiction or verse together? Choose contribute if inviting YOU to improvise the next line, listen if offering an unfinished line to someone else or waiting for their turn, otherwise other. Real instructions, real objects, questions about past events, ending a job or changing the subject are other."),
+            prompt: format!("{context} Classify what the visitor wants from YOU now. contribute = join a game of make-believe, suggest dialogue for an imaginary voice or puppet, supply a playful idea, plot twist or line, or change an invented scene. Real props can be used for pretend play. listen = deliberately leave space for another storyteller. other = an actual task, real advice, real permission, travel, a factual question, remembering what happened or ordinary conversation. Choose based on the new request."),
             schema: Some(schema), max_tokens: 22
         }).ok()?;
         let choice: Value = serde_json::from_str(&kind).ok()?;
         match choice["kind"].as_str()? {
-            "listen" => true,
+            "listen" if explicit || yielding => true,
             "contribute" => false,
             _ => return None,
         }
@@ -202,7 +212,7 @@ pub(in super::super) fn answer(
     }
     // The previous speaker might have opted to listen. That response is
     // conversation about the fiction, not a line of the fiction itself.
-    let seed = excerpt.or_else(|| {
+    let seed = excerpt.filter(|s| !s.ends_with('?')).or_else(|| {
         prior.and_then(|(original, reply)| {
             reply
                 .strip_prefix(OFFER)
@@ -218,7 +228,11 @@ pub(in super::super) fn answer(
             .filter(|(name, _)| scene.speaker.starts_with(name.trim()))
             .map_or(draft, |(_, rest)| rest.trim())
     };
-    let prompt = format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction));
+    let prompt = if !explicit || excerpt.is_some_and(|s| s.ends_with('?')) {
+        format!("You are {} playing along with the visitor. {} Previous invented line: {}. The player says and does: {}. Give the actual words or playful idea they asked for. If they ask what something would say, speak AS that character. Keep their premise, invent one vivid new detail. Don't describe the player or comment on the request. Write one short line.", scene.speaker, scene.own_persona, json!(seed), json!(draft))
+    } else {
+        format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
+    };
     let schema = json!({"type":"object","additionalProperties":false,
         "properties":{"reply":{"type":"string","maxLength":155}},"required":["reply"]});
     for pass in ["", " Make it fresh, vivid and short."] {

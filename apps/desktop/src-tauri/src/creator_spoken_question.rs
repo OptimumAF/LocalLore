@@ -1406,6 +1406,7 @@ fn advice_supported(
 /// Keep contractions inside dialogue, and leave actions between quoted lines
 /// out of the listener's half of the conversation.
 fn spoken_words(draft: &str) -> String {
+    let mut tail = "";
     let mut spans = Vec::new();
     let mut open = None;
     let mut previous = None;
@@ -1418,6 +1419,7 @@ fn spoken_words(draft: &str) -> String {
             if let Some((end, start)) = open {
                 if ch == end {
                     spans.push(draft[start..index].trim());
+                    tail = draft[index + ch.len_utf8()..].trim();
                     open = None;
                 }
             } else if matches!(ch, '"' | '“' | '‘' | '\'')
@@ -1432,6 +1434,10 @@ fn spoken_words(draft: &str) -> String {
             }
         }
         previous = Some(ch);
+    }
+    // A short quoted cue can be followed by an unquoted question to the speaker.
+    if open.is_none() && tail.ends_with('?') {
+        spans.push(tail);
     }
     if spans.is_empty() {
         draft.to_owned()

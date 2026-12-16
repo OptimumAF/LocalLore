@@ -507,6 +507,7 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
                 " and why ",
                 " and which ",
                 " and can ",
+                " without ",
             ]
             .iter()
             .filter_map(|delimiter| lower.find(delimiter))
@@ -1172,8 +1173,6 @@ pub(super) fn propose(
             .iter()
             .any(|article| lower.contains(&format!("{article}{}", selected.to_lowercase())));
     let detail = if !scene.agreed_player_attempt
-        && !lower.contains(&format!("without a {}", selected.to_lowercase()))
-        && !lower.contains(&format!("without an {}", selected.to_lowercase()))
         && matches!(act, Act::Observe | Act::Respond)
         && (!performs_display || explicit_new_prop)
     {

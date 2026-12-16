@@ -197,6 +197,14 @@ fn unquoted_action(text: &str, extract: fn(&str) -> Option<String>) -> Option<St
 // before classifying each physical clause, preserving punctuation and offsets
 // in the remaining text. A quoted example never becomes a witnessed gesture.
 fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<String> {
+    physical_with_speech(text, extract, &[])
+}
+
+fn physical_with_speech(
+    text: &str,
+    extract: fn(&str) -> Option<String>,
+    extra: &[&str],
+) -> Option<String> {
     let mut quote = None;
     let mut previous = None;
     let mut clean = String::with_capacity(text.len());
@@ -232,6 +240,7 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
             ", asking",
         ]
         .iter()
+        .chain(extra)
         .filter_map(|m| lower.find(m))
         .min()
         .unwrap_or(lower.len());
@@ -1357,7 +1366,13 @@ impl Engine {
         physical_clauses(text, counted_gesture)
     }
     pub fn visible_player_action(text: &str) -> Option<String> {
-        Self::contact_motion(text).or_else(|| physical_clauses(text, air_path))
+        Self::contact_motion(text).or_else(|| {
+            physical_with_speech(
+                text,
+                air_path,
+                &[" and whisper", ", whispering", " and call", " and murmur"],
+            )
+        })
     }
     fn contact_motion(text: &str) -> Option<String> {
         Self::literal_player_action(text)

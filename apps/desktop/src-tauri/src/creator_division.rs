@@ -420,28 +420,40 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-    let question =
-        super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-    let asked = question
-        .strip_prefix("did you ")
-        .or_else(|| question.strip_prefix("have you "))?;
-    let asked = asked.strip_suffix(" yet").unwrap_or(asked);
-    let task_lower = task.to_lowercase();
-    let (verb, object) = task_lower.split_once(' ')?;
-    let (past, subject) = asked.split_once(' ')?;
-    if object != subject
-        || !(past == verb
-            || past == format!("{verb}ed")
-            || past == format!("{}ed", verb.trim_end_matches('e')))
-    {
-        return None;
-    }
     let [acceptance, _] = Engine::work_acceptance_lines(task, &role.helper);
     let part = acceptance.strip_prefix("I will ")?;
-    let lines = [
-        format!("Not yet. I agreed to {part}"),
-        format!("I said I’d {part} I still owe you that."),
-    ];
+    let assent = draft.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let lines = if matches!(
+        assent.as_str(),
+        "i accept your offer" | "i accept" | "i agree" | "it's a deal" | "we have a deal"
+    ) && role.recipient.is_some()
+    {
+        [
+            format!("Then we’re agreed. I’ll {part}"),
+            format!("That’s settled between us. I’ll {part}"),
+        ]
+    } else {
+        let question =
+            super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+        let asked = question
+            .strip_prefix("did you ")
+            .or_else(|| question.strip_prefix("have you "))?;
+        let asked = asked.strip_suffix(" yet").unwrap_or(asked);
+        let task_lower = task.to_lowercase();
+        let (verb, object) = task_lower.split_once(' ')?;
+        let (past, subject) = asked.split_once(' ')?;
+        if object != subject
+            || !(past == verb
+                || past == format!("{verb}ed")
+                || past == format!("{}ed", verb.trim_end_matches('e')))
+        {
+            return None;
+        }
+        [
+            format!("Not yet. I agreed to {part}"),
+            format!("I said I’d {part} I still owe you that."),
+        ]
+    };
     let answer = ask_model(format!("You are {}. {} The job is agreed but still open. Which reply to {} sounds more like you? First {} Second {}",scene.speaker,scene.disposition,json!(draft),json!(lines[0]),json!(lines[1])), "answer", &["first","second"],22,&mut generate)?;
     let line = match answer.as_str() {
         "first" => &lines[0],

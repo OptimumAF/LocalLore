@@ -300,6 +300,70 @@ fn receive_report(
     true
 }
 
+fn offered_positions(
+    state: &CreatorState,
+    origin: &InitialWorldOriginV1,
+    n: &Participants<'_>,
+    sources: &[&str],
+    available: &[Tool],
+    input: &[String],
+) -> Option<(Plan, String)> {
+    let plan = state.practical.pending.as_ref()?;
+    if !p_is_known(plan, n)
+        || plan.method != Method::Declared
+        || plan.declared.is_some()
+        || plan.observer.is_some()
+        || plan.comparison.is_some()
+        || !plan.approved
+    {
+        return None;
+    }
+    let tool = available.iter().find(|t| t.name == plan.tool)?;
+    if !operator_has_tool(state, origin, n, tool)
+        || available
+            .iter()
+            .any(|t| t.name != tool.name && tool_named(input, t))
+    {
+        return None;
+    }
+    let (theirs, mine) = input.split_at(input.iter().position(|w| w == "i")?);
+    if !observing(mine) || mine.iter().any(|w| w == "not") {
+        return None;
+    }
+    let op = operation(theirs, tool)?;
+    let without_articles = |words: &[String]| {
+        words
+            .iter()
+            .filter(|word| !matches!(word.as_str(), "the" | "a" | "an" | "please"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let method = without_articles(&tokens(op));
+    if method.is_empty() || !without_articles(theirs).starts_with(&method) {
+        return None;
+    }
+    let subject = reference(theirs, tool, sources, n.recipe)?;
+    let position = position(mine)?;
+    if position == subject || other_scene(origin, n, &position) || other_scene(origin, n, &subject)
+    {
+        return None;
+    }
+    let view = PlayerView {
+        actor: n.player.into(),
+        position,
+        purpose: None,
+    };
+    let agreed = Plan {
+        subject,
+        declared: Some(op.into()),
+        revised: true,
+        observer: Some(view.clone()),
+        ..plan.clone()
+    };
+    let reply = agreement(&agreed, &view);
+    Some((agreed, reply))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn observer_trial(
     state: &mut CreatorState,
@@ -321,6 +385,21 @@ pub(in super::super) fn observer_trial(
         || any(&w, "pretend imagine rehearse promise cancel abandon")
     {
         return false;
+    }
+    // Answering the keeper's menu can introduce a second observer. The
+    // selected method and both positions form a proposal, never the result.
+    if n.recipe.offered_method() && !text.contains('?') && !any(&w, "if unless or instead") {
+        if let Some((agreed, reply)) = offered_positions(state, origin, n, sources, available, &w) {
+            state.practical.pending = Some(Plan { source, ..agreed });
+            note(
+                turn,
+                K::Agreed,
+                "Observers agree on positions",
+                reply,
+                source,
+            );
+            return true;
+        }
     }
     let said: Vec<_> = clauses(text)
         .map(str::trim)

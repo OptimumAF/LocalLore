@@ -4808,6 +4808,19 @@ pub(in crate::engine) fn raw_recall(
     }
     let w = words(question).collect::<Vec<_>>();
     let has = |word: &str| w.iter().any(|t| t == word);
+    // "What would happen if you asked for a witness?" has neither an
+    // earlier question nor a witness account. Preserve prior raw receipts.
+    if recipe.offered_method()
+        && (question.starts_with("what would happen if ")
+            || question.starts_with("what could happen if ")
+            || question.starts_with("what happens if ")
+            || question.starts_with("what if "))
+        && !question
+            .trim_end_matches('?')
+            .contains(['.', '?', '!', ';', '\n'])
+    {
+        return None;
+    }
     let heard = has("hear") || has("heard") || has("witness") || has("witnessed");
     let asks = has("ask") || has("asked") || has("asking");
     let terms = [

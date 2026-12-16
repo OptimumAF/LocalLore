@@ -58,65 +58,46 @@ fn recast_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]>
     let shared = named_parties::tokens(&format!("{setup} {previous}"));
     let part = |s: &str| {
         let text = s.to_lowercase();
-        let mut tokens = text.split_whitespace().collect::<Vec<_>>();
-        if matches!(tokens.first(), Some(&"make" | &"let" | &"keep")) {
-            tokens.remove(0);
-        }
-        let article = matches!(tokens.first(), Some(&"the" | &"our" | &"a" | &"an"));
-        if article {
-            tokens.remove(0);
-        }
-        let subject = *tokens.first()?;
-        let subject = if subject == "it" {
+        let words = text.split_whitespace().collect::<Vec<_>>();
+        let (command, rest) = match words.as_slice() {
+            [verb @ ("make" | "let" | "keep"), rest @ ..] => (Some(*verb), rest),
+            rest => (None, rest),
+        };
+        let rest = match rest {
+            ["the" | "a" | "an" | "our", rest @ ..] => rest,
+            rest => rest,
+        };
+        let [subject, tail @ ..] = rest else {
+            return None;
+        };
+        let subject = if *subject == "it" {
             voiced_part(setup)?.to_lowercase()
         } else {
-            subject.to_owned()
+            (*subject).to_owned()
         };
         if !shared.contains(&subject) {
             return None;
         }
-        let mut rest = &tokens[1..];
-        if matches!(rest.first(), Some(&"should" | &"must" | &"can")) {
-            rest = &rest[1..];
-        }
-        if matches!(
-            rest.first(),
-            Some(&"is" | &"be" | &"feels" | &"seems" | &"looks")
-        ) {
-            rest = &rest[1..];
-        }
-        if rest.first() == Some(&"the") {
-            rest = &rest[1..];
-        }
-        if rest.last() == Some(&"instead") {
-            rest = &rest[..rest.len() - 1];
-        }
-        if rest.last() == Some(&"one") {
-            rest = &rest[..rest.len() - 1];
-        }
-        let [trait_word] = rest else {
-            return None;
+        let tail = tail.strip_suffix(&["instead"]).unwrap_or(tail);
+        let tail = match tail {
+            ["should" | "must" | "can", "be", tail @ ..]
+            | ["is" | "be" | "feels" | "seems" | "looks", tail @ ..] => tail,
+            _ if matches!(command, Some("make" | "keep")) => tail,
+            _ => return None,
         };
-        if ![subject.as_str(), *trait_word]
+        let quality = match tail {
+            ["the", word, "one"] | [word] => *word,
+            _ => return None,
+        };
+        // These strings also become grammar literals. Never interpolate
+        // punctuation or unbounded text supplied by the player.
+        if ![subject.as_str(), quality]
             .iter()
             .all(|w| (2..=22).contains(&w.len()) && w.chars().all(char::is_alphabetic))
-            || matches!(
-                *trait_word,
-                "go" | "wait"
-                    | "speak"
-                    | "act"
-                    | "lead"
-                    | "leave"
-                    | "run"
-                    | "first"
-                    | "second"
-                    | "stop"
-                    | "not"
-            )
         {
             return None;
         }
-        Some((subject, trait_word.to_string()))
+        Some((subject, quality.to_owned()))
     };
     let [(a, x), (b, y)] = [part(first)?, part(second)?];
     if a == b || x == y {
@@ -488,7 +469,7 @@ pub(in super::super) fn answer(
             .any(|s| last_clause.starts_with(s));
     let setup = prior.map(|(setup, _)| setup);
     let prompt = if let Some([a, b]) = &parts {
-        format!("Write a tiny scene in two sentences. Original setup: {}. Direction: {}. First show {a} doing something. Then show {b} reacting. Start each sentence with the given subject. Use vivid actions and surprise us.",json!(setup),json!(draft))
+        format!("Write a tiny scene in two sentences. Original setup: {}. Direction: {}. First show {a} doing something. Then show {b} reacting. Start each sentence with the given subject. Use just one physical action per sentence, seven words each. No explanation.",json!(setup),json!(draft))
     } else if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
@@ -504,7 +485,7 @@ pub(in super::super) fn answer(
     for retry in [false, true] {
         let fixed;
         let (prompt, pattern) = if let Some([a, b]) = &parts {
-            fixed = format!(r#"^{a} [^“”"*.!?\n]{{4,50}}[.] {b} [^“”"*.!?\n]{{4,50}}[.!]$"#);
+            fixed = format!(r#"^{a} [a-zA-Z'’ -]{{4,86}}[.] {b} [a-zA-Z'’ -]{{4,86}}[.!]$"#);
             (
                 if retry {
                     format!("Write two short sentences. {a} has a problem. What does {b} do? Describe the action.")
@@ -550,7 +531,7 @@ pub(in super::super) fn answer(
             role: Role::Narrator,
             prompt,
             schema: Some(schema),
-            max_tokens: 75,
+            max_tokens: if parts.is_some() { 104 } else { 75 },
         })
         .ok();
         let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene)) else {

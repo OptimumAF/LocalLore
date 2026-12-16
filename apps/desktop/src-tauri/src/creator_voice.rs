@@ -710,6 +710,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if let Some(text) = visit_question::respond(&scene, &draft, |r| attempt.generate(r)) {
+                let label = "Answer the question I heard";
+                if current() && checked_answer(&text, label)
+                    .is_some_and(|e| e.title == "Scene conversation")
+                {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() },
+                        model_profile: profile,
+                    };
+                }
+            }
             if !scene.visit_listeners.is_empty() {
                 if let Some(text) = visit_question::speak(&scene, &draft, |r|attempt.generate(r)) {
                     let label = "Let the visitor ask";

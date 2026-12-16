@@ -297,15 +297,20 @@ fn counted_gesture(sentence: &str) -> Option<String> {
     ) {
         return None;
     }
-    match (count.as_str(), part.as_str()) {
-        ("one" | "a", "finger" | "thumb" | "hand" | "arm")
-        | ("two" | "both", "fingers" | "thumbs" | "hands" | "arms")
-        | ("three" | "four" | "five", "fingers") => {
-            let motion = movement(&format!("I {verb} {direction}my {part}"))?;
-            Some(motion.replace(" your ", &format!(" {count} ")))
-        }
-        _ => None,
+    if !counted_part(count, part) {
+        return None;
     }
+    let motion = movement(&format!("I {verb} {direction}my {part}"))?;
+    Some(motion.replace(" your ", &format!(" {count} ")))
+}
+
+fn counted_part(count: &str, part: &str) -> bool {
+    matches!(
+        (count, part),
+        ("one" | "a", "finger" | "thumb" | "hand" | "arm")
+            | ("two" | "both", "fingers" | "thumbs" | "hands" | "arms")
+            | ("three" | "four" | "five", "fingers")
+    )
 }
 
 fn visible_motion(text: &str) -> Option<String> {
@@ -460,7 +465,25 @@ fn owned_surface(tokens: &[String]) -> Option<String> {
 }
 
 fn positioned_motion(sentence: &str) -> Option<String> {
-    let tokens = action_tokens(sentence)?;
+    positioned_parts(&action_tokens(sentence)?)
+}
+
+/// Reuse the same checked verb and personal surfaces as an owned pose.
+/// No other person's body, clothing or equipment can fill the second slot.
+fn counted_contact(sentence: &str) -> Option<String> {
+    let mut tokens = action_tokens(sentence)?;
+    let [_, _, count, part, ..] = tokens.as_slice() else {
+        return None;
+    };
+    if !counted_part(count, part) {
+        return None;
+    }
+    let count = std::mem::replace(&mut tokens[2], "my".to_owned());
+    let line = positioned_parts(&tokens)?;
+    Some(line.replacen(" your ", &format!(" {count} "), 1))
+}
+
+fn positioned_parts(tokens: &[String]) -> Option<String> {
     let [_, verb, rest @ ..] = &tokens[..] else {
         return None;
     };
@@ -1243,15 +1266,19 @@ impl Engine {
         physical_clauses(text, counted_gesture)
     }
     pub fn visible_player_action(text: &str) -> Option<String> {
-        Self::literal_player_action(text).or_else(|| Self::counted_player_signal(text))
+        Self::literal_player_action(text)
+            .or_else(|| Self::counted_player_signal(text))
+            .or_else(|| physical_clauses(text, counted_contact))
     }
     pub(in crate::engine) fn recorded_player_motion(
         text: &str,
         recipe: CreatorRecipe,
     ) -> Option<String> {
         if recipe.situated_advice() {
-            return if recipe.counted_references() {
+            return if recipe.counted_contact() {
                 Self::visible_player_action(text)
+            } else if recipe.counted_references() {
+                Self::literal_player_action(text).or_else(|| Self::counted_player_signal(text))
             } else {
                 Self::literal_player_action(text)
             };

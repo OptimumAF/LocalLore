@@ -268,6 +268,10 @@ fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
 /// person to the turn's audience or infer any preference they haven't voiced.
 fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(&'a str, bool)> {
     let target = named_parties::sharing_consultation_target(draft, &scene.speaker)?;
+    mentioned_helper(scene, &target).map(|name| (name, target.iter().any(|word| word == "who")))
+}
+
+fn mentioned_helper<'a>(scene: &'a WayfindingScene, target: &[String]) -> Option<&'a str> {
     let visible_names = scene
         .present_helpers
         .iter()
@@ -292,7 +296,7 @@ fn sharing_consultation<'a>(scene: &'a WayfindingScene, draft: &str) -> Option<(
     matches.dedup();
     match matches.as_slice() {
         [.., (other_length, _), (length, _)] if other_length == length => None,
-        [.., (_, name)] => Some((name, target.iter().any(|word| word == "who"))),
+        [.., (_, name)] => Some(name),
         [] => None,
     }
 }
@@ -368,10 +372,14 @@ pub(super) fn decision_answer(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let consultation = sharing_consultation(scene, draft);
+    let words = named_parties::tokens(draft);
+    let possible_listener = named_parties::disclosure_under_discussion(&words)
+        .and_then(|target| mentioned_helper(scene, target));
     let requirement = conditional_requirement(&scene.speaker, draft);
     let advice = advice_on_evidence(&scene.speaker, draft);
     if inspection.is_none()
         && consultation.is_none()
+        && possible_listener.is_none()
         && advice.is_none()
         && requirement.is_none()
         && !asks_for_decision(scene, draft)
@@ -382,7 +390,7 @@ pub(super) fn decision_answer(
         .as_ref()
         .map(|(action, _)| *action)
         .or(advice)
-        .filter(|_| inspection.is_none() && consultation.is_none())
+        .filter(|_| inspection.is_none() && consultation.is_none() && possible_listener.is_none())
     {
         if let Some(line) =
             considered_advice(scene, draft, action, requirement.is_some(), &mut generate)
@@ -478,6 +486,11 @@ pub(super) fn decision_answer(
                 format!("Check with {person} first. Let them say what they want passed on."),
             ]
         }
+    } else if let Some(person) = possible_listener {
+        [
+            format!("I'd ask {person} if they want to hear it first. You can leave the details out until then."),
+            format!("If you tell {person}, stick to what you know firsthand. Leave room for their side."),
+        ]
     } else if let Some((_, lines)) = requirement {
         lines
     } else if personal_choice {
@@ -523,7 +536,7 @@ pub(super) fn decision_answer(
     }
     let label = if inspection.is_some() {
         "Ask about a proposed helper"
-    } else if consultation.is_some() {
+    } else if consultation.is_some() || possible_listener.is_some() {
         "Ask before sharing"
     } else {
         "Ask for a decision"

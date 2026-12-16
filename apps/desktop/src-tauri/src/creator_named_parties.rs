@@ -29,6 +29,54 @@ pub(super) fn tokens(s: &str) -> Vec<String> {
         .map(str::to_lowercase)
         .collect()
 }
+// Discussing a possible disclosure isn't permission to make it. This
+// classification must run before resolving an unsigned handoff, a report
+// or a named helper. Keep any audience the player has explicitly selected.
+const RELAY_VERBS: &[&str] = &[
+    "tell", "explain", "show", "describe", "share", "give", "walk", "talk", "relay", "pass",
+    "report", "repeat", "recount", "answer", "speak",
+];
+
+pub(super) fn disclosure_under_discussion(words: &[String]) -> Option<&[String]> {
+    let pos = words
+        .iter()
+        .position(|word| RELAY_VERBS.contains(&word.as_str()))?;
+    let before = &words[..pos];
+    let considering = before.windows(2).any(|pair| {
+        let (left, right) = (pair[0].as_str(), pair[1].as_str());
+        let modal = |s: &str| {
+            matches!(
+                s,
+                "might" | "could" | "would" | "can" | "should" | "may" | "will" | "must"
+            )
+        };
+        matches!(
+            (left, right),
+            ("between", "us")
+                | ("in", "confidence")
+                | ("thinking", "of")
+                | ("thinking", "about")
+                | ("about", "to")
+                | ("going", "to")
+                | ("what", "if")
+                | ("okay", "to")
+                | ("safe", "to")
+                | ("fair", "to")
+                | ("want", "to")
+                | ("plan", "to")
+        ) || matches!(right, "i" | "we") && modal(left)
+            || matches!(left, "i" | "we")
+                && (modal(right)
+                    || matches!(right, "ll" | "d" | "shouldn" | "couldn" | "won" | "wouldn"))
+    }) || before.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "whether" | "confidentially" | "perhaps" | "maybe" | "suppose" | "supposing"
+        )
+    });
+    considering.then_some(&words[pos + 1..])
+}
+
 /// The player asks whether to consult someone before disclosure. The named
 /// person is the subject of advice, not another participant in this turn.
 pub(super) fn sharing_consultation_target(draft: &str, speaker: &str) -> Option<Vec<String>> {
@@ -309,17 +357,21 @@ pub(crate) async fn creator_named_parties_for_player(
     tauri::async_runtime::spawn_blocking(move || {
         with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
             let words = tokens(&draft);
-            let indirect = words.iter().any(|w| {
-                matches!(
-                    w.as_str(),
-                    "pretend" | "imagine" | "suppose" | "unless" | "never" | "not"
-                )
-            }) || words.windows(2).any(|w| {
-                matches!(
-                    (w[0].as_str(), w[1].as_str()),
-                    ("don", "t") | ("what", "if")
-                )
-            }) || draft.trim_start().starts_with(['"', '“']);
+            let discussion = disclosure_under_discussion(&words).is_some();
+            let indirect = discussion
+                || words.iter().any(|w| {
+                    matches!(
+                        w.as_str(),
+                        "pretend" | "imagine" | "suppose" | "unless" | "never" | "not"
+                    )
+                })
+                || words.windows(2).any(|w| {
+                    matches!(
+                        (w[0].as_str(), w[1].as_str()),
+                        ("don", "t") | ("what", "if")
+                    )
+                })
+                || draft.trim_start().starts_with(['"', '“']);
             if words.is_empty() {
                 return None;
             }
@@ -394,10 +446,11 @@ pub(crate) async fn creator_named_parties_for_player(
             let operator = vocative.unwrap_or(selected);
             // A named receiver belongs to this turn only when the engine
             // resolves a specific, authorized unsigned account for them.
-            if words.len() <= 5
-                || words
-                    .iter()
-                    .any(|word| matches!(word.as_str(), "unsigned" | "without" | "sign"))
+            if !indirect
+                && (words.len() <= 5
+                    || words
+                        .iter()
+                        .any(|word| matches!(word.as_str(), "unsigned" | "without" | "sign")))
             {
                 for receiver in people
                     .iter()
@@ -499,7 +552,8 @@ pub(crate) async fn creator_named_parties_for_player(
                     .filter(|person| person.id != operator.id)
                     .map(|person| person.name.as_str())
             };
-            let consultation = sharing_consultation_target(&draft, &operator.name).is_some();
+            let consultation =
+                discussion || sharing_consultation_target(&draft, &operator.name).is_some();
             let named_work = if consultation
                 || inspection_permission(&draft, &operator.name, other_names()).is_some()
             {
@@ -519,12 +573,8 @@ pub(crate) async fn creator_named_parties_for_player(
                         .map(|(_, p)| *p)
                 })
                 .or(named_work);
-            let handing = [
-                "tell", "explain", "show", "describe", "share", "give", "walk", "talk", "relay",
-                "pass", "report", "repeat", "recount", "answer", "speak",
-            ];
             let tell = (!consultation)
-                .then(|| words.iter().position(|w| handing.contains(&w.as_str())))
+                .then(|| words.iter().position(|w| RELAY_VERBS.contains(&w.as_str())))
                 .flatten();
             // Hearing an event in the scene is different from hearing somebody
             // recount it. The former still needs the ordinary scene interpreter.

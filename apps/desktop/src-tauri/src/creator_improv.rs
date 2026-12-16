@@ -330,6 +330,8 @@ pub(in super::super) fn answer(
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
         format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
+    } else if revision && !explicit {
+        format!("Retell this moment in third person. Old version: {}. The director changes it: {}. Write one NEW event showing the requested change. Put the character doing it first. Do not copy the direction or the previous line.", json!(seed), json!(draft))
     } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Answer the direction in dialogue with one concrete, unexpected image. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
@@ -341,6 +343,11 @@ pub(in super::super) fn answer(
             (
                 prompt.clone(),
                 r#"^(I wish |I want |I hate |I've |I’ve |My |When |Every |Nobody |We need |Welcome |Look |Listen |Please |Don't |Let |Hey |Watch |Come |You can )[^“”"*.!?\n]{6,108}[.!]$"#,
+            )
+        } else if revision && !explicit && !retry {
+            (
+                prompt.clone(),
+                r#"^(The |A |An |They |He |She |It |Suddenly |As |Now |Then )[^“”"*.!?\n]{6,122}[.!]$"#,
             )
         } else if retry {
             // Use a different task on retry. Re-running the same instruction

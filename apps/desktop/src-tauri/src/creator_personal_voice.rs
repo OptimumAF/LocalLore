@@ -376,6 +376,37 @@ fn witnessed_cue(scene: &WayfindingScene) -> Option<&str> {
     None
 }
 
+/// Keep the quote fixed. Only the listener's next question is open to
+/// invention. It grants no permission and cannot establish an outcome.
+fn cue_next_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    cue: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt = format!(
+        "You are {} at {}. {} Your priority: {}. Current scene: {}. The visitor asks {}. You just answered that you heard {}. Ask the visitor one short practical question in your own voice about what you should do with that cue. Let them choose. Use only what you know. Do not repeat the word or assume what happened.",
+        scene.speaker, scene.here, scene.own_persona,scene.disposition,json!(scene.evidence),json!(draft),json!(cue)
+    );
+    let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:80,
+        schema:Some(json!({"type":"object","additionalProperties":false,"required":["text"],
+            "properties":{"text":{"type":"string","pattern":r"^(Should I |Could I |Do you want me to |Would you like me to |What should I |Where should I |When should I |How should I )[a-z][^.!?\n]{5,95}[?]$"}}}))}).ok()?;
+    let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    if !line.ends_with('?')
+        || !spoken_question::displayable_speech(&line, &scene.own_persona)
+        || scene.assigns_self_as_other(&line)
+        || scene.unsupported_object(draft, &line).is_some()
+        || line.contains(['“', '”', '"'])
+    {
+        return None;
+    }
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":format!("I heard “{cue}.” {line}"),"original":draft})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
+}
+
 /// Reply as the witness, never as the performer. A previous private
 /// demonstration is unavailable when the audience changes.
 pub(super) fn cue_recall(
@@ -419,6 +450,16 @@ pub(super) fn cue_recall(
             return None;
         };
         if let Some(cue) = cue {
+            if question.is_some()
+                && scene
+                    .shared_cue_context
+                    .first()
+                    .is_some_and(|s| spoken_cue(s).is_none())
+            {
+                if let Some(text) = cue_next_question(scene, draft, cue, &mut generate) {
+                    return Some(text);
+                }
+            }
             [
                 format!("I heard “{cue}.” Did I catch that at the right moment?"),
                 format!("“{cue}” reached me. I can't tell you who else heard it."),

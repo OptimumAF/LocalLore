@@ -591,7 +591,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 return fallback(Fallback::Grounded);
             }
             if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply
-                && p.last_effect.as_ref().is_none_or(|(e,_)| e.title == "Answered a witnessed choice"))
+                && p.last_effect.as_ref().is_none_or(|(e,checked)| !checked && (e.title == "Answered a witnessed choice"
+                    || (matches!(e.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed)
+                        && e.agreement.is_none() && e.testimony.is_none() && e.division.is_none() && e.accord.is_none()))))
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
                 let cue = personal_voice::signal_answer(&scene, &draft, |r| attempt.generate(r))

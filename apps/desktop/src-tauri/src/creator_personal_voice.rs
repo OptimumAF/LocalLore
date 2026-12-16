@@ -407,8 +407,6 @@ fn cue_next_question(
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }
 
-/// Reply as the witness, never as the performer. A previous private
-/// demonstration is unavailable when the audience changes.
 // A future spoken signal can be discussed without performing it. Keep
 // quoted words as player data; the model chooses the listener's response.
 fn proposed_signal(text: &str) -> Option<&str> {
@@ -443,6 +441,9 @@ fn proposed_signal(text: &str) -> Option<&str> {
                 | "instead"
                 | "unless"
                 | "pretend"
+                | "should"
+                | "if"
+                | "might"
         )
     }) {
         return None;
@@ -499,14 +500,29 @@ pub(super) fn signal_answer(
         {
             return None;
         }
-        let cue = proposed_signal(scene.shared_cue_context.first()?)?;
-        (
-            "Recall a proposed cue",
-            [
-                format!("You suggested “{cue}”. Is that still the word?"),
-                format!("“{cue}” was the word you proposed. I'll listen for it."),
-            ],
-        )
+        if let Some(cue) = scene
+            .shared_cue_context
+            .first()
+            .and_then(|s| proposed_signal(s))
+        {
+            (
+                "Recall a proposed cue",
+                [
+                    format!("You suggested “{cue}”. Is that still the word?"),
+                    format!("“{cue}” was the word you proposed. I'll listen for it."),
+                ],
+            )
+        } else if has("word") && has("waiting") && has("you") {
+            (
+                "Ask for the missing signal",
+                [
+                    "Which word should I listen for? I don't want to guess.".into(),
+                    "Could you give me the word first? I might miss it otherwise.".into(),
+                ],
+            )
+        } else {
+            return None;
+        }
     };
     let line = select_scene_fact(
         &options,
@@ -522,6 +538,8 @@ pub(super) fn signal_answer(
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some((text, label))
 }
 
+/// Reply as the witness, never as the performer. A previous private
+/// demonstration is unavailable when the audience changes.
 pub(super) fn cue_recall(
     scene: &WayfindingScene,
     draft: &str,

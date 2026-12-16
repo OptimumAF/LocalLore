@@ -93,56 +93,58 @@ pub(super) fn take_floor(
     if !shared_subject {
         return None;
     }
-    let facts = format!(
-        "{} {}",
-        scene.own_persona,
-        scene.current_place.as_deref().unwrap_or_default()
-    );
-    let known = named_parties::tokens(&facts);
-    let prompt=format!("You are {}. Background: {}. You said {}. Your visitor says {}. It's your turn to speak. Describe one specific detail in your own words, directly to those listening. Do not give the visitor a task. No handover, narration, or guesses about other people.",who,json!(facts),json!(line),json!(draft));
+    // A public description can draw from the shared place. A biography
+    // may include secrets and is not evidence of what anyone else can see.
+    let facts = opening_sentences(scene.current_place.as_deref()?).collect::<Vec<_>>();
+    let anchors: Vec<_> = facts.iter().map(|s| named_parties::tokens(s)).collect();
     let schema = json!({"type":"object","additionalProperties":false,"required":["text"],"properties":{
-        "text":{"type":"string","pattern":r"^(Look at |Notice |Here is |See |I |My |The |When I |Watch )[A-Za-z][^.!?\n]{5,116}\.$"}
+        "text":{"type":"string","pattern":r"^(Look at |Notice |See |My |The |Watch |I can |Here's )[A-Za-z][^.!?\n]{5,116}\.$"}
     }});
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt,
-        schema: Some(schema),
-        max_tokens: 80,
-    })
-    .ok()?;
-    let reply = spoken_question::spoken_reply(&raw, draft, who)?;
-    let words = named_parties::tokens(&reply);
-    if words.iter().any(|s| {
-        s.eq_ignore_ascii_case(first)
-            || matches!(
-                s.as_str(),
-                "handed" | "gave" | "passed" | "will" | "already" | "promised" | "ready" | "agreed"
-            )
-    }) || !words.iter().any(|s| {
-        s.len() >= 4
-            && known.contains(s)
-            && !action.contains(s)
-            && !matches!(
-                s.as_str(),
-                "that"
-                    | "this"
-                    | "your"
-                    | "what"
-                    | "want"
-                    | "need"
-                    | "have"
-                    | "here"
-                    | "with"
-                    | "will"
-                    | "they"
-                    | "from"
-                    | "them"
-            )
-    }) || !spoken_question::displayable_speech(&reply, &scene.own_persona)
-    {
-        return None;
+    for guide in [
+        "Point out a physical detail in your own words.",
+        "Tell them where to look, using specific words from the scene.",
+    ] {
+        let prompt = format!("You are {}. You are speaking directly to the people here. {} Describe a detail you can see. Location details: {}. The visitor has asked you to {}. Use one short sentence. Do not ask a question or narrate a new action.",who,guide,json!(facts),json!(ready));
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(schema.clone()),
+            max_tokens: 80,
+        })
+        .ok()?;
+        let Some(reply) = spoken_question::spoken_reply(&raw, draft, who) else {
+            continue;
+        };
+        let words = named_parties::tokens(&reply);
+        if words.iter().any(|s| {
+            s.eq_ignore_ascii_case(first)
+                || matches!(
+                    s.as_str(),
+                    "handed"
+                        | "gave"
+                        | "passed"
+                        | "will"
+                        | "promised"
+                        | "ready"
+                        | "agreed"
+                        | "please"
+                        | "describe"
+                        | "explain"
+                )
+        }) || !words.windows(2).any(|pair| {
+            pair.iter().any(|s| s.len() >= 4 && !action.contains(s))
+                && anchors
+                    .iter()
+                    .any(|known| known.windows(2).any(|span| span == pair))
+        }) || !spoken_question::displayable_speech(&reply, &scene.own_persona)
+        {
+            continue;
+        }
+        if let Some(reply) = accepted_words(draft, reply, Some(*source), profile, &checked) {
+            return Some(reply);
+        }
     }
-    accepted_words(draft, reply, Some(*source), profile, &checked)
+    None
 }
 
 pub(super) fn interpret(

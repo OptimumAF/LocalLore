@@ -84,6 +84,7 @@ export type CreatorGameplay = {
     title: string;
     detail: string;
     source: number;
+    event_witnesses?: string[];
     agreement?: number;
     conduct?: {
         kind: string;
@@ -484,6 +485,10 @@ export function parseCreatorEffects(
                 gameplayKinds.some((kind) => kind === entry.kind) &&
                 strings(entry, ["title", "detail"]) &&
                 source(entry.source) &&
+                optionalList(
+                    entry.event_witnesses,
+                    (name) => typeof name === "string" && name.length > 0,
+                ) &&
                 (entry.agreement === undefined || source(entry.agreement)) &&
                 (entry.division === undefined || (object(entry.division) &&
                     strings(entry.division, ["step","speaker","answer","helper","helper_task","player_task"]) &&

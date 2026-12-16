@@ -3,6 +3,147 @@
 use super::*;
 use locallore::host::creator_voice::WayfindingScene;
 
+// Ask whether an observation is sufficient for an action, regardless of the
+// verb the player uses. A question like "would you ...?" alone could be an
+// invitation. Leave it on the normal request path unless a reason is given.
+fn advice_on_evidence<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
+    let question = opening_question::question_for_speaker(speaker, draft)?;
+    if question.contains(['“', '”', '"']) {
+        return None;
+    }
+    let lower = question.to_ascii_lowercase();
+    let pair = [
+        " on the strength of ",
+        " on the basis of ",
+        " based on ",
+        " going by ",
+        " judging by ",
+        " just because ",
+        " because of ",
+        " given ",
+        " from just ",
+        " from that ",
+        " from this ",
+        " just from ",
+        " just by ",
+    ]
+    .iter()
+    .filter_map(|sep| lower.find(sep))
+    .min();
+    let action = if let Some(start) = [
+        "should i ",
+        "should we ",
+        "would you ",
+        "would it make sense to ",
+        "do you think i should ",
+        "do you think we should ",
+        "would it be wise to ",
+        "is it safe to ",
+        "would it be fair to ",
+    ]
+    .iter()
+    .find_map(|lead| lower.starts_with(lead).then_some(lead.len()))
+    {
+        question.get(start..pair?)?
+    } else {
+        if !["is ", "does ", "do ", "are ", "would ", "could ", "can "]
+            .iter()
+            .any(|lead| lower.starts_with(lead))
+        {
+            return None;
+        }
+        let start = [
+            " enough to ",
+            " enough reason to ",
+            " reason enough to ",
+            " enough evidence to ",
+            " grounds to ",
+            " good reason to ",
+            " warrant ",
+            " justify ",
+        ]
+        .iter()
+        .filter_map(|sep| lower.find(sep).map(|i| i + sep.len()))
+        .min()?;
+        &question[start..]
+    };
+    let action = action.trim_matches([',', ' ']);
+    (action.len() <= 96
+        && action.split_whitespace().count() >= 2
+        && !action.contains([',', ':'])
+        && !action
+            .split_whitespace()
+            .any(|w| w.eq_ignore_ascii_case("or")))
+    .then_some(action)
+}
+
+// Qwen chooses the advice and invents the next check from the speaker's
+// evidence. Restrict the check to a proposal. Never record it as performed.
+fn considered_advice(
+    scene: &WayfindingScene,
+    draft: &str,
+    action: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt=format!("You are {}. {} At {}. Your view: {}. Shared facts: {}. Recent conversation: {}. Visitor: {}. Is the evidence sufficient to {}? Decide whether to advise waiting, suggest a reversible option, or support the idea subject to checking. Write a specific next step in your own voice. Use a visible detail or someone who can answer. No new objects, conclusions, agreements or acts. Begin with I'd, Could we, or Let's.",
+        scene.speaker, scene.own_persona, scene.here, json!(scene.opening_evidence),json!(scene.evidence),json!(scene.recent),json!(draft),json!(action));
+    let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:92,
+        schema:Some(json!({"type":"object","additionalProperties":false,"required":["stance","text"],
+            "properties":{"stance":{"enum":["wait","provisional","check"]},
+            "text":{"type":"string","pattern":r"^(I'd |Could we |Let's )[A-Za-z][^.!?\n]{10,118}[.?]$"}}}))}).ok()?;
+    let response: Value = serde_json::from_str(&raw).ok()?;
+    let stance = match response["stance"].as_str()? {
+        "wait" => "I wouldn't act on that alone.",
+        "provisional" => "Only if there's room to change our minds.",
+        "check" => "I'd want one more check first.",
+        _ => return None,
+    };
+    let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    let lower = line.to_lowercase();
+    if !["i'd ", "could we ", "let's "]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        || !spoken_question::displayable_speech(&line, &scene.own_persona)
+        || scene.unsupported_object(draft, &line).is_some()
+        || scene.assigns_self_as_other(&line)
+        || lower.contains("prop ")
+        || lower.contains("already ")
+    {
+        return None;
+    }
+    let named = named_parties::tokens(&line);
+    let sources = named_parties::tokens(&format!(
+        "{} {} {} {}",
+        draft,
+        scene.opening_evidence.as_deref().unwrap_or(""),
+        scene.evidence.join(" "),
+        scene.recent.join(" ")
+    ));
+    if !named.iter().any(|w| {
+        w.len() >= 4
+            && !matches!(
+                w.as_str(),
+                "that"
+                    | "this"
+                    | "with"
+                    | "from"
+                    | "your"
+                    | "what"
+                    | "have"
+                    | "there"
+                    | "them"
+                    | "before"
+                    | "could"
+                    | "would"
+                    | "should"
+            )
+            && sources.contains(w)
+    }) {
+        return None;
+    }
+    Some(format!("{stance} {line}"))
+}
+
 // A request for a recommendation may name the same prop as a fact lookup.
 // Treat it as advice only when the player asks a single decision question.
 fn asks_for_decision(scene: &WayfindingScene, draft: &str) -> bool {
@@ -102,8 +243,22 @@ pub(super) fn decision_answer(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let consultation = sharing_consultation(scene, draft);
-    if inspection.is_none() && consultation.is_none() && !asks_for_decision(scene, draft) {
+    let advice = advice_on_evidence(&scene.speaker, draft);
+    if inspection.is_none()
+        && consultation.is_none()
+        && advice.is_none()
+        && !asks_for_decision(scene, draft)
+    {
         return None;
+    }
+    if let Some(action) = advice.filter(|_| inspection.is_none() && consultation.is_none()) {
+        if let Some(line) = considered_advice(scene, draft, action, &mut generate) {
+            if let Some(answer) =
+                checked_advice(draft, &line, "Ask for a decision", profile, &checked)
+            {
+                return Some(answer);
+            }
+        }
     }
     let scene_facts = scene
         .current_place
@@ -221,10 +376,6 @@ pub(super) fn decision_answer(
     if !lines.iter().any(|candidate| candidate == line) {
         return None;
     }
-    let text = format!(
-        "Open scene: {}",
-        json!({"act":"respond","line":line,"original":draft})
-    );
     let label = if inspection.is_some() {
         "Ask about a proposed helper"
     } else if consultation.is_some() {
@@ -232,6 +383,19 @@ pub(super) fn decision_answer(
     } else {
         "Ask for a decision"
     };
+    checked_advice(draft, line, label, profile, &checked)
+}
+fn checked_advice(
+    draft: &str,
+    line: &str,
+    label: &str,
+    profile: &str,
+    checked: &impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
     (checked(&text, label).as_deref() == Some("Scene conversation")).then(|| {
         CreatorInterpretation::LocalModel {
             candidate: CreatorActionCandidate {

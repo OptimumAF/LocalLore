@@ -125,7 +125,9 @@ pub(in super::super) fn answer(
     let prior = scene.shared_improv.as_ref();
     if needs_cue(scene, draft) {
         let request = draft.to_lowercase();
-        if let Some((_, last)) = prior.filter(|_| !request.contains("next")) {
+        if let Some((_, last)) = prior.filter(|_| {
+            !request.contains("next") && !request.contains("first") && !request.contains("opening")
+        }) {
             if let Some(line) = last.strip_prefix(OFFER) {
                 let quote = line.trim_end_matches('”');
                 return choose_reply(
@@ -322,14 +324,23 @@ pub(in super::super) fn answer(
             .map(str::trim)
             .unwrap_or(draft)
     });
-    let prompt = if !explicit || question.is_some() {
+    let giving_voice = question.is_some()
+        || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
+    let prompt = if giving_voice {
+        format!("The visitor asks {}. Speak AS the thing they are imagining. In one short first-person sentence, give your answer in character. Invent an amusing concrete detail. Output the line itself in reply.", json!(request))
+    } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Give a vivid answer in one short line. Invent an unexpected detail. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
     for retry in [false, true] {
-        let (prompt, pattern) = if retry {
+        let (prompt, pattern) = if !retry && giving_voice {
+            (
+                prompt.clone(),
+                r#"^(I |I’m |I'm |My |We |Look |Come |Please |Welcome |You )[^“”"*.!?\n]{6,108}[.!?]$"#,
+            )
+        } else if retry {
             // Use a different task on retry. Re-running the same instruction
             // with a low-temperature worker can produce the identical echo.
             (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(request)),

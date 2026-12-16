@@ -129,6 +129,7 @@ function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
                         title,
                         detail,
                         source,
+                        event_witnesses,
                         agreement,
                         trust,
                         practical,
@@ -170,17 +171,13 @@ function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
                                     {practical.target}
                                 </span>
                                 <span>{practical.limit}</span>
-                                <small>
-                                    Witnessed by{" "}
-                                    {[
-                                        exchange.actor.name,
-                                        ...(exchange.witnesses ?? []),
-                                    ].join(", ")}
-                                </small>
                             </>
                         ) : (
                             detail && <span>{detail}</span>
                         )}
+                        {event_witnesses?.length ? (
+                            <small>Witnessed by {event_witnesses.join(", ")}</small>
+                        ) : null}
                         <small>
                             Event {source}
                             {agreement !== undefined &&

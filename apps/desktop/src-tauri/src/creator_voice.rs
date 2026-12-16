@@ -872,21 +872,25 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 || matches!(effect.kind,locallore::engine::CreatorGameplayKind::Returned | locallore::engine::CreatorGameplayKind::Fulfilled | locallore::engine::CreatorGameplayKind::Learned | locallore::engine::CreatorGameplayKind::Applied) || effect.kind==locallore::engine::CreatorGameplayKind::Setback && effect.title!="Work still open") {
                 return fallback(Fallback::Grounded);
             }
-            if current_record.is_none() && !explicit_wait && !player_moves() {
+            if !explicit_wait && !player_moves()
+                && current_record.as_ref().is_none_or(|e| e.kind==locallore::engine::CreatorGameplayKind::Lead)
+            {
                 if let Some(text) = wayfinding::practice_clause(&scene,&draft) {
                     let label = "Propose this supervised attempt";
-                    let reading = attempt.generate(Generation {
-                        role: Role::Director, max_tokens: 20,
-                        prompt: format!("Player: {}. Are they trying the action {} now, or only discussing it? Refusal, quoted speech and conditions count as discussion.",json!(draft),json!(text)),
-                        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"act":{"enum":["attempt","discussion"]}},"required":["act"]})),
-                    }).ok().and_then(|raw|serde_json::from_str::<Value>(&raw).ok());
-                    if reading.is_some_and(|r|r["act"]=="attempt") && current()
-                        && checked_answer(text,label).is_some_and(|e|
+                    if checked_answer(&text,label).is_some_and(|e|
                         e.title=="Supervised trial offered" && e.kind==locallore::engine::CreatorGameplayKind::Proposed)
                     {
-                        return CreatorInterpretation::LocalModel {
-                            candidate:CreatorActionCandidate{text:text.into(),label:label.into()},model_profile:profile,
-                        };
+                        let mode = attempt.generate(Generation {
+                            role: Role::Director, max_tokens: 26,
+                            prompt: format!("Pick what is happening. Player writes {}. A first-person physical act in the present tense is an attempt. Only choose discussion if the player is imagining or refusing it.",json!(draft)),
+                            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"act":{"enum":["attempt","discussion"]}},"required":["act"]})),
+                        }).ok().and_then(|raw|serde_json::from_str::<Value>(&raw).ok());
+                        if current() && mode.is_some_and(|r|r["act"]=="attempt") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                            };
+                        }
+                        return fallback(Fallback::Grounded);
                     }
                 }
             }

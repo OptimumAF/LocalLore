@@ -259,6 +259,26 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
     None
 }
 
+/// Only an explicitly proposed pose can use this reading. Keep the
+/// automatic recorder unchanged when old turns are replayed.
+fn situated_gesture(clause: &str) -> Option<String> {
+    let (site, action) = clause.trim().split_once(',')?;
+    let terms: Vec<_> = words(site).collect();
+    let [preposition, article, place] = terms.as_slice() else {
+        return None;
+    };
+    if !matches!(preposition.as_str(), "at" | "by" | "beside" | "near")
+        || article != "the"
+        || matches!(
+            place.as_str(),
+            "end" | "start" | "time" | "moment" | "beginning" | "signal" | "cue"
+        )
+    {
+        return None;
+    }
+    counted_gesture(action.trim())
+}
+
 // A small, complete count can stand in for the possessive in a gesture.
 // Do not extend this to props, another person's hand or a trailing condition.
 fn counted_gesture(sentence: &str) -> Option<String> {
@@ -1212,6 +1232,7 @@ impl Engine {
         physical_clauses(text, pose)
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
+            .or_else(|| physical_clauses(text, situated_gesture))
     }
     fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)

@@ -205,7 +205,7 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
 
 /// Preserve a literal performed clause that follows a location or an aside.
 /// The caller will only accept an offer awaiting the keeper's supervision.
-pub(super) fn practice_clause<'a>(scene: &WayfindingScene, draft: &'a str) -> Option<&'a str> {
+pub(super) fn practice_clause(scene: &WayfindingScene, draft: &str) -> Option<String> {
     if draft.contains(['?', '"', '“', '”', ';', '!']) {
         return None;
     }
@@ -256,7 +256,19 @@ pub(super) fn practice_clause<'a>(scene: &WayfindingScene, draft: &'a str) -> Op
     }
     ops.iter()
         .any(|op| tokens(op).first() == words.get(1))
-        .then_some(action)
+        .then(|| {
+            let place = prefix.split(['.', ',']).map(str::trim).find(|part| {
+                let p = part.to_lowercase();
+                ["at ", "beside ", "near ", "by ", "in "]
+                    .iter()
+                    .any(|s| p.starts_with(s))
+                    && part.split_whitespace().count() <= 5
+            });
+            match place {
+                Some(p) => format!("{action} {}", p.to_lowercase()),
+                None => action.to_owned(),
+            }
+        })
 }
 
 /// A request to rehearse with a local tool is not permission to recruit

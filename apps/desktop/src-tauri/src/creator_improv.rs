@@ -250,7 +250,11 @@ pub(in super::super) fn answer(
             .map_or(draft, |(_, rest)| rest.trim())
     };
     let prompt = if !explicit || excerpt.is_some_and(|s| s.ends_with('?')) {
-        format!("Improvise one short, playful line. Earlier fiction: {}. My request: {}. Answer my request directly. Speak as the imaginary character if asked, otherwise invent a vivid event. No introduction or speaker label.",json!(seed),json!(draft))
+        // The quoted question is a direction, not a line to copy. Keep the
+        // surrounding action as context without making the named listener
+        // into the character who is supposed to be speaking.
+        let ask = excerpt.filter(|s| s.ends_with('?')).unwrap_or(draft);
+        format!("Write the actual punchline or dialogue for a children's performance. Prior line: {}. Setup: {}. Request: {}. Example: What would a sleepy kite say? -> Please tuck me in under the clouds! Example: A goose makes a bad choice -> The goose tried to hatch the moon. Now answer the request with a new image or an unexpected action. No praise, explanation, names of actors or quotes.", json!(seed),json!(draft),json!(ask))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
@@ -267,6 +271,15 @@ pub(in super::super) fn answer(
         let Some(line) = spoken_line(&result, draft, scene) else {
             continue;
         };
+        if !explicit
+            && (scene.assigns_self_as_other(&line)
+                || line.to_ascii_lowercase().contains(" idea!")
+                || line.to_ascii_lowercase().contains("great idea")
+                || line.to_ascii_lowercase().contains("a fun idea")
+                || line.to_ascii_lowercase().starts_with("let's imagine"))
+        {
+            continue;
+        }
         if prior.is_some_and(|(_, reply)| reply.contains(&line))
             || seed.is_some_and(|s| s.contains(&line))
             || line.len() > 200

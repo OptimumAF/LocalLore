@@ -3,7 +3,6 @@
 use super::*;
 
 const OFFER: &str = "How about this line? “";
-const SPACE: &str = "I'd leave the next line open. ";
 
 fn creative_cue(draft: &str, ongoing: bool) -> bool {
     let lower = draft.to_lowercase();
@@ -65,6 +64,31 @@ pub(in super::super) fn answer(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let prior = scene.shared_improv.as_ref();
+    if prior.is_none()
+        && [
+            "what was the next line",
+            "what is the next line",
+            "what's the next line",
+            "what was our last line",
+        ]
+        .contains(
+            &draft
+                .trim_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace())
+                .to_lowercase()
+                .as_str(),
+        )
+    {
+        return choose_reply(
+            scene,
+            "",
+            draft,
+            &[
+                "Which line do you mean? Give me a few words to start from.",
+                "Where should I pick up? I need a cue.",
+            ],
+            &mut generate,
+        );
+    }
     if !creative_cue(draft, prior.is_some()) || chooses_time_passage(draft) {
         return None;
     }
@@ -118,17 +142,22 @@ pub(in super::super) fn answer(
             _ => return None,
         }
     };
-    let task = if open {
-        "Ask ONE playful question about the fictional character's next choice. Use a concrete image from this line and leave the ending open. End with ?"
-    } else {
-        "Invent ONE new line of the fiction or verse itself. Bring a specific image from their idea into a surprising next event. No preamble."
-    };
-    let subject = excerpt.or_else(|| prior.and_then(|(first, _)| quoted_line(first)));
-    let prompt = if let Some(seed) = subject.filter(|_| open) {
-        format!("An unfinished tale: {}. {task}", json!(seed))
-    } else {
-        format!("{context} {task} Do not write stage directions or speak for anyone in the room.")
-    };
+    // The floor is deliberately someone else's. Give the speaker a choice
+    // of responses without generating a line on the missing teller's behalf.
+    if open {
+        return choose_reply(
+            scene,
+            &context,
+            draft,
+            &[
+                "I like the pause. Let's see where they take it.",
+                "I'll listen. I don't want to give away an ending.",
+                "Should I hold the silence or offer them a hint?",
+            ],
+            &mut generate,
+        );
+    }
+    let prompt = format!("{context} Invent ONE new sentence of the fiction or verse itself. Continue the player's imagery with a surprising next event. Do not comment on the writing or write stage directions.");
     let schema = json!({"type":"object","additionalProperties":false,
         "properties":{"reply":{"type":"string","maxLength":155}},"required":["reply"]});
     for pass in ["", " Make it fresh, vivid and short."] {
@@ -142,19 +171,44 @@ pub(in super::super) fn answer(
         let Some(line) = spoken_line(&result, draft, scene) else {
             continue;
         };
-        if line.len() > 200 || open != line.ends_with('?') || line.contains(['“', '”', '"']) {
+        if line.len() > 200 || line.contains(['“', '”', '"']) {
             continue;
         }
-        let response = if open {
-            format!("{SPACE}{line}")
-        } else {
-            format!("{OFFER}{line}”")
-        };
-        let text = format!(
-            "Open scene: {}",
-            json!({"act":"respond","original":draft,"line":response})
-        );
-        return (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text);
+        return wire(draft, &format!("{OFFER}{line}”"));
     }
-    None
+    choose_reply(
+        scene,
+        &context,
+        draft,
+        &[
+            "Could you give me a first word for my line?",
+            "I'm stuck on the ending. Want to try a different turn?",
+        ],
+        &mut generate,
+    )
+}
+
+fn wire(draft: &str, line: &str) -> Option<String> {
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","original":draft,"line":line})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
+}
+
+fn choose_reply(
+    scene: &WayfindingScene,
+    context: &str,
+    draft: &str,
+    options: &[&str],
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let raw = generate(Generation{
+        role: Role::Narrator, max_tokens: 52,
+        prompt:format!("{context} Choose your spoken reaction as {}. Your priorities: {}",scene.speaker,scene.disposition),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"enum":options}},"required":["reply"]})),
+    }).ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let choice = parsed["reply"].as_str()?;
+    options.contains(&choice).then(|| wire(draft, choice))?
 }

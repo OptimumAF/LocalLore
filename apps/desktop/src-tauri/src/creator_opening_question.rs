@@ -974,7 +974,7 @@ fn named_location_target(question: &str) -> Option<(&str, &str)> {
         .iter()
         .find_map(|suffix| phrase.strip_suffix(suffix))
         .unwrap_or(phrase);
-    let (actor, clause) = named_placement_clause(phrase)?;
+    let (actor, clause) = named_placement_clause(phrase, placement_infinitive)?;
     let object = without_determiner(clause.split_once(' ')?.1);
     bounded_location_target(object).then_some((actor, object))
 }
@@ -983,12 +983,15 @@ fn placement_infinitive(word: &str) -> bool {
     matches!(word, "leave" | "put" | "set" | "place" | "lay")
 }
 
-fn named_placement_clause(phrase: &str) -> Option<(&str, &str)> {
+fn named_placement_clause(
+    phrase: &str,
+    accepts_verb: impl Fn(&str) -> bool,
+) -> Option<(&str, &str)> {
     phrase.match_indices(' ').take(3).find_map(|(split, _)| {
         let actor = &phrase[..split];
         let clause = &phrase[split + 1..];
         let verb = clause.split_once(' ')?.0;
-        (placement_infinitive(verb) && bounded_location_target(actor)).then_some((actor, clause))
+        (accepts_verb(verb) && bounded_location_target(actor)).then_some((actor, clause))
     })
 }
 
@@ -1020,6 +1023,7 @@ pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) 
         let question = question.to_lowercase();
         location_target(&question).is_some()
             || named_location_target(&question).is_some()
+            || witness_location_target(&question).is_some()
             || placement_question(&question).is_some()
     })
 }
@@ -1111,7 +1115,7 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
     } else if let Some(phrase) = question.strip_prefix("did you ") {
         (phrase, PlacementQuestionKind::Confirmation)
     } else if let Some(phrase) = question.strip_prefix("did ") {
-        let (actor, clause) = named_placement_clause(phrase)?;
+        let (actor, clause) = named_placement_clause(phrase, placement_infinitive)?;
         (clause, PlacementQuestionKind::NamedConfirmation(actor))
     } else {
         let phrase = question
@@ -1210,6 +1214,134 @@ fn placement_actor_matches(known: &str, asked: &str) -> bool {
             .split_whitespace()
             .next()
             .is_some_and(|first| first.eq_ignore_ascii_case(asked))
+}
+
+fn witness_placement_verb(verb: &str) -> bool {
+    placement_infinitive(verb) || matches!(verb, "slide" | "slip" | "tuck")
+}
+
+fn witness_location_target(question: &str) -> Option<(&str, &str)> {
+    let phrase = ["where did you see ", "where did you watch ", "where did you notice "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))?;
+    let (actor, clause) = named_placement_clause(phrase, witness_placement_verb)?;
+    let target = without_determiner(clause.split_once(' ')?.1);
+    bounded_location_target(target).then_some((actor, target))
+}
+
+fn witnessed_place(placement: &str, pointed: Option<&str>) -> Option<String> {
+    if let Some(known) = bounded_placement(placement) {
+        return Some(known.to_owned());
+    }
+    let (relation, demonstrative) = placement.split_once(' ')?;
+    let asked = demonstrative.strip_prefix("that ")?;
+    let shown = without_determiner(pointed?);
+    let shown = shown
+        .match_indices(' ')
+        .find_map(|(split, _)| {
+            let tail = &shown[split + 1..];
+            let next = tail.split_once(' ')?.0;
+            PLACEMENT_RELATIONS.contains(&next).then_some(&shown[..split])
+        })
+        .unwrap_or(shown);
+    if !placement_phrase_matches(shown, asked) {
+        return None;
+    }
+    let resolved = format!("{relation} the {shown}");
+    bounded_placement(&resolved)?;
+    Some(resolved)
+}
+
+// Read a personal account only from a single closing quotation attached to
+// a named cue. The cue may resolve "that clip", but the account remains the
+// witness's description of an earlier act.
+fn opening_witness_location<'a>(
+    opening: &'a str,
+    speaker: &str,
+    question: &str,
+) -> Option<OpeningAnswer<'a>> {
+    let (asked_actor, target) = witness_location_target(question)?;
+    let opening = opening.trim_end();
+    let close = opening.chars().next_back()?;
+    let start = match close {
+        '’' => '‘',
+        '”' => '“',
+        '"' => '"',
+        _ => return None,
+    };
+    let (before, quote) = opening.strip_suffix(close)?.rsplit_once(start)?;
+    if before.contains(['‘', '“', '"']) {
+        return None;
+    }
+    let cue = before
+        .trim_end()
+        .strip_suffix(['.', ',', ':'])?
+        .rsplit(['.', '!', '?'])
+        .next()?
+        .trim();
+    let beat = cue
+        .split_once(", ")
+        .filter(|(place, _)| {
+            ["At ", "In ", "On ", "By ", "Near "]
+                .iter()
+                .any(|prefix| place.starts_with(prefix))
+        })
+        .map_or(cue, |(_, beat)| beat);
+    let (witness, pointed) = if let Some((name, noun)) = beat.split_once(" points to ") {
+        (name, Some(noun))
+    } else {
+        (beat.strip_suffix(" says")?, None)
+    };
+    if !bounded_location_target(witness)
+        || !witness
+            .split_whitespace()
+            .all(|word| word.starts_with(char::is_uppercase))
+        || matches!(
+            witness,
+            "I" | "You" | "He" | "She" | "They" | "We" | "It" | "The" | "A" | "An"
+                | "Someone" | "Nobody" | "Anyone" | "Everybody"
+        )
+    {
+        return None;
+    }
+    let mut answers = quote.split_inclusive('.').filter_map(|sentence| {
+        let fact = sentence.trim();
+        let line = fact.strip_suffix('.')?;
+        let account = ["I saw ", "I watched ", "I noticed "]
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))?;
+        let (actor, action) = named_placement_clause(account, witness_placement_verb)?;
+        if !placement_actor_matches(actor, asked_actor) {
+            return None;
+        }
+        let (verb, rest) = action.split_once(' ')?;
+        let location = rest.match_indices(' ').find_map(|(split, _)| {
+            placement_phrase_matches(&rest[..split], target)
+                .then(|| witnessed_place(&rest[split + 1..], pointed))
+                .flatten()
+        })?;
+        Some((fact, actor, verb, location))
+    });
+    let (fact, actor, verb, location) = answers.next()?;
+    if answers.next().is_some() {
+        return None;
+    }
+    if !witness.eq_ignore_ascii_case(speaker) {
+        return Some(OpeningAnswer {
+            fact: beat,
+            options: [
+                "I can't give you a firsthand account of where it was left.".to_owned(),
+                "I can't tell you where it was placed from my own observation.".to_owned(),
+            ],
+        });
+    }
+    Some(OpeningAnswer {
+        fact,
+        options: [
+            format!("I saw {actor} {verb} it {location} at the start."),
+            format!("At the start, I watched {actor} {verb} it {location}."),
+        ],
+    })
 }
 
 fn named_placement_confirmation<'a>(
@@ -1590,10 +1722,12 @@ pub(super) fn choices<'a>(
             return Some(answer);
         }
     }
-    if let Some(answer) =
-        opening_placement_account(opening, speaker, normalized, at_opening, belongs_to_speaker)
-            .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
-            .or_else(|| named_opening_location(opening, normalized, at_opening))
+    if let Some(answer) = opening_witness_location(opening, speaker, normalized)
+        .or_else(|| {
+            opening_placement_account(opening, speaker, normalized, at_opening, belongs_to_speaker)
+        })
+        .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))
+        .or_else(|| named_opening_location(opening, normalized, at_opening))
     {
         return Some(answer);
     }
@@ -1693,6 +1827,61 @@ pub(super) fn choices<'a>(
 #[cfg(test)]
 mod tests {
     use super::{choices, opening_object};
+
+    const FERRY_OPENING: &str = concat!(
+        "At the water gate landing, Inez points to a brass clip beside the ferry ledger. ",
+        "‘I watched Orrin slide the ninth tag under that clip. Departure is close. ",
+        "What do you want to check first?’"
+    );
+
+    #[test]
+    fn witness_location_uses_the_attributed_placement_with_the_visible_referent() {
+        for question in [
+            "Inez, where did you see Orrin leave the ninth tag?",
+            "Where did you watch Orrin put the tag, Inez?",
+        ] {
+            // Neither speaker owns this shared opening. Attribution comes
+            // from the named cue and the speaker's exact name.
+            let answer = choices(FERRY_OPENING, "Inez", question, false, false).unwrap();
+            assert_eq!(answer.fact, "I watched Orrin slide the ninth tag under that clip.");
+            assert_eq!(
+                answer.grounded_line(),
+                "I saw Orrin slide it under the brass clip at the start."
+            );
+        }
+    }
+
+    #[test]
+    fn witness_location_keeps_the_quoted_account_out_of_a_non_witness_reply() {
+        let answer = choices(
+            FERRY_OPENING,
+            "Nell",
+            "Nell, where did you see Orrin leave the ninth tag?",
+            true,
+            false,
+        )
+        .unwrap();
+        assert!(!answer.fact.contains("Orrin"));
+        assert!(answer.options.iter().all(|option| !option.contains("clip")));
+        assert_eq!(
+            answer.grounded_line(),
+            "I can't give you a firsthand account of where it was left."
+        );
+    }
+
+    #[test]
+    fn witness_location_requires_the_named_cue_a_single_placement_and_the_asked_actor() {
+        let question = "Inez, where did you see Orrin leave the ninth tag?";
+        for opening in [
+            "A brass clip lies by the ledger. ‘I saw Orrin leave the ninth tag under the clip.’",
+            "Inez says, “I saw Orrin leave the ninth tag under the clip.” Nell replies.",
+            "Inez says, “I saw Orrin leave the ninth tag under the clip. I saw Orrin put the ninth tag in the tray.”",
+            "Inez says, “I saw Bram leave the ninth tag under the clip.”",
+            "Inez points to a brass latch. “I saw Orrin leave the ninth tag under that clip.”",
+        ] {
+            assert!(choices(opening, "Inez", question, true, false).is_none(), "{opening}");
+        }
+    }
 
     #[test]
     fn knowledge_question_uses_visible_depiction_instead_of_its_timing_clause() {

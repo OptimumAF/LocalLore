@@ -75,8 +75,8 @@ fn quoted_line(s: &str) -> Option<&str> {
 
 // A line reference without any shared text needs a cue rather than a
 // guess. Don't record this clarification as the start of a new piece.
-pub(in super::super) fn needs_cue(scene: &WayfindingScene, draft: &str) -> bool {
-    if scene.shared_improv.is_some() || !draft.trim().ends_with('?') {
+pub(in super::super) fn needs_cue(_scene: &WayfindingScene, draft: &str) -> bool {
+    if !draft.trim().ends_with('?') {
         return false;
     }
     let lower = draft.to_lowercase();
@@ -86,9 +86,12 @@ pub(in super::super) fn needs_cue(scene: &WayfindingScene, draft: &str) -> bool 
         .collect();
     matches!(words.last(), Some(&"line" | &"verse" | &"lyric"))
         && words.len() <= 7
-        && words
-            .iter()
-            .any(|w| matches!(*w, "last" | "next" | "first" | "opening" | "previous"))
+        && words.iter().any(|w| {
+            matches!(
+                *w,
+                "your" | "last" | "next" | "first" | "opening" | "previous"
+            )
+        })
         && words.iter().all(|w| {
             matches!(
                 *w,
@@ -121,24 +124,113 @@ pub(in super::super) fn answer(
 ) -> Option<String> {
     let prior = scene.shared_improv.as_ref();
     if needs_cue(scene, draft) {
-        return choose_reply(
-            scene,
-            "",
-            draft,
-            &[
-                "Which line do you mean? Give me a few words to start from.",
-                "Where should I pick up? I need a cue.",
-            ],
-            &mut generate,
-        );
+        let request = draft.to_lowercase();
+        if let Some((_, last)) = prior.filter(|_| {
+            !request.contains("next") && !request.contains("first") && !request.contains("opening")
+        }) {
+            if let Some(line) = last.strip_prefix(OFFER) {
+                let quote = line.trim_end_matches('”');
+                return choose_reply(
+                    scene,
+                    "",
+                    draft,
+                    &[
+                        &format!("My line was “{quote}”"),
+                        &format!("I suggested “{quote}”"),
+                    ],
+                    &mut generate,
+                );
+            }
+        }
+        if prior.is_none() {
+            return choose_reply(
+                scene,
+                "",
+                draft,
+                &[
+                    "Which line do you mean? Give me a few words to start from.",
+                    "Where should I pick up? I need a cue.",
+                ],
+                &mut generate,
+            );
+        }
     }
-    if !creative_cue(draft, prior.is_some()) || chooses_time_passage(draft) {
+    if chooses_time_passage(draft) || opening_question::after_topic_change(draft).is_some() {
         return None;
     }
+    // A player can start a scene by putting words in a prop's mouth or
+    // playing a part. Don't require a named literary form or a command.
+    let explicit = creative_cue(draft, prior.is_some());
+    let mixed = draft.contains(['“', '"'])
+        || draft
+            .trim_end_matches(['?', '.', '!'])
+            .contains(['?', '.', '!', ';', '\n']);
+    let playful = draft
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .any(|word| {
+            matches!(
+                word,
+                "pretend"
+                    | "imagine"
+                    | "absurd"
+                    | "ridiculous"
+                    | "silly"
+                    | "funny"
+                    | "whimsical"
+                    | "invent"
+                    | "fantasy"
+                    | "fictional"
+                    | "imaginary"
+                    | "magical"
+                    | "impersonate"
+            )
+        });
     let lower = draft.to_lowercase();
+    let last_clause = lower
+        .trim_end_matches(['?', '.', '!'])
+        .rsplit(['.', '!', ';', '\n'])
+        .next()?
+        .trim();
+    let revision = prior.is_some_and(|(setup, line)| {
+        let story = named_parties::tokens(&format!("{setup} {line}"));
+        named_parties::tokens(draft).iter().any(|w| {
+            w.len() > 3
+                && !matches!(
+                    w.as_str(),
+                    "what" | "that" | "with" | "have" | "this" | "from" | "them" | "your"
+                )
+                && story.contains(w)
+        }) || lower.contains("make it ")
+            || lower.contains("change it ")
+    }) && [
+        "make ", "give ", "change ", "try ", "swap ", "keep ", "replace ", "another ", "let ",
+    ]
+    .iter()
+    .any(|lead| last_clause.starts_with(lead));
+    let real_question = [
+        "can you ",
+        "would you ",
+        "could you ",
+        "who ",
+        "did ",
+        "what did ",
+        "what was ",
+        "where is ",
+        "where did ",
+        "do you remember ",
+        "should i ",
+        "do i ",
+        "have you ",
+    ]
+    .iter()
+    .any(|lead| last_clause.starts_with(lead));
+    if !explicit && !playful && !revision && (!mixed || real_question) {
+        return None;
+    }
     let excerpt = quoted_line(draft);
     let context = format!(
-        "You are {}. Earlier shared verse or tale: {}. Player: {}.",
+        "You are {}. Earlier make-believe shared with these listeners: {}. New player turn: {}.",
         json!(scene.speaker),
         json!(prior),
         json!(draft)
@@ -166,21 +258,23 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|p| lower.contains(p));
-    let open = if yielding && excerpt.is_some() {
+    let open = if revision && !draft.contains('?') && !yielding {
+        false
+    } else if explicit && yielding && excerpt.is_some() {
         true
-    } else if cue && (excerpt.is_some() || prior.is_some()) {
+    } else if explicit && cue && (excerpt.is_some() || prior.is_some()) {
         false
     } else {
         let schema = json!({"type":"object","additionalProperties":false,
             "properties":{"kind":{"enum":["other","listen","contribute"]}},"required":["kind"]});
         let kind = generate(Generation {
             role: Role::Director,
-            prompt: format!("{context} Is the player making up fiction or verse together? Choose contribute if inviting YOU to improvise the next line, listen if offering an unfinished line to someone else or waiting for their turn, otherwise other. Real instructions, real objects, questions about past events, ending a job or changing the subject are other."),
+            prompt: format!("Classify the NEW request. Real question, instruction, decision, trial, report, advice, change of topic or memory = other. A pause so someone ELSE can speak = listen. Asking for a new imaginary event, a funny suggestion or words for a character or prop = contribute. Ignore previous play if this new turn is literal. {context} Which kind?"),
             schema: Some(schema), max_tokens: 22
         }).ok()?;
         let choice: Value = serde_json::from_str(&kind).ok()?;
         match choice["kind"].as_str()? {
-            "listen" => true,
+            "listen" if explicit || yielding => true,
             "contribute" => false,
             _ => return None,
         }
@@ -202,7 +296,7 @@ pub(in super::super) fn answer(
     }
     // The previous speaker might have opted to listen. That response is
     // conversation about the fiction, not a line of the fiction itself.
-    let seed = excerpt.or_else(|| {
+    let seed = excerpt.filter(|s| !s.ends_with('?')).or_else(|| {
         prior.and_then(|(original, reply)| {
             reply
                 .strip_prefix(OFFER)
@@ -218,20 +312,93 @@ pub(in super::super) fn answer(
             .filter(|(name, _)| scene.speaker.starts_with(name.trim()))
             .map_or(draft, |(_, rest)| rest.trim())
     };
-    let prompt = format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction));
-    let schema = json!({"type":"object","additionalProperties":false,
-        "properties":{"reply":{"type":"string","maxLength":155}},"required":["reply"]});
-    for pass in ["", " Make it fresh, vivid and short."] {
+    // Don't hand the model a question as both the seed and the answer.
+    // In particular, tiny models can copy an entire stage direction if it
+    // appears twice. Keep the line to perform separate from the instruction.
+    let question = excerpt.filter(|s| s.ends_with('?'));
+    let request = question.unwrap_or_else(|| {
+        draft
+            .trim_end_matches(['.', '!', '?'])
+            .rsplit(['.', '!', '?', '\n'])
+            .next()
+            .map(str::trim)
+            .unwrap_or(draft)
+    });
+    let giving_voice = question.is_some()
+        || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
+    // A direction assigning a part to someone else benefits from a narrator.
+    // Keep ordinary additions (a destination, a new line) in the performer’s voice.
+    let recast = revision
+        && !explicit
+        && ["let ", "make ", "have "]
+            .iter()
+            .any(|s| last_clause.starts_with(s));
+    let prompt = if giving_voice {
+        // Give the worker the role without the player's lead-in. In a
+        // quoted question the lead-in can be an action in the first person.
+        format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
+    } else if recast {
+        format!("Retell this moment in third person. Old version: {}. The director changes it: {}. Write one NEW event showing the requested change. Put the character doing it first. Do not copy the direction or the previous line.", json!(seed), json!(draft))
+    } else if !explicit {
+        let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
+        format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Answer the direction in dialogue with one concrete, unexpected image. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
+    } else {
+        format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
+    };
+    for retry in [false, true] {
+        let (prompt, pattern) = if !retry && giving_voice {
+            (
+                prompt.clone(),
+                r#"^(I wish |I want |I hate |I've |I’ve |My |When |Every |Nobody |We need |Welcome |Look |Listen |Please |Don't |Let |Hey |Watch |Come |You can )[^“”"*.!?\n]{6,108}[.!]$"#,
+            )
+        } else if recast && !retry {
+            (
+                prompt.clone(),
+                r#"^(The |A |An |They |He |She |It |Suddenly |As |Now |Then )[^“”"*.!?\n]{6,122}[.!]$"#,
+            )
+        } else if retry {
+            // Use a different task on retry. Re-running the same instruction
+            // with a low-temperature worker can produce the identical echo.
+            if giving_voice {
+                (format!("Act out a witty one-liner. {} Give the audience a startling fact about yourself. Only character dialogue.", json!(request)),
+                 r#"^(I'm |I’m |My |Even |Every |If |Look |Tonight |Let |Just |Watch |Come |Here |Oops)[^“”"*.!?\n]{6,98}[.!]$"#)
+            } else {
+                (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(request)),
+             r#"^(Suddenly |Instead |Then |My |Look |We |Even |Imagine |Right |The |Out |What |Welcome |Here |Oops)[^“”"*.!?\n]{6,94}[.!?]$"#)
+            }
+        } else {
+            (prompt.clone(), r#"^[^“”"*.!?\n]{6,122}[.!?]$"#)
+        };
+        let schema = if giving_voice && !retry {
+            // Binding the role first lets a small model answer in character.
+            // Only the proposed speech ever reaches the transcript.
+            json!({"type":"object","additionalProperties":false,
+                "properties":{"role":{"type":"string","maxLength":32},
+                "reply":{"type":"string","pattern":pattern}},"required":["role","reply"]})
+        } else {
+            json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})
+        };
         let result = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("{prompt}{pass} Write only the line in reply."),
-            schema: Some(schema.clone()),
+            prompt,
+            schema: Some(schema),
             max_tokens: 75,
         })
-        .ok()?;
-        let Some(line) = spoken_line(&result, draft, scene) else {
+        .ok();
+        let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene)) else {
             continue;
         };
+        if !explicit
+            && (scene.assigns_self_as_other(&line)
+                || line.to_ascii_lowercase().contains("speak as ")
+                || line.to_ascii_lowercase().contains(" idea!")
+                || line.to_ascii_lowercase().contains("great idea")
+                || line.to_ascii_lowercase().contains("a fun idea")
+                || line.to_ascii_lowercase().starts_with("let's imagine"))
+        {
+            continue;
+        }
         if prior.is_some_and(|(_, reply)| reply.contains(&line))
             || seed.is_some_and(|s| s.contains(&line))
             || line.len() > 200
@@ -270,10 +437,10 @@ fn choose_reply(
 ) -> Option<String> {
     let raw = generate(Generation{
         role: Role::Narrator, max_tokens: 52,
-        prompt:format!("{context} Choose your spoken reaction as {}. Your priorities: {}",scene.speaker,scene.disposition),
-        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"enum":options}},"required":["reply"]})),
+        prompt:format!("{context} Choose the index of your spoken reaction as {}. Your priorities: {}. Options, counting from zero: {}",scene.speaker,scene.disposition,json!(options)),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"integer","minimum":0,"maximum":options.len().checked_sub(1)?}},"required":["reply"]})),
     }).ok()?;
     let parsed: Value = serde_json::from_str(&raw).ok()?;
-    let choice = parsed["reply"].as_str()?;
-    options.contains(&choice).then(|| wire(draft, choice))?
+    let choice = usize::try_from(parsed["reply"].as_u64()?).ok()?;
+    wire(draft, options.get(choice)?)
 }

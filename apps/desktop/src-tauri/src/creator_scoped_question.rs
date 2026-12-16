@@ -185,59 +185,8 @@ fn considered_advice(
         return None;
     }
     if conditional {
-        // A shared noun alone can't ground an unrelated test. The model can
-        // choose a fresh operation, but concrete descriptors after that verb
-        // must be traceable to the shared scene, location or hypothetical.
-        let unsupported = named.iter().skip(2).any(|term| {
-            term.chars().count() >= 4
-                && !sources.contains(term)
-                && !matches!(
-                    term.as_str(),
-                    "anything"
-                        | "something"
-                        | "else"
-                        | "what"
-                        | "where"
-                        | "which"
-                        | "that"
-                        | "there"
-                        | "could"
-                        | "would"
-                        | "should"
-                        | "does"
-                        | "will"
-                        | "work"
-                        | "like"
-                        | "before"
-                        | "after"
-                        | "first"
-                        | "again"
-                        | "then"
-                        | "whether"
-                        | "with"
-                        | "this"
-                        | "from"
-                        | "their"
-                        | "your"
-                        | "them"
-                        | "they"
-                        | "both"
-                        | "together"
-                        | "each"
-                        | "same"
-                        | "other"
-                        | "instead"
-                        | "still"
-                        | "more"
-                        | "another"
-                        | "compare"
-                        | "confirm"
-                        | "confirming"
-                        | "decide"
-                        | "check"
-                        | "want"
-                )
-        });
+        // New comparisons and methods are suggestions, not witnessed facts.
+        // Keep the topic anchor above without imposing the scene's vocabulary.
         // A suggestion must add a grounded next step, never a new obligation.
         if [
             " must ",
@@ -249,7 +198,6 @@ fn considered_advice(
         ]
         .iter()
         .any(|term| lower.contains(term))
-            || unsupported
             || lower.contains(&action.to_lowercase())
         {
             return None;

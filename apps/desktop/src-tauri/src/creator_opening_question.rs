@@ -765,8 +765,19 @@ pub(super) fn scene_choices<'a>(
     )
 }
 
+// A discourse marker can precede a question when the player comes out of
+// character. Leave commands and first-person action clauses untouched.
+pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
+    let (aside, question) = draft.trim().split_once(['.', '!'])?;
+    let aside = aside.trim().to_ascii_lowercase();
+    (matches!(aside.as_str(), "enough pretending" | "out of character" | "back to reality" | "seriously" | "new subject" | "in real life")
+        || (aside.starts_with("back to ") && aside.split_whitespace().count() <= 6
+            && !aside.contains([',', ';', '?', '\n'])))
+        .then(|| question.trim()).filter(|q| q.ends_with('?'))
+}
+
 pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
-    let question = draft.trim().strip_suffix('?')?;
+    let question = after_topic_change(draft).unwrap_or(draft).trim().strip_suffix('?')?;
     if question.contains(['?', '!', '.', ';', '\n']) {
         return None;
     }
@@ -1531,7 +1542,10 @@ fn opening_placement_account<'a>(
             if let Some((actor, verb, location)) =
                 named_opening_placement(sentence, target, asked_place)
             {
-                let options = if at_opening {
+                let options = if placement_actor_matches(speaker, actor) {
+                    let when = if at_opening { "" } else { " at the start" };
+                    [format!("I {verb} it {location}{when}."), format!("That was me{when}.")]
+                } else if at_opening {
                     [
                         format!("{actor} {verb} it {location}."),
                         format!("That was {actor}."),

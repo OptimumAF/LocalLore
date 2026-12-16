@@ -613,24 +613,56 @@ pub(super) fn pending_answer(
     } else {
         let question =
             super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-        let asked = question
-            .strip_prefix("did you ")
-            .or_else(|| question.strip_prefix("have you "))?;
-        let asked = asked.strip_suffix(" yet").unwrap_or(asked);
-        let task_lower = task.to_lowercase();
-        let (verb, object) = task_lower.split_once(' ')?;
-        let (past, subject) = asked.split_once(' ')?;
-        if object != subject
-            || !(past == verb
-                || past == format!("{verb}ed")
-                || past == format!("{}ed", verb.trim_end_matches('e')))
-        {
-            return None;
+        // The accepted role already identifies the job and audience. A
+        // question about the speaker's part does not cue the performance.
+        let words = named_parties::tokens(&question);
+        let clause = words
+            .iter()
+            .filter_map(|w| match w.as_str() {
+                "again" | "exactly" | "just" | "please" => None,
+                other => Some(other),
+            })
+            .collect::<Vec<_>>();
+        if matches!(
+            clause.as_slice(),
+            ["what", "did", "you", "agree" | "commit", "to"]
+                | [
+                    "what",
+                    "did",
+                    "you",
+                    "agree" | "commit" | "promise" | "offer",
+                    "to",
+                    "do"
+                ]
+                | ["what", "did", "you", "promise" | "offer"]
+                | ["what", "s", "your", "part" | "job" | "role"]
+                | ["what", "is" | "was", "your", "part" | "job" | "role"]
+                | ["what", "are", "you", "going" | "supposed", "to", "do"]
+        ) {
+            [
+                format!("I agreed to {part} I haven't done it yet."),
+                format!("My part is to {part} That's still on me."),
+            ]
+        } else {
+            let asked = question
+                .strip_prefix("did you ")
+                .or_else(|| question.strip_prefix("have you "))?;
+            let asked = asked.strip_suffix(" yet").unwrap_or(asked);
+            let task_lower = task.to_lowercase();
+            let (verb, object) = task_lower.split_once(' ')?;
+            let (past, subject) = asked.split_once(' ')?;
+            if object != subject
+                || !(past == verb
+                    || past == format!("{verb}ed")
+                    || past == format!("{}ed", verb.trim_end_matches('e')))
+            {
+                return None;
+            }
+            [
+                format!("Not yet. I agreed to {part}"),
+                format!("I said I’d {part} I still owe you that."),
+            ]
         }
-        [
-            format!("Not yet. I agreed to {part}"),
-            format!("I said I’d {part} I still owe you that."),
-        ]
     };
     let answer = ask_model(format!("You are {}. {} The job is agreed but still open. Which reply to {} sounds more like you? First {} Second {}",scene.speaker,scene.disposition,json!(draft),json!(lines[0]),json!(lines[1])), "answer", &["first","second"],22,&mut generate)?;
     let line = match answer.as_str() {

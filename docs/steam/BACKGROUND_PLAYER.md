@@ -32,6 +32,8 @@ node apps/desktop/player.mjs evening resume
 node apps/desktop/player.mjs evening send
 ~~~
 
+From an open episode, `library`, `discover`, `studio` and `resume` use the reader’s Back button before opening the destination. Wait for the current Send to finish first. To resume an older edition or branch, run `library` followed by `inspect`. Copy the full **Resume** or **Continue** button name into the `label` argument of `resume`. Without a label the player chooses the single featured Continue button.
+
 Use view for visible controls and draft details, inspect for the accessibility tree, and audience to choose a speaker and any additional listeners present in the scene. Travel, profiles, memories, timelines and Studio use the ordinary reader controls. Use click with an exact button name, details to open a disclosure, fill for a labeled text field, toggle for a checkbox and select for a list. An optional zero-based index disambiguates repeated controls.
 
 Open the relevant episode before inspecting a saved turn. Pass the completed Send’s `turnId` as the `turn` argument to `record`. It reads turns from the current reader’s native history window or cited exchanges. An earlier or hidden turn can be outside that view. If the turn shows a **Read** link, pass its numeric `visibleEnd` as the `end` argument to `source` to open the linked exchange. Replace the example values below with those from your turn. In Windows PowerShell, `--%` preserves the JSON quotation marks.

@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { playerWords } from "./creator-play";
 import type { CreatorTitle } from "./creator-library";
 import type {
     CreatorExchange,
@@ -256,6 +257,7 @@ export function AuthoredTurnReceipt({
     acceptedReply?: ReactNode;
 }) {
     const effects = exchange.creator;
+    const structured = exchange.input.startsWith("Open scene: {");
     const modelLabel = voice?.provenance === "local_model" && (
         voice.suggested_lead ? "Local model suggestion"
             : voice.presentation ? "Local model reaction" : "Local model dialogue"
@@ -338,8 +340,20 @@ export function AuthoredTurnReceipt({
                 )}
             {interpreted && (
                 <div className="reader-turn-option-group">
-                    <strong>Accepted interpretation</strong>
-                    <p>{exchange.input}</p>
+                    <strong>{structured && exchange.interpretation?.label
+                        ? exchange.interpretation.label
+                        : "Accepted interpretation"}</strong>
+                    <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                        {structured ? playerWords(exchange) : exchange.input}
+                    </p>
+                    {structured && (
+                        <details style={{ minWidth: 0, maxWidth: "100%" }}>
+                            <summary>Technical details</summary>
+                            <code style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                {exchange.input}
+                            </code>
+                        </details>
+                    )}
                     {exchange.interpretation?.model_profile && (
                         <small className="reader-narration-source">
                             Local model ·{" "}

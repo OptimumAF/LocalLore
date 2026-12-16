@@ -335,16 +335,25 @@ pub(super) fn respond(
         scene.own_persona,
         scene.current_place.as_deref().unwrap_or_default()
     ));
+    let setting = scene
+        .current_place
+        .as_deref()
+        .unwrap_or_default()
+        .split(['“', '"'])
+        .next()
+        .unwrap_or_default();
+    let self_name = scene.speaker.split_whitespace().next()?;
     let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
-        "reply":{"type":"string","pattern":r"^(I'd |I would |I don't |I think |I need |I'd rather |Maybe |We could |We should |I can't |Let's )[A-Za-z][^.!?\n]{6,118}\.$"}}});
+        "reply":{"type":"string","pattern":r"^(I'd try |I'd ask |I would ask |I don't know |I need |I'd rather |We could |I can't tell |Let's )[A-Za-z][^.!?\n]{6,118}\.$"}}});
     for guide in [
         "Give your opinion or suggest a next step.",
         "Explain what you would need before choosing.",
     ] {
         let prompt = format!(
-            "You play {}. Your outlook: {}. The visitor wants your answer to the question you heard. {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
+            "You play {}. Your outlook: {}. Here is what is in front of you: {}. The visitor wants your answer to the question you heard. {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
             scene.speaker,
             json!(scene.own_persona),
+            json!(setting),
             guide,
             json!(anchors),
             json!(question)
@@ -394,6 +403,7 @@ pub(super) fn respond(
                     && !known.contains(&p[2])
                     && !subject.contains(&p[2])
             })
+            || words.iter().any(|w| w.eq_ignore_ascii_case(self_name))
             || line.eq_ignore_ascii_case(question)
         {
             continue;
@@ -403,5 +413,61 @@ pub(super) fn respond(
             json!({"act":"respond","line":line,"original":draft})
         ));
     }
-    None
+    // Keep the alternative inside this exchange. Let the listener decide
+    // whether to seek the source or propose another check. Nothing is done yet.
+    let mut options = vec![
+        "I'd like to see it for myself before I make that call.".to_owned(),
+        "I don't want to decide for someone else. Can we ask them first?".to_owned(),
+    ];
+    if let Some(noun) = subject.windows(3).find(|p| {
+        p[0] == "the"
+            && anchor(&p[1])
+            && matches!(
+                p[2].as_str(),
+                "wants" | "thinks" | "wishes" | "prefers" | "means" | "intended" | "intends"
+            )
+    }) {
+        options.insert(
+            0,
+            format!(
+                "I'd rather ask the {} than guess. What caught your eye?",
+                noun[1]
+            ),
+        );
+    } else if let ["which", item, ..] = subject
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+        && anchor(item)
+        && known.contains(&item.to_string())
+    {
+        options.insert(
+            0,
+            format!("Could we try each {item} in turn? I'd like to compare them first."),
+        );
+    }
+    let prompt = format!(
+        "You are {}. {} Someone asked you {}. Pick your own next step. Keep the decision open. Select one line from {}.",
+        scene.speaker,
+        scene.own_persona,
+        json!(question),
+        json!(options)
+    );
+    let schema = json!({"type":"object","additionalProperties":false,"required":["choice"],"properties":{"choice":{"enum":options}}});
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        schema: Some(schema),
+        max_tokens: 64,
+    })
+    .ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let line = parsed["choice"].as_str()?;
+    options.iter().any(|s| s == line).then(|| {
+        format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        )
+    })
 }

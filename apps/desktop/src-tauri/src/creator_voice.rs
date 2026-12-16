@@ -717,7 +717,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // A hypothetical signal is not an offer. Check this narrow
             // reading before a literal "would you" can open a negotiation.
             if wayfinding::gesture_condition(&draft) {
-                if let Some(text) = wayfinding::discuss_limits(&scene,&draft,|r| attempt.generate(r)) {
+                if let Some(text) = wayfinding::discuss_limits(&scene,&draft,|r|attempt.generate(r)) {
                     let label="Ask about a possible signal";
                     if current() && checked_answer(&text,label).is_some_and(|e| e.title=="Scene conversation") {
                         return CreatorInterpretation::LocalModel {
@@ -727,7 +727,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if !scene.visit_listeners.is_empty() {
-                if let Some(text) = visit_question::speak(&scene, &draft, |r|attempt.generate(r)) {
+                if let Some(text) = visit_question::speak(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Let the visitor ask";
                     if current() && checked_answer(&text, label)
                         .is_some_and(|e| e.title == "Scene conversation")

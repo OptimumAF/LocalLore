@@ -591,7 +591,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
                 if let Some(text) = open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r)) {
-                    let label = "Improvise together";
+                    let label = if open_scene::improv::needs_cue(&scene, &draft) { "Ask for a cue" } else { "Improvise together" };
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };

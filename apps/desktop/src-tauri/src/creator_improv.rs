@@ -58,26 +58,54 @@ fn quoted_line(s: &str) -> Option<&str> {
         })
 }
 
+// A line reference without any shared text needs a cue rather than a
+// guess. Don't record this clarification as the start of a new piece.
+pub(in super::super) fn needs_cue(scene: &WayfindingScene, draft: &str) -> bool {
+    if scene.shared_improv.is_some() || !draft.trim().ends_with('?') {
+        return false;
+    }
+    let lower = draft.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect();
+    matches!(words.last(), Some(&"line" | &"verse" | &"lyric"))
+        && words.len() <= 7
+        && words
+            .iter()
+            .any(|w| matches!(*w, "last" | "next" | "first" | "opening" | "previous"))
+        && words.iter().all(|w| {
+            matches!(
+                *w,
+                "what"
+                    | "where"
+                    | "s"
+                    | "was"
+                    | "is"
+                    | "that"
+                    | "our"
+                    | "the"
+                    | "your"
+                    | "my"
+                    | "last"
+                    | "next"
+                    | "first"
+                    | "opening"
+                    | "previous"
+                    | "line"
+                    | "verse"
+                    | "lyric"
+            )
+        })
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let prior = scene.shared_improv.as_ref();
-    if prior.is_none()
-        && [
-            "what was the next line",
-            "what is the next line",
-            "what's the next line",
-            "what was our last line",
-        ]
-        .contains(
-            &draft
-                .trim_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace())
-                .to_lowercase()
-                .as_str(),
-        )
-    {
+    if needs_cue(scene, draft) {
         return choose_reply(
             scene,
             "",
@@ -157,7 +185,25 @@ pub(in super::super) fn answer(
             &mut generate,
         );
     }
-    let prompt = format!("{context} Invent ONE new sentence of the fiction or verse itself. Continue the player's imagery with a surprising next event. Do not comment on the writing or write stage directions.");
+    // The previous speaker might have opted to listen. That response is
+    // conversation about the fiction, not a line of the fiction itself.
+    let seed = excerpt.or_else(|| {
+        prior.and_then(|(original, reply)| {
+            reply
+                .strip_prefix(OFFER)
+                .map(|s| s.trim_end_matches('”'))
+                .or_else(|| quoted_line(original))
+        })
+    });
+    let direction = if excerpt.is_some() {
+        ""
+    } else {
+        draft
+            .split_once(',')
+            .filter(|(name, _)| scene.speaker.starts_with(name.trim()))
+            .map_or(draft, |(_, rest)| rest.trim())
+    };
+    let prompt = format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction));
     let schema = json!({"type":"object","additionalProperties":false,
         "properties":{"reply":{"type":"string","maxLength":155}},"required":["reply"]});
     for pass in ["", " Make it fresh, vivid and short."] {
@@ -171,7 +217,11 @@ pub(in super::super) fn answer(
         let Some(line) = spoken_line(&result, draft, scene) else {
             continue;
         };
-        if line.len() > 200 || line.contains(['“', '”', '"']) {
+        if prior.is_some_and(|(_, reply)| reply.contains(&line))
+            || seed.is_some_and(|s| s.contains(&line))
+            || line.len() > 200
+            || line.contains(['“', '”', '"'])
+        {
             continue;
         }
         return wire(draft, &format!("{OFFER}{line}”"));

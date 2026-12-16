@@ -716,14 +716,21 @@ impl Host {
                         return None;
                     }
                     let receipt = engine.receipts().iter().rev().find(|r| {
-                        r.events().iter().any(|e| e.sequence() == beat.source
-                            && e.witnesses().contains(&seed.player) && audience.is_subset(e.witnesses()))
+                        r.events().iter().any(|e| {
+                            e.sequence() == beat.source
+                                && e.witnesses().contains(&seed.player)
+                                && audience.is_subset(e.witnesses())
+                        })
                     })?;
                     match &receipt.request().intent {
-                        Intent::Dialogue { interpretation: Some(i), .. }
-                        | Intent::GroupDialogue { interpretation: Some(i), .. }
-                            if i.label == "Improvise together" && i.model_profile.is_some() =>
-                        {
+                        Intent::Dialogue {
+                            interpretation: Some(i),
+                            ..
+                        }
+                        | Intent::GroupDialogue {
+                            interpretation: Some(i),
+                            ..
+                        } if i.label == "Improvise together" && i.model_profile.is_some() => {
                             Some((bounded(&i.original, 320), beat.line.clone()))
                         }
                         _ => None,

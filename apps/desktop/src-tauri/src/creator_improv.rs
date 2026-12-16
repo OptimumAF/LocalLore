@@ -45,7 +45,22 @@ fn creative_cue(draft: &str, ongoing: bool) -> bool {
     .iter()
     .any(|p| lower.contains(p));
     (form && prompt)
-        || (ongoing && (prompt || has(&["instead", "rewrite", "change", "again", "next"])))
+        || (ongoing
+            && (has(&["rewrite", "improvise", "compose", "sing"])
+                || [
+                    "next line",
+                    "pick up where",
+                    "take it from",
+                    "what happens",
+                    "another line",
+                    "your turn",
+                    "change the ending",
+                    "carry on",
+                    "keep going",
+                    "add a line",
+                ]
+                .iter()
+                .any(|p| lower.contains(p))))
 }
 
 fn quoted_line(s: &str) -> Option<&str> {

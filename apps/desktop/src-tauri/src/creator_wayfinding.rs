@@ -203,6 +203,60 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
         && ((has("come") && (has("with") || has("along"))) || has("join") || has("accompany"))
 }
 
+/// A request to rehearse with a local tool is not permission to recruit
+/// a traveling companion, spend anything or perform the trial.
+pub(super) fn local_rehearsal(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (request, rest) = draft.split_once('?')?;
+    let words = tokens(request);
+    if !words.windows(3).any(|w| {
+        matches!(w[0].as_str(), "can" | "could" | "shall" | "should" | "may")
+            && matches!(w[1].as_str(), "we" | "i")
+            && matches!(
+                w[2].as_str(),
+                "rehearse" | "practise" | "practice" | "try" | "test"
+            )
+    }) || draft.contains(['“', '”', '"'])
+        || (!rest.trim().is_empty()
+            && !["i want ", "i'd ", "i would ", "i was hoping ", "my idea "]
+                .iter()
+                .any(|s| rest.trim().to_lowercase().replace('’', "'").starts_with(s)))
+    {
+        return None;
+    }
+    let all = tokens(draft);
+    let mut tools = scene.props.iter().filter(|(name, _)| {
+        let name = tokens(name);
+        !name.is_empty() && all.windows(name.len()).any(|w| w == name)
+    });
+    let (tool, uses) = tools.next()?;
+    if tools.next().is_some() || uses.is_empty() {
+        return None;
+    }
+    let options = [
+        format!("Where should I stand to see what you try with the {tool}?"),
+        format!("Let's take it slowly. What should I watch for when you try the {tool}?"),
+        format!("Before we try the {tool}, how will you signal me to stop?"),
+    ];
+    let schema = json!({"type":"object","properties":{"reply":{"enum":options}},
+        "additionalProperties":false,"required":["reply"]});
+    let raw = generate(Generation {
+        role: Role::Narrator, max_tokens: 64, schema: Some(schema),
+        prompt:format!("You are {}. {}. Here in {}, the {} permits {}. The player asks {}. What detail do you need before a rehearsal? Don't imply it has been performed.",scene.speaker,scene.disposition,scene.here,tool,json!(uses),json!(draft)),
+    }).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let line = options
+        .iter()
+        .find(|line| value["reply"].as_str() == Some(line.as_str()))?;
+    Some(format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    ))
+}
+
 pub(super) fn grounded_route(
     scene: &WayfindingScene,
     draft: &str,

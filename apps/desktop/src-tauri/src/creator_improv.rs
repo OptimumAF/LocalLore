@@ -326,10 +326,10 @@ pub(in super::super) fn answer(
     });
     let giving_voice = question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
-    let prompt = if let Some(ask) = question {
-        format!("Write one surprising line for the visitor's imaginary scene. Earlier line: {}. Full context: {}. Request: {}. Put an impossible, funny image into the action. Give actual dialogue when requested. Make something happen now. Only one sentence, no preamble. Write only the line in reply.", json!(seed), json!(draft), json!(ask))
-    } else if giving_voice {
-        format!("The visitor asks {}. Speak AS the thing they are imagining. In one short first-person sentence, give your answer in character. Invent an amusing concrete detail. Output the line itself in reply.", json!(request))
+    let prompt = if giving_voice {
+        // Give the worker the role without the player's lead-in. In a
+        // quoted question the lead-in can be an action in the first person.
+        format!("Perform this part on stage. Direction: {}. You are the imaginary character. Say your funny opening words to your audience. Only dialogue. Begin with a greeting, a wish, a complaint or an exclamation.", json!(request))
     } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Give a vivid answer in one short line. Invent an unexpected detail. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
@@ -340,13 +340,18 @@ pub(in super::super) fn answer(
         let (prompt, pattern) = if !retry && giving_voice {
             (
                 prompt.clone(),
-                r#"^(I |I'm |I’m |My |We |Let |Look |Come |Welcome |Watch |Hold |Don't |You )[^“”"*.!?\n]{6,96}[.!?]$"#,
+                r#"^(Hello |Welcome |Look |Listen |My |Oh |Please |Don't |Let |Hey |I wish |I think |Watch |Come |You )[^“”"*.!?\n]{6,98}[.!]$"#,
             )
         } else if retry {
             // Use a different task on retry. Re-running the same instruction
             // with a low-temperature worker can produce the identical echo.
-            (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(request)),
+            if giving_voice {
+                (format!("Act out a witty one-liner. {} Give the audience a startling fact about yourself. Only character dialogue.", json!(request)),
+                 r#"^(I'm |I’m |My |Even |Every |If |Look |Tonight |Let |Just |Watch |Come |Here |Oops)[^“”"*.!?\n]{6,98}[.!]$"#)
+            } else {
+                (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(request)),
              r#"^(Suddenly |Instead |Then |My |Look |We |Even |Imagine |Right |The |Out |What |Welcome |Here |Oops)[^“”"*.!?\n]{6,94}[.!?]$"#)
+            }
         } else {
             (prompt.clone(), r#"^[^“”"*.!?\n]{6,122}[.!?]$"#)
         };

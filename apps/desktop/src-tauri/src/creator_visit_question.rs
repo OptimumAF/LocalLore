@@ -122,6 +122,12 @@ pub(super) fn speak(
             };
         }
     }
+    if let Some(i) = direct
+        .windows(2)
+        .position(|p| p[0] == "we" && matches!(p[1], "should" | "can" | "could" | "would"))
+    {
+        direct.swap(i, i + 1);
+    }
     let subject = direct.join(" ");
     let collective = direct.contains(&"we");
     let schema = json!({"type":"object","properties":{"question":{"type":"string","maxLength":160}},
@@ -150,6 +156,10 @@ pub(super) fn speak(
             .and_then(|s| s.strip_prefix(','))
             .unwrap_or(q)
             .trim();
+        let normal = q
+            .replace(" do we should ", " should we ")
+            .replace(" do we could ", " could we ");
+        let q = normal.as_str();
         let Some(stem) = q.strip_suffix('?') else {
             continue;
         };
@@ -314,28 +324,30 @@ pub(super) fn respond(
                     | "there"
             )
     };
-    if !subject.iter().any(|s| anchor(s)) {
+    let anchors: Vec<_> = subject.iter().filter(|word| anchor(word)).collect();
+    if anchors.is_empty() {
         return None;
     }
-    let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
-        "reply":{"type":"string","maxLength":180}}});
-    let facts = format!(
+    // Dialogue from the opening is not an example response. Feeding it back
+    // to the small model can make it repeat the opening instead of answering.
+    let known = named_parties::tokens(&format!(
         "{} {}",
         scene.own_persona,
         scene.current_place.as_deref().unwrap_or_default()
-    );
-    let known = named_parties::tokens(&facts);
+    ));
+    let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
+        "reply":{"type":"string","pattern":r"^(I'd |I would |I don't |I think |I need |I'd rather |Maybe |We could |We should |I can't |Let's )[A-Za-z][^.!?\n]{6,118}\.$"}}});
     for guide in [
-        "Speak from your point of view with a practical suggestion.",
-        "Suggest one step or say what you'd need to ask first.",
+        "Give your opinion or suggest a next step.",
+        "Explain what you would need before choosing.",
     ] {
         let prompt = format!(
-            "You are {}. Background: {}. This is the exact question you need to answer: {} The visitor says {}. Answer the earlier question directly in character. {} Use a specific word from that question. One short sentence of dialogue. Do not claim to know another's wishes or add objects or actions to the scene.",
+            "You play {}. Your outlook: {}. The visitor wants your answer to the question you heard. {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
             scene.speaker,
-            json!(facts),
-            json!(question),
-            json!(draft),
-            guide
+            json!(scene.own_persona),
+            guide,
+            json!(anchors),
+            json!(question)
         );
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -374,6 +386,13 @@ pub(super) fn respond(
                 ) && anchor(&pair[1])
                     && !subject.contains(&pair[1])
                     && !known.contains(&pair[1])
+            })
+            || words.windows(3).any(|p| {
+                matches!(p[0].as_str(), "the" | "a" | "an")
+                    && known.contains(&p[1])
+                    && anchor(&p[2])
+                    && !known.contains(&p[2])
+                    && !subject.contains(&p[2])
             })
             || line.eq_ignore_ascii_case(question)
         {

@@ -428,6 +428,23 @@
     margin: 0 0.15rem 0.38rem auto;
 }
 
+@media (max-width: 650px) {
+    .shell:is(.text-150, .text-200) .authored-reader .reader-header {
+        max-height: 42dvh;
+        overflow-y: auto;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .reader-header-inner {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .authored-header-actions {
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+}
+
 @media (max-width: 520px) {
     .shell:is(.text-150, .text-200) .authored-reader .reader-compose-form textarea {
         /* Keep two full lines visible and let longer drafts scroll locally. */

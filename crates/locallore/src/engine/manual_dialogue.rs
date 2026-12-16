@@ -446,7 +446,7 @@ impl CreatorRecipe {
 
     // Earlier group turns can have speech alone, even for a recognized
     // report. Never add witnesses or evidence to those turns on replay.
-    fn group_testimony(self) -> bool {
+    pub(super) fn group_testimony(self) -> bool {
         matches!(
             self,
             Self::ScopedTrial(550..) | Self::CompoundPlacement(99..)

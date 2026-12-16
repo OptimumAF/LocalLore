@@ -640,6 +640,22 @@ pub(super) fn interpret(
     {
         let request = &lower[..split];
         let player_part = &lower[split..];
+        // A request to choose or say something can itself be a job.
+        // Let the work interpreter decide both parts before a witnessed
+        // quotation supplies an answer to a question nobody asked.
+        if player_part.starts_with(" while i ")
+            && ["will you ", "can you ", "would you ", "could you "]
+                .iter()
+                .any(|lead| request.contains(lead))
+            && !["could you see ", "could you hear ", "do you remember "]
+                .iter()
+                .any(|lead| request.contains(lead))
+            && !player_part.split_whitespace().nth(2).is_some_and(|word| {
+                matches!(word, "was" | "did" | "had" | "went" | "watched" | "stood")
+            })
+        {
+            return None;
+        }
         if ["would you", "could you", "will you", "can you"]
             .iter()
             .any(|s| request.contains(s))

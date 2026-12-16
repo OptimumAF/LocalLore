@@ -1015,7 +1015,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // A stated reason and an invitation can share a single Send. Ask
             // the invitee for a decision before interpreting those clauses as
             // a division of labor or a question about an earlier observation.
-            let invites_companion = wayfinding::invites_companion(&scene, &draft);
+            let hypothetical = open_scene::hypothetical_question(&draft);
+            let invites_companion = !hypothetical && wayfinding::invites_companion(&scene, &draft);
             let inspecting = scene.division.as_ref().and_then(|role|role.relay_intent.as_deref()).is_some_and(|intent| matches!(intent, "inspect" | "decide" | "reinspect") || intent.starts_with("place_"));
             if invites_companion && !inspecting && current_record.as_ref().is_none_or(|r| matches!(r.kind,
                 locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed)) {
@@ -1101,6 +1102,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         Some(locallore::contracts::DialogueInterpretation{original:original.into(),label:label.into(),model_profile:Some(profile.into())}))) {
                     return if current() {reading} else {fallback(Fallback::Stale)};
                 }
+            }
+            if hypothetical && direct.is_none() {
+                let reply = open_scene::propose(&scene, &draft, &profile,
+                    |request| attempt.generate(request),
+                    |text,original,label,profile| host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,text,
+                        Some(locallore::contracts::DialogueInterpretation {original:original.into(),label:label.into(),model_profile:Some(profile.into())})));
+                if !current() { return fallback(Fallback::Stale); }
+                return reply.map(|r| r.accepted(&profile)).unwrap_or_else(|| fallback(Fallback::Grounded));
             }
             if !invites_companion && draft.contains('?') && matches!(direct.as_deref(), None | Some("Speaker's priority")) {
                 if let Some((text, label)) = spoken_question::answer(&scene, &draft,

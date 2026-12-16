@@ -932,6 +932,16 @@ pub(super) fn discuss_reported_plan(
 
 // Asking to talk, even with a following preference, does not perform an
 // observation. Leave actions and less explicit wording to ordinary planning.
+pub(super) fn hypothetical_question(draft: &str) -> bool {
+    let text = draft.trim().to_ascii_lowercase();
+    let Some(question) = text.strip_suffix('?') else {
+        return false;
+    };
+    !question.contains(['.', '!', '?', ';', '\n'])
+        && question.starts_with("what would ")
+        && (question.contains(" if i ") || question.contains(" if we "))
+}
+
 fn asks_to_talk(draft: &str) -> bool {
     let lower = draft.to_lowercase();
     let mut speech_question = false;
@@ -1007,7 +1017,7 @@ pub(super) fn propose(
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
-    let speech = asks_to_talk(draft);
+    let speech = asks_to_talk(draft) || hypothetical_question(draft);
     let placement = placed_before_goal(draft);
     let proposed: Proposal = if let Some(deed) = placement {
         let choices = detail_slate(scene, deed, &shared);
@@ -1165,6 +1175,7 @@ pub(super) fn propose(
         Act::Delegate => {
             "Decide whether to take this job. Say what you personally are willing to do or decline."
         }
+        Act::Respond if hypothetical_question(draft) => "This is hypothetical. Explain what you would do. Nobody has performed or agreed to anything.",
         Act::Respond if question.is_some_and(|q| q.to_ascii_lowercase().contains(" you ")) => {
             "Answer the question FIRST. Say whether you are willing, give your terms, or decline. The player's plan is still future. Do not claim anyone has acted or anyone else is present."
         }

@@ -409,6 +409,119 @@ fn cue_next_question(
 
 /// Reply as the witness, never as the performer. A previous private
 /// demonstration is unavailable when the audience changes.
+// A future spoken signal can be discussed without performing it. Keep
+// quoted words as player data; the model chooses the listener's response.
+fn proposed_signal(text: &str) -> Option<&str> {
+    let (head, tail) = text.split_once(['“', '"'])?;
+    let (word, rest) = tail.split_once(['”', '"'])?;
+    let word = word.trim().trim_end_matches(['.', ',', '!']);
+    if word.is_empty()
+        || word.len() > 38
+        || word.split_whitespace().count() > 5
+        || !word
+            .chars()
+            .all(|c| c.is_alphabetic() || c == ' ' || c == '-')
+        || rest.contains(['“', '"', '”'])
+    {
+        return None;
+    }
+    let clause = head
+        .trim_end_matches([' ', ','])
+        .rsplit(['.', '!', ';', '?', '\n'])
+        .next()?
+        .trim()
+        .to_lowercase();
+    if clause.split_whitespace().any(|w| {
+        matches!(
+            w,
+            "never"
+                | "not"
+                | "don't"
+                | "don’t"
+                | "won't"
+                | "won’t"
+                | "instead"
+                | "unless"
+                | "pretend"
+        )
+    }) {
+        return None;
+    }
+    let cue = [
+        "wait for me to ",
+        "wait until i ",
+        "wait till i ",
+        "hold off until i ",
+        "listen for me to ",
+        "wait for the word",
+        "listen for the word",
+    ]
+    .iter()
+    .any(|start| {
+        clause.rsplit_once(start).is_some_and(|(lead, verb)| {
+            (lead.is_empty() || lead.ends_with([' ', ',']))
+                && matches!(verb, "" | "say" | "call" | "whisper" | "call out" | "shout")
+        })
+    });
+    cue.then_some(word)
+}
+
+pub(super) fn signal_answer(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let (label, options) = if let Some(cue) = proposed_signal(draft) {
+        (
+            "Discuss a future cue",
+            [
+                format!(
+                    "I'll listen for “{cue}”. Give me a moment to catch it before you move on."
+                ),
+                format!("I can wait for “{cue}”. If I miss it, will you say it again?"),
+            ],
+        )
+    } else {
+        let question =
+            super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+        let words = super::named_parties::tokens(&question);
+        let has = |w: &str| words.iter().any(|part| part == w);
+        if !matches!(words.first()?.as_str(), "what" | "which")
+            || !(has("cue")
+                || (has("you")
+                    && (has("waiting") || has("listen") || has("listening"))
+                    && (has("word")
+                        || has("hear")
+                        || (has("for") && (has("listen") || has("listening"))))))
+            || has("did")
+            || has("heard")
+            || has("if")
+        {
+            return None;
+        }
+        let cue = proposed_signal(scene.shared_cue_context.first()?)?;
+        (
+            "Recall a proposed cue",
+            [
+                format!("You suggested “{cue}”. Is that still the word?"),
+                format!("“{cue}” was the word you proposed. I'll listen for it."),
+            ],
+        )
+    };
+    let line = select_scene_fact(
+        &options,
+        format!(
+        "You are {}. {} Your priority: {}. Respond to {}. Choose whether to ask for reassurance.",
+        scene.speaker,scene.own_persona,scene.disposition,json!(draft)),
+        &mut generate,
+    )?;
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some((text, label))
+}
+
 pub(super) fn cue_recall(
     scene: &WayfindingScene,
     draft: &str,

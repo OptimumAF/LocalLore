@@ -590,11 +590,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
-            if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply && p.last_effect.is_none())
+            if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply
+                && p.last_effect.as_ref().is_none_or(|(e,_)| e.title == "Answered a witnessed choice"))
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
-                if let Some(text) = personal_voice::cue_recall(&scene, &draft, |r| attempt.generate(r)) {
-                    let label = "Recall the cue";
+                let cue = personal_voice::signal_answer(&scene, &draft, |r| attempt.generate(r))
+                    .or_else(|| original.as_ref().filter(|p| p.last_effect.is_none())
+                        .and_then(|_| personal_voice::cue_recall(&scene, &draft, |r| attempt.generate(r)))
+                        .map(|text| (text, "Recall the cue")));
+                if let Some((text, label)) = cue {
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
                     };

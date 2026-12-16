@@ -108,7 +108,7 @@ fn recast_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]>
 
 // Only exchange the parts of a witnessed two-sentence performance.
 // A request to trade real jobs has to go through the agreement path.
-fn swapped_parts(previous: &str, draft: &str) -> Option<[String; 2]> {
+fn swapped_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]> {
     let words = named_parties::tokens(draft);
     let cue = words.iter().map(String::as_str).collect::<Vec<_>>();
     let cue = match cue.as_slice() {
@@ -125,6 +125,7 @@ fn swapped_parts(previous: &str, draft: &str) -> Option<[String; 2]> {
     ) {
         return None;
     }
+    let casting = named_parties::tokens(setup);
     let (first, second) = previous
         .strip_prefix(OFFER)?
         .strip_suffix('”')?
@@ -143,6 +144,17 @@ fn swapped_parts(previous: &str, draft: &str) -> Option<[String; 2]> {
     };
     let (x, a) = part(first)?;
     let (y, b) = part(second)?;
+    // Ordinary prose also starts with "The". Only lift qualities the
+    // player explicitly assigned, or repeat a prior swap.
+    if a == b
+        || x == y
+        || !(casting.contains(&x) && casting.contains(&y)
+            || casting
+                .iter()
+                .any(|word| matches!(word.as_str(), "roles" | "parts")))
+    {
+        return None;
+    }
     Some([format!("The {y} {a}"), format!("The {x} {b}")])
 }
 
@@ -356,7 +368,7 @@ pub(in super::super) fn answer(
         .next()?
         .trim();
     let parts = prior.and_then(|(setup, line)| {
-        recast_parts(setup, line, draft).or_else(|| swapped_parts(line, draft))
+        recast_parts(setup, line, draft).or_else(|| swapped_parts(setup, line, draft))
     });
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
@@ -579,6 +591,36 @@ pub(in super::super) fn answer(
         let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene)) else {
             continue;
         };
+        if let Some([first, second]) = &parts {
+            let Some((one, two)) = line.split_once(". ") else {
+                continue;
+            };
+            let (Some(action), Some(response)) =
+                (one.strip_prefix(first), two.strip_prefix(second))
+            else {
+                continue;
+            };
+            // A forced stop can cut a word in half. If the model has
+            // already started the second actor's reaction, let the full
+            // second sentence do that work.
+            let lead = [" while ", " and ", " as "]
+                .into_iter()
+                .find_map(|join| {
+                    one.split_once(&format!("{join}{} ", second.to_lowercase()))
+                        .map(|(s, _)| s)
+                })
+                .unwrap_or(one);
+            if response.trim().chars().count() >= 87
+                || (lead == one && action.trim().chars().count() >= 86)
+            {
+                continue;
+            }
+            let joined = format!("{lead}. {two}");
+            if joined.len() <= 200 && !scene.assigns_self_as_other(&joined) {
+                return wire(draft, &format!("{OFFER}{joined}”"));
+            }
+            continue;
+        }
         if !explicit
             && (scene.assigns_self_as_other(&line)
                 || line.to_ascii_lowercase().contains("speak as ")

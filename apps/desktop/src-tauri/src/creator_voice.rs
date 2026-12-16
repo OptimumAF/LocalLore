@@ -574,6 +574,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // A recorded witness answering a recall question already has a
+            // source. Let the voice pass address any second question without
+            // replacing this fact with an unrelated conversational proposal.
+            if original.as_ref().and_then(|p| p.last_effect.as_ref()).is_some_and(|(effect, _)|
+                effect.agreement.is_some() && matches!(effect.title.as_str(),
+                    "Witness recalls demonstration" | "Demonstration recounted"))
+            {
+                return fallback(Fallback::Grounded);
+            }
             // Give a decision question priority over a keyword's evidence
             // excerpt. The checked response only contributes speech.
             let inspection = named_parties::inspection_permission(

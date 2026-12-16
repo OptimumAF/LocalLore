@@ -266,9 +266,9 @@ fn counted_gesture(sentence: &str) -> Option<String> {
     let [_, verb, rest @ ..] = tokens.as_slice() else {
         return None;
     };
-    let rest = match rest {
-        [up, tail @ ..] if up == "up" => tail,
-        _ => rest,
+    let (direction, rest) = match rest {
+        [up, tail @ ..] if up == "up" => ("up ", tail),
+        _ => ("", rest),
     };
     let [count, part] = rest else { return None };
     if !matches!(
@@ -281,7 +281,7 @@ fn counted_gesture(sentence: &str) -> Option<String> {
         ("one" | "a", "finger" | "thumb" | "hand" | "arm")
         | ("two" | "both", "fingers" | "thumbs" | "hands" | "arms")
         | ("three" | "four" | "five", "fingers") => {
-            let motion = movement(&format!("I {verb} my {part}"))?;
+            let motion = movement(&format!("I {verb} {direction}my {part}"))?;
             Some(motion.replace(" your ", &format!(" {count} ")))
         }
         _ => None,

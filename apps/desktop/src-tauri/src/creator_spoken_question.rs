@@ -1,4 +1,4 @@
-use super::{require_complete_wording, Fallback};
+use super::{opening_question, require_complete_wording, Fallback};
 use locallore::host::creator_voice::WayfindingScene;
 use locallore_local_runtime::{Generation, Role};
 use serde::Deserialize;
@@ -366,10 +366,155 @@ fn evidence_source(draft: &str) -> Option<String> {
     .then(|| source.join(" "))
 }
 
+fn alternative_method_question<'a>(draft: &'a str, speaker: &str) -> Option<&'a str> {
+    let question = opening_question::question_for_speaker(speaker, draft)?;
+    if question.contains(['"', '“', '”', '‘', ':']) {
+        return None;
+    }
+    let lower = question.to_ascii_lowercase();
+    [
+        "how else could we ",
+        "how else can we ",
+        "what other way could we ",
+        "what other way can we ",
+        "could you suggest another way to ",
+        "can you suggest another way to ",
+        "could you suggest a different way to ",
+        "can you think of a different way to ",
+        "can you think of another way to ",
+    ]
+    .iter()
+    .find_map(|lead| lower.strip_prefix(lead))
+    .filter(|method| !method.trim().is_empty())
+    .map(|_| question)
+}
+
+fn alternative_uses_local_detail(line: &str, visible: &str) -> bool {
+    let words = |text: &str| {
+        text.to_ascii_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let local = words(visible);
+    words(line).iter().any(|word| {
+        word.len() >= 3
+            && ![
+                "ask", "before", "can", "check", "compare", "could", "count", "first",
+                "from", "have", "here", "know", "look", "make", "more", "read", "see",
+                "that", "the", "their", "then", "there", "thing", "this", "want", "what",
+                "which", "with", "without", "would", "you", "your",
+            ]
+            .contains(&word.as_str())
+            && local.iter().any(|known| {
+                known == word
+                    || known.strip_suffix('s') == Some(word.as_str())
+                    || word.strip_suffix('s') == Some(known.as_str())
+            })
+    })
+}
+
+fn grounded_alternative_methods(question: &str, visible: &str) -> Option<[String; 2]> {
+    let asked = question.to_ascii_lowercase();
+    let matches_word = |sentence: &str, terms: &[&str]| {
+        sentence
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| terms.contains(&word))
+    };
+    let visible = visible.to_ascii_lowercase();
+    if matches_word(&asked, &["count", "tally", "total"]) {
+        let source = ["ledger", "manifest", "register", "logbook", "checklist"]
+            .into_iter()
+            .find(|source| matches_word(&visible, &[*source]))?;
+        return Some([
+            format!("We could check the {source} for a recorded count before moving anything."),
+            format!("We could read the {source} first and compare its count with what we can see."),
+        ]);
+    }
+    let asks_about_drawing = matches_word(&asked, &["drawing", "sketch", "picture"]);
+    let shared_drawing = matches_word(&visible, &["drawing", "sketch", "picture", "drawn"]);
+    if asks_about_drawing && shared_drawing {
+        return Some([
+            "We could describe the parts of the drawing we can each see from here and compare what we noticed.".into(),
+            "We could start with the clearest mark on the drawing and see if we agree on its shape from here.".into(),
+        ]);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{alternative_method_question, alternative_uses_local_detail, grounded_alternative_methods};
+
+    #[test]
+    fn alternate_method_questions_keep_the_addressee_and_constraint() {
+        for (draft, speaker, question) in [
+            (
+                "Orrin, could you suggest another way to check the count before we touch the tag?",
+                "Orrin",
+                "could you suggest another way to check the count before we touch the tag",
+            ),
+            (
+                "Cleo, what other way could we read the drawing without standing up?",
+                "Cleo Moss",
+                "what other way could we read the drawing without standing up",
+            ),
+            (
+                "How else could we verify the count without moving the tag, Inez?",
+                "Inez",
+                "How else could we verify the count without moving the tag",
+            ),
+        ] {
+            assert_eq!(alternative_method_question(draft, speaker), Some(question));
+        }
+    }
+
+    #[test]
+    fn alternate_method_questions_do_not_capture_deeds_permissions_or_other_speakers() {
+        for draft in [
+            "I move the tag. Could you suggest another way to check the count?",
+            "Could you check the count before we touch the tag?",
+            "Would you rather check the tag or count the loads?",
+            "Inez, could you suggest another way to check the count?",
+            "Could you repeat “how else can we do it”?",
+        ] {
+            assert_eq!(alternative_method_question(draft, "Orrin"), None, "{draft}");
+        }
+    }
+
+    #[test]
+    fn alternate_method_requires_a_visible_detail() {
+        let visible = "A ferry tag is beside the ledger.";
+        assert!(alternative_uses_local_detail(
+            "We could compare the ledger with the tag.",
+            visible,
+        ));
+        assert!(!alternative_uses_local_detail(
+            "We could check what you were thinking.",
+            visible,
+        ));
+    }
+
+    #[test]
+    fn grounded_methods_pair_the_request_with_a_relevant_source() {
+        let count = "how else could we verify the count without moving the tag";
+        let plans = grounded_alternative_methods(count, "A brass clip lies beside the ledger.")
+            .unwrap();
+        assert!(plans.iter().all(|line| line.contains("ledger")));
+        assert!(grounded_alternative_methods(count, "A brass clip lies by the gate.").is_none());
+        let drawing = "what other way could we read the drawing without standing up";
+        let plans = grounded_alternative_methods(drawing, "Someone has drawn on the back of the ticket.")
+            .unwrap();
+        assert!(plans.iter().all(|line| line.ends_with("from here.") || line.contains("from here and")));
+    }
+}
+
 pub(super) fn advice_kind(scene: &WayfindingScene, draft: &str) -> Option<Advice> {
     if trial_cue(draft).is_some()
         || evidence_source(draft).is_some()
         || requested_player_step(draft, &scene.speaker).is_some()
+        || alternative_method_question(draft, &scene.speaker).is_some()
     {
         return Some(Advice::Coordination);
     }
@@ -620,6 +765,65 @@ pub(super) fn practical_advice(
     let player_step = (kind == Advice::Coordination && voice_goal.is_none())
         .then(|| requested_player_step(draft, &scene.speaker))
         .flatten();
+    let alternative = (kind == Advice::Coordination
+        && trial.is_none()
+        && evidence.is_none()
+        && voice_goal.is_none()
+        && player_step.is_none())
+        .then(|| alternative_method_question(draft, &scene.speaker))
+        .flatten();
+    let alternative_evidence = alternative.map(|_| {
+        let local = local_evidence
+            .iter()
+            .map(|line| line.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("{setting} {local}")
+    });
+    if let Some(methods) = alternative
+        .zip(alternative_evidence.as_deref())
+        .and_then(|(question, visible)| grounded_alternative_methods(question, visible))
+    {
+        let raw = generate(request(
+            Role::Narrator,
+            format!(
+                concat!(
+                    "You are {}. Your outlook is {}. The visitor asks {}. ",
+                    "Choose the next check you would suggest. The visitor can decide whether to try it. ",
+                    "Choose first for {} or second for {}."
+                ),
+                scene.speaker, scene.own_persona, json!(draft), json!(methods[0]), json!(methods[1]),
+            ),
+            json!({"choice":{"enum":["first","second"]}}),
+            &["choice"],
+        ))
+        .ok()?;
+        let response: Value = serde_json::from_str(&raw).ok()?;
+        let line = match response["choice"].as_str() {
+            Some("first") => &methods[0],
+            Some("second") => &methods[1],
+            _ => return None,
+        };
+        let wire = json!({"act":"respond","basis":setting.chars().take(260).collect::<String>(),"line":line,"original":draft});
+        let text = format!("Open scene: {wire}");
+        return (text.len() <= locallore::contracts::MAX_TEXT_BYTES)
+            .then_some((text, "Ask for practical advice"));
+    }
+    let alternative_prompt = |question: &str| {
+        format!(
+            concat!(
+                "Speak as {} at {}. Your outlook: {}. The visitor asks for a different method: {}. ",
+                "Local scene: {}. Shared evidence: {}. Recent conversation: {}. ",
+                "Begin with 'We could' and a concrete verb such as compare, read, count, or ask. ",
+                "Name one object or person from the local scene and use it in a check that answers ",
+                "the visitor's question. Respect any action they want to avoid. The visitor decides ",
+                "whether to try it. Nobody has agreed, acted, or checked anything new. ",
+                "If necessary, ask a question about one concrete detail already in the scene."
+            ),
+            scene.speaker, scene.here, scene.own_persona, json!(question), json!(setting),
+            json!(local_evidence), json!(recent),
+        )
+    };
     let lower_question = placement_question.to_ascii_lowercase();
     let speech_question = lower_question
         .match_indices(" while you ")
@@ -718,6 +922,7 @@ pub(super) fn practical_advice(
         Advice::Coordination if voice_goal.is_some() => initial_invitation(voice_goal.as_deref().unwrap_or(draft)),
         Advice::Coordination if player_step == Some(true) => speech_prompt(),
         Advice::Coordination if player_step.is_some() => player_step_prompt(),
+        Advice::Coordination if alternative.is_some() => alternative_prompt(alternative?),
         Advice::Coordination => format!("Player asks: {}. Speak as {}. Both of you are in {}. Local scene: {}. Observations about this place: {}. Recent exchange: {}. Suggest one concrete thing the player can check or try in the place they asked about. Use only details in the local scene. In the player's question, 'your' refers to you, the speaker. Say 'my' when describing your own part. If you lack a detail, ask about it. Nothing has happened yet. Reply in one short sentence.",json!(draft),scene.speaker,scene.here,setting,json!(local_evidence),json!(recent)),
     };
     for attempt in 0..2 {
@@ -754,6 +959,10 @@ pub(super) fn practical_advice(
             (Advice::Coordination, _) if player_step.is_some() => (
                 json!({"text":{"type":"string","pattern":r"^(Try|Feel|Look|Listen|Check|Ask|Compare|Hold|Wait|Keep|Watch|You could|You can|Can you|Which|What) [^.!?
 ]{5,140}[.?!]$"}}),
+                &["text"],
+            ),
+            (Advice::Coordination, _) if alternative.is_some() => (
+                json!({"text":{"type":"string","pattern":r"^((We could|You could|I could|Could we) (compare|check|read|count|examine|review|match|ask|describe|look at|listen to)|Which|What) [^.!?\n]{5,130}[.?!]$"}}),
                 &["text"],
             ),
             (Advice::Coordination, _) => (
@@ -808,7 +1017,13 @@ pub(super) fn practical_advice(
                         &format!("{draft} {setting} {}", json!(local_evidence)),
                     )
             });
-            addresses_trial && names_source && advice_supported(scene, draft, setting, line, kind)
+            let uses_local_detail = alternative_evidence
+                .as_ref()
+                .is_none_or(|visible| alternative_uses_local_detail(line, visible));
+            addresses_trial
+                && names_source
+                && uses_local_detail
+                && advice_supported(scene, draft, setting, line, kind)
         }) {
             let basis = if kind == Advice::Explanation {
                 format!("Witnessed movement: {witnessed}. The visitor explained in their own words: {draft}")
@@ -836,6 +1051,8 @@ pub(super) fn practical_advice(
             )
         } else if player_step.is_some() {
             format!("{} If you cannot identify the exact signal, ask them to check one particular object from the local evidence.", player_step_prompt())
+        } else if let Some(question) = alternative {
+            format!("{} Give a specific proposed next step instead of repeating the goal.", alternative_prompt(question))
         } else if kind == Advice::Placement {
             format!("The visitor asks {}. You are at the {}. The exact layout is unknown. What would you want to check WITH this person in order to answer them? Talk to them using \"can you\" or \"can I\". Keep it concrete and friendly.",json!(placement_question),scene.here)
         } else {

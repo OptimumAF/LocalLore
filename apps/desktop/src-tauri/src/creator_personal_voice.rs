@@ -467,6 +467,21 @@ fn proposed_signal(text: &str) -> Option<&str> {
     cue.then_some(word)
 }
 
+// A conditional pause can preview as a rejected bargain because it
+// starts with "if". Never override terms involving a transfer or work.
+pub(super) fn conditional_pause(terms: &str, draft: &str) -> bool {
+    let lower = terms.to_lowercase();
+    let Some((condition, instruction)) = lower.split_once(',') else {
+        return false;
+    };
+    condition.starts_with("if you ")
+        && matches!(
+            instruction.trim(),
+            "hold still" | "stay still" | "wait" | "pause" | "stay put" | "hold on"
+        )
+        && proposed_signal(draft).is_some()
+}
+
 pub(super) fn signal_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -527,8 +542,9 @@ pub(super) fn signal_answer(
     let line = select_scene_fact(
         &options,
         format!(
-        "You are {}. {} Your priority: {}. Respond to {}. Choose whether to ask for reassurance.",
-        scene.speaker,scene.own_persona,scene.disposition,json!(draft)),
+            "You are {}. {} Your priority: {}. Respond to {}. Choose whether to ask for reassurance.",
+            scene.speaker, scene.own_persona, scene.disposition, json!(draft)
+        ),
         &mut generate,
     )?;
     let text = format!(

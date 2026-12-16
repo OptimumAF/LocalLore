@@ -442,6 +442,33 @@ fn personal_purpose(draft: &str) -> Option<&str> {
 }
 
 fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<String> {
+    // Incidental details describe the scene, not words in quoted dialogue.
+    // Keep the action either side of the quotation, even across punctuation.
+    let mut end_quote = None;
+    let unquoted = draft
+        .chars()
+        .map(|c| {
+            if end_quote == Some(c) {
+                end_quote = None;
+                return ' ';
+            }
+            if end_quote.is_some() {
+                return ' ';
+            }
+            end_quote = match c {
+                '“' => Some('”'),
+                '‘' => Some('’'),
+                '"' => Some('"'),
+                _ => None,
+            };
+            if end_quote.is_some() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>();
+    let draft = unquoted.as_str();
     // An article in a condition or a question is not a newly placed prop.
     // Preserve a performed clause in mixed action-and-speech turns.
     let mut phrases = vec![String::new()];
@@ -506,7 +533,22 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
                 .min()
                 .unwrap_or(end);
             for phrase in detail_phrases(&clause[..end]) {
-                if !phrase.is_empty() && !phrases.contains(&phrase) {
+                if !phrase.is_empty()
+                    && !phrases.contains(&phrase)
+                    && !matches!(
+                        phrase.to_ascii_lowercase().as_str(),
+                        "thumb"
+                            | "thumbs"
+                            | "finger"
+                            | "fingers"
+                            | "palm"
+                            | "hand"
+                            | "hands"
+                            | "eyes"
+                            | "chin"
+                            | "head"
+                    )
+                {
                     phrases.push(phrase);
                 }
             }

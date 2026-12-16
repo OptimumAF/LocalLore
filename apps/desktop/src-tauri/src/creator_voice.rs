@@ -696,6 +696,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
                 }),
             );
+            // A hypothetical signal is not an offer. Check this narrow
+            // reading before a literal "would you" can open a negotiation.
+            if wayfinding::gesture_condition(&draft) {
+                if let Some(text) = wayfinding::discuss_limits(&scene,&draft,|r|attempt.generate(r)) {
+                    let label="Ask about a possible signal";
+                    if current() && checked_answer(&text,label).is_some_and(|e| e.title=="Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             if scene.own_suggestion.is_some() {
                 let answer = scoped_question::own_suggestion(
                     &scene, &draft, &profile,
@@ -871,6 +883,41 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 || matches!(effect.title.as_str(), "Lesson record" | "Lesson requirements" | "Practice arranged" | "Assignment record" | "Invitation answered")
                 || matches!(effect.kind,locallore::engine::CreatorGameplayKind::Returned | locallore::engine::CreatorGameplayKind::Fulfilled | locallore::engine::CreatorGameplayKind::Learned | locallore::engine::CreatorGameplayKind::Applied) || effect.kind==locallore::engine::CreatorGameplayKind::Setback && effect.title!="Work still open") {
                 return fallback(Fallback::Grounded);
+            }
+            if !draft.contains('?') && !player_moves() && !explicit_wait && scene.division.is_none()
+                && current_record.as_ref().is_none_or(|e|matches!(e.kind,
+                    locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
+            {
+                if let Some(text) = wayfinding::discuss_limits(&scene,&draft,|r|attempt.generate(r)) {
+                    let label="Discuss a possibility without performing it";
+                    if current() && checked_answer(&text,label).is_some_and(|e|e.title=="Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
+            if !explicit_wait && !player_moves()
+                && current_record.as_ref().is_none_or(|e| e.kind==locallore::engine::CreatorGameplayKind::Lead)
+            {
+                if let Some(text) = wayfinding::practice_clause(&scene,&draft) {
+                    let label = "Propose this supervised attempt";
+                    if checked_answer(&text,label).is_some_and(|e|
+                        e.title=="Supervised trial offered" && e.kind==locallore::engine::CreatorGameplayKind::Proposed)
+                    {
+                        let mode = attempt.generate(Generation {
+                            role: Role::Director, max_tokens: 26,
+                            prompt: format!("Pick what is happening. Player writes {}. A first-person physical act in the present tense is an attempt. Only choose discussion if the player is imagining or refusing it.",json!(draft)),
+                            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"act":{"enum":["attempt","discussion"]}},"required":["act"]})),
+                        }).ok().and_then(|raw|serde_json::from_str::<Value>(&raw).ok());
+                        if current() && mode.is_some_and(|r|r["act"]=="attempt") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                            };
+                        }
+                        return fallback(Fallback::Grounded);
+                    }
+                }
             }
             let checked_work = |text: &str, label: &str| {
                 let spoken = checked_answer(text, label)?;
@@ -1085,6 +1132,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // a division of labor or a question about an earlier observation.
             let hypothetical = open_scene::hypothetical_question(&draft);
             let invites_companion = !hypothetical && wayfinding::invites_companion(&scene, &draft);
+            if !invites_companion && !hypothetical && !explicit_wait && !player_moves()
+                && scene.division.is_none() && current_record.as_ref().is_none_or(|effect|
+                    matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
+            {
+                if let Some(text) = wayfinding::local_rehearsal(&scene,&draft,|r| attempt.generate(r)) {
+                    let label = "Discuss a rehearsal here";
+                    if current() && checked_answer(&text,label).is_some_and(|effect| effect.title == "Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label:label.into() }, model_profile:profile,
+                        };
+                    }
+                }
+            }
             let inspecting = scene.division.as_ref().and_then(|role|role.relay_intent.as_deref()).is_some_and(|intent| matches!(intent, "inspect" | "decide" | "reinspect") || intent.starts_with("place_"));
             if invites_companion && !inspecting && current_record.as_ref().is_none_or(|r| matches!(r.kind,
                 locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed)) {

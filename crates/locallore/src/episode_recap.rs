@@ -554,7 +554,7 @@ pub fn project_with_suggestion(
     let pending_trial = creator
         .pending_trial_origin()
         .filter(|(source, _)| observed.contains(source));
-    let mut held_trial = None;
+    let mut active_trial = None;
     let mut decisions = BTreeMap::new();
     let mut witness_requests = BTreeMap::new();
     let mut witness_decision = None;
@@ -792,15 +792,24 @@ pub fn project_with_suggestion(
                         .get(id)
                         .filter(|_| event.witnesses().contains(id))
                     {
-                        if effect.kind == CreatorGameplayKind::Lead
-                            && effect.title == "Trial held"
-                            && observed.contains(&effect.source)
+                        let stage = match (&effect.kind, effect.title.as_str()) {
+                            (CreatorGameplayKind::Proposed, "Supervised trial offered") => {
+                                Some("offered")
+                            }
+                            (CreatorGameplayKind::Agreed, "Trial agreed") => Some("agreed"),
+                            (CreatorGameplayKind::Lead, "Trial held") => Some("paused"),
+                            _ => None,
+                        };
+                        if observed.contains(&effect.source)
                             && event.witnesses().contains(player)
                             && pending_trial.is_some_and(|(source, operator)| {
-                                source < effect.source && operator == id.as_str()
+                                source <= effect.source && operator == id.as_str()
                             })
                         {
-                            held_trial = Some((effect.source, &actor.name, &effect.detail));
+                            if let Some(stage) = stage {
+                                active_trial =
+                                    Some((effect.source, &actor.name, &effect.detail, stage));
+                            }
                         }
                         history.remember(id, &actor.name, effect);
                         if observed.contains(&effect.source)
@@ -1728,16 +1737,16 @@ pub fn project_with_suggestion(
     }
     // Another conversation can change the latest reply while a witnessed
     // trial is still waiting for the player's cue.
-    if let Some((source, speaker, detail)) = held_trial {
-        let paused = format!("Trial paused with {speaker}. “{detail}”");
+    if let Some((source, speaker, detail, stage)) = active_trial {
+        let notice = format!("Trial {stage} with {speaker}. “{detail}”");
         if waiting.is_none() {
-            waiting = Some(paused);
+            waiting = Some(notice);
         } else {
-            remaining.push((source, paused));
+            remaining.push((source, notice));
         }
         if lead
             .as_ref()
-            .is_some_and(|(at, text)| *at == source && text == detail)
+            .is_some_and(|(at, text)| *at < source || (*at == source && text == detail))
         {
             lead = None;
             lead_speaker = None;

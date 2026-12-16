@@ -482,6 +482,61 @@ impl Engine {
             .strip_suffix(". You can change your mind.")?;
         Self::SIGNAL_METHODS.contains(&method).then_some(method)
     }
+    /// A change of mind alone is ambiguous. The person who accepted the
+    /// job can stand down when the player explicitly names that same task.
+    pub fn stand_down_reply(role: &WorkDivisionView, draft: &str) -> Option<[String; 2]> {
+        if role.step != "accept"
+            || role.relay.is_some()
+            || role.shift.is_some()
+            || role.condition.is_some()
+            || role.cover_line.is_some()
+            || draft.contains(['?', '“', '”', '"'])
+        {
+            return None;
+        }
+        let task = Self::work_action_for_helper(&role.helper_task, &role.helper)
+            .trim()
+            .trim_end_matches(['.', '!']);
+        let raw = normalized(draft);
+        let words = raw.trim().trim_end_matches(['.', '!']).trim();
+        let words = words
+            .split_once(',')
+            .filter(|(name, _)| {
+                let n = name.trim();
+                n == "no"
+                    || n == normalized(&role.helper)
+                    || role
+                        .helper
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|first| n == normalized(first))
+            })
+            .map_or(words, |(_, rest)| rest.trim());
+        let words = words.strip_prefix("please ").unwrap_or(words);
+        let target = [
+            "don't ",
+            "do not ",
+            "no need to ",
+            "you don't need to ",
+            "you don't have to ",
+            "you can skip ",
+            "let's not ",
+            "please don't ",
+        ]
+        .iter()
+        .find_map(|p| words.strip_prefix(p))?
+        .trim_end_matches(" anymore")
+        .trim_end_matches(" after all")
+        .trim();
+        if task.is_empty() || target != normalized(task) {
+            return None;
+        }
+        Some([
+            format!("All right. I won't {task}."),
+            format!("I won't {task}, then. What would you prefer?"),
+        ])
+    }
+
     /// Only the actor's accepted, witnessed proposal can supply a movement.
     /// The visitor can also retire just this tactic without abandoning the aim.
     pub fn offered_signal_response(
@@ -5608,8 +5663,13 @@ pub(super) fn accept(
             && Engine::offered_signal_response(&visible, original).is_some_and(
                 |(step, choices)| step == r.step && choices.iter().any(|reply| reply == line),
             );
+        let released = recipe.proposed_signals()
+            && is_helper
+            && r.step == "decline"
+            && Engine::stand_down_reply(&visible, original)
+                .is_some_and(|lines| lines.iter().any(|l| l == line));
         match (r.step.as_str(), visible.step.as_str()) {
-            ("decline", "accept") if signal_decision => {}
+            ("decline", "accept") if signal_decision || released => {}
             ("accept" | "counter" | "decline", "counter") if is_helper => {}
             ("carry", "accept") if is_helper && visible.recipient_here => {}
             ("choose", "carry") if visible.recipient_here => {}

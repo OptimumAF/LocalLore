@@ -117,6 +117,27 @@ pub(in super::super) fn needs_cue(_scene: &WayfindingScene, draft: &str) -> bool
         })
 }
 
+pub(in super::super) fn rethinking(draft: &str) -> bool {
+    let request = draft.trim().to_lowercase().replace('’', "'");
+    let first = request
+        .split(['.', '!', ',', ';', '\n'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    matches!(
+        first,
+        "i changed my mind"
+            | "i've changed my mind"
+            | "change of plan"
+            | "change of plans"
+            | "on second thought"
+            | "i've had second thoughts"
+            | "i have a different idea"
+            | "i have a better idea"
+            | "let's rethink this"
+    )
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -225,6 +246,15 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|lead| last_clause.starts_with(lead));
+    // Earlier performances can be recalled after an interruption. They
+    // don't turn an ordinary change of plans into a request for dialogue.
+    if !explicit
+        && !playful
+        && quoted_line(draft).is_none()
+        && (rethinking(draft) || (scene.division.is_some() && !revision && !draft.contains('?')))
+    {
+        return None;
+    }
     if !explicit && !playful && !revision && (!mixed || real_question) {
         return None;
     }

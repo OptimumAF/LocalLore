@@ -567,7 +567,12 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-    if let Some((step, lines)) = Engine::offered_signal_response(role, draft) {
+    let withdrawn = Engine::stand_down_reply(role, draft);
+    let releasing = withdrawn.is_some();
+    if let Some((step, lines)) = withdrawn
+        .map(|lines| ("decline", lines))
+        .or_else(|| Engine::offered_signal_response(role, draft))
+    {
         let line = ask_model(
             format!("You are {}. {} Your proposal: {}. The player responds {}. Which line fits how you speak?", scene.speaker,scene.disposition,json!(role.answer),json!(draft)),
             "line",&[&lines[0],&lines[1]],72,&mut generate)?;
@@ -581,6 +586,8 @@ pub(super) fn pending_answer(
         );
         let (label, expected) = if step == "perform" {
             ("Show the agreed signal", "Role carried out")
+        } else if releasing {
+            ("Call off the agreed task", "Role declined")
         } else {
             ("Leave the signal out", "Role declined")
         };
@@ -597,7 +604,13 @@ pub(super) fn pending_answer(
     let [acceptance, _] = own_offer(task, &role.helper);
     let part = acceptance.strip_prefix("I will ")?;
     let assent = draft.trim().trim_end_matches(['.', '!']).to_lowercase();
-    let lines = if matches!(
+    let lines = if open_scene::improv::rethinking(draft) && !draft.contains('?') {
+        let action = part.trim_end_matches(['.', '!']);
+        [
+            format!("Should I still {action}, or shall we leave that part out?"),
+            format!("Where does that leave my part? Do you still want me to {action}?"),
+        ]
+    } else if matches!(
         assent.as_str(),
         "i accept your offer" | "i accept" | "i agree" | "it's a deal" | "we have a deal"
     ) && role.recipient.is_some()

@@ -259,6 +259,35 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
     None
 }
 
+// A small, complete count can stand in for the possessive in a gesture.
+// Do not extend this to props, another person's hand or a trailing condition.
+fn counted_gesture(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    let rest = match rest {
+        [up, tail @ ..] if up == "up" => tail,
+        _ => rest,
+    };
+    let [count, part] = rest else { return None };
+    if !matches!(
+        verb.as_str(),
+        "hold" | "lift" | "raise" | "lower" | "extend" | "spread"
+    ) {
+        return None;
+    }
+    match (count.as_str(), part.as_str()) {
+        ("one" | "a", "finger" | "thumb" | "hand" | "arm")
+        | ("two" | "both", "fingers" | "thumbs" | "hands" | "arms")
+        | ("three" | "four" | "five", "fingers") => {
+            let motion = movement(&format!("I {verb} my {part}"))?;
+            Some(motion.replace(" your ", &format!(" {count} ")))
+        }
+        _ => None,
+    }
+}
+
 fn visible_motion(text: &str) -> Option<String> {
     unquoted_action(text, movement)
 }
@@ -1066,7 +1095,7 @@ impl Engine {
                 .fixture_in_current_scene(speaker, &fixture)
                 .then_some(motion);
         }
-        Self::visible_player_action(draft)
+        Self::literal_player_action(draft)
     }
 
     /// Confirm that literal contact names a fixture already visible in the
@@ -1184,17 +1213,27 @@ impl Engine {
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
     }
-    pub fn visible_player_action(text: &str) -> Option<String> {
+    fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)
             .or_else(|| physical_clauses(text, current_posture))
             .or_else(|| physical_clauses(text, positioned_motion))
+    }
+    pub fn counted_player_signal(text: &str) -> Option<String> {
+        physical_clauses(text, counted_gesture)
+    }
+    pub fn visible_player_action(text: &str) -> Option<String> {
+        Self::literal_player_action(text).or_else(|| Self::counted_player_signal(text))
     }
     pub(in crate::engine) fn recorded_player_motion(
         text: &str,
         recipe: CreatorRecipe,
     ) -> Option<String> {
         if recipe.situated_advice() {
-            return Self::visible_player_action(text);
+            return if recipe.counted_references() {
+                Self::visible_player_action(text)
+            } else {
+                Self::literal_player_action(text)
+            };
         }
         if recipe.positioned_motion() {
             return physical_clauses(text, movement)

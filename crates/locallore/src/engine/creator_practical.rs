@@ -1872,6 +1872,13 @@ impl CreatorState {
         self.practical.pending = None;
     }
 
+    pub(crate) fn pending_trial_origin(&self) -> Option<(u64, &str)> {
+        self.practical
+            .pending
+            .as_ref()
+            .map(|plan| (plan.source, plan.operator.as_str()))
+    }
+
     pub(crate) fn trial_handoff_sources(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         self.practical.finished.iter().flat_map(|work| {
             work.handoff_sources

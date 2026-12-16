@@ -551,6 +551,10 @@ pub fn project_with_suggestion(
     let mut history = PromiseHistory::default();
     let mut comparison = None;
     let mut practical: Option<EpisodeProgress> = None;
+    let pending_trial = creator
+        .pending_trial_origin()
+        .filter(|(source, _)| observed.contains(source));
+    let mut held_trial = None;
     let mut decisions = BTreeMap::new();
     let mut witness_requests = BTreeMap::new();
     let mut witness_decision = None;
@@ -788,6 +792,16 @@ pub fn project_with_suggestion(
                         .get(id)
                         .filter(|_| event.witnesses().contains(id))
                     {
+                        if effect.kind == CreatorGameplayKind::Lead
+                            && effect.title == "Trial held"
+                            && observed.contains(&effect.source)
+                            && event.witnesses().contains(player)
+                            && pending_trial.is_some_and(|(source, operator)| {
+                                source < effect.source && operator == id.as_str()
+                            })
+                        {
+                            held_trial = Some((effect.source, &actor.name, &effect.detail));
+                        }
                         history.remember(id, &actor.name, effect);
                         if observed.contains(&effect.source)
                             && matches!(
@@ -834,7 +848,9 @@ pub fn project_with_suggestion(
                     CreatorGameplayKind::GoalStarted
                     | CreatorGameplayKind::GoalCompleted
                     | CreatorGameplayKind::GoalAbandoned => lead = None,
-                    CreatorGameplayKind::Lead | CreatorGameplayKind::Setback => {
+                    CreatorGameplayKind::Lead | CreatorGameplayKind::Setback
+                        if effect.title != "Trial held" =>
+                    {
                         lead = Some((effect.source, effect.detail.clone()))
                     }
                     CreatorGameplayKind::Performed
@@ -1707,6 +1723,23 @@ pub fn project_with_suggestion(
             && lead.as_ref().is_none_or(|(prior, _)| *prior <= source)
         {
             lead = Some((source, format!("You can speak with {person} here.")));
+            lead_speaker = None;
+        }
+    }
+    // Another conversation can change the latest reply while a witnessed
+    // trial is still waiting for the player's cue.
+    if let Some((source, speaker, detail)) = held_trial {
+        let paused = format!("Trial paused with {speaker}. “{detail}”");
+        if waiting.is_none() {
+            waiting = Some(paused);
+        } else {
+            remaining.push((source, paused));
+        }
+        if lead
+            .as_ref()
+            .is_some_and(|(at, text)| *at == source && text == detail)
+        {
+            lead = None;
             lead_speaker = None;
         }
     }

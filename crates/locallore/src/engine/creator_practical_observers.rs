@@ -112,33 +112,47 @@ impl CreatorState {
         speaker: &str,
         audience: &BTreeSet<String>,
         input: &[String],
+        last_report: Option<u64>,
     ) -> Option<(Option<u64>, Vec<String>)> {
         if !any(input, "what recall remember remind repeat")
             || any(input, "would should if instead promise")
-            || ![
-                "did i report",
-                "did i tell you",
-                "did i say",
-                "i reported",
-                "i told you",
-                "i said",
-                "my report",
-                "my reading",
-                "my account",
-            ]
-            .iter()
-            .any(|phrase| contains(input, phrase))
         {
             return None;
         }
+        let core = input
+            .iter()
+            .filter(|w| !matches!(w.as_str(), "just" | "exactly" | "please" | "again"))
+            .cloned()
+            .collect::<Vec<_>>();
+        let referent = [
+            "did i report",
+            "did i tell you",
+            "did i say",
+            "i reported",
+            "i told you",
+            "i said",
+            "my report",
+            "my reading",
+            "my account",
+        ]
+        .iter()
+        .find(|phrase| contains(&core, phrase))?;
+        // A bare "remember what I told you?" can point back one exchange.
+        // Don't inherit the topic across another turn or an explicit qualifier.
+        let bare = core.ends_with(&tokens(referent)) && !any(&core, "about regarding concerning");
         let (trial, view) = self.practical.finished.iter().rev().find_map(|trial| {
             let view = trial.plan.observer.as_ref()?;
-            (contains(input, &view.position) || contains(input, "my end")).then_some((trial, view))
+            let adjacent = bare
+                && trial
+                    .player_account
+                    .as_ref()
+                    .is_some_and(|r| Some(r.source) == last_report);
+            (adjacent || contains(input, &view.position) || contains(input, "my end"))
+                .then_some((trial, view))
         })?;
         let unavailable = || {
-            Some((None, vec![
-            "I can't give that account to this group. Let's check with the people who heard it.".into()
-        ]))
+            let line = "I can't give that account to this group. Let's check with the people who heard it.";
+            Some((None, vec![line.into()]))
         };
         if trial.plan.operator != speaker || !trial.plan.audience.contains(speaker) {
             return None;

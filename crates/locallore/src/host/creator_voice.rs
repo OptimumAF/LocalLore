@@ -2295,6 +2295,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                                 && work.observer.is_some()
                                 && work.limit.trim_end().ends_with('?')
                         }))
+                    || g.title == "Recalls the player’s view"
                     || (g.title == "Completed assignment" && g.agreement.is_some())
                     || matches!(
                         g.title.as_str(),

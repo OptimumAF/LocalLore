@@ -884,11 +884,22 @@ impl Engine {
         }
         let input = scoped_question(draft, &actor.name)?;
         if recipe.observer_report_recall() {
-            if let Some((agreement, lines)) = self
-                .state
-                .creator
-                .as_ref()
-                .and_then(|state| state.player_view_recall(speaker, audience, &input))
+            let last_report = self.receipts().last().and_then(|receipt| {
+                receipt.events().iter().find_map(|event| {
+                    let Effect::CreatorDialogue(effect) = event.outcome() else {
+                        return None;
+                    };
+                    effect
+                        .gameplay
+                        .iter()
+                        .find(|entry| entry.title == "Player reports their view")
+                        .map(|entry| entry.source)
+                })
+            });
+            if let Some((agreement, lines)) =
+                self.state.creator.as_ref().and_then(|state| {
+                    state.player_view_recall(speaker, audience, &input, last_report)
+                })
             {
                 return Some(ScopedInquiry {
                     lines,

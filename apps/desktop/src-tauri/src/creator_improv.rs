@@ -332,7 +332,7 @@ pub(in super::super) fn answer(
         format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
     } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
-        format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Give a vivid answer in one short line. Invent an unexpected detail. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
+        format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Answer the direction in dialogue with one concrete, unexpected image. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
@@ -340,7 +340,7 @@ pub(in super::super) fn answer(
         let (prompt, pattern) = if !retry && giving_voice {
             (
                 prompt.clone(),
-                r#"^(I |I’m |I'm |We |As |My |Hello |Welcome |Look |Listen |Oh |Please |Don't |Let |Hey |Watch |Come |You )[^“”"*.!?\n]{6,108}[.!]$"#,
+                r#"^(I wish |I want |I hate |I've |I’ve |My |When |Every |Nobody |We need |Welcome |Look |Listen |Please |Don't |Let |Hey |Watch |Come |You can )[^“”"*.!?\n]{6,108}[.!]$"#,
             )
         } else if retry {
             // Use a different task on retry. Re-running the same instruction
@@ -371,12 +371,13 @@ pub(in super::super) fn answer(
             schema: Some(schema),
             max_tokens: 75,
         })
-        .ok()?;
-        let Some(line) = spoken_line(&result, draft, scene) else {
+        .ok();
+        let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene)) else {
             continue;
         };
         if !explicit
             && (scene.assigns_self_as_other(&line)
+                || line.to_ascii_lowercase().contains("speak as ")
                 || line.to_ascii_lowercase().contains(" idea!")
                 || line.to_ascii_lowercase().contains("great idea")
                 || line.to_ascii_lowercase().contains("a fun idea")

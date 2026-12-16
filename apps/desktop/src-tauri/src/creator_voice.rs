@@ -312,11 +312,7 @@ pub(crate) async fn creator_turn_voice_for_player(
         let gesture = context.witnessed_result()
             .and_then(|r| r.demonstration.as_deref())
             .and_then(|motion| opening_question::witnessed_gesture(motion, context.speaker(), context.player_words()));
-        let placement = || {
-            let question = opening_question::question_for_speaker(context.speaker(), context.player_words())?;
-            opening_question::opening_witness_location(context.shared_opening()?, context.speaker(), &question.to_lowercase())
-        };
-        if let Some(opening) = gesture.or_else(placement).or_else(||context.first_turn_opening().and_then(|place| {
+        if let Some(opening) = gesture.or_else(||context.first_turn_opening().and_then(|place| {
             opening_question::choices(
                 place, context.speaker(), context.player_words(), true,
                 context.opening_belongs_to_speaker(),
@@ -609,14 +605,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                     return fallback(Fallback::Grounded);
                 }
-            }
-            // A specific witness can answer a past placement question directly.
-            // Preserve the ordinary read-only receipt for the voice pass.
-            if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply && p.last_effect.is_none())
-                && opening_question::question_for_speaker(&scene.speaker, &draft)
-                    .and_then(|q|opening_question::opening_witness_location(scene.opening_evidence.as_deref()?, &scene.speaker, &q.to_lowercase())).is_some()
-            {
-                return fallback(Fallback::Grounded);
             }
             // A group preview may consist of speech alone. Use the engine's
             // recall lookup, but never forward a private reply to the group.

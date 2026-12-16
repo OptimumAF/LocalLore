@@ -94,31 +94,26 @@ fn uses_own_vocative(text: &str, name: &str) -> bool {
 // Finding a note can coexist with an answer to the player's question. Do
 // not substitute wording for a turn that resolved or changed gameplay.
 fn allows_opening_voice(receipt: &Receipt) -> bool {
-    receipt.request().expected_revision == 0 && speech_only(receipt)
-}
-
-fn speech_only(receipt: &Receipt) -> bool {
-    receipt.events().iter().all(|event| match event.outcome() {
-        Effect::Said(_) => true,
-        Effect::CreatorDialogue(effects) => {
-            effects.stats.is_empty()
-                && effects.scenes.is_empty()
-                && effects.gameplay.is_empty()
-                && effects.ending.is_none()
-                && effects.checked_action.is_none()
-                && !effects.practical
-                && !effects.comparison
-        }
-        _ => false,
-    })
+    receipt.request().expected_revision == 0
+        && receipt.events().iter().all(|event| match event.outcome() {
+            Effect::Said(_) => true,
+            Effect::CreatorDialogue(effects) => {
+                effects.stats.is_empty()
+                    && effects.scenes.is_empty()
+                    && effects.gameplay.is_empty()
+                    && effects.ending.is_none()
+                    && effects.checked_action.is_none()
+                    && !effects.practical
+                    && !effects.comparison
+            }
+            _ => false,
+        })
 }
 
 #[derive(Serialize)]
 pub struct CreatorVoiceContext {
     #[serde(skip)]
     opening_voice_eligible: bool,
-    #[serde(skip)]
-    read_only_turn: bool,
     #[serde(skip)]
     example_style: Option<String>,
     #[serde(skip)]
@@ -244,14 +239,6 @@ impl CreatorVoiceContext {
 
     pub fn first_turn_opening(&self) -> Option<&str> {
         if !self.opening_voice_eligible {
-            return None;
-        }
-        self.shared_opening()
-    }
-
-    /// Historical attribution is available on later speech-only questions.
-    pub fn shared_opening(&self) -> Option<&str> {
-        if !self.read_only_turn || self.protected {
             return None;
         }
         let place = self.character.opening_evidence.as_deref()?;
@@ -2511,7 +2498,6 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         .cloned();
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),
-        read_only_turn: speech_only(receipt),
         field_method: proposed_study,
         open_method,
         comparison_intro,

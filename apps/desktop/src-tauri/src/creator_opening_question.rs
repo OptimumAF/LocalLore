@@ -1300,7 +1300,7 @@ fn witnessed_place(placement: &str, pointed: Option<&str>) -> Option<String> {
 // Read a personal account only from a single closing quotation attached to
 // a named cue. The cue may resolve "that clip", but the account remains the
 // witness's description of an earlier act.
-pub(super) fn opening_witness_location<'a>(
+fn opening_witness_location<'a>(
     opening: &'a str,
     speaker: &str,
     question: &str,

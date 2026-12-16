@@ -1940,7 +1940,7 @@ function CreatorConversation({
                 </div>
             )}
             {pending && !busy && session && (
-                <div className="reader-status">
+                <div className="reader-status authored-turn-recovery">
                     {pending.committed && pending.expectVoice && (
                         <span>Your turn is saved. The local reply hasn’t finished.</span>
                     )}

@@ -434,6 +434,10 @@
         overflow-y: auto;
     }
 
+    .shell:is(.text-150, .text-200) .authored-reader:has(.authored-turn-recovery) .reader-header {
+        max-height: 27dvh;
+    }
+
     .shell:is(.text-150, .text-200) .authored-reader .reader-header-inner {
         grid-template-columns: minmax(0, 1fr);
     }

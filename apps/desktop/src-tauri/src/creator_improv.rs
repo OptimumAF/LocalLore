@@ -329,7 +329,7 @@ pub(in super::super) fn answer(
     let prompt = if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
-        format!("Perform this part on stage. Direction: {}. You are the imaginary character. Say your funny opening words to your audience. Only dialogue. Begin with a greeting, a wish, a complaint or an exclamation.", json!(request))
+        format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
     } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Give a vivid answer in one short line. Invent an unexpected detail. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
@@ -340,7 +340,7 @@ pub(in super::super) fn answer(
         let (prompt, pattern) = if !retry && giving_voice {
             (
                 prompt.clone(),
-                r#"^(Hello |Welcome |Look |Listen |My |Oh |Please |Don't |Let |Hey |I wish |I think |Watch |Come |You )[^“”"*.!?\n]{6,98}[.!]$"#,
+                r#"^(I |I’m |I'm |We |As |My |Hello |Welcome |Look |Listen |Oh |Please |Don't |Let |Hey |Watch |Come |You )[^“”"*.!?\n]{6,108}[.!]$"#,
             )
         } else if retry {
             // Use a different task on retry. Re-running the same instruction
@@ -355,11 +355,20 @@ pub(in super::super) fn answer(
         } else {
             (prompt.clone(), r#"^[^“”"*.!?\n]{6,122}[.!?]$"#)
         };
+        let schema = if giving_voice && !retry {
+            // Binding the role first lets a small model answer in character.
+            // Only the proposed speech ever reaches the transcript.
+            json!({"type":"object","additionalProperties":false,
+                "properties":{"role":{"type":"string","maxLength":32},
+                "reply":{"type":"string","pattern":pattern}},"required":["role","reply"]})
+        } else {
+            json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})
+        };
         let result = generate(Generation {
             role: Role::Narrator,
             prompt,
-            schema: Some(json!({"type":"object","additionalProperties":false,
-                "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})),
+            schema: Some(schema),
             max_tokens: 75,
         })
         .ok()?;

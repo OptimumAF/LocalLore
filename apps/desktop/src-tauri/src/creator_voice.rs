@@ -797,6 +797,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
                 }),
             );
+            if let Some(answer) = division::signal_question(&scene, &draft, &profile,
+                |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
             // Consider possibilities before work recall or division can
             // mistake the conditional for a cue or a request for a report.
             if spoken_question::hypothetical_question(&draft) {

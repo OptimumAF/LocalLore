@@ -1751,6 +1751,32 @@ pub(super) fn answer_hypothetical(
         return (text.len() <= locallore::contracts::MAX_TEXT_BYTES)
             .then_some((text, "Consider who decides"));
     }
+    if lower.contains(" if you ")
+        && ["cue", "gesture", "signal"]
+            .iter()
+            .any(|t| lower.contains(t))
+        && lower.contains("show")
+    {
+        if let Some(method) = scene
+            .division
+            .as_ref()
+            .filter(|role| role.helper == scene.speaker)
+            .and_then(locallore::engine::Engine::signal_idea)
+        {
+            let lines = [
+                format!("I could {method}. You could tell me whether it’s clear."),
+                format!("If I were to {method}, would you know when to start?"),
+            ];
+            let raw = generate(request(Role::Narrator,format!("You are {}. {} Consider {} without performing it. Choose a suggestion from {}.",scene.speaker, scene.disposition,json!(draft),json!(lines)),json!({"reply":{"enum":lines}}),&["reply"])).ok()?;
+            let result: Value = serde_json::from_str(&raw).ok()?;
+            let line = result["reply"].as_str()?;
+            if !lines.contains(&line) {
+                return None;
+            }
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), "Consider a proposed cue"));
+        }
+    }
     if let Some(contact) = &scene.hypothetical_contact {
         let prompt = format!(
             "You are {}, at {}. {} The visitor asks what might happen, without doing it: {}. The proposed contact is {}. What would you suggest first: check whether the pattern is distinct, check from the place the signal needs to reach, or agree on its meaning before using it? Choose one. Return JSON only.",

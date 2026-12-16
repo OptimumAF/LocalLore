@@ -471,6 +471,17 @@ impl Engine {
         "draw a circle in the air",
     ];
 
+    pub fn signal_idea(role: &WorkDivisionView) -> Option<&str> {
+        if role.step != "accept" || !Self::signal_choice(&role.helper_task) {
+            return None;
+        }
+        let method = role
+            .answer
+            .split_once(" I could ")?
+            .1
+            .strip_suffix(". You can change your mind.")?;
+        Self::SIGNAL_METHODS.contains(&method).then_some(method)
+    }
     /// Only the actor's accepted, witnessed proposal can supply a movement.
     /// The visitor can also retire just this tactic without abandoning the aim.
     pub fn offered_signal_response(
@@ -486,11 +497,7 @@ impl Engine {
         {
             return None;
         }
-        let method = role
-            .answer
-            .split_once(" I could ")?
-            .1
-            .strip_suffix(". You can change your mind.")?;
+        let method = Self::signal_idea(role)?;
         let action = match method {
             "raise one finger" => "raised one finger",
             "turn my palm over" => "turned my palm over",

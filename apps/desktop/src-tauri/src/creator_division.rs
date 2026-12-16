@@ -419,6 +419,136 @@ fn question_subject<'a>(task: &'a str, name: &str) -> (&'a str, &'static str) {
     };
     (subject, opening)
 }
+// Answer only from the latest agreement visible to this audience. A
+// proposal, a demonstration and a refusal have distinct sources.
+pub(super) fn signal_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let topic = super::named_parties::tokens(&q);
+    let mentions = topic
+        .iter()
+        .any(|w| matches!(w.as_str(), "signal" | "cue" | "gesture"));
+    let own = scene
+        .division
+        .as_ref()
+        .filter(|r| Engine::signal_choice(&r.helper_task));
+    let lines = if let Some(r) = own.filter(|r| r.helper == scene.speaker) {
+        let past = matches!(
+            q.as_str(),
+            "what did you do"
+                | "what did you show me"
+                | "what did you just do"
+                | "what did you do just now"
+                | "what did you demonstrate"
+        ) || mentions
+            && q.contains("did you ")
+            && (q.contains("show") || q.contains("use") || q.contains("demonstrate"));
+        match r.step.as_str() {
+            "perform" if past => {
+                let act = r.answer.split_once(". ")?.0;
+                [
+                    format!("{act}. That’s what I showed you."),
+                    format!("{act}. I can’t say who else noticed."),
+                ]
+            }
+            "decline" if past => [
+                "I left that idea out. I didn’t show it.".into(),
+                "I held off on that signal.".into(),
+            ],
+            "accept"
+                if (mentions
+                    && (q.starts_with("what ") || q.starts_with("which "))
+                    && !topic.iter().any(|w| {
+                        [
+                            "rather",
+                            "instead",
+                            "else",
+                            "another",
+                            "different",
+                            "if",
+                            "why",
+                        ]
+                        .contains(&w.as_str())
+                    }))
+                    || past =>
+            {
+                let method = Engine::signal_idea(r)?;
+                if past {
+                    [
+                        format!("I offered to {method}. I haven’t done it yet."),
+                        format!("Not yet. My idea was to {method}."),
+                    ]
+                } else {
+                    [
+                        format!("I'd {method}. Would that work for you?"),
+                        format!("My idea was to {method}. We can try something else."),
+                    ]
+                }
+            }
+            _ => return None,
+        }
+    } else if own.is_none()
+        && mentions
+        && (q.starts_with("which ") || q.starts_with("what "))
+        && q.contains(" did ")
+        && (q.contains("suggest") || q.contains("propose"))
+    {
+        let people = scene
+            .present_helpers
+            .iter()
+            .filter(|name| {
+                name.split_whitespace()
+                    .next()
+                    .is_some_and(|f| topic.contains(&f.to_lowercase()))
+            })
+            .collect::<Vec<_>>();
+        let [name] = people.as_slice() else {
+            return None;
+        };
+        [
+            format!("I can’t vouch for that. Could you ask {name} directly?"),
+            format!("I’d rather hear it from {name}. Which signal do you mean?"),
+        ]
+    } else {
+        return None;
+    };
+    let label = "Ask about the signal";
+    let line = ask_model(
+        format!(
+            "You are {}. {} The question is {}. Choose your own reply from {}.",
+            scene.speaker,
+            scene.disposition,
+            json!(draft),
+            json!(lines)
+        ),
+        "reply",
+        &[&lines[0], &lines[1]],
+        68,
+        &mut generate,
+    )?;
+    if !lines.contains(&line) {
+        return None;
+    }
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","original":draft,"line":line})
+    );
+    (preview(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
+    })
+}
+
 /// A promise that has no later performance is not an eyewitness report.
 /// Only answer for the task the current audience actually heard accepted.
 pub(super) fn pending_answer(
@@ -463,59 +593,6 @@ pub(super) fn pending_answer(
                 model_profile: profile.into(),
             }
         });
-    }
-    // Answer from the actual offer rather than choosing a fresh gesture
-    // every time a listener asks what was meant.
-    if Engine::signal_choice(task) {
-        if let Some((_, idea)) = role.answer.split_once(" I could ") {
-            let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?
-                .to_lowercase();
-            let topic = super::named_parties::tokens(&q);
-            if topic
-                .iter()
-                .any(|s| matches!(s.as_str(), "cue" | "signal" | "gesture" | "sign"))
-                && topic
-                    .first()
-                    .is_some_and(|s| matches!(s.as_str(), "which" | "what"))
-                && !topic.iter().any(|s| {
-                    matches!(
-                        s.as_str(),
-                        "did"
-                            | "happened"
-                            | "rather"
-                            | "instead"
-                            | "different"
-                            | "another"
-                            | "if"
-                            | "else"
-                    )
-                })
-            {
-                let method = idea.strip_suffix(". You can change your mind.")?;
-                let replies = [
-                    format!("I'd {method}. Would that work for you?"),
-                    format!("My idea was to {method}. We can try something else."),
-                ];
-                let label = "Discuss a proposed signal";
-                let line=ask_model(format!("You are {}. {} The question was {}. You suggested {}, but haven't tried it. Respond in your own voice.",scene.speaker,scene.disposition,json!(draft),json!(method)), "reply",&[&replies[0],&replies[1]],60,&mut generate)?;
-                if !replies.contains(&line) {
-                    return None;
-                }
-                let text = format!(
-                    "Open scene: {}",
-                    json!({"act":"respond","original":draft,"line":line})
-                );
-                return (preview(&text, label).as_deref() == Some("Scene conversation")).then(
-                    || CreatorInterpretation::LocalModel {
-                        candidate: CreatorActionCandidate {
-                            text,
-                            label: label.into(),
-                        },
-                        model_profile: profile.into(),
-                    },
-                );
-            }
-        }
     }
     let [acceptance, _] = own_offer(task, &role.helper);
     let part = acceptance.strip_prefix("I will ")?;

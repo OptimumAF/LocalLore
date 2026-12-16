@@ -80,6 +80,8 @@ pub struct WayfindingScene {
     pub exits: Vec<(String, Vec<String>)>,
     #[serde(skip)]
     pub present_helpers: Vec<String>,
+    #[serde(skip)]
+    pub visit_listeners: Vec<String>,
     pub props: Vec<(String, Vec<String>)>,
     pub evidence: Vec<String>,
     #[serde(skip)]
@@ -802,6 +804,14 @@ impl Host {
             here: here_name,
             exits,
             present_helpers,
+            visit_listeners: if engine.visiting_companion(speaker) {
+                listeners
+                    .iter()
+                    .filter_map(|id| engine.state().actors.get(id).map(|a| a.name.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
             props,
             evidence,
             recent,

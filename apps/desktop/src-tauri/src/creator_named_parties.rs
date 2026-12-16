@@ -349,6 +349,48 @@ pub(crate) async fn creator_named_parties_for_player(
                 .copied()
                 .filter(|p| direct_name.iter().all(|other| other.id == p.id));
             let selected = people.iter().find(|p| p.id == speaker)?;
+            if let Some(visitor) = vocative.filter(|_| !indirect) {
+                if let Some((listener, _)) = super::visit_question::target(
+                    &visitor.name,
+                    people
+                        .iter()
+                        .filter(|p| p.id != visitor.id)
+                        .map(|p| p.name.as_str()),
+                    &draft,
+                ) {
+                    let to = people.iter().find(|p| p.name == listener)?;
+                    let mut group: Vec<_> = listeners
+                        .iter()
+                        .filter(|id| **id != visitor.id)
+                        .cloned()
+                        .collect();
+                    if visitor.id != selected.id && listeners.contains(&visitor.id) {
+                        group.push(selected.id.clone());
+                    }
+                    group.push(to.id.clone());
+                    group.sort();
+                    group.dedup();
+                    if host
+                        .creator_wayfinding_scene(
+                            &session,
+                            &scope,
+                            revision,
+                            &visitor.id,
+                            &draft,
+                            &group,
+                        )
+                        .is_ok_and(|s| s.visit_listeners.iter().any(|name| name == listener))
+                    {
+                        return Some(Parties {
+                            speaker: visitor.id.clone(),
+                            listeners: group,
+                            accepted: draft.clone(),
+                            label: "Give the visitor the floor".into(),
+                            profile: None,
+                        });
+                    }
+                }
+            }
             let operator = vocative.unwrap_or(selected);
             // A named receiver belongs to this turn only when the engine
             // resolves a specific, authorized unsigned account for them.

@@ -114,7 +114,8 @@ export function creatorWrittenDestination(
     // The player may lead with an already agreed companion. Resolve that
     // person here too so "Cora and I" can never imply her consent.
     const pair = /^([^,;!?]+?)\s+and\s+I\s+(.+)$/iu.exec(travel);
-    const depart = pair ? pair[2] : travel;
+    const alongside = /^(?:i\s+)?(go|walk|head|move|travel|return|come)\s+with\s+(.+?)\s+(to|into)\s+(.+)$/iu.exec(travel);
+    const depart = alongside ? [alongside[1], alongside[3], alongside[4]].join(" ") : pair ? pair[2] : travel;
     const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come|make my way|make our way)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:head for|visit|approach|go see|go find)\s+)(.+)$/iu.exec(depart);
     if (!intent) return;
     const target = intent[1];
@@ -147,13 +148,13 @@ export function creatorWrittenDestination(
         return new Set(named.map(p => p.placeId)).size === 1 ? named[0] : undefined;
     };
     const full = matchPlace(target);
-    if (full && !pair) return { ...full, purpose: following };
+    if (full && !pair && !alongside) return { ...full, purpose: following };
     if (/\b(if|unless|when|before|after|or|instead|provided|until)\b/iu.test(target)) return;
     const parts = /^(.+?)(?:\s+with\s+(.+?)|\s+(alone|on my own|by myself))?(?:\s+(?:to|so i can)\s+(.+))?$/iu.exec(target);
-    if (!parts || (pair && (parts[2] || parts[3]))) return;
+    if (!parts || ((pair || alongside) && (parts[2] || parts[3]))) return;
     const destination = full ?? matchPlace(parts[1], parts[4]);
     if (!destination) return;
-    const companion = pair?.[1] ?? parts[2];
+    const companion = pair?.[1] ?? alongside?.[2] ?? parts[2];
     let needsConsent: string | undefined;
     if (companion) {
         const named = normalize(companion);

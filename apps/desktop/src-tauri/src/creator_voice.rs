@@ -26,6 +26,8 @@ mod choice_question;
 mod division;
 #[path = "creator_named_parties.rs"]
 pub mod named_parties;
+#[path = "creator_visit_question.rs"]
+mod visit_question;
 #[path = "creator_open_scene.rs"]
 mod open_scene;
 #[path = "creator_opening_question.rs"]
@@ -704,6 +706,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     if current() && checked_answer(&text,label).is_some_and(|e| e.title=="Scene conversation") {
                         return CreatorInterpretation::LocalModel {
                             candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
+            if !scene.visit_listeners.is_empty() {
+                if let Some(text) = visit_question::speak(&scene, &draft, |r|attempt.generate(r)) {
+                    let label = "Let the visitor ask";
+                    if current() && checked_answer(&text,label).is_some_and(|e|e.title=="Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
                         };
                     }
                 }

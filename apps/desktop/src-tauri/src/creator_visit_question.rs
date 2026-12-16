@@ -296,33 +296,12 @@ pub(super) fn respond(
     let subject = named_parties::tokens(question);
     let anchor = |w: &str| {
         w.len() >= 4
-            && !matches!(
-                w,
-                "what"
-                    | "about"
-                    | "that"
-                    | "your"
-                    | "they"
-                    | "where"
-                    | "which"
-                    | "whether"
-                    | "with"
-                    | "think"
-                    | "want"
-                    | "wants"
-                    | "have"
-                    | "would"
-                    | "could"
-                    | "should"
-                    | "when"
-                    | "from"
-                    | "does"
-                    | "will"
-                    | "them"
-                    | "this"
-                    | "here"
-                    | "there"
-            )
+            && ![
+                "what", "about", "that", "your", "they", "where", "which", "whether", "with",
+                "think", "want", "wants", "have", "would", "could", "should", "when", "from",
+                "does", "will", "them", "this", "here", "there",
+            ]
+            .contains(&w)
     };
     let anchors: Vec<_> = subject.iter().filter(|word| anchor(word)).collect();
     if anchors.is_empty() {
@@ -434,14 +413,12 @@ pub(super) fn respond(
                 noun[1]
             ),
         );
-    } else if let ["which", item, ..] = subject
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-        && anchor(item)
-        && known.contains(&item.to_string())
+    } else if subject[0] == "which"
+        && subject
+            .get(1)
+            .is_some_and(|item| anchor(item) && known.contains(item))
     {
+        let item = &subject[1];
         options.insert(
             0,
             format!("Could we try each {item} in turn? I'd like to compare them first."),

@@ -2408,14 +2408,14 @@ function CreatorConversation({
                                         )
                                     )}
                                 </div>
+                                {status}
                                 {otherDraft && (
-                                    <div className="reader-model-line">
-                                        <button type="button" className="shell-text-button" onClick={useOtherDraft}>
+                                    <div className="reader-navigation authored-reader-navigation">
+                                        <button type="button" className="reader-jump" onClick={useOtherDraft}>
                                             {draft ? "Return to" : "Copy"} my draft for {otherDraft.name}
                                         </button>
                                     </div>
                                 )}
-                                {status}
                                 {needsNewGoal &&
                                     !/^\s*my (?:new )?goal is to(?:\s|$)/i.test(
                                         draft,

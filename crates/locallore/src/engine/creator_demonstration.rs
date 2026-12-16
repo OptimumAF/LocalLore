@@ -197,6 +197,14 @@ fn unquoted_action(text: &str, extract: fn(&str) -> Option<String>) -> Option<St
 // before classifying each physical clause, preserving punctuation and offsets
 // in the remaining text. A quoted example never becomes a witnessed gesture.
 fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<String> {
+    physical_with_speech(text, extract, &[])
+}
+
+fn physical_with_speech(
+    text: &str,
+    extract: fn(&str) -> Option<String>,
+    extra: &[&str],
+) -> Option<String> {
     let mut quote = None;
     let mut previous = None;
     let mut clean = String::with_capacity(text.len());
@@ -232,6 +240,7 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
             ", asking",
         ]
         .iter()
+        .chain(extra)
         .filter_map(|m| lower.find(m))
         .min()
         .unwrap_or(lower.len());
@@ -259,8 +268,99 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
     None
 }
 
-/// Only an explicitly proposed pose can use this reading. Keep the
-/// automatic recorder unchanged when old turns are replayed.
+// The player shows a shape with a bare hand. Do not infer a physical mark.
+fn air_path(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, article, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    let past = match verb.as_str() {
+        "trace" => "traced",
+        "draw" => "drew",
+        "sketch" => "sketched",
+        "outline" => "outlined",
+        _ => return None,
+    };
+    if !matches!(article.as_str(), "a" | "an" | "the") {
+        return None;
+    }
+    let split = rest.iter().position(|s| s == "with")?;
+    let (shape, tool) = rest.split_at(split);
+    let shape = shape
+        .strip_suffix(&["in".into(), "the".into(), "air".into()])
+        .unwrap_or(shape);
+    let tool = tool
+        .strip_suffix(&["in".into(), "the".into(), "air".into()])
+        .unwrap_or(tool);
+    let [_, own, hand @ ..] = tool else {
+        return None;
+    };
+    if own != "my"
+        || !matches!(
+            hand.join(" ").as_str(),
+            "finger"
+                | "index finger"
+                | "fingertip"
+                | "forefinger"
+                | "hand"
+                | "thumb"
+                | "palm"
+                | "two fingers"
+        )
+    {
+        return None;
+    }
+    let (outline, modifiers) = shape.split_last()?;
+    if modifiers.len() > 2
+        || !modifiers.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "slow"
+                    | "quick"
+                    | "small"
+                    | "wide"
+                    | "broad"
+                    | "narrow"
+                    | "long"
+                    | "short"
+                    | "large"
+                    | "tiny"
+                    | "gentle"
+                    | "sharp"
+                    | "little"
+                    | "smooth"
+                    | "upward"
+                    | "downward"
+            )
+        })
+        || !matches!(
+            outline.as_str(),
+            "arc"
+                | "curve"
+                | "line"
+                | "circle"
+                | "loop"
+                | "spiral"
+                | "zigzag"
+                | "wave"
+                | "square"
+                | "triangle"
+                | "cross"
+                | "oval"
+                | "path"
+                | "shape"
+        )
+    {
+        return None;
+    }
+    Some(format!(
+        "you {past} {article} {} with your {}",
+        shape.join(" "),
+        hand.join(" ")
+    ))
+}
+
+/// Only an explicitly proposed pose can use this reading.
 fn situated_gesture(clause: &str) -> Option<String> {
     let (site, action) = clause.trim().split_once(',')?;
     let terms: Vec<_> = words(site).collect();
@@ -1266,6 +1366,15 @@ impl Engine {
         physical_clauses(text, counted_gesture)
     }
     pub fn visible_player_action(text: &str) -> Option<String> {
+        Self::contact_motion(text).or_else(|| {
+            physical_with_speech(
+                text,
+                air_path,
+                &[" and whisper", ", whispering", " and call", " and murmur"],
+            )
+        })
+    }
+    fn contact_motion(text: &str) -> Option<String> {
         Self::literal_player_action(text)
             .or_else(|| Self::counted_player_signal(text))
             .or_else(|| physical_clauses(text, counted_contact))
@@ -1275,8 +1384,10 @@ impl Engine {
         recipe: CreatorRecipe,
     ) -> Option<String> {
         if recipe.situated_advice() {
-            return if recipe.counted_contact() {
+            return if recipe.air_path() {
                 Self::visible_player_action(text)
+            } else if recipe.counted_contact() {
+                Self::contact_motion(text)
             } else if recipe.counted_references() {
                 Self::literal_player_action(text).or_else(|| Self::counted_player_signal(text))
             } else {

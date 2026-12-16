@@ -256,6 +256,225 @@ pub(super) fn group_recall(
     ))
 }
 
+// Quote a small cue as words shared with the current audience. A spoken
+// question cannot establish anyone else's perception, reaction or consent.
+fn spoken_cue(text: &str) -> Option<(&str, &str)> {
+    let (head, tail) = text.split_once(['“', '"'])?;
+    let start = head
+        .rsplit(['.', '!', '\n', ';'])
+        .next()?
+        .trim()
+        .trim_end_matches(',')
+        .trim()
+        .to_lowercase();
+    if !matches!(
+        start.as_str(),
+        "i whisper"
+            | "i say"
+            | "i call"
+            | "i murmur"
+            | "i call out"
+            | "i softly say"
+            | "i say softly"
+            | "i whisper softly"
+    ) {
+        return None;
+    }
+    let (words, rest) = tail.split_once(['”', '"'])?;
+    let words = words.trim().trim_end_matches(['.', '!', ',']);
+    let question = rest
+        .trim()
+        .trim_start_matches("once")
+        .trim_start_matches(['.', '!', ','])
+        .trim();
+    (!words.is_empty()
+        && words.len() <= 38
+        && words.split_whitespace().count() <= 5
+        && words
+            .chars()
+            .all(|c| c.is_alphabetic() || c == ' ' || c == '-')
+        && (question.is_empty() || asks_word(question)))
+    .then_some((words, question))
+}
+
+fn asks_word(question: &str) -> bool {
+    let q = question.trim().to_lowercase();
+    !q.strip_suffix('?')
+        .unwrap_or(&q)
+        .contains(['!', '.', '?', ';'])
+        && [
+            "which word",
+            "what word",
+            "what did you hear",
+            "what could you hear",
+            "what did you catch",
+            "what did i say",
+            "what did i whisper",
+            "what reached you",
+            "what did you make out",
+        ]
+        .iter()
+        .any(|intro| q.starts_with(intro))
+}
+
+/// Reply as the witness, never as the performer. A previous private
+/// demonstration is unavailable when the audience changes.
+pub(super) fn cue_recall(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    if !draft.trim_end().ends_with('?') {
+        return None;
+    }
+    let question =
+        super::opening_question::question_for_speaker(&scene.speaker, draft).map(str::to_lowercase);
+    let options = if question.as_deref().is_some_and(|q| {
+        [
+            "what shape did i ",
+            "which shape did i ",
+            "what shape was i ",
+            "what did i trace",
+            "what did i sketch",
+        ]
+        .iter()
+        .any(|p| q.starts_with(p))
+    }) {
+        let motion = scene.last_shared_movement.as_deref()?;
+        if !["you traced ", "you sketched ", "you drew ", "you outlined "]
+            .iter()
+            .any(|p| motion.starts_with(p))
+        {
+            return None;
+        }
+        [
+            format!("I saw that {motion}. What should it mean?"),
+            format!("From here, {motion}. Is that the cue you want me to watch for?"),
+        ]
+    } else {
+        let cue = if let Some((word, _)) = spoken_cue(draft).filter(|(_, q)| !q.is_empty()) {
+            Some(word)
+        } else if question.as_deref().is_some_and(asks_word) {
+            scene
+                .prior_shared_line
+                .as_deref()
+                .and_then(spoken_cue)
+                .map(|c| c.0)
+        } else {
+            return None;
+        };
+        if let Some(cue) = cue {
+            [
+                format!("I heard “{cue}.” Did I catch that at the right moment?"),
+                format!("“{cue}” reached me. I can't tell you who else heard it."),
+            ]
+        } else if question.as_deref().is_some_and(|q| {
+            q.ends_with("that time") || q.ends_with("just then") || q.ends_with("just now")
+        }) && !scene.recent.is_empty()
+        {
+            [
+                "I can't place that sound. Would you try it again while I listen?".into(),
+                "Which moment do you mean? I don't want to guess what you said.".into(),
+            ]
+        } else {
+            return None;
+        }
+    };
+    let line = select_scene_fact(
+        &options,
+        format!(
+            "Speak as {}. {} Choose how to answer {} from your own observation only.",
+            scene.speaker,
+            scene.own_persona,
+            json!(draft)
+        ),
+        &mut generate,
+    )?;
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
+}
+
+/// A requested test does not establish its result. Link to the speaker's
+/// own offer only if it was shared with everyone being addressed now.
+pub(super) fn follow_offer(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, _, offer) = scene
+        .personal_words
+        .as_ref()
+        .filter(|_| scene.pending_suggestion)?;
+    let aim = WayfindingScene::stated_outcome(draft)?;
+    let request = draft.trim()[aim.len()..].trim_matches(|c: char| !c.is_alphanumeric());
+    let shared = named_parties::tokens(offer);
+    let terms = named_parties::tokens(request);
+    if !terms.iter().any(|w| {
+        w.len() >= 4
+            && shared.contains(w)
+            && !matches!(
+                w.as_str(),
+                "that"
+                    | "your"
+                    | "with"
+                    | "what"
+                    | "would"
+                    | "when"
+                    | "could"
+                    | "from"
+                    | "this"
+                    | "have"
+                    | "will"
+                    | "they"
+            )
+    }) || terms.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "won"
+                | "never"
+                | "not"
+                | "instead"
+                | "stop"
+                | "leave"
+                | "cancel"
+                | "refuse"
+                | "unless"
+                | "don"
+        )
+    }) {
+        return None;
+    }
+    let prompt=format!("You are {}. {} Your suggestion: {}. Their aim: {}. Request: {}. Invite the visitor to watch for something specific, ask for a change, or refuse. Speak as I and call them you. Do not report a result.",scene.speaker,scene.own_persona,json!(offer),json!(aim),json!(request));
+    let raw=generate(Generation{
+        role:Role::Narrator,prompt:prompt.clone(),max_tokens:75,
+        schema:Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"text":{"type":"string","pattern":r"^(I'd |I could |Could you |Would you |Please |I need |I can't |I'd rather |Can you )[A-Za-z][^.!?\n]{6,132}[.!?]$"}},
+            "required":["text"]})),
+    }).ok()?;
+    let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker).filter(|s| {
+        !scene.assigns_self_as_other(s) && scene.unsupported_object(draft, s).is_none()
+    });
+    if let Some(answer) =
+        line.and_then(|s| accepted_words(draft, s, Some(*source), profile, &checked))
+    {
+        return Some(answer);
+    }
+    let scope = offer.split(['.', '!', '?']).next()?.trim();
+    let options = [
+        format!("I'd try it. When I said “{scope}”, what did you picture watching for?"),
+        format!("I'd like to switch roles. I said “{scope}”, but could you show me first?"),
+        "I need to know what counts as a change before I try that. What should I watch for?"
+            .to_owned(),
+    ];
+    let chosen = select_scene_fact(&options, prompt, &mut generate)?;
+    accepted_words(draft, chosen.clone(), Some(*source), profile, &checked)
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
@@ -351,6 +570,42 @@ pub(super) fn interpret(
         }
     }
     let heard = scene.personal_words.as_ref();
+    // A leading question can assume an attempt. Answer from the shared
+    // proposal, not that assumption. Leave real trials to their result path.
+    if scene.pending_suggestion
+        && draft.contains('?')
+        && has(&["you", "it", "that"])
+        && has(&[
+            "happened",
+            "worked",
+            "tried",
+            "attempted",
+            "result",
+            "outcome",
+            "went",
+        ])
+        && !has(&["if", "would", "could", "suppose", "might"])
+    {
+        let (source, _, offer) = heard?;
+        let idea = offer.split(['.', '?', '!']).next()?.trim();
+        let blocked = idea.to_lowercase().replace('’', "'");
+        let replies = if blocked.starts_with("i can't ") || blocked.starts_with("i cannot ") {
+            [
+                format!("I said “{idea}”. That's what stopped me. Could we change that part?"),
+                format!("I can only tell you the problem: “{idea}”. What could we try instead?"),
+                format!("“{idea}” was my objection. I don't have a result for you."),
+            ]
+        } else {
+            [
+                format!("I said “{idea}”. That's an idea, not a result. What should we watch for?"),
+                format!("We discussed “{idea}”. Do you want to try it together and see?"),
+                format!("I can tell you what I proposed: “{idea}”. I can't say how it turned out."),
+            ]
+        };
+        let prompt = format!("As {} ({}) answer {}. You discussed a method. There is no witnessed result. Choose how to respond.",scene.speaker,scene.disposition,json!(draft));
+        let answer = select_scene_fact(&replies, prompt, &mut generate)?;
+        return accepted_words(draft, answer.clone(), Some(*source), profile, &checked);
+    }
     if !asks || !(expresses || heard.is_some() && draft.contains('?')) {
         return None;
     }
@@ -432,8 +687,25 @@ pub(super) fn interpret(
     let line = if let Some((_, who, words)) = other.filter(|_| asks_to_revoice) {
         witness_voice::answer(scene, draft, who, words, &mut generate)?
     } else {
-        let raw = generate(generation).ok()?;
-        let first = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+        let mut request = generation;
+        let mut first = None;
+        for _ in 0..2 {
+            let raw = generate(request.clone()).ok()?;
+            let spoken = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+            if scene.assigns_self_as_other(&spoken) {
+                request
+                    .prompt
+                    .push_str(" Speak as yourself using I, not your name.");
+                continue;
+            }
+            if let Some(object) = scene.unsupported_object(draft, &spoken) {
+                request.prompt.push_str(&format!(" There is no source for {object:?}. Use only the shared evidence {} and this question. Admit uncertainty if needed.",json!(scene.evidence)));
+                continue;
+            }
+            first = Some(spoken);
+            break;
+        }
+        let first = first?;
         if let Some((_, who, words)) =
             other.filter(|(_, _, words)| witness_voice::same_statement(words, &first))
         {

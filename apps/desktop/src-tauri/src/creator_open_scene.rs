@@ -507,6 +507,7 @@ fn detail_slate(scene: &WayfindingScene, draft: &str, shared: &[String]) -> Vec<
                 " and why ",
                 " and which ",
                 " and can ",
+                " without ",
             ]
             .iter()
             .filter_map(|delimiter| lower.find(delimiter))
@@ -986,6 +987,43 @@ pub(super) fn hypothetical_question(draft: &str) -> bool {
         && (question.contains(" if i ") || question.contains(" if we "))
 }
 
+// A courtesy after a question gives the other speaker the floor. Asking
+// to wait an interval, wait for an event, or skip ahead stays actionable.
+fn awaits_reply(draft: &str) -> bool {
+    let Some((_, tail)) = draft.rsplit_once('?') else {
+        return false;
+    };
+    let lower = tail
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .to_lowercase()
+        .replace('’', "'");
+    let Some(rest) = [
+        "i'll wait ",
+        "i wait ",
+        "we'll wait ",
+        "we wait ",
+        "i will wait ",
+        "we will wait ",
+    ]
+    .iter()
+    .find_map(|p| lower.strip_prefix(p)) else {
+        return false;
+    };
+    matches!(
+        rest,
+        "for you to answer" | "for you to reply" | "for you to respond"
+    ) || rest.strip_prefix("for ").is_some_and(|s| {
+        let mut parts = s.split_whitespace();
+        matches!(parts.next(), Some("an" | "a" | "your" | "the"))
+            && matches!(
+                parts.next(),
+                Some("answer" | "reply" | "response" | "thoughts" | "opinion")
+            )
+            && parts.next().is_none()
+    })
+}
+
 fn asks_to_talk(draft: &str) -> bool {
     let lower = draft.to_lowercase();
     let mut speech_question = false;
@@ -1061,7 +1099,7 @@ pub(super) fn propose(
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
-    let speech = asks_to_talk(draft) || hypothetical_question(draft);
+    let speech = asks_to_talk(draft) || hypothetical_question(draft) || awaits_reply(draft);
     let placement = placed_before_goal(draft);
     let proposed: Proposal = if let Some(deed) = placement {
         let choices = detail_slate(scene, deed, &shared);
@@ -1142,25 +1180,27 @@ pub(super) fn propose(
     } else {
         ""
     };
-    let purpose = if retiring_tactic || elapsed_interval || performs_display || speech {
-        ""
-    } else {
-        explicit.unwrap_or_else(|| {
-            if scene.agreed_player_attempt
-                || draft.contains('?')
-                || matches!(act, Act::Wait | Act::Delegate | Act::Finish)
-            {
-                ""
-            } else {
-                let purpose = quotes_from(draft, &proposed.purpose, 160);
-                if purpose.split_whitespace().count() >= 2 {
-                    purpose
-                } else {
+    let stated = WayfindingScene::stated_outcome(draft);
+    let purpose =
+        if stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
+            ""
+        } else {
+            explicit.unwrap_or_else(|| {
+                if scene.agreed_player_attempt
+                    || draft.contains('?')
+                    || matches!(act, Act::Wait | Act::Delegate | Act::Finish)
+                {
                     ""
+                } else {
+                    let purpose = quotes_from(draft, &proposed.purpose, 160);
+                    if purpose.split_whitespace().count() >= 2 {
+                        purpose
+                    } else {
+                        ""
+                    }
                 }
-            }
-        })
-    };
+            })
+        };
     let terms = draft
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| s.len() > 3)
@@ -1198,7 +1238,7 @@ pub(super) fn propose(
         .split_inclusive(['.', '!', ';', '?', '\n'])
         .map(str::trim)
         .find(|part| part.len() > 1 && part.ends_with('?'))
-        .filter(|_| explicit.is_some() && detail.is_empty());
+        .filter(|_| (explicit.is_some() || awaits_reply(draft)) && detail.is_empty());
     if question.is_some()
         && act == Act::Observe
         && !scene.agreed_player_attempt
@@ -1206,7 +1246,9 @@ pub(super) fn propose(
     {
         act = Act::Respond;
     }
-    let subject = if let Some(question) = question {
+    let subject = if let Some(aim) = stated {
+        draft.trim()[aim.len()..].trim_start_matches(['.', ';', '!', ' ', '\n'])
+    } else if let Some(question) = question {
         question
     } else if !detail.is_empty() {
         detail
@@ -1219,6 +1261,8 @@ pub(super) fn propose(
         Act::Delegate => {
             "Decide whether to take this job. Say what you personally are willing to do or decline."
         }
+        Act::Respond | Act::Observe if stated.is_some() => "The first part explains the player’s aim. Answer the request that follows. Tell them whether you would try it and what you need, or offer another approach. You have not yet tried the idea.",
+        Act::Respond if awaits_reply(draft) => "They are waiting for your answer, not moving time forward. Answer the question with a possible next step using a known detail. Do not claim an action happened.",
         Act::Respond if hypothetical_question(draft) => "This is hypothetical. Explain what you would do. Nobody has performed or agreed to anything.",
         Act::Respond if question.is_some_and(|q| q.to_ascii_lowercase().contains(" you ")) => {
             "Answer the question FIRST. Say whether you are willing, give your terms, or decline. The player's plan is still future. Do not claim anyone has acted or anyone else is present."
@@ -1234,8 +1278,29 @@ pub(super) fn propose(
         _ => "Answer the particular question or observation from your own perspective.",
     };
     let schema = json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":185}},"required":["reply"]});
-    let prompt=format!("Roleplay as {} at {}. Your motive: {}. Earlier shared observation: {}.{recall} The player writes {}. Reply to the player about {}. {} Give one or two short first-person spoken sentences. Guess honestly instead of claiming what an absent person sees. Do not restate the player's line or write stage directions. Write only your reply, like a text message.",json!(scene.speaker),json!(scene.here),json!(scene.disposition),json!(chosen),json!(draft),json!(subject),task);
+    let mut prompt=format!("Roleplay as {} at {}. Your motive: {}. Earlier shared observation: {}.{recall} The player writes {}. Reply to the player about {}. {} Give one or two short first-person spoken sentences. Guess honestly instead of claiming what an absent person sees. Do not restate the player's line or write stage directions. Write only your reply, like a text message.",json!(scene.speaker),json!(scene.here),json!(scene.disposition),json!(chosen),json!(draft),json!(subject),task);
+    // Only expose the opening when this speaker has it as evidence.
+    // Keep both sentences for intent, but direct the voice at the actual request.
+    if stated.is_some() || awaits_reply(draft) {
+        let request = subject
+            .split_once(',')
+            .filter(|(name, _)| {
+                scene
+                    .speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
+            })
+            .map_or(subject, |(_, s)| s.trim());
+        let offer = scene
+            .personal_words
+            .as_ref()
+            .filter(|(_, name, _)| name == &scene.speaker)
+            .map(|(_, _, words)| words);
+        prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
+    }
     let mut line = None;
+    let mut correction = String::new();
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
@@ -1243,7 +1308,7 @@ pub(super) fn propose(
             let prior = acknowledgment.as_ref().map_or_else(String::new, |line| {
                 format!(" Earlier shared exchange: {}.{recall}", json!(line))
             });
-            format!("Write the first-person dialogue of {} alone.{prior} Player says {}. Subject: {}. {} Answer with your own view, a counteroffer, or an honest uncertainty. Include what YOU are willing to do. No repetition or narration. Respond in the reply field.",json!(scene.speaker),json!(draft),json!(subject),task)
+            format!("Write the first-person dialogue of {} alone.{prior} {correction} Player says {}. Subject: {}. {} Answer with your own view, a counteroffer, or an honest uncertainty. Include what YOU are willing to do. No repetition or narration. Respond in the reply field.",json!(scene.speaker),json!(draft),json!(subject),task)
         };
         let result = generate(Generation {
             role: Role::Narrator,
@@ -1253,6 +1318,32 @@ pub(super) fn propose(
         })
         .ok()?;
         if let Some(spoken) = spoken_line(&result, draft, scene) {
+            if scene.assigns_self_as_other(&spoken) {
+                correction = format!("You ARE {}. Say what you would try using I. The visitor is the person you call you.",scene.speaker);
+                continue;
+            }
+            if stated.is_some()
+                && [
+                    "i'm checking",
+                    "i’m checking",
+                    "i tried",
+                    "i was ",
+                    "i did ",
+                    "i've tried",
+                    "i’ve tried",
+                ]
+                .iter()
+                .any(|s| spoken.to_lowercase().starts_with(s))
+            {
+                correction =
+                    "The player is still waiting for your decision. Answer in the conditional."
+                        .into();
+                continue;
+            }
+            if let Some(object) = scene.unsupported_object(draft, &spoken) {
+                correction = format!("No shared evidence establishes {object:?}. Use only these shared facts: {}. If a prop is missing ask whether it is available.", json!(scene.evidence));
+                continue;
+            }
             if (act != Act::Delegate || !retained_by_player(draft, &spoken))
                 && (!matches!(act, Act::Observe | Act::Respond)
                     || supported_visible_position(&spoken, scene, draft))

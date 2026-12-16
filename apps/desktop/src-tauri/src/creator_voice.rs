@@ -587,6 +587,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
+            if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply && p.last_effect.is_none())
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+            {
+                if let Some(text) = personal_voice::cue_recall(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Recall the cue";
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker, &listeners, &text, Some(interpretation)).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile
+                        };
+                    }
+                    return fallback(Fallback::Grounded);
+                }
+            }
             // A group preview may consist of speech alone. Use the engine's
             // recall lookup, but never forward a private reply to the group.
             // Resolve the exact source again through the full audience.
@@ -645,6 +661,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         candidate: CreatorActionCandidate { text, label: label.into() },
                         model_profile: profile,
                     };
+                }
+            }
+            // A stated purpose can accompany a request to try someone's own
+            // suggestion. Preserve a more specific physical or social receipt.
+            if scene.pending_suggestion && scene.division.is_none()
+                && scene.inquiry.is_none() && scene.position_question.is_none()
+                && original.as_ref().is_some_and(|p|p.last_effect.is_none() && !p.earns_ending && !p.practical && !p.witnessed_reply)
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+            {
+                if let Some(answer) = personal_voice::follow_offer(&scene, &draft, &profile,
+                    |r|attempt.generate(r), |text, label| host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, text,
+                        Some(locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())
+                        }),
+                    ).map(|e|e.title))
+                {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
             // Give a proposed line of fiction a speech-only preview before
@@ -1233,7 +1267,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if current_record.as_ref().is_none_or(|r|matches!(r.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
-                && !invites_companion && scene.division.as_ref().is_none_or(|role|role.relay_intent.is_none()) {
+                && !invites_companion && scene.division.as_ref().is_none_or(|role|role.relay_intent.is_none())
+                && locallore::engine::Engine::proposed_player_pose(&draft).is_none()
+                && locallore::engine::Engine::visible_player_action(&draft).is_none() {
                 if let Some(reading) = personal_voice::interpret(&scene,&draft,&profile,
                     |r| attempt.generate(r),checked_work) {
                     return if current() {reading} else {fallback(Fallback::Stale)};

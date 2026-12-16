@@ -9,9 +9,9 @@ fn in_list(word: &str, list: &str) -> bool {
 
 const SPATIAL: &str = "in at on onto inside into beneath under underneath behind beside against across above below through near from between around atop within along";
 const HANDLE: &str = "use using take hold holding place put set lift carry move push pull roll turn tilt adjust attach fasten rest lay slide bring open close hand touch grasp pick lean mount hang prop support lower raise aim point angle rotate";
-const SUBJECT_VERB: &str = "reach fit collapse bend catch contain blocks obstructs affects changes falls casts makes shows meets stays stops gets";
+const SUBJECT_VERB: &str = "reach fit collapse bend catch contain blocks obstructs affects changes falls casts makes shows meets stays stops gets would should could can may might will seems looks hangs appears";
 const BOUNDARY: &str = "a an the this that these those my your our its their and or as if when while then so before after in out up down back there here for by at of to with without which who whose where how can could may might would should will does do did is are was were be being been has have had s flat upright steady together apart";
-const ABSTRACT: &str = "setup setups width size outline shape sides center centre middle top bottom first second original changed difference amount length interval reading readings comparison comparisons spacing range way time meantime end beginning start moment point way case basis result results response question answers answer permission credit difference distance height position location angle curvature pressure weight direction observation evidence account report condition trial procedure measurement work idea view chance option consequences possibility outcome";
+const ABSTRACT: &str = "setup setups width size outline shape sides center centre middle top bottom first second original changed difference amount length interval reading readings comparison comparisons spacing range way time meantime end beginning start moment point way case basis result results response question answers answer permission credit difference distance height position location angle curvature pressure weight direction observation evidence account report condition trial procedure measurement work idea view chance path cue sign choice voice pause sound nod gesture hand finger step look side meaning change detail part space option consequences possibility outcome";
 const INTRODUCE: &str = "make making build building create creating construct constructing assemble assembling bring bringing supply supplying provide providing find finding locate locating borrow borrowing fetch fetching offer offering draw drawing improvise improvising";
 const EXISTENCE: &str = "have had found obtain obtained get got available find bring make build supply provide fetch borrow";
 
@@ -52,66 +52,97 @@ fn introduced_in_proposal(tokens: &[String], at: usize, object: &str) -> bool {
     })
 }
 
+// A new method is welcome. A thing someone says they can see or already
+// have requires support even in a statement without a modal verb.
+fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
+    let tokens: Vec<_> = words(line).collect();
+    let proposal = tokens.iter().any(|w| {
+        in_list(
+            w,
+            "could would should shall might may can suppose suggest propose maybe",
+        )
+    }) || tokens
+        .windows(2)
+        .any(|p| p == ["what", "if"] || p == ["let", "s"]);
+    let perception = tokens.iter().any(|w| {
+        in_list(
+            w,
+            "saw see notice noticed visible found hanging resting lying",
+        )
+    });
+    for (index, pair) in tokens.windows(2).enumerate() {
+        let spatial = in_list(&pair[0], SPATIAL);
+        let handling = in_list(&pair[0], HANDLE) || in_list(&pair[0], "with via");
+        let definite = in_list(&pair[1], "the this that these those");
+        let instrument = in_list(&pair[1], "a an")
+            && (handling || spatial || in_list(&pair[0], "of see saw notice noticed s is was"));
+        if !(definite && (proposal || spatial || handling || perception) || instrument) {
+            continue;
+        }
+        let at = index + 1;
+        let Some(name) = head(&tokens[at + 1..]) else {
+            continue;
+        };
+        let key = noun_key(name);
+        if !in_list(key, ABSTRACT) && !known(key) && !introduced_in_proposal(&tokens, at, key) {
+            return Some(name.to_owned());
+        }
+    }
+    None
+}
+
 impl CreatorVoiceContext {
     pub fn ungrounded_prop(&self, line: &str) -> Option<String> {
-        let tokens: Vec<_> = words(line).collect();
-        let proposal = tokens.iter().any(|w| {
-            in_list(
-                w,
-                "could would should shall might may can suppose suggest propose maybe",
-            )
-        }) || tokens
-            .windows(2)
-            .any(|p| p == ["what", "if"] || p == ["let", "s"]);
-        if !proposal {
-            return None;
-        }
-        for (index, pair) in tokens.windows(2).enumerate() {
-            let definite = in_list(&pair[1], "the this that those these");
-            let uses_an_instrument =
-                in_list(&pair[1], "a an") && in_list(&pair[0], "use using with through against");
-            if !definite && !uses_an_instrument {
-                continue;
-            }
-            // A definite object may follow any verb, including an unfamiliar
-            // author's predicate. Checking only known manipulation verbs let
-            // unsupported locations through as direct objects.
-            let at = index + 1;
-            let Some(name) = head(&tokens[at + 1..]) else {
-                continue;
-            };
-            let key = noun_key(name);
-            if in_list(key, ABSTRACT)
-                || self.character.shared_vocabulary.contains(key)
-                || introduced_in_proposal(&tokens, at, key)
-            {
-                continue;
-            }
-            let supported = std::iter::once(self.player_words.as_str())
-                .chain(self.accepted_reply.as_deref())
-                .chain(self.open_method.as_deref())
-                .chain(self.character.scene.as_deref())
-                .chain(self.character.location_name.as_deref())
-                .chain(self.character.persona.as_deref())
-                .chain(self.keeper_terms.iter().map(|k| k.resource.as_str()))
+        unsupported(line, |key| {
+            self.character.shared_vocabulary.contains(key)
+                || std::iter::once(self.player_words.as_str())
+                    .chain(self.accepted_reply.as_deref())
+                    .chain(self.open_method.as_deref())
+                    .chain(self.character.scene.as_deref())
+                    .chain(self.character.location_name.as_deref())
+                    .chain(self.character.persona.as_deref())
+                    .chain(self.keeper_terms.iter().map(|k| k.resource.as_str()))
+                    .chain(
+                        self.character
+                            .witnessed_dialogue
+                            .iter()
+                            .filter(|line| line.speaker == "player")
+                            .map(|line| line.text.as_str()),
+                    )
+                    .chain(self.character.witnessed_work.iter().map(String::as_str))
+                    .chain(
+                        self.accepted_outcomes
+                            .iter()
+                            .map(|effect| effect.detail.as_str()),
+                    )
+                    .any(|source| words(source).any(|w| noun_key(&w) == key))
+        })
+    }
+}
+
+impl super::WayfindingScene {
+    /// Use this audience's evidence even when the model writes speech as
+    /// part of interpreting an action, before the ordinary voice pass.
+    pub fn unsupported_object(&self, draft: &str, line: &str) -> Option<String> {
+        unsupported(line, |key| {
+            self.known_terms.contains(key)
+                || [
+                    draft,
+                    self.here.as_str(),
+                    self.disposition.as_str(),
+                    self.own_persona.as_str(),
+                ]
+                .into_iter()
+                .chain(self.current_place.as_deref())
                 .chain(
-                    self.character
-                        .witnessed_dialogue
-                        .iter()
-                        .filter(|line| line.speaker == "player")
-                        .map(|line| line.text.as_str()),
+                    self.opening_evidence
+                        .as_deref()
+                        .filter(|_| self.opening_belongs_to_speaker),
                 )
-                .chain(self.character.witnessed_work.iter().map(String::as_str))
-                .chain(
-                    self.accepted_outcomes
-                        .iter()
-                        .map(|effect| effect.detail.as_str()),
-                )
-                .any(|source| words(source).any(|w| noun_key(&w) == key));
-            if !supported {
-                return Some(name.to_owned());
-            }
-        }
-        None
+                .chain(self.evidence.iter().map(String::as_str))
+                .chain(self.props.iter().map(|p| p.0.as_str()))
+                .chain(self.last_shared_movement.as_deref())
+                .any(|source| words(source).any(|w| noun_key(&w) == key))
+        })
     }
 }

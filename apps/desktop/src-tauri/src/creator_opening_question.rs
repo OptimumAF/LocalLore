@@ -1667,6 +1667,74 @@ fn opening_request<'a>(
     answer
 }
 
+// A question about the shared view can be followed by a proposal.
+// A cue is still undecided. Neither answer claims the other party saw it.
+fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<OpeningAnswer<'a>> {
+    let (view, proposal) = draft.trim().split_once('?')?;
+    let view = question_for_speaker(speaker, &draft.trim()[..=view.len()])?.to_lowercase();
+    let proposal = question_for_speaker(speaker, proposal.trim())?.to_lowercase();
+    let view = [
+        "what do you see",
+        "what can you see",
+        "what can you make out",
+    ]
+    .iter()
+    .find_map(|prefix| view.strip_prefix(prefix))?;
+    if !(view.is_empty()
+        || [
+            " from here",
+            " from there",
+            " from your end",
+            " from where you are",
+            " on your side",
+            " from your side",
+            " right now",
+        ]
+        .contains(&view))
+        || !["can we ", "could we ", "should we ", "shall we "]
+            .iter()
+            .any(|p| proposal.starts_with(p))
+        || !tokens(&proposal).any(|w| matches!(w, "signal" | "cue" | "wave" | "gesture"))
+        || tokens(&proposal).any(|w| {
+            matches!(
+                w,
+                "not" | "never" | "without" | "instead" | "stop" | "cancel" | "avoid"
+            )
+        })
+    {
+        return None;
+    }
+    // Use only complete, impersonal scene prose. The location label and
+    // quoted speech are not observations.
+    let fact = opening_sentences(opening).find(|s| {
+        let l = s.to_lowercase();
+        ["a ", "an ", "the "].iter().any(|a| l.starts_with(a))
+            && s.len() <= 92
+            && tokens(&l).count() >= 4
+            && !tokens(&l).any(|w| {
+                matches!(
+                    w,
+                    "i" | "my"
+                        | "you"
+                        | "your"
+                        | "unseen"
+                        | "secret"
+                        | "hidden"
+                        | "thinks"
+                        | "knows"
+                        | "wants"
+                        | "heard"
+                        | "says"
+                        | "behind"
+                )
+            })
+    })?;
+    Some(OpeningAnswer { fact, options: [
+        format!("{fact} I'd try a signal. Show me what to watch for first?"),
+        format!("{fact} I'd start with a test. Could you give the cue and let me tell you when I notice it?")
+    ]})
+}
+
 pub(super) fn choices<'a>(
     opening: &'a str,
     speaker: &str,
@@ -1674,6 +1742,9 @@ pub(super) fn choices<'a>(
     at_opening: bool,
     belongs_to_speaker: bool,
 ) -> Option<OpeningAnswer<'a>> {
+    if at_opening && draft.matches('?').count() == 2 {
+        return visible_cue(opening, speaker, draft);
+    }
     let question = question_for_speaker(speaker, draft)?;
     let name = speaker.split_whitespace().next().unwrap_or(speaker);
     let normalized = question

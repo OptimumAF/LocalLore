@@ -604,38 +604,41 @@ pub fn project_with_suggestion(
     let mut keeper_memory = None;
     for receipt in &visible {
         let address = receipt.request().intent.addressed_dialogue();
+        // Keep the player's own reason even on dialogue-only turns. A
+        // narrator failure must not erase it or create a new commitment.
+        let player_input = receipt.request().intent.original_input().filter(|_| {
+            address.is_some()
+                && goal.is_some_and(|g| receipt.events().iter().any(|e| e.sequence() > g.source))
+        });
+        if let Some(aim) =
+            player_input.and_then(crate::host::creator_voice::WayfindingScene::stated_outcome)
+        {
+            stated_aim = Some(aim);
+        }
         for event in receipt.events() {
             let Effect::CreatorDialogue(turn) = event.outcome() else {
                 continue;
             };
-            // Project the purpose from the player's words, never generated dialogue
-            // or the interpreted wire. A cue question is only a fallback when
-            // the player has not already told us why they are doing this.
-            if goal.is_some_and(|g| event.sequence() > g.source) {
-                if let Some(input) = receipt.request().intent.original_input() {
-                    if let Some(aim) =
-                        crate::host::creator_voice::WayfindingScene::stated_outcome(input)
+            // A question asked while demonstrating is secondary to an
+            // explicitly stated purpose and only replaces a derived visit.
+            if let Some(input) = player_input {
+                if turn.gameplay.iter().any(|e| e.demonstration.is_some()) {
+                    if let Some(question) = input
+                        .split_inclusive(['.', '!', '?', '\n'])
+                        .map(|s| {
+                            s.rsplit(['“', '"'])
+                                .next()
+                                .unwrap_or(s)
+                                .trim()
+                                .trim_start_matches('”')
+                        })
+                        .find(|s| {
+                            s.ends_with('?')
+                                && (6..=160).contains(&s.chars().count())
+                                && s.split_whitespace().count() >= 5
+                        })
                     {
-                        stated_aim = Some(aim);
-                    }
-                    if turn.gameplay.iter().any(|e| e.demonstration.is_some()) {
-                        if let Some(question) = input
-                            .split_inclusive(['.', '!', '?', '\n'])
-                            .map(|s| {
-                                s.rsplit(['“', '"'])
-                                    .next()
-                                    .unwrap_or(s)
-                                    .trim()
-                                    .trim_start_matches('”')
-                            })
-                            .find(|s| {
-                                s.ends_with('?')
-                                    && (6..=160).contains(&s.chars().count())
-                                    && s.split_whitespace().count() >= 5
-                            })
-                        {
-                            demonstrated_idea = Some(question);
-                        }
+                        demonstrated_idea = Some(question);
                     }
                 }
             }

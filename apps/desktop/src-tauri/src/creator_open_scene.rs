@@ -1279,7 +1279,27 @@ pub(super) fn propose(
         _ => "Answer the particular question or observation from your own perspective.",
     };
     let schema = json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":185}},"required":["reply"]});
-    let prompt=format!("Roleplay as {} at {}. Your motive: {}. Earlier shared observation: {}.{recall} The player writes {}. Reply to the player about {}. {} Give one or two short first-person spoken sentences. Guess honestly instead of claiming what an absent person sees. Do not restate the player's line or write stage directions. Write only your reply, like a text message.",json!(scene.speaker),json!(scene.here),json!(scene.disposition),json!(chosen),json!(draft),json!(subject),task);
+    let mut prompt=format!("Roleplay as {} at {}. Your motive: {}. Earlier shared observation: {}.{recall} The player writes {}. Reply to the player about {}. {} Give one or two short first-person spoken sentences. Guess honestly instead of claiming what an absent person sees. Do not restate the player's line or write stage directions. Write only your reply, like a text message.",json!(scene.speaker),json!(scene.here),json!(scene.disposition),json!(chosen),json!(draft),json!(subject),task);
+    // Only expose the opening when this speaker has it as evidence.
+    // Keep both sentences for intent, but direct the voice at the actual request.
+    if stated.is_some() || awaits_reply(draft) {
+        let request = subject
+            .split_once(',')
+            .filter(|(name, _)| {
+                scene
+                    .speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| name.trim().eq_ignore_ascii_case(first))
+            })
+            .map_or(subject, |(_, s)| s.trim());
+        let offer = scene
+            .personal_words
+            .as_ref()
+            .filter(|(_, name, _)| name == &scene.speaker)
+            .map(|(_, _, words)| words);
+        prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
+    }
     let mut line = None;
     let mut correction = String::new();
     for pass in 0..2 {

@@ -142,7 +142,28 @@ pub(in super::super) fn answer(
         || draft
             .trim_end_matches(['?', '.', '!'])
             .contains(['?', '.', '!', ';', '\n']);
-    if !explicit && !mixed && prior.is_none() && draft.split_whitespace().count() < 6 {
+    let playful = draft
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .any(|word| {
+            matches!(
+                word,
+                "pretend"
+                    | "imagine"
+                    | "absurd"
+                    | "ridiculous"
+                    | "silly"
+                    | "funny"
+                    | "whimsical"
+                    | "invent"
+                    | "fantasy"
+                    | "fictional"
+                    | "imaginary"
+                    | "magical"
+                    | "impersonate"
+            )
+        });
+    if !explicit && !playful && !mixed && prior.is_none() {
         return None;
     }
     let lower = draft.to_lowercase();
@@ -185,7 +206,7 @@ pub(in super::super) fn answer(
             "properties":{"kind":{"enum":["other","listen","contribute"]}},"required":["kind"]});
         let kind = generate(Generation {
             role: Role::Director,
-            prompt: format!("{context} Classify what the visitor wants from YOU now. contribute = join a game of make-believe, suggest dialogue for an imaginary voice or puppet, supply a playful idea, plot twist or line, or change an invented scene. Real props can be used for pretend play. listen = deliberately leave space for another storyteller. other = an actual task, real advice, real permission, travel, a factual question, remembering what happened or ordinary conversation. Choose based on the new request."),
+            prompt: format!("Classify the NEW request. Real question, instruction, decision, trial, report, advice, change of topic or memory = other. A pause so someone ELSE can speak = listen. Asking for a new imaginary event, a funny suggestion or words for a character or prop = contribute. Ignore previous play if this new turn is literal. {context} Which kind?"),
             schema: Some(schema), max_tokens: 22
         }).ok()?;
         let choice: Value = serde_json::from_str(&kind).ok()?;
@@ -229,12 +250,12 @@ pub(in super::super) fn answer(
             .map_or(draft, |(_, rest)| rest.trim())
     };
     let prompt = if !explicit || excerpt.is_some_and(|s| s.ends_with('?')) {
-        format!("You are {} playing along with the visitor. {} Previous invented line: {}. The player says and does: {}. Give the actual words or playful idea they asked for. If they ask what something would say, speak AS that character. Keep their premise, invent one vivid new detail. Don't describe the player or comment on the request. Write one short line.", scene.speaker, scene.own_persona, json!(seed), json!(draft))
+        format!("Improvise one short, playful line. Earlier fiction: {}. My request: {}. Answer my request directly. Speak as the imaginary character if asked, otherwise invent a vivid event. No introduction or speaker label.",json!(seed),json!(draft))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
     let schema = json!({"type":"object","additionalProperties":false,
-        "properties":{"reply":{"type":"string","maxLength":155}},"required":["reply"]});
+        "properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{6,132}[.!?]$"#}},"required":["reply"]});
     for pass in ["", " Make it fresh, vivid and short."] {
         let result = generate(Generation {
             role: Role::Narrator,
@@ -254,6 +275,9 @@ pub(in super::super) fn answer(
             continue;
         }
         return wire(draft, &format!("{OFFER}{line}”"));
+    }
+    if !explicit {
+        return None;
     }
     choose_reply(
         scene,

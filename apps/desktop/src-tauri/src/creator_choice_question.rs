@@ -296,7 +296,7 @@ pub(super) fn account(
     })
 }
 
-fn alternatives(draft: &str) -> Option<(&str, &str)> {
+fn alternatives(draft: &str) -> Option<(&str, &str, [&'static str; 2])> {
     let question = draft
         .trim_end()
         .strip_suffix('?')?
@@ -330,19 +330,17 @@ fn alternatives(draft: &str) -> Option<(&str, &str)> {
         start.0 + start.1.len()
     };
     let first = question[after..left.len()].trim_end_matches([',', ' ']);
-    let offset = leads
-        .iter()
-        .find(|lead| right.starts_with(**lead))
-        .map_or(0, |lead| {
-            if lead.ends_with("i ") {
-                lead.len() - 2
-            } else {
-                lead.len()
-            }
-        });
+    let second_lead = leads.into_iter().find(|lead| right.starts_with(*lead));
+    let offset = second_lead.map_or(0, |lead| {
+        if lead.ends_with("i ") {
+            lead.len() - 2
+        } else {
+            lead.len()
+        }
+    });
     let second = question[left.len() + 4 + offset..].trim();
     (!first.is_empty() && !second.is_empty() && !second.to_ascii_lowercase().contains(" or "))
-        .then_some((first, second))
+        .then_some((first, second, [start.1, second_lead.unwrap_or(start.1)]))
 }
 
 /// The addressee's choice to share something personal is separate from
@@ -359,7 +357,7 @@ pub(super) fn personal_disclosure_choice(scene: &WayfindingScene, draft: &str) -
     {
         return false;
     }
-    let Some((first, second)) = alternatives(draft) else {
+    let Some((first, second, _)) = alternatives(draft) else {
         return false;
     };
     let first = named_parties::tokens(first);
@@ -471,6 +469,20 @@ fn role_alternatives(first: &str, second: &str) -> Option<[String; 2]> {
     })
 }
 
+fn preference_line(option: &str, lead: &str) -> String {
+    if let Some(visitor_action) = option.strip_prefix("you to ") {
+        format!("I'd like you to {visitor_action}.")
+    } else if lead.ends_with("i ") {
+        format!("I'd like you to {option}.")
+    } else if let Some(own_action) = option.strip_prefix("to ") {
+        format!("I'd prefer to {own_action}.")
+    } else if lead == "would you rather " {
+        format!("I'd rather {option}.")
+    } else {
+        format!("I'd choose “{option}.”")
+    }
+}
+
 pub(super) fn offered_preference(
     scene: &WayfindingScene,
     draft: &str,
@@ -478,8 +490,12 @@ pub(super) fn offered_preference(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let (first, second) = alternatives(draft)?;
-    if let Some([first_line, second_line]) = role_alternatives(first, second) {
+    let (first, second, leads) = alternatives(draft)?;
+    let visitor_choices = leads.iter().all(|lead| lead.ends_with("i "));
+    if let Some([first_line, second_line]) = (!visitor_choices)
+        .then(|| role_alternatives(first, second))
+        .flatten()
+    {
         let choices = [
             first_line,
             second_line,
@@ -497,91 +513,34 @@ pub(super) fn offered_preference(
     }
     let options = [as_preference(first), as_preference(second)];
     let prompt = format!(
-        "You are {} at {}. Your motives: {}. The visitor asks {}. Choose only YOUR preference on this new decision. \
-         The visitor offered two possibilities, written here FROM YOUR perspective: A {}, B {}. \
-         You can choose A, B, neither, or time to decide. Nobody has carried it out. Other people decide separately. \
-         Say your choice in one brief first-person sentence that names the concrete difference.",
-        scene.speaker, scene.here, scene.own_persona, json!(draft), json!(options[0]), json!(options[1])
+        concat!(
+            "You are {} at {}. Your motives: {}. The visitor asks {}. Choose your own preference. ",
+            "A is {}. B is {}. You can choose A, B, neither, or later. Nobody has carried out ",
+            "either plan, and other people decide separately."
+        ),
+        scene.speaker,
+        scene.here,
+        scene.own_persona,
+        json!(draft),
+        json!(options[0]),
+        json!(options[1])
     );
-    let raw = generate(Generation { role: Role::Narrator, prompt, max_tokens: 100, schema: Some(json!({
-        "type":"object","additionalProperties":false,"required":["choice","text"],"properties":{
-            "choice":{"enum":["A","B","neither","later"]},
-            "text":{"type":"string","pattern":r"^(I prefer |I'd prefer |I'd rather |I'd like |I want |I'd choose |I need |I don't want )[A-Za-z][^.!?\n]{2,104}[.!]$"}
-        }
-    })) }).ok()?;
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 24,
+        schema: Some(json!({
+            "type":"object","additionalProperties":false,"required":["choice"],
+            "properties":{"choice":{"enum":["A","B","neither","later"]}}
+        })),
+    })
+    .ok()?;
     let response: Value = serde_json::from_str(&raw).ok()?;
-    let choice = response["choice"].as_str()?;
-    let proposed = spoken_question::spoken_reply(&raw, draft, &scene.speaker)
-        .filter(|line| spoken_question::displayable_speech(line, &scene.own_persona));
-    let words = |s: &str| {
-        s.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.len() > 2)
-            .map(str::to_lowercase)
-            .filter(|w| {
-                !matches!(
-                    w.as_str(),
-                    "you"
-                        | "your"
-                        | "yours"
-                        | "the"
-                        | "and"
-                        | "with"
-                        | "that"
-                        | "would"
-                        | "there"
-                        | "want"
-                        | "prefer"
-                        | "rather"
-                        | "like"
-                        | "between"
-                        | "one"
-                        | "they"
-                        | "them"
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let line = match choice {
-        "A" | "B" => {
-            let chosen = usize::from(choice == "B");
-            let other = words(&options[1 - chosen]);
-            let selected = words(&options[chosen]);
-            proposed
-                .filter(|line| {
-                    let reply = words(line);
-                    // Repeating the verb is insufficient when someone else would perform it.
-                    // "I want to wait outside" cannot select "you to wait outside".
-                    let actor = options[chosen]
-                        .split_once(" to ")
-                        .map(|(actor, _)| actor.trim());
-                    let voiced = line.to_lowercase();
-                    let honors_actor = actor.is_none_or(|actor| {
-                        let actor = actor.to_lowercase();
-                        [
-                            "prefer ",
-                            "prefer for ",
-                            "like ",
-                            "want ",
-                            "rather ",
-                            "choose ",
-                        ]
-                        .iter()
-                        .any(|lead| voiced.contains(&format!("{lead}{actor} ")))
-                    });
-                    honors_actor
-                        && selected
-                            .iter()
-                            .any(|w| !other.contains(w) && reply.contains(w))
-                        && !other
-                            .iter()
-                            .any(|w| !selected.contains(w) && reply.contains(w))
-                        && !line.to_ascii_lowercase().contains("not ")
-                        && !line.to_ascii_lowercase().contains("don't ")
-                })
-                .unwrap_or_else(|| format!("I'd prefer {}.", options[chosen]))
-        }
-        "neither" => "I'd rather we didn't do either of those.".into(),
-        "later" => "I'd like a little longer to decide between those two.".into(),
+    let line = match response["choice"].as_str()? {
+        "A" => preference_line(&options[0], leads[0]),
+        "B" => preference_line(&options[1], leads[1]),
+        "neither" => "I'd rather we didn't do either of those.".to_owned(),
+        "later" => "I'd like a little longer to decide between those two.".to_owned(),
         _ => return None,
     };
     record_preference(draft, &line, profile, checked)

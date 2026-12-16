@@ -647,6 +647,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     };
                 }
             }
+            // A stated purpose can accompany a request to try someone's own
+            // suggestion. Preserve a more specific physical or social receipt.
+            if scene.pending_suggestion && scene.division.is_none()
+                && scene.inquiry.is_none() && scene.position_question.is_none()
+                && original.as_ref().is_some_and(|p|p.last_effect.is_none() && !p.earns_ending && !p.practical && !p.witnessed_reply)
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+            {
+                if let Some(answer) = personal_voice::follow_offer(&scene, &draft, &profile,
+                    |r|attempt.generate(r), |text, label| host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, text,
+                        Some(locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())
+                        }),
+                    ).map(|e|e.title))
+                {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // Give a proposed line of fiction a speech-only preview before
             // the general planner can mistake a noun for a physical prop.
             if scene.inquiry.is_none() && scene.position_question.is_none()

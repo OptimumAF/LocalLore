@@ -249,9 +249,9 @@ pub(in super::super) fn answer(
     // Earlier performances can be recalled after an interruption. They
     // don't turn an ordinary change of plans into a request for dialogue.
     if !explicit
-        && !playful
         && quoted_line(draft).is_none()
-        && (rethinking(draft) || (scene.division.is_some() && !revision && !draft.contains('?')))
+        && (rethinking(draft)
+            || (!playful && scene.division.is_some() && !revision && !draft.contains('?')))
     {
         return None;
     }

@@ -482,10 +482,22 @@ impl Engine {
             .strip_suffix(". You can change your mind.")?;
         Self::SIGNAL_METHODS.contains(&method).then_some(method)
     }
+    fn job_in_own_words(role: &WorkDivisionView) -> String {
+        let action = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let action = if Self::signal_choice(action) {
+            action.trim_end_matches(" for yourself")
+        } else {
+            action
+        };
+        let [first, _] = Self::work_acceptance_lines(action, &role.helper);
+        first
+            .trim_start_matches("I will ")
+            .trim_end_matches('.')
+            .to_owned()
+    }
+
     pub fn confirm_current_job(role: &WorkDivisionView) -> [String; 2] {
-        let action = Self::work_action_for_helper(&role.helper_task, &role.helper)
-            .trim()
-            .trim_end_matches(['.', '!']);
+        let action = Self::job_in_own_words(role);
         [
             format!("Should I still {action}?"),
             format!("Where does that leave my part? Do you still want me to {action}?"),
@@ -552,13 +564,17 @@ impl Engine {
             .trim_end_matches(" anymore")
             .trim_end_matches(" after all")
             .trim();
-            if target != normalized(task) {
+            if target != normalized(task)
+                && !(Self::signal_choice(task)
+                    && target == normalized(task.trim_end_matches(" for yourself")))
+            {
                 return None;
             }
         }
         if task.is_empty() {
             return None;
         }
+        let task = Self::job_in_own_words(role);
         Some([
             format!("All right. I won't {task}."),
             format!("I won't {task}, then. What would you prefer?"),

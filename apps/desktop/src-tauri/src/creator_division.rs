@@ -100,7 +100,7 @@ fn confirm_own_task(
         if let Some(gesture) = ask_model(
             format!("You are {speaker}. {motive}. You agreed to {task}. Which simple visible movement would suit you? It is an idea for the player, not a performance."),
             "gesture",&gestures,24,generate).filter(|g|gestures.contains(&g.as_str())) {
-            return Some(format!("{short} I could {gesture}. Would that work?"));
+            return Some(format!("{short} I could {gesture}. You can change your mind."));
         }
     }
     let choice = ask_model(
@@ -488,7 +488,7 @@ pub(super) fn pending_answer(
                     )
                 })
             {
-                let method = idea.strip_suffix(". Would that work?")?;
+                let method = idea.strip_suffix(". You can change your mind.")?;
                 let replies = [
                     format!("I'd {method}. Would that work for you?"),
                     format!("My idea was to {method}. We can try something else."),

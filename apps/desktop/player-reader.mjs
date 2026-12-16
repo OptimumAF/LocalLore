@@ -476,6 +476,16 @@ export async function createPlayer(paths, options) {
                     : null,
             };
         }
+        async function navigate(name) {
+            // Reading mode hides the navigation rail. Follow the same Back
+            // action a player uses so the draft and bookmark are persisted.
+            const destination = button(name);
+            const back = page.locator(".shell-reader-header .shell-back");
+            if (!(await destination.isVisible()) && (await back.isVisible()))
+                await back.click();
+            await destination.click();
+        }
+
         async function run(command, a) {
             switch (command) {
                 case "view":
@@ -485,13 +495,13 @@ export async function createPlayer(paths, options) {
                 case "discover":
                 case "library":
                 case "studio":
-                    await button(
+                    await navigate(
                         {
                             discover: "Discover",
                             library: "Library",
                             studio: "Create",
                         }[command],
-                    ).click();
+                    );
                     return view();
                 case "title": {
                     if (typeof a.title !== "string" || !a.title.trim()) {
@@ -516,14 +526,15 @@ export async function createPlayer(paths, options) {
                     await field.waitFor({ timeout: 30000 });
                     return view();
                 case "resume":
-                    await button("Library").click();
+                    await navigate("Library");
                     {
                         const target = page.getByRole("button", {
                             name: a.label || /^Continue .+ from /,
+                            exact: Boolean(a.label),
                         });
                         if ((await target.count()) !== 1)
                             throw Error(
-                                "Choose the exact Continue label from Library.",
+                                "Choose the exact Continue or Resume label from Library.",
                             );
                         await target.click();
                         await field.waitFor({ timeout: 30000 });

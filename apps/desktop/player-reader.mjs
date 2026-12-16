@@ -39,6 +39,14 @@ function host(exe, profile) {
         pending.clear();
     }
     child.once("error", fail);
+    // The host can refuse a profile before the first RPC reaches stdin.
+    // Drain stderr and let close report the native reason to pending calls.
+    child.stdin.once("error", (error) => {
+        ended = true;
+        const timeout = setTimeout(() => fail(error), 1500);
+        timeout.unref();
+        child.once("close", () => clearTimeout(timeout));
+    });
     const finished = new Promise((resolve) =>
         child.once("close", (code) => {
             fail(Error("Player host exited " + code + " " + stderr));

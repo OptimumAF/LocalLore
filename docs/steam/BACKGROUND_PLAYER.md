@@ -19,6 +19,10 @@ node apps/desktop/player.mjs evening start '{"exe":"D:/Games/LocalLore/LocalLore
 
 The CLI uses a Windows named pipe and a per-session secret. Each session has its own directory in D:\Dev\LocalLore-Agent\agent-profiles. Set LOCALLORE_AGENT_ROOT to use another physical D: directory. Stop calls the identified session, closes Chromium and sends EOF to the native host so its worker exits. It preserves the profile for the next start. A second reader can play concurrently using another name. Keep saved profiles, diagnostic JSON and screenshots private.
 
+### If the host refuses a profile
+
+Use a different session name for each player. If the host reports “Agent profile is already in use”, reconnect to that session or stop only its own player before reopening it. Leave the lock and databases intact. Direct adapter callers must pass an absolute directory immediately under `agent-profiles`. A rejected start does not need a reset.
+
 ## Read the turn the player saw
 
 A successful Send returns the saved turn ID, the exact rendered response, attributed speech, source-linked engine changes, witness IDs per event and the stored voice provenance. The saved reply can be local_model or authored_fallback. The native receipts say what was accepted. A pending result means the reader retained a question, an error or a clarification. Inspect the offered choices. Use send with a choice value containing the actual displayed label, or revise the draft. Use a reply’s `end` as the next Send’s `after` value. This is the canonical end of the accepted turn. If part of the turn happened off-screen, `visibleEnd` identifies its last visible event and `canForkAfter` is false. The reply includes only the events and details allowed by the native player view. After an interrupted request, inspect the existing history before resending.

@@ -4,6 +4,127 @@ use super::*;
 
 const OFFER: &str = "How about this line? “";
 
+// Direction can refer to the character that spoke a line, even when
+// that line only addresses the other character. Use the shared prompt,
+// never the whole transcript, to resolve the imaginary speaker.
+fn voiced_part(setup: &str) -> Option<&str> {
+    let q = quoted_line(setup).unwrap_or(setup);
+    let mut words = q.split_whitespace();
+    if !words.next()?.eq_ignore_ascii_case("what")
+        || !matches!(
+            words.next()?.to_ascii_lowercase().as_str(),
+            "should" | "would" | "could" | "does" | "can"
+        )
+    {
+        return None;
+    }
+    let mut subject = words.next()?;
+    if matches!(
+        subject.to_ascii_lowercase().as_str(),
+        "the" | "our" | "a" | "an" | "my" | "your"
+    ) {
+        subject = words.next()?;
+    }
+    for next in words.take(4) {
+        if matches!(
+            next,
+            "say" | "tell" | "ask" | "sing" | "whisper" | "shout" | "call"
+        ) {
+            return Some(subject);
+        }
+        subject = next;
+    }
+    None
+}
+
+// Two short explicit casting directions are stronger guidance than a
+// sampling hint. Bind their subjects in the output grammar and let the
+// narrator fill the verbs and imagery. Anything more complex still gets
+// the complete setup and direction through the free-form path.
+fn recast_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]> {
+    if draft.contains(['?', '"', '“', '”']) {
+        return None;
+    }
+    let mut clauses = draft
+        .split(['.', ',', ';', '!', '\n'])
+        .flat_map(|s| s.split(" and "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let first = clauses.next()?;
+    let second = clauses.next()?;
+    if clauses.next().is_some() {
+        return None;
+    }
+    let shared = named_parties::tokens(&format!("{setup} {previous}"));
+    let part = |s: &str| {
+        let text = s.to_lowercase();
+        let mut tokens = text.split_whitespace().collect::<Vec<_>>();
+        if matches!(tokens.first(), Some(&"make" | &"let" | &"keep")) {
+            tokens.remove(0);
+        }
+        let article = matches!(tokens.first(), Some(&"the" | &"our" | &"a" | &"an"));
+        if article {
+            tokens.remove(0);
+        }
+        let subject = *tokens.first()?;
+        let subject = if subject == "it" {
+            voiced_part(setup)?.to_lowercase()
+        } else {
+            subject.to_owned()
+        };
+        if !shared.contains(&subject) {
+            return None;
+        }
+        let mut rest = &tokens[1..];
+        if matches!(rest.first(), Some(&"should" | &"must" | &"can")) {
+            rest = &rest[1..];
+        }
+        if matches!(
+            rest.first(),
+            Some(&"is" | &"be" | &"feels" | &"seems" | &"looks")
+        ) {
+            rest = &rest[1..];
+        }
+        if rest.first() == Some(&"the") {
+            rest = &rest[1..];
+        }
+        if rest.last() == Some(&"instead") {
+            rest = &rest[..rest.len() - 1];
+        }
+        if rest.last() == Some(&"one") {
+            rest = &rest[..rest.len() - 1];
+        }
+        let [trait_word] = rest else {
+            return None;
+        };
+        if ![subject.as_str(), *trait_word]
+            .iter()
+            .all(|w| (2..=22).contains(&w.len()) && w.chars().all(char::is_alphabetic))
+            || matches!(
+                *trait_word,
+                "go" | "wait"
+                    | "speak"
+                    | "act"
+                    | "lead"
+                    | "leave"
+                    | "run"
+                    | "first"
+                    | "second"
+                    | "stop"
+                    | "not"
+            )
+        {
+            return None;
+        }
+        Some((subject, trait_word.to_string()))
+    };
+    let [(a, x), (b, y)] = [part(first)?, part(second)?];
+    if a == b || x == y {
+        return None;
+    }
+    Some([format!("The {x} {a}"), format!("The {y} {b}")])
+}
+
 fn creative_cue(draft: &str, ongoing: bool) -> bool {
     let lower = draft.to_lowercase();
     let words: Vec<_> = lower
@@ -213,22 +334,24 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
-    let revision = prior.is_some_and(|(setup, line)| {
-        let story = named_parties::tokens(&format!("{setup} {line}"));
-        named_parties::tokens(draft).iter().any(|w| {
-            w.len() > 3
-                && !matches!(
-                    w.as_str(),
-                    "what" | "that" | "with" | "have" | "this" | "from" | "them" | "your"
-                )
-                && story.contains(w)
-        }) || lower.contains("make it ")
-            || lower.contains("change it ")
-    }) && [
-        "make ", "give ", "change ", "try ", "swap ", "keep ", "replace ", "another ", "let ",
-    ]
-    .iter()
-    .any(|lead| last_clause.starts_with(lead));
+    let parts = prior.and_then(|(setup, line)| recast_parts(setup, line, draft));
+    let revision = parts.is_some()
+        || prior.is_some_and(|(setup, line)| {
+            let story = named_parties::tokens(&format!("{setup} {line}"));
+            named_parties::tokens(draft).iter().any(|w| {
+                w.len() > 3
+                    && !matches!(
+                        w.as_str(),
+                        "what" | "that" | "with" | "have" | "this" | "from" | "them" | "your"
+                    )
+                    && story.contains(w)
+            }) || lower.contains("make it ")
+                || lower.contains("change it ")
+        }) && [
+            "make ", "give ", "change ", "try ", "swap ", "keep ", "replace ", "another ", "let ",
+        ]
+        .iter()
+        .any(|lead| last_clause.starts_with(lead));
     let real_question = [
         "can you ",
         "would you ",
@@ -363,12 +486,15 @@ pub(in super::super) fn answer(
         && ["let ", "make ", "have "]
             .iter()
             .any(|s| last_clause.starts_with(s));
-    let prompt = if giving_voice {
+    let setup = prior.map(|(setup, _)| setup);
+    let prompt = if let Some([a, b]) = &parts {
+        format!("Write a tiny scene in two sentences. Original setup: {}. Direction: {}. First show {a} doing something. Then show {b} reacting. Start each sentence with the given subject. Use vivid actions and surprise us.",json!(setup),json!(draft))
+    } else if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
         format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
     } else if recast {
-        format!("Retell this moment in third person. Old version: {}. The director changes it: {}. Write one NEW event showing the requested change. Put the character doing it first. Do not copy the direction or the previous line.", json!(seed), json!(draft))
+        format!("Retell this moment in third person. Setup: {}. Old version: {}. The director changes it: {}. Write one NEW event showing the requested change. Put the character doing it first. Do not copy the direction or the previous line.", json!(setup), json!(seed), json!(draft))
     } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Answer the direction in dialogue with one concrete, unexpected image. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
@@ -376,7 +502,18 @@ pub(in super::super) fn answer(
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
     for retry in [false, true] {
-        let (prompt, pattern) = if !retry && giving_voice {
+        let fixed;
+        let (prompt, pattern) = if let Some([a, b]) = &parts {
+            fixed = format!(r#"^{a} [^“”"*.!?\n]{{4,50}}[.] {b} [^“”"*.!?\n]{{4,50}}[.!]$"#);
+            (
+                if retry {
+                    format!("Write two short sentences. {a} has a problem. What does {b} do? Describe the action.")
+                } else {
+                    prompt.clone()
+                },
+                fixed.as_str(),
+            )
+        } else if !retry && giving_voice {
             (
                 prompt.clone(),
                 r#"^(I wish |I want |I hate |I've |I’ve |My |When |Every |Nobody |We need |Welcome |Look |Listen |Please |Don't |Let |Hey |Watch |Come |You can )[^“”"*.!?\n]{6,108}[.!]$"#,

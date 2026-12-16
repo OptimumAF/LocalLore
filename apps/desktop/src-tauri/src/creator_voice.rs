@@ -26,6 +26,8 @@ mod choice_question;
 mod division;
 #[path = "creator_named_parties.rs"]
 pub mod named_parties;
+#[path = "creator_consult_later.rs"]
+mod consult_later;
 #[path = "creator_visit_question.rs"]
 mod visit_question;
 #[path = "creator_open_scene.rs"]
@@ -585,8 +587,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
-            if let Some(text) = visit_question::respond(&scene, &draft, |r| attempt.generate(r)) {
-                let label = "Answer the question I heard";
+            let follow = visit_question::respond(&scene, &draft, |r| attempt.generate(r))
+                .map(|text| (text, "Answer the question I heard"))
+                .or_else(|| consult_later::answer(&scene, &draft, |r| attempt.generate(r))
+                    .map(|text| (text, "Advise on asking later")));
+            if let Some((text, label)) = follow {
                 if current() && host.creator_checked_dialogue_record(
                     &session, &scope, revision, &speaker, &listeners, &text,
                     Some(locallore::contracts::DialogueInterpretation {

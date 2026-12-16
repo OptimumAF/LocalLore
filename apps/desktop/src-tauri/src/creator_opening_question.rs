@@ -693,6 +693,23 @@ impl OpeningAnswer<'_> {
     }
 }
 
+/// Use the attributed movement verbatim. The player decides what it meant.
+pub(super) fn witnessed_gesture<'a>(motion:&'a str, speaker:&str, draft:&str)->Option<OpeningAnswer<'a>> {
+    let question = question_for_speaker(speaker, draft)?.to_lowercase();
+    let subject = ["do you remember ", "can you recall ", "did you see ", "do you recall ", "did you notice "]
+        .iter().find_map(|p|question.strip_prefix(p))?;
+    if !motion.starts_with("you ") || motion.len()>140 ||
+        !tokens(subject).any(|w|w=="i" || w=="my") ||
+        tokens(subject).any(|w|matches!(w,"not"|"if"|"instead"|"but"|"why"|"when"|"where")) ||
+        !tokens(subject).any(|w| w.len()>=3 && !matches!(w,"the"|"your"|"you"|"with"|"was"|"that") && tokens(motion).any(|m|m.eq_ignore_ascii_case(w))) {
+        return None;
+    }
+    Some(OpeningAnswer{fact:motion,options:[
+        format!("I remember what I saw: {motion}. What did you mean by it?"),
+        format!("I saw that {motion}. Should I watch for it again?")
+    ]})
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -1125,7 +1142,7 @@ fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQu
     };
     let (verb, phrase) = phrase.split_once(' ')?;
     let placement_verb = match kind {
-        PlacementQuestionKind::Actor => matches!(verb, "left" | "put" | "set" | "placed" | "laid"),
+        PlacementQuestionKind::Actor => matches!(verb, "left" | "put" | "set" | "placed" | "laid" | "slid" | "tucked" | "slipped"),
         _ => placement_infinitive(verb),
     };
     if !placement_verb {
@@ -1260,7 +1277,12 @@ fn opening_witness_location<'a>(
     speaker: &str,
     question: &str,
 ) -> Option<OpeningAnswer<'a>> {
-    let (asked_actor, target) = witness_location_target(question)?;
+    let (asked_actor, target, asked_place) = if let Some((actor, target))=witness_location_target(question) {
+        (Some(actor),target,None)
+    } else {
+        let (target,place,PlacementQuestionKind::Actor)=placement_question(question)? else {return None;};
+        (None,target,place)
+    };
     let opening = opening.trim_end();
     let close = opening.chars().next_back()?;
     let start = match close {
@@ -1311,15 +1333,23 @@ fn opening_witness_location<'a>(
             .iter()
             .find_map(|prefix| line.strip_prefix(prefix))?;
         let (actor, action) = named_placement_clause(account, witness_placement_verb)?;
-        if !placement_actor_matches(actor, asked_actor) {
+        if asked_actor.is_some_and(|asked| !placement_actor_matches(actor, asked)) {
             return None;
         }
         let (verb, rest) = action.split_once(' ')?;
+        // Do not silently change a specific manner of placement. Generic
+        // "put" may refer to any witnessed placement.
+        if asked_actor.is_none() {
+            let past=question.strip_prefix("who ")?.split_once(' ')?.0;
+            if !matches!(past,"put"|"left"|"placed"|"set") && !matches!((past,verb),
+                ("slid","slide")|("slipped","slip")|("laid","lay")|("tucked","tuck")) { return None; }
+        }
         let location = rest.match_indices(' ').find_map(|(split, _)| {
             placement_phrase_matches(&rest[..split], target)
                 .then(|| witnessed_place(&rest[split + 1..], pointed))
                 .flatten()
         })?;
+        if asked_place.is_some_and(|asked| !placement_matches(&location,asked)) {return None;}
         Some((fact, actor, verb, location))
     });
     let (fact, actor, verb, location) = answers.next()?;
@@ -1327,6 +1357,9 @@ fn opening_witness_location<'a>(
         return None;
     }
     if !witness.eq_ignore_ascii_case(speaker) {
+        if asked_actor.is_none() {
+            return Some(OpeningAnswer { fact: beat, options: [format!("{witness} described it. Ask them who they saw."), format!("I can’t give you a firsthand account. I’d ask {witness}.")] });
+        }
         return Some(OpeningAnswer {
             fact: beat,
             options: [

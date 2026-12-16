@@ -40,6 +40,8 @@ pub struct WitnessedResult {
     pub detail: String,
     #[serde(skip)]
     pub practical: bool,
+    #[serde(skip)]
+    pub demonstration: Option<String>,
 }
 
 impl WitnessedResult {
@@ -80,7 +82,10 @@ impl WitnessedResult {
         ]
         .iter()
         .any(|w| line.contains(w));
-        !answer.ends_with('?')
+        // A demonstrated movement belongs to the player. A paraphrase
+        // that omits the actor can silently reverse the observation.
+        self.demonstration.as_deref().is_none_or(|motion| line.contains(&motion.to_lowercase()))
+            && !answer.ends_with('?')
             && voice_relevance(&topic, &self.detail) >= 2
             && (!bounded || keeps_limit)
     }

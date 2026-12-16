@@ -2804,6 +2804,7 @@ fn shared_character_context(
                 source: effect.source,
                 detail,
                 practical: effect.practical.is_some(),
+                demonstration: effect.demonstration.clone(),
             })
         })
         .filter_map(|result| {

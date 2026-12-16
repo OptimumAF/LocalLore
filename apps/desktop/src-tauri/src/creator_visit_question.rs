@@ -46,7 +46,8 @@ pub(super) fn target<'a>(
         || rest.iter().any(|s| {
             matches!(
                 s.as_str(),
-                "after"
+                "if" | "without"
+                    | "after"
                     | "later"
                     | "then"
                     | "unless"
@@ -102,13 +103,38 @@ pub(super) fn speak(
     // Only the topic given on this turn. Earlier private instructions and
     // the partner's private observations aren't shared by making this request.
     let first = listener.split_whitespace().next()?;
+    // Give the model the topic in direct address. Naming the addressee
+    // in both the prompt and its subject can turn a simple question into
+    // "what do you think you think" or a question about someone else.
+    let mut direct: Vec<_> = topic.split_whitespace().collect();
+    if matches!(direct.get(1), Some(&("he" | "she" | "they"))) {
+        direct[1] = "you";
+        if let Some(verb) = direct.get_mut(2) {
+            *verb = match *verb {
+                "thinks" => "think",
+                "wants" => "want",
+                "knows" => "know",
+                "sees" => "see",
+                "prefers" => "prefer",
+                "is" => "are",
+                "has" => "have",
+                other => other,
+            };
+        }
+    }
+    let subject = direct.join(" ");
     let schema = json!({"type":"object","properties":{"question":{"type":"string","maxLength":160}},
         "additionalProperties":false,"required":["question"]});
     for instruction in [
         "Ask them in your own words.",
         "Use the topic words, changing he or she to you.",
     ] {
-        let prompt = format!("You are {}. You offered to speak first on a visit. Address {} directly. Ask one short question about {}. {} Use you. Do not answer it. No names or stage directions in the question.",scene.speaker, listener,json!(topic),instruction);
+        let prompt = format!(
+            "You are {}. You offered to speak first on a visit. Ask the person beside you one short, natural question. The player wants you to find out {}. {} Speak directly to them using you. No names, answers or stage directions.",
+            scene.speaker,
+            json!(subject),
+            instruction
+        );
         let raw = generate(Generation {
             role: Role::Narrator,
             schema: Some(schema.clone()),
@@ -148,6 +174,12 @@ pub(super) fn speak(
                     | "have"
                     | "are"
             )
+            || words.iter().any(|w| w.eq_ignore_ascii_case(first))
+            || words
+                .iter()
+                .filter(|w| matches!(w.as_str(), "think" | "thinks"))
+                .count()
+                > 1
             || !words.iter().any(|s| s == "you" || s == "your")
             || !words.iter().any(|w| {
                 w.len() >= 4

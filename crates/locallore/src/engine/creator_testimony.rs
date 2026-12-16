@@ -360,6 +360,16 @@ pub(super) fn resolve(
         let question = share.map_or(text, |(_, query)| query);
         if let Some((place, action, basis)) = demonstration::find(engine, speaker, question, recipe)
         {
+            // Convert the player's remaining comparative into the
+            // observer's perspective, without rewriting the source claim.
+            let action = if recipe.group_testimony() {
+                action.strip_suffix(" as i can")
+                    .or_else(|| action.strip_suffix(" as i could"))
+                    .map(|stem| format!("{stem} as you could"))
+                    .unwrap_or(action)
+            } else {
+                action
+            };
             let evidence = format!("I saw that {action}.");
             let listeners = audience
                 .iter()

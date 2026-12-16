@@ -196,7 +196,7 @@ pub async fn use_bundled_model(
     .await
 }
 
-async fn change_model(
+pub(crate) async fn change_model(
     label: &str,
     workspace: &WorkspaceState,
     models: &Arc<ModelManager>,
@@ -328,7 +328,7 @@ pub async fn set_context_window(
     .await
 }
 
-async fn apply_dialogue_setup(
+pub(crate) async fn apply_dialogue_setup(
     label: &str,
     workspace: &WorkspaceState,
     models: &Arc<ModelManager>,

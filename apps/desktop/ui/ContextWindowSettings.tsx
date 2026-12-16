@@ -38,7 +38,11 @@ export function ContextWindowSettings({
     const ticks = useId();
     const guidance = useId();
     const maximum = Math.floor(status.max_tokens / step) * step;
-    const manualAvailable = maximum >= minimum;
+    const manualAvailable = maximum > minimum;
+    const savedAboveLimit = status.requested_tokens > maximum;
+    const usingSmallerWindow =
+        status.effective_tokens !== null &&
+        status.effective_tokens < status.requested_tokens;
     const marks = contextMarks.filter((mark) => mark <= maximum);
     const mode = draft?.mode ?? status.mode;
     const proposed =
@@ -100,6 +104,9 @@ export function ContextWindowSettings({
                     : `${numbers.format(status.effective_tokens)} tokens`}
                 .
             </p>
+            {usingSmallerWindow && (
+                <p role="status">The larger context window is still saved.</p>
+            )}
             {status.supported_tokens != null && (
                 <p>
                     Last verified on this setup:{" "}
@@ -112,7 +119,11 @@ export function ContextWindowSettings({
                     role="switch"
                     aria-label="Manual context"
                     checked={mode === "manual"}
-                    disabled={!manualAvailable}
+                    disabled={
+                        !manualAvailable &&
+                        status.mode !== "manual" &&
+                        mode !== "manual"
+                    }
                     onChange={(event) => {
                         setRefusal(null);
                         setDraft({
@@ -173,10 +184,13 @@ export function ContextWindowSettings({
                 </div>
             )}
             <p id={guidance}>
-                Auto defaults to 4K.{" "}
                 {manualAvailable
-                    ? "Larger windows can use more memory and take longer. Apply and test runs a live check on this model and hardware."
-                    : "Manual context is unavailable for this model and hardware. Use Auto."}
+                    ? "Auto uses 4,096 tokens. Larger windows can use more memory and take longer. Apply and test runs a live check on this model and hardware."
+                    : "This installation supports a 4,096-token context window."}
+                {savedAboveLimit &&
+                    " To save 4,096 tokens instead, choose Auto, then Apply and test."}
+                {usingSmallerWindow && !savedAboveLimit &&
+                    " Choose Auto or test a smaller Manual window."}
             </p>
             <button
                 type="button"

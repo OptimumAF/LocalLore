@@ -55,13 +55,54 @@ fn utter(
     )
 }
 
+// Keep a volunteered signal tentative until the player decides to use
+// it. The exact suggestion lives in the helper's witnessed answer.
+fn signal_choice(task: &str) -> bool {
+    let terms = super::named_parties::tokens(task.trim_end_matches(" for yourself"));
+    let [verb, modifiers @ .., object] = terms.as_slice() else {
+        return false;
+    };
+    matches!(verb.as_str(), "choose" | "pick" | "suggest" | "propose")
+        && matches!(object.as_str(), "signal" | "cue" | "gesture")
+        && modifiers.iter().all(|w| {
+            [
+                "a", "one", "the", "quiet", "silent", "visual", "simple", "small",
+            ]
+            .contains(&w.as_str())
+        })
+}
+
+fn own_offer(task: &str, speaker: &str) -> [String; 2] {
+    let task = if signal_choice(task) {
+        task.trim_end_matches(" for yourself")
+    } else {
+        task
+    };
+    Engine::work_acceptance_lines(task, speaker)
+}
+
 fn confirm_own_task(
     speaker: &str,
     motive: &str,
     task: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let [line, short] = Engine::work_acceptance_lines(task, speaker);
+    let [line, short] = own_offer(task, speaker);
+    if signal_choice(task) {
+        let gestures = [
+            "raise one finger",
+            "turn my palm over",
+            "nod once",
+            "touch my shoulder",
+            "open my hand slowly",
+            "draw a circle in the air",
+        ];
+        if let Some(gesture) = ask_model(
+            format!("You are {speaker}. {motive}. You agreed to {task}. Which simple visible movement would suit you? It is an idea for the player, not a performance."),
+            "gesture",&gestures,24,generate).filter(|g|gestures.contains(&g.as_str())) {
+            return Some(format!("{short} I could {gesture}. Would that work?"));
+        }
+    }
     let choice = ask_model(
         format!("{speaker}, your motive is {motive}. You agreed to {}. Choose the acceptance that sounds more like you: first {} or second {}. The role stays exactly as offered.", json!(task), json!(line), json!(short)),
         "answer", &["first", "second"], 22, generate,
@@ -420,7 +461,60 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-    let [acceptance, _] = Engine::work_acceptance_lines(task, &role.helper);
+    // Answer from the actual offer rather than choosing a fresh gesture
+    // every time a listener asks what was meant.
+    if signal_choice(task) {
+        if let Some((_, idea)) = role.answer.split_once(" I could ") {
+            let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?
+                .to_lowercase();
+            let topic = super::named_parties::tokens(&q);
+            if topic
+                .iter()
+                .any(|s| matches!(s.as_str(), "cue" | "signal" | "gesture" | "sign"))
+                && topic
+                    .first()
+                    .is_some_and(|s| matches!(s.as_str(), "which" | "what"))
+                && !topic.iter().any(|s| {
+                    matches!(
+                        s.as_str(),
+                        "did"
+                            | "happened"
+                            | "rather"
+                            | "instead"
+                            | "different"
+                            | "another"
+                            | "if"
+                            | "else"
+                    )
+                })
+            {
+                let method = idea.strip_suffix(". Would that work?")?;
+                let replies = [
+                    format!("I'd {method}. Would that work for you?"),
+                    format!("My idea was to {method}. We can try something else."),
+                ];
+                let label = "Discuss a proposed signal";
+                let line=ask_model(format!("You are {}. {} The question was {}. You suggested {}, but haven't tried it. Respond in your own voice.",scene.speaker,scene.disposition,json!(draft),json!(method)), "reply",&[&replies[0],&replies[1]],60,&mut generate)?;
+                if !replies.contains(&line) {
+                    return None;
+                }
+                let text = format!(
+                    "Open scene: {}",
+                    json!({"act":"respond","original":draft,"line":line})
+                );
+                return (preview(&text, label).as_deref() == Some("Scene conversation")).then(
+                    || CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate {
+                            text,
+                            label: label.into(),
+                        },
+                        model_profile: profile.into(),
+                    },
+                );
+            }
+        }
+    }
+    let [acceptance, _] = own_offer(task, &role.helper);
     let part = acceptance.strip_prefix("I will ")?;
     let assent = draft.trim().trim_end_matches(['.', '!']).to_lowercase();
     let lines = if matches!(

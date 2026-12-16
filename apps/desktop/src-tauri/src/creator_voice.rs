@@ -1015,17 +1015,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // A stated reason and an invitation can share a single Send. Ask
             // the invitee for a decision before interpreting those clauses as
             // a division of labor or a question about an earlier observation.
-            if open_scene::hypothetical_question(&draft) && !practical
-                && current_record.as_ref().is_none_or(|r| matches!(r.title.as_str(),
-                    "Work still open" | "Speaker's priority" | "Shared observation" | "Goal set"))
-            {
-                let reply = open_scene::propose(&scene, &draft, &profile,
-                    |request| attempt.generate(request),
-                    |text, _, label, _| checked_work(text, label));
-                if !current() { return fallback(Fallback::Stale); }
-                return reply.map(|r| r.accepted(&profile)).unwrap_or_else(|| fallback(Fallback::Grounded));
-            }
-            let invites_companion = wayfinding::invites_companion(&scene, &draft);
+            let hypothetical = open_scene::hypothetical_question(&draft);
+            let invites_companion = !hypothetical && wayfinding::invites_companion(&scene, &draft);
             let inspecting = scene.division.as_ref().and_then(|role|role.relay_intent.as_deref()).is_some_and(|intent| matches!(intent, "inspect" | "decide" | "reinspect") || intent.starts_with("place_"));
             if invites_companion && !inspecting && current_record.as_ref().is_none_or(|r| matches!(r.kind,
                 locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed)) {
@@ -1090,9 +1081,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return fallback(Fallback::Grounded);
                 }
             }
-            let direct=current_record.map(|effect|effect.title);
-            if wayfinding::explicit_outcome(direct.as_deref()) {
+            let direct=current_record.as_ref().map(|effect|effect.title.as_str());
+            if wayfinding::explicit_outcome(direct) {
                 return fallback(Fallback::Grounded);
+            }
+            // A conditional question is not an offer to help. After the
+            // engine's explicit outcomes, answer it before routing work.
+            if hypothetical {
+                let reply = open_scene::propose(&scene, &draft, &profile,
+                    |request| attempt.generate(request),
+                    |text, _, label, _| checked_work(text, label));
+                if !current() { return fallback(Fallback::Stale); }
+                return reply.map(|r| r.accepted(&profile)).unwrap_or_else(|| fallback(Fallback::Grounded));
             }
             if let Some(kind)=spoken_question::advice_kind(&scene,&draft) {
                 if let Some((text,label))=spoken_question::practical_advice(&scene,&draft,kind,|r| attempt.generate(r)) {
@@ -1105,14 +1105,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 // Asking how to do something does not begin doing it or set a new goal.
                 return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
             }
-            if direct.is_none() || direct.as_deref()==Some("Work still open") {
+            if direct.is_none() || direct==Some("Work still open") {
                 if let Some(reading)=open_scene::scoped_offer(&scene,&draft,&profile,|r| attempt.generate(r),
                     |text,original,label,profile|host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,text,
                         Some(locallore::contracts::DialogueInterpretation{original:original.into(),label:label.into(),model_profile:Some(profile.into())}))) {
                     return if current() {reading} else {fallback(Fallback::Stale)};
                 }
             }
-            if !invites_companion && draft.contains('?') && matches!(direct.as_deref(), None | Some("Speaker's priority")) {
+            if !invites_companion && draft.contains('?') && matches!(direct, None | Some("Speaker's priority")) {
                 if let Some((text, label)) = spoken_question::answer(&scene, &draft,
                     |request| attempt.generate(request)) {
                     let interpretation = locallore::contracts::DialogueInterpretation {
@@ -1156,7 +1156,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         // lasting effect. A validated placement supplies the
                         // missing object without granting custody or access.
                         let supplied = !practical && !scene.agreed_player_attempt
-                            && direct.as_deref() == Some("Work still open")
+                            && direct == Some("Work still open")
                             && open.includes_placement(&draft);
                         if supplied || (generic || open.changes_course() || open_scene::player_offers_view(&scene, &draft))
                             && direct.is_none()

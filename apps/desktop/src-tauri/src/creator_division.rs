@@ -55,25 +55,8 @@ fn utter(
     )
 }
 
-// Keep a volunteered signal tentative until the player decides to use
-// it. The exact suggestion lives in the helper's witnessed answer.
-fn signal_choice(task: &str) -> bool {
-    let terms = super::named_parties::tokens(task.trim_end_matches(" for yourself"));
-    let [verb, modifiers @ .., object] = terms.as_slice() else {
-        return false;
-    };
-    matches!(verb.as_str(), "choose" | "pick" | "suggest" | "propose")
-        && matches!(object.as_str(), "signal" | "cue" | "gesture")
-        && modifiers.iter().all(|w| {
-            [
-                "a", "one", "the", "quiet", "silent", "visual", "simple", "small",
-            ]
-            .contains(&w.as_str())
-        })
-}
-
 fn own_offer(task: &str, speaker: &str) -> [String; 2] {
-    let task = if signal_choice(task) {
+    let task = if Engine::signal_choice(task) {
         task.trim_end_matches(" for yourself")
     } else {
         task
@@ -88,15 +71,8 @@ fn confirm_own_task(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let [line, short] = own_offer(task, speaker);
-    if signal_choice(task) {
-        let gestures = [
-            "raise one finger",
-            "turn my palm over",
-            "nod once",
-            "touch my shoulder",
-            "open my hand slowly",
-            "draw a circle in the air",
-        ];
+    if Engine::signal_choice(task) {
+        let gestures = Engine::SIGNAL_METHODS;
         if let Some(gesture) = ask_model(
             format!("You are {speaker}. {motive}. You agreed to {task}. Which simple visible movement would suit you? It is an idea for the player, not a performance."),
             "gesture",&gestures,24,generate).filter(|g|gestures.contains(&g.as_str())) {
@@ -461,9 +437,36 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if let Some((step, lines)) = Engine::offered_signal_response(role, draft) {
+        let line = ask_model(
+            format!("You are {}. {} Your proposal: {}. The player responds {}. Which line fits how you speak?", scene.speaker,scene.disposition,json!(role.answer),json!(draft)),
+            "line",&[&lines[0],&lines[1]],72,&mut generate)?;
+        if !lines.contains(&line) {
+            return None;
+        }
+        let text = format!(
+            "Open scene: {}",
+            json!({"act":"respond","original":draft,"line":line,"basis":draft,
+            "division":{"source":role.source,"step":step}})
+        );
+        let (label, expected) = if step == "perform" {
+            ("Show the agreed signal", "Role carried out")
+        } else {
+            ("Leave the signal out", "Role declined")
+        };
+        return (preview(&text, label).as_deref() == Some(expected)).then(|| {
+            CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate {
+                    text,
+                    label: label.into(),
+                },
+                model_profile: profile.into(),
+            }
+        });
+    }
     // Answer from the actual offer rather than choosing a fresh gesture
     // every time a listener asks what was meant.
-    if signal_choice(task) {
+    if Engine::signal_choice(task) {
         if let Some((_, idea)) = role.answer.split_once(" I could ") {
             let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?
                 .to_lowercase();

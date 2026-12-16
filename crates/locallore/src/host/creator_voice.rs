@@ -2255,6 +2255,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                                     | "Own suggestion recalled"
                                     | "Helper’s next choice"
                                     | "Recalls the player’s trial sighting"
+                                    | "Recalls the player’s view"
                                     | "Sighting account unavailable"
                                     | "What the trial can show"
                                     | "Observer recalls their own check"
@@ -2285,6 +2286,16 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             }
             sourced_account |= effects.gameplay.iter().any(|g| {
                 g.testimony.is_some()
+                    // A witness who already asks for the other observer's
+                    // account has handed the floor to the player. Don't append
+                    // a second, speculative question to that open exchange.
+                    || (g.kind == CreatorGameplayKind::Performed
+                        && g.practical.as_ref().is_some_and(|work| {
+                            work.comparison
+                                && work.observer.is_some()
+                                && work.limit.trim_end().ends_with('?')
+                        }))
+                    || g.title == "Recalls the player’s view"
                     || (g.title == "Completed assignment" && g.agreement.is_some())
                     || matches!(
                         g.title.as_str(),

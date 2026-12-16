@@ -434,7 +434,9 @@
         overflow-y: auto;
     }
 
-    .shell:is(.text-150, .text-200) .authored-reader:has(.authored-turn-recovery) .reader-header {
+    .shell:is(.text-150, .text-200)
+        .authored-reader:has(:is(.authored-turn-recovery, .authored-interpretation))
+        .reader-header {
         max-height: 27dvh;
     }
 

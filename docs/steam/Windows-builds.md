@@ -21,3 +21,13 @@ The successor changes the executable, reader, native story interpretation and de
 - Before replacing 27130185, stage and verify an identified Steam depot. Retest clean minimum setup, interruption and retry, update, repair, reinstall and Offline Mode under that Build ID. Check actual hardware and participant outcomes. Confirm any required changes to Valve review, media, notices and disclosures. Obtain an exact channel decision and verify the live customer path. [Publication gate](https://github.com/OptimumAF/LocalLore/issues/729) · [Launch checks](https://github.com/OptimumAF/LocalLore/issues/736)
 
 Do not substitute the pilot for the approved Steam package. Keep the previous binaries and their matching pre-update saves together, even when the two editions display the same story titles.
+
+## Verify a standalone handoff locally
+
+Take the expected ZIP SHA-256 and full source commit from the independently recorded artifact decision. Set `$zip`, `$expectedSha` and `$expectedCommit`, then run this command in PowerShell from the source checkout.
+
+```powershell
+python -B scripts/stage-steam.py $zip --verify-standalone --sha256 $expectedSha --source-commit $expectedCommit
+```
+
+The command checks the archive's identity and every payload member against its manifests, including the bundled story roster, model profile, portable marker and required notices. It prints a JSON result on success. For an approved optional worker, pass the same worker digest options used to assemble that ZIP. To verify an existing untouched extraction as well, pass `--verified-extraction $frozenFolder`. An extraction with extra files or directories, including player data, fails the check. The verification reads these files in place and requires no Steam client or staging directory.

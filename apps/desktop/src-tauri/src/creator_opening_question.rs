@@ -1221,13 +1221,9 @@ fn witness_placement_verb(verb: &str) -> bool {
 }
 
 fn witness_location_target(question: &str) -> Option<(&str, &str)> {
-    let phrase = [
-        "where did you see ",
-        "where did you watch ",
-        "where did you notice ",
-    ]
-    .iter()
-    .find_map(|prefix| question.strip_prefix(prefix))?;
+    let phrase = ["where did you see ", "where did you watch ", "where did you notice "]
+        .iter()
+        .find_map(|prefix| question.strip_prefix(prefix))?;
     let (actor, clause) = named_placement_clause(phrase, witness_placement_verb)?;
     let target = without_determiner(clause.split_once(' ')?.1);
     bounded_location_target(target).then_some((actor, target))
@@ -1245,9 +1241,7 @@ fn witnessed_place(placement: &str, pointed: Option<&str>) -> Option<String> {
         .find_map(|(split, _)| {
             let tail = &shown[split + 1..];
             let next = tail.split_once(' ')?.0;
-            PLACEMENT_RELATIONS
-                .contains(&next)
-                .then_some(&shown[..split])
+            PLACEMENT_RELATIONS.contains(&next).then_some(&shown[..split])
         })
         .unwrap_or(shown);
     if !placement_phrase_matches(shown, asked) {
@@ -1304,19 +1298,8 @@ fn opening_witness_location<'a>(
             .all(|word| word.starts_with(char::is_uppercase))
         || matches!(
             witness,
-            "I" | "You"
-                | "He"
-                | "She"
-                | "They"
-                | "We"
-                | "It"
-                | "The"
-                | "A"
-                | "An"
-                | "Someone"
-                | "Nobody"
-                | "Anyone"
-                | "Everybody"
+            "I" | "You" | "He" | "She" | "They" | "We" | "It" | "The" | "A" | "An"
+                | "Someone" | "Nobody" | "Anyone" | "Everybody"
         )
     {
         return None;
@@ -1931,10 +1914,7 @@ mod tests {
             // Neither speaker owns this shared opening. Attribution comes
             // from the named cue and the speaker's exact name.
             let answer = choices(FERRY_OPENING, "Inez", question, false, false).unwrap();
-            assert_eq!(
-                answer.fact,
-                "I watched Orrin slide the ninth tag under that clip."
-            );
+            assert_eq!(answer.fact, "I watched Orrin slide the ninth tag under that clip.");
             assert_eq!(
                 answer.grounded_line(),
                 "I saw Orrin slide it under the brass clip at the start."

@@ -1912,6 +1912,68 @@ pub(super) fn respond_to_motion(
             "Scene conversation",
         ));
     }
+    // A proposal for a cue directed at just one listener is still heard by
+    // the current audience. No response here certifies privacy or success.
+    let question = speech.to_lowercase();
+    let directed = question.ends_with('?')
+        && [
+            "just to you",
+            "only to you",
+            "you alone",
+            "just for you",
+            "only for you",
+            "just you",
+            "only you",
+            "in your ear",
+        ]
+        .iter()
+        .any(|s| question.contains(s))
+        && ["whisper", "speak", "call", "cue", "hear"].iter().any(|s| {
+            question
+                .split(|c: char| !c.is_alphabetic())
+                .any(|w| w == *s)
+        })
+        && [
+            "can i ",
+            "could i ",
+            "may i ",
+            "could we ",
+            "what if ",
+            "how about ",
+            "would you ",
+        ]
+        .iter()
+        .any(|s| question.contains(s))
+        && !question.split(|c: char| !c.is_alphabetic()).any(|w| {
+            matches!(
+                w,
+                "secret" | "private" | "promise" | "not" | "never" | "stop" | "instead"
+            )
+        });
+    if directed && scene.surface_contact.is_none() && !proposed_pose {
+        let prompt=format!("You are {} in {}. {} Your last words: {}. You just saw this: {}. They ask: {}. Decide for yourself whether to try listening for their voice alongside this gesture (listen), ask them to time the word relative to the movement (timing), or object because others might hear it (object).",scene.speaker,scene.here,scene.own_persona,json!(scene.personal_words.as_ref().map(|p|&p.2)),json!(motion),json!(speech));
+        let raw = generate(request(
+            Role::Narrator,
+            prompt,
+            json!({"choice":{"enum":["listen","timing","object"]}}),
+            &["choice"],
+        ))
+        .ok()?;
+        let choice: Value = serde_json::from_str(&raw).ok()?;
+        let line=match choice["choice"].as_str()? {
+            "listen"=>"Try it softly, just for me. Let me listen with my eyes shut first, so we know it's your voice I'm following.",
+            "timing"=>"I'd try it. Should I listen for your voice at the start of that movement or at the end?",
+            "object"=>"I wouldn't count on being the only one to hear you. Can we try it at a distance first?",
+            _=>return None
+        };
+        let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
+        let text = format!("Open scene: {wire}");
+        return (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some((
+            text,
+            "Discuss the cue",
+            "Scene conversation",
+        ));
+    }
     let mut prompt = if speech.contains('?') {
         format!(
             "You are {}, speaking to the visitor in {}. {}\nThe visitor just spoke to you: {}. Their gesture: {}.\nReply directly to them, in character. Make a choice about their proposal, or answer the question. Say what would help you, or what specific condition has to change. Speak only for yourself.",

@@ -6,6 +6,218 @@ use locallore::host::creator_voice::WayfindingScene;
 #[path = "creator_witness_voice.rs"]
 mod witness_voice;
 
+/// The same speaker who volunteered can give their account. Do not turn
+/// readiness into a transfer, a new witness, or another character's words.
+pub(super) fn take_floor(
+    scene: &WayfindingScene,
+    draft: &str,
+    listeners: usize,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, who, line) = scene.personal_words.as_ref()?;
+    if who != &scene.speaker || draft.contains(['?', '"', '“', '”', ';']) {
+        return None;
+    }
+    let ready = line.strip_prefix("I'm ready to ")?;
+    let (address, request) = draft.trim().split_once(',').unwrap_or((who, draft));
+    let first = who.split_whitespace().next()?;
+    if !address.eq_ignore_ascii_case(first) && !address.eq_ignore_ascii_case(who) {
+        return None;
+    }
+    let request = request.trim().to_lowercase();
+    let brief = matches!(
+        request.trim_end_matches(['.', '!']),
+        "go ahead" | "you first" | "go on" | "the floor is yours" | "your turn"
+    );
+    // Ellipsis can refer only to an immediately preceding, shared offer.
+    let brief = brief
+        && scene
+            .recent
+            .iter()
+            .rev()
+            .find(|s| s.contains(": "))
+            .is_some_and(|s| s.ends_with(line));
+    let request = if brief { ready.to_lowercase() } else { request };
+    let act = [
+        "go ahead and ",
+        "go ahead. ",
+        "go ahead, ",
+        "please ",
+        "your turn. ",
+    ]
+    .into_iter()
+    .find_map(|lead| request.strip_prefix(lead))
+    .unwrap_or(&request);
+    let action = named_parties::tokens(act);
+    let planned = named_parties::tokens(ready);
+    let verb = action.first()?;
+    if !matches!(
+        verb.as_str(),
+        "show" | "describe" | "explain" | "tell" | "share" | "say"
+    ) || planned.first() != Some(verb)
+        || act
+            .trim_end_matches(['.', '!'])
+            .contains(['.', '!', ',', '\n'])
+        || action.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "not"
+                    | "never"
+                    | "unless"
+                    | "later"
+                    | "if"
+                    | "and"
+                    | "after"
+                    | "before"
+                    | "instead"
+                    | "without"
+                    | "except"
+            )
+        })
+        || (listeners == 0
+            && scene.present_helpers.iter().any(|name| {
+                name.split_whitespace()
+                    .next()
+                    .is_some_and(|n| action.iter().any(|s| n.eq_ignore_ascii_case(s)))
+            }))
+    {
+        return None;
+    }
+    let shared_subject = planned.iter().skip(1).any(|s| {
+        s.len() >= 3
+            && !matches!(
+                s.as_str(),
+                "the"
+                    | "now"
+                    | "your"
+                    | "own"
+                    | "this"
+                    | "that"
+                    | "you"
+                    | "with"
+                    | "words"
+                    | "what"
+                    | "how"
+            )
+            && action.contains(s)
+    });
+    if !shared_subject {
+        return None;
+    }
+    // A public description can draw from the shared place. A biography
+    // may include secrets and is not evidence of what anyone else can see.
+    let facts =
+        opening_sentences(scene.current_place.as_deref().unwrap_or_default()).collect::<Vec<_>>();
+    let anchors: Vec<_> = facts.iter().map(|s| named_parties::tokens(s)).collect();
+    let schema = json!({"type":"object","additionalProperties":false,"required":["text"],"properties":{
+        "text":{"type":"string","pattern":r"^(Look at |Notice |See |My |Watch |Here's )[A-Za-z][^.!?\n]{5,116}\.$"}
+    }});
+    for guide in [
+        "Point out a physical detail in your own words.",
+        "Tell them where to look, using specific words from the scene.",
+    ] {
+        if facts.is_empty() {
+            break;
+        }
+        let prompt = format!("You are {}. You are speaking directly to the people here. {} Describe a detail you can see. Location details: {}. The visitor has asked you to {}. Use one short sentence. Do not ask a question or narrate a new action.",who,guide,json!(facts),json!(ready));
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(schema.clone()),
+            max_tokens: 80,
+        })
+        .ok()?;
+        let Some(reply) = spoken_question::spoken_reply(&raw, draft, who) else {
+            continue;
+        };
+        let words = named_parties::tokens(&reply);
+        if words.iter().any(|s| {
+            s.eq_ignore_ascii_case(first)
+                || matches!(
+                    s.as_str(),
+                    "handed"
+                        | "gave"
+                        | "passed"
+                        | "will"
+                        | "promised"
+                        | "ready"
+                        | "agreed"
+                        | "please"
+                        | "describe"
+                        | "explain"
+                )
+        }) || !words.windows(2).any(|pair| {
+            pair.iter().any(|s| s.len() >= 4 && !action.contains(s))
+                && anchors
+                    .iter()
+                    .any(|known| known.windows(2).any(|span| span == pair))
+        }) || !spoken_question::displayable_speech(&reply, &scene.own_persona)
+        {
+            continue;
+        }
+        if let Some(reply) = accepted_words(draft, reply, Some(*source), profile, &checked) {
+            return Some(reply);
+        }
+    }
+    // When some listeners have no shared view, propose a way to communicate
+    // instead of importing a private observation or inventing a prop. Even
+    // accepting this proposal still takes a separate turn.
+    if !matches!(verb.as_str(), "describe" | "explain") {
+        return None;
+    }
+    let subject = ready
+        .split_once(' ')?
+        .1
+        .trim_end_matches('.')
+        .trim_end_matches(" now");
+    let moves = [
+        "raise one hand",
+        "tap my wrist",
+        "nod",
+        "open my fingers",
+        "hum a note",
+        "lift my chin",
+        "say it aloud",
+    ];
+    let timing = [
+        "once",
+        "twice",
+        "on the next beat",
+        "and wait for a nod",
+        "when you're ready",
+    ];
+    let prompt=format!("As {}, {} The group asks you to {}. Decide whether to suggest a gesture or sound, ask for clarification, or decline. Select how you would do it. No one has acted yet.",who,scene.own_persona,json!(ready));
+    let schema = json!({"type":"object","additionalProperties":false,"required":["idea","method","timing"],"properties":{
+        "idea":{"enum":["suggest","clarify","decline"]},
+        "method":{"enum":moves},
+        "timing":{"enum":timing}
+    }});
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        schema: Some(schema),
+        max_tokens: 84,
+    })
+    .ok()?;
+    let answer: Value = serde_json::from_str(&raw).ok()?;
+    let reply = match answer["idea"].as_str()? {
+        "suggest" => {
+            let method = answer["method"].as_str()?;
+            let when = answer["timing"].as_str()?;
+            if !moves.contains(&method) || !timing.contains(&when) {
+                return None;
+            }
+            format!("For {subject}, I could {method} {when}. Would that work?")
+        }
+        "clarify" => format!("What part of {subject} should I start with?"),
+        "decline" => format!("I'd rather leave {subject} for another time."),
+        _ => return None,
+    };
+    accepted_words(draft, reply, Some(*source), profile, &checked)
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,

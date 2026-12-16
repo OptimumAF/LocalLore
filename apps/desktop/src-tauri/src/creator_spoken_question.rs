@@ -1770,7 +1770,7 @@ pub(super) fn answer_hypothetical(
             let raw = generate(request(Role::Narrator,format!("You are {}. {} Consider {} without performing it. Choose a suggestion from {}.",scene.speaker, scene.disposition,json!(draft),json!(lines)),json!({"reply":{"enum":lines}}),&["reply"])).ok()?;
             let result: Value = serde_json::from_str(&raw).ok()?;
             let line = result["reply"].as_str()?;
-            if !lines.contains(&line) {
+            if !lines.iter().any(|allowed| allowed == line) {
                 return None;
             }
             let wire = json!({"act":"respond","original":draft,"line":line});

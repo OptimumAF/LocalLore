@@ -706,14 +706,48 @@ impl Host {
         };
         // A response to words is tagged Performed for the act of speaking.
         // It says nothing about whether the suggested work took place.
-        let pending_suggestion = personal_words.as_ref().is_some_and(|(source,who,line)| {
-            who == &character.speaker && ["i can ", "i could ", "i would ", "we could ", "i'd ", "i'm ready to ", "please ", "i'll ", "i’d "].iter()
-                .any(|p| line.to_lowercase().starts_with(p))
-                && !engine.receipts().iter().rev().flat_map(|r| r.events().iter().rev())
-                    .take_while(|e|e.sequence() > *source)
-                    .filter(|e|shared(e))
-                    .any(|e| matches!(e.outcome(),Effect::CreatorDialogue(fx) if
-                        fx.gameplay.iter().any(|g| !matches!(g.kind, crate::engine::CreatorGameplayKind::Lead | crate::engine::CreatorGameplayKind::Proposed))))
+        let pending_suggestion = personal_words.as_ref().is_some_and(|(source, who, line)| {
+            let lower = line.to_lowercase().replace('’', "'");
+            if who != &character.speaker
+                || lower.contains('“')
+                || ![
+                    "i can ",
+                    "i could ",
+                    "i would ",
+                    "we could ",
+                    "i'd ",
+                    "i'm ready to ",
+                    "please ",
+                    "i'll ",
+                    "could you ",
+                    "would you ",
+                    "can you ",
+                    "i need ",
+                ]
+                .iter()
+                .any(|p| lower.starts_with(p))
+            {
+                return false;
+            }
+            !engine
+                .receipts()
+                .iter()
+                .rev()
+                .flat_map(|r| r.events().iter().rev())
+                .take_while(|e| e.sequence() > *source)
+                .filter(|e| shared(e))
+                .any(|e| {
+                    let Effect::CreatorDialogue(fx) = e.outcome() else {
+                        return false;
+                    };
+                    fx.gameplay.iter().any(|g| {
+                        !matches!(
+                            g.kind,
+                            crate::engine::CreatorGameplayKind::Lead
+                                | crate::engine::CreatorGameplayKind::Proposed
+                        )
+                    })
+                })
         });
         let witnessed_prompt = personal_words.as_ref().and_then(|(source, _, _)| {
             let receipt = engine.receipts().iter().find(|r| {

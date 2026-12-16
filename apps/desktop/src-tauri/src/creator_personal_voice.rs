@@ -351,6 +351,53 @@ pub(super) fn interpret(
         }
     }
     let heard = scene.personal_words.as_ref();
+    // A purpose followed by an invitation to try the speaker's idea is
+    // still a response to their offer. Let them counter or set a condition.
+    // Only link an exchange the current listeners actually shared.
+    if let Some((source, _, offer)) = heard.filter(|_| scene.pending_suggestion) {
+        if let Some(aim) = WayfindingScene::stated_outcome(draft) {
+            let request = draft.trim()[aim.len()..].trim_matches(|c: char| !c.is_alphanumeric());
+            let terms = named_parties::tokens(request);
+            let shared = named_parties::tokens(offer);
+            let tied = terms.iter().any(|w| {
+                w.len() >= 4
+                    && shared.contains(w)
+                    && !matches!(
+                        w.as_str(),
+                        "that"
+                            | "your"
+                            | "with"
+                            | "what"
+                            | "would"
+                            | "when"
+                            | "could"
+                            | "from"
+                            | "this"
+                            | "have"
+                            | "will"
+                    )
+            });
+            if tied
+                && !has(&[
+                    "won", "never", "not", "instead", "stop", "leave", "cancel", "refuse",
+                    "unless", "don",
+                ])
+            {
+                let prompt=format!("You are {}. {} You suggested: {}. The visitor wants: {}. They now say: {}. Respond specifically to their proposed test. Say what you'd like them to watch for, or suggest a change. You may refuse. Do not report a result. Speak as I, and call the visitor you.",scene.speaker,scene.own_persona,json!(offer),json!(aim),json!(request));
+                let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:75,
+                    schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd |I could |Could you |Would you |Please |I need |I can't |I'd rather |Can you )[A-Za-z][^.!?\n]{6,132}[.!?]$"}},"required":["text"]}))
+                }).ok()?;
+                if let Some(line) = spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+                    .filter(|s| {
+                        !scene.assigns_self_as_other(s)
+                            && scene.unsupported_object(draft, s).is_none()
+                    })
+                {
+                    return accepted_words(draft, line, Some(*source), profile, &checked);
+                }
+            }
+        }
+    }
     // A leading question can assume an attempt. Answer from the shared
     // proposal, not that assumption. Leave real trials to their result path.
     if scene.pending_suggestion
@@ -371,7 +418,7 @@ pub(super) fn interpret(
         let idea = offer.split(['.', '?', '!']).next()?.trim();
         let replies = [
             format!("I said “{idea}”. That's an idea, not a result. What should we watch for?"),
-            format!("I haven't tried that yet. “{idea}” was my suggestion. Do you want to try it together?"),
+            format!("We discussed “{idea}”. Do you want to try it together and see?"),
             format!("I can tell you what I proposed: “{idea}”. I can't say how it turned out."),
         ];
         let prompt = format!("As {} ({}) answer {}. You suggested a method. There is no witnessed result. Choose how to respond.",scene.speaker,scene.disposition,json!(draft));

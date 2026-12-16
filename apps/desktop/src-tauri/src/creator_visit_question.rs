@@ -131,7 +131,7 @@ pub(super) fn speak(
         "Use the topic words, changing he or she to you.",
     ] {
         let prompt = format!(
-            "You are {}. You offered to speak first on a visit. Ask the person beside you one short, natural question. The player wants you to find out {}. {} Use we if the question involves both of you, otherwise use you. No names, answers or stage directions.",
+            "You are {}. You offered to speak first on a visit. Ask the person beside you one short, natural question. The player wants you to find out {}. {} Keep the same words including we should or should we for a joint decision. Otherwise address the listener as you. No names, answers or stage directions.",
             scene.speaker,
             json!(subject),
             instruction
@@ -181,7 +181,10 @@ pub(super) fn speak(
                 .filter(|w| matches!(w.as_str(), "think" | "thinks"))
                 .count()
                 > 1
-            || (collective && !words.iter().any(|s| s == "we" || s == "us"))
+            || (collective
+                && !(words.iter().any(|s| s == "we" || s == "us")
+                    && (!direct.contains(&"should")
+                        || words.iter().any(|w| w == "should" || w == "could"))))
             || (!collective && !words.iter().any(|s| s == "you" || s == "your"))
             || !words.iter().any(|w| {
                 w.len() >= 4
@@ -323,11 +326,11 @@ pub(super) fn respond(
     );
     let known = named_parties::tokens(&facts);
     for guide in [
-        "Give your own take and a reason.",
+        "Speak from your point of view with a practical suggestion.",
         "Suggest one step or say what you'd need to ask first.",
     ] {
         let prompt = format!(
-            "You are {}. Background: {}. Someone just asked YOU: {} The visitor says {}. Answer the earlier question directly in character. {} Use a specific word from that question. One short sentence of dialogue. Do not claim to know another's wishes or add objects or actions to the scene.",
+            "You are {}. Background: {}. This is the exact question you need to answer: {} The visitor says {}. Answer the earlier question directly in character. {} Use a specific word from that question. One short sentence of dialogue. Do not claim to know another's wishes or add objects or actions to the scene.",
             scene.speaker,
             json!(facts),
             json!(question),

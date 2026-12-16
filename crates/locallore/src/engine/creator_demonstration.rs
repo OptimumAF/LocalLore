@@ -266,9 +266,9 @@ fn counted_gesture(sentence: &str) -> Option<String> {
     let [_, verb, rest @ ..] = tokens.as_slice() else {
         return None;
     };
-    let rest = match rest {
-        [up, tail @ ..] if up == "up" => tail,
-        _ => rest,
+    let (direction, rest) = match rest {
+        [up, tail @ ..] if up == "up" => ("up ", tail),
+        _ => ("", rest),
     };
     let [count, part] = rest else { return None };
     if !matches!(
@@ -281,7 +281,7 @@ fn counted_gesture(sentence: &str) -> Option<String> {
         ("one" | "a", "finger" | "thumb" | "hand" | "arm")
         | ("two" | "both", "fingers" | "thumbs" | "hands" | "arms")
         | ("three" | "four" | "five", "fingers") => {
-            let motion = movement(&format!("I {verb} my {part}"))?;
+            let motion = movement(&format!("I {verb} {direction}my {part}"))?;
             Some(motion.replace(" your ", &format!(" {count} ")))
         }
         _ => None,
@@ -1602,6 +1602,27 @@ pub(super) fn located_question(
     None
 }
 
+/// Only a bare retrospective reference can stand in for a witnessed act.
+/// An explicit object, place or other person needs its own evidence.
+pub(super) fn asks_what_was_shown(text: &str) -> bool {
+    let Some((first, _)) = text.split_once('?') else {
+        return false;
+    };
+    let clause = first.trim().to_lowercase();
+    let stem = [
+        "what did i show you",
+        "what did i just show you",
+        "do you remember what i showed you",
+        "what did you see me show you",
+    ]
+    .into_iter()
+    .find_map(|stem| clause.strip_prefix(stem));
+    matches!(
+        stem,
+        Some("" | " earlier" | " before" | " just now" | " a moment ago")
+    )
+}
+
 pub(super) fn find(
     engine: &Engine,
     speaker: &str,
@@ -1656,6 +1677,7 @@ pub(super) fn find(
         },
         |q| q.broad,
     );
+    let generic = generic || (recipe.indirect_motion_recall() && asks_what_was_shown(query));
     let identified = terms
         .iter()
         .filter(|w| identifies_motion(w, recipe))

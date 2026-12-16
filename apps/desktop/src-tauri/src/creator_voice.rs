@@ -230,6 +230,30 @@ pub(crate) async fn creator_turn_voice_for_player(
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
             if let Some(next) = spoken_question::question_after_recall(context.player_words()) {
+                // Visibility of a private cue isn't evidence that the room was empty.
+                if matches!(next.to_ascii_lowercase().as_str(),
+                    "was anyone else there?" | "who else was there?" | "did anyone else see it?"
+                    | "who else saw it?" | "did anyone else see that?" | "who else saw that?") {
+                    let lines = [
+                        "I can speak for myself. I'd need to check before naming anyone else.",
+                        "I couldn't tell you who else was watching.",
+                        "I was watching you. I can't vouch for anyone else's view.",
+                    ];
+                    let raw = match attempt.generate(Generation {
+                        role: Role::Narrator, max_tokens: 50,
+                        prompt: format!("You are {}. {} The visitor asks {} after your account {}. Choose a reply that gives only your own standpoint.",context.speaker(),context.example_voice_direction(""),json!(next),json!(evidence)),
+                        schema: Some(json!({"type":"object","properties":{"line":{"enum":lines}},"required":["line"],"additionalProperties":false})),
+                    }) { Ok(raw) => raw, Err(reason) => return fallback(reason) };
+                    if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                        return fallback(Fallback::Stale);
+                    }
+                    let result = serde_json::from_str::<Value>(&raw).ok();
+                    let Some(line) = lines.into_iter().find(|line| result.as_ref().and_then(|v| v["line"].as_str()) == Some(*line)) else {
+                        return fallback(Fallback::WordingRejected);
+                    };
+                    return CreatorVoice::LocalModel { text:line.into(), model_profile:profile,
+                        presentation:Some(VoicePresentation::Reaction), suggested_lead:None, witnessed_event:Some(*source) };
+                }
                 if let Some(answer) = spoken_question::answer_contact_followup(
                     context.speaker(), evidence, next, |req| attempt.generate(req),
                 ) {
@@ -550,6 +574,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // A recorded witness answering a recall question already has a
+            // source. Let the voice pass address any second question without
+            // replacing this fact with an unrelated conversational proposal.
+            if original.as_ref().and_then(|p| p.last_effect.as_ref()).is_some_and(|(effect, _)|
+                effect.title == "Account unheard" || effect.agreement.is_some() && matches!(effect.title.as_str(),
+                    "Witness recalls demonstration" | "Demonstration recounted" | "Listener recalls the account"))
+            {
+                return fallback(Fallback::Grounded);
+            }
             // Give a decision question priority over a keyword's evidence
             // excerpt. The checked response only contributes speech.
             let inspection = named_parties::inspection_permission(

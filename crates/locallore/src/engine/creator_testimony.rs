@@ -241,6 +241,7 @@ pub(super) fn resolve(
                 .iter()
                 .any(|t| q.contains(t))));
     let asks_action = scoped_motion
+        || (recipe.indirect_motion_recall() && demonstration::asks_what_was_shown(text))
         || context.is_some()
         || asks_to_recall_movement(text, recipe)
         || recipe.observed_action()
@@ -462,6 +463,7 @@ pub(super) fn resolve(
         return Some(turn);
     }
     let query = recall.unwrap_or(text);
+    let indirect = recipe.indirect_motion_recall() && demonstration::asks_what_was_shown(query);
     let result=engine.receipts().iter().rev().flat_map(|r| r.events().iter().rev()).find_map(|e|{
         if !e.witnesses().contains(speaker)|| !audience.is_subset(e.witnesses()) {return None;}
         let Effect::CreatorDialogue(fx)=e.outcome() else{return None;};
@@ -474,7 +476,7 @@ pub(super) fn resolve(
             let mentioned=engine.state.actors.get(&t.observer).is_some_and(|a|words(&a.name).any(|n|against.contains(&n)));
             let topic=topic_words(&t.evidence);
             let refers_back=["their account","your source","tell you","tell me","hear it","they said","she said","he said","the account","her account","his account","repeat","told you","hear that","heard that","she saw","he saw"].iter().any(|s|q.contains(s));
-            let demonstration = demonstration_request && t.evidence.starts_with("I saw that ");
+            let demonstration = (demonstration_request || indirect) && t.evidence.starts_with("I saw that ");
             if !(scoped_motion || mentioned || refers_back || against.iter().any(|w| topic.contains(w)) || demonstration) {
                 return None;
             }
@@ -514,8 +516,10 @@ pub(super) fn resolve(
         || recipe.witnessed_motion()
             && (asks_action || asks_basis || asks_source || demonstration_request)
             && demonstration::relevant_account(query, "", recipe).is_some();
-    if recall.is_some() || missing_motion {
-        let reply = if missing_motion {
+    if recall.is_some() || missing_motion || indirect {
+        let reply = if indirect {
+            "I can’t place that from what I saw or heard. Could you show me what you mean?"
+        } else if missing_motion {
             "I haven't seen that movement or heard an account of it. Who was there?"
         } else {
             "I didn't hear that account. Who was there to give it?"

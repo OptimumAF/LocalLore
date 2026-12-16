@@ -106,6 +106,46 @@ fn recast_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]>
     Some([format!("The {x} {a}"), format!("The {y} {b}")])
 }
 
+// Only exchange the parts of a witnessed two-sentence performance.
+// A request to trade real jobs has to go through the agreement path.
+fn swapped_parts(previous: &str, draft: &str) -> Option<[String; 2]> {
+    let words = named_parties::tokens(draft);
+    let cue = words.iter().map(String::as_str).collect::<Vec<_>>();
+    let cue = match cue.as_slice() {
+        ["can" | "could" | "would", "we" | "you", rest @ ..] | ["let", "s", rest @ ..] => rest,
+        rest => rest,
+    };
+    if !matches!(
+        cue,
+        [
+            "switch" | "swap" | "reverse" | "trade",
+            "their" | "the",
+            "roles" | "parts"
+        ]
+    ) {
+        return None;
+    }
+    let (first, second) = previous
+        .strip_prefix(OFFER)?
+        .strip_suffix('”')?
+        .split_once(". ")?;
+    let part = |line: &str| {
+        let mut words = line.strip_prefix("The ")?.split_whitespace();
+        let quality = words.next()?;
+        let actor = words.next()?;
+        if ![quality, actor]
+            .iter()
+            .all(|w| (2..=22).contains(&w.len()) && w.chars().all(char::is_alphabetic))
+        {
+            return None;
+        }
+        Some((quality.to_string(), actor.to_string()))
+    };
+    let (x, a) = part(first)?;
+    let (y, b) = part(second)?;
+    Some([format!("The {y} {a}"), format!("The {x} {b}")])
+}
+
 fn creative_cue(draft: &str, ongoing: bool) -> bool {
     let lower = draft.to_lowercase();
     let words: Vec<_> = lower
@@ -315,7 +355,9 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
-    let parts = prior.and_then(|(setup, line)| recast_parts(setup, line, draft));
+    let parts = prior.and_then(|(setup, line)| {
+        recast_parts(setup, line, draft).or_else(|| swapped_parts(line, draft))
+    });
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
             let story = named_parties::tokens(&format!("{setup} {line}"));
@@ -392,7 +434,7 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|p| lower.contains(p));
-    let open = if revision && !draft.contains('?') && !yielding {
+    let open = if parts.is_some() || (revision && !draft.contains('?') && !yielding) {
         false
     } else if explicit && yielding && excerpt.is_some() {
         true

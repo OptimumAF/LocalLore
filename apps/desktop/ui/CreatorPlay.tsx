@@ -885,6 +885,9 @@ function CreatorConversation({
         { target: number } | { restore: ReadingPosition } | null
     >(null);
     const composer = useRef<HTMLTextAreaElement>(null);
+    const editWordingButton = useRef<HTMLButtonElement>(null);
+    const focusInterpretation = useRef(false);
+    const interpretationPrompt = useId();
     const focusDraft = useRef(Boolean(initialDraft));
     const feed = useRef<HTMLDivElement>(null);
     const follow = useRef(true);
@@ -894,6 +897,7 @@ function CreatorConversation({
     const sheetPlace = useRef<ReadingPosition | null>(null);
     const sending = useRef(false);
     const { text: draft, pending, original, clarification } = readerDraft;
+    const interpreting = Boolean(clarification && !pending && !busy);
     const persona = useAuthoredPersona({ story: title.scope.story, branch });
     const playerName = persona.name || history?.playerName || "You";
     const invalid = utf8.encode(draft).length > byteLimit;
@@ -1396,6 +1400,11 @@ function CreatorConversation({
         }
     }, [session, opening]);
     useLayoutEffect(() => {
+        if (!interpreting || !focusInterpretation.current) return;
+        focusInterpretation.current = false;
+        editWordingButton.current?.focus();
+    }, [interpreting]);
+    useLayoutEffect(() => {
         if (sheet) return;
         const pane = feed.current;
         const move = sourceMove.current;
@@ -1556,6 +1565,11 @@ function CreatorConversation({
         setError("");
     }
 
+    function editWording() {
+        void saveDraft({ ...readerDraft, clarification: undefined });
+        composer.current?.focus({ preventScroll: true });
+    }
+
     function useSuggestion(text: string) {
         if (composerLocked) return;
         editDraft(draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text);
@@ -1637,7 +1651,7 @@ function CreatorConversation({
             !selected &&
             !asWritten
         ) {
-            composer.current?.focus({ preventScroll: true });
+            editWordingButton.current?.focus();
             return;
         }
         const sendingDraft: ReaderDraft = asWritten
@@ -1654,6 +1668,7 @@ function CreatorConversation({
         setError("");
         try {
             if (!work && !destination && !asWritten && !selected && deferredHandoff) {
+                focusInterpretation.current = true;
                 await saveDraft({
                     ...readerDraft,
                     clarification: {
@@ -1704,6 +1719,7 @@ function CreatorConversation({
                         audience,
                     );
                     if (interpretation.kind === "clarification") {
+                        focusInterpretation.current = true;
                         await saveDraft({
                             ...readerDraft,
                             clarification: {
@@ -1875,9 +1891,9 @@ function CreatorConversation({
                     </span>
                 </div>
             )}
-            {clarification && !pending && !busy && (
+            {interpreting && clarification && (
                 <div className="reader-status authored-interpretation">
-                    <p role="status">
+                    <p id={interpretationPrompt} role="status">
                         {deferredHandoff
                             ? `Travel to ${deferredHandoff.destination.place} first and keep the handoff as a draft, or edit who holds the item before you go?`
                             : clarification.candidates.length
@@ -1914,10 +1930,10 @@ function CreatorConversation({
                         </button>
                         <button
                             type="button"
-                            onClick={() => {
-                                void saveDraft({ ...readerDraft, clarification: undefined });
-                                composer.current?.focus();
-                            }}
+                            ref={editWordingButton}
+                            aria-describedby={interpretationPrompt}
+                            aria-keyshortcuts="Escape"
+                            onClick={editWording}
                         >
                             Edit wording
                         </button>
@@ -2318,6 +2334,7 @@ function CreatorConversation({
                         onDraftChange={editDraft}
                         onDraftSelection={rememberSelection}
                         onSend={() => void send()}
+                        onEscape={interpreting ? editWording : undefined}
                         invalid={invalid}
                         disabled={composerLocked}
                         sendDisabled={waitingForModel && !pending}

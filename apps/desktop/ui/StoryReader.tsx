@@ -134,6 +134,7 @@ export function StoryComposer({
     onDraftChange,
     onDraftSelection,
     onSend,
+    onEscape,
     disabled = false,
     draftDisabled = disabled,
     sendDisabled = false,
@@ -158,6 +159,7 @@ export function StoryComposer({
     onDraftChange: (value: string) => void;
     onDraftSelection?: (field: HTMLTextAreaElement) => void;
     onSend: () => void;
+    onEscape?: () => void;
     disabled?: boolean;
     draftDisabled?: boolean;
     sendDisabled?: boolean;
@@ -244,7 +246,13 @@ export function StoryComposer({
             className="reader-compose"
             ref={compose}
             onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.defaultPrevented) return;
+                if (
+                    event.key !== "Escape" ||
+                    event.defaultPrevented ||
+                    event.nativeEvent.isComposing
+                ) {
+                    return;
+                }
                 if (suggestionsOpen) {
                     event.preventDefault();
                     setSuggestionsOpen(false);
@@ -253,6 +261,9 @@ export function StoryComposer({
                     event.preventDefault();
                     setOpen(false);
                     toolButton.current?.focus();
+                } else if (onEscape) {
+                    event.preventDefault();
+                    onEscape();
                 }
             }}
         >

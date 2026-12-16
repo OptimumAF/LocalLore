@@ -402,6 +402,84 @@ fn question_subject<'a>(task: &'a str, name: &str) -> (&'a str, &'static str) {
     };
     (subject, opening)
 }
+/// A promise that has no later performance is not an eyewitness report.
+/// Only answer for the task the current audience actually heard accepted.
+pub(super) fn pending_answer(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    if role.step != "accept"
+        || role.helper != scene.speaker
+        || role.relay.is_some()
+        || role.cover_line.is_some()
+    {
+        return None;
+    }
+    let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    let [acceptance, _] = Engine::work_acceptance_lines(task, &role.helper);
+    let part = acceptance.strip_prefix("I will ")?;
+    let assent = draft.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let lines = if matches!(
+        assent.as_str(),
+        "i accept your offer" | "i accept" | "i agree" | "it's a deal" | "we have a deal"
+    ) && role.recipient.is_some()
+        && scene
+            .recent
+            .iter()
+            .any(|entry| entry.contains(&role.answer))
+    {
+        [
+            format!("Then we’re agreed. I’ll {part}"),
+            format!("That’s settled between us. I’ll {part}"),
+        ]
+    } else {
+        let question =
+            super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+        let asked = question
+            .strip_prefix("did you ")
+            .or_else(|| question.strip_prefix("have you "))?;
+        let asked = asked.strip_suffix(" yet").unwrap_or(asked);
+        let task_lower = task.to_lowercase();
+        let (verb, object) = task_lower.split_once(' ')?;
+        let (past, subject) = asked.split_once(' ')?;
+        if object != subject
+            || !(past == verb
+                || past == format!("{verb}ed")
+                || past == format!("{}ed", verb.trim_end_matches('e')))
+        {
+            return None;
+        }
+        [
+            format!("Not yet. I agreed to {part}"),
+            format!("I said I’d {part} I still owe you that."),
+        ]
+    };
+    let answer = ask_model(format!("You are {}. {} The job is agreed but still open. Which reply to {} sounds more like you? First {} Second {}",scene.speaker,scene.disposition,json!(draft),json!(lines[0]),json!(lines[1])), "answer", &["first","second"],22,&mut generate)?;
+    let line = match answer.as_str() {
+        "first" => &lines[0],
+        "second" => &lines[1],
+        _ => return None,
+    };
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","original":draft,"line":line})
+    );
+    let label = "Check an open agreement";
+    (preview(&text, label).as_deref() == Some("Scene conversation")).then(|| {
+        CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate {
+                text,
+                label: label.into(),
+            },
+            model_profile: profile.into(),
+        }
+    })
+}
+
 fn shares_subject(line: &str, topic: &str) -> bool {
     let stop = [
         "would", "could", "should", "their", "there", "which", "whether", "about", "please",
@@ -1465,6 +1543,23 @@ pub(super) fn interpret(
             format!("{line} {}", Engine::kept_reference_line(&reference.surface))
         } else {
             line
+        };
+        // Say both parts when accepting a conditional division, without
+        // taking over the player's part or claiming either has happened.
+        let line = match &proposal {
+            Some((_, player, _))
+                if stage == "accept"
+                    && words.contains(" if i ")
+                    && !player.split_whitespace().any(|w| {
+                        matches!(
+                            w.to_ascii_lowercase().as_str(),
+                            "i" | "my" | "me" | "your" | "you" | "mine" | "yours"
+                        )
+                    }) =>
+            {
+                format!("{line} Your part is to {player}.")
+            }
+            _ => line,
         };
         let mut wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
         if !plain {

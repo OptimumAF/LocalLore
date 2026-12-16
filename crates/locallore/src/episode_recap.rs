@@ -293,6 +293,11 @@ fn practical_progress(
                 effect.detail.clone(),
                 false,
             ),
+            (Lead, "Player reports their view") => (
+                format!("{speaker} heard your account."),
+                effect.detail.clone(),
+                true,
+            ),
             (Performed, "Practical work") => {
                 let mark = effect.practical.as_ref()?;
                 (
@@ -555,6 +560,7 @@ pub fn project_with_suggestion(
         .pending_trial_origin()
         .filter(|(source, _)| observed.contains(source));
     let mut active_trial = None;
+    let mut trial_aim = None;
     let mut decisions = BTreeMap::new();
     let mut witness_requests = BTreeMap::new();
     let mut witness_decision = None;
@@ -828,11 +834,32 @@ pub fn project_with_suggestion(
                         .get(id)
                         .filter(|_| event.witnesses().contains(id))
                     {
+                        // A tool menu can be the first answer to a mixed goal
+                        // and method. Carry its purpose with this operator only.
+                        if observed.contains(&effect.source) && event.witnesses().contains(player) {
+                            match effect.title.as_str() {
+                                "Available uses"
+                                | "Use offered in place"
+                                | "Supervised trial offered" => {
+                                    trial_aim = receipt.request().intent.original_input()
+                                        .and_then(crate::host::creator_voice::WayfindingScene::stated_outcome)
+                                        .map(|aim| (id,aim));
+                                }
+                                "Trial set aside" | "Trial abandoned" => trial_aim = None,
+                                _ => {}
+                            }
+                        }
                         let stage = match (&effect.kind, effect.title.as_str()) {
                             (CreatorGameplayKind::Proposed, "Supervised trial offered") => {
                                 Some("offered")
                             }
-                            (CreatorGameplayKind::Agreed, "Trial agreed") => Some("agreed"),
+                            (
+                                CreatorGameplayKind::Agreed,
+                                "Trial agreed"
+                                | "Observers agree on positions"
+                                | "Observers agree on a method"
+                                | "Observer changes position",
+                            ) => Some("agreed"),
                             (CreatorGameplayKind::Lead, "Trial held") => Some("paused"),
                             _ => None,
                         };
@@ -1828,7 +1855,12 @@ pub fn project_with_suggestion(
             .or_else(|| player_focus.map(|(_, g)| g.title.clone()))
             .or_else(|| watch.map(|w| w.name.clone()))
             .or_else(|| assignment.map(|j| j.name.clone()))
-            .or_else(|| goal.map(|g| g.title.clone())),
+            .or_else(|| goal.map(|g| g.title.clone()))
+            .or_else(|| {
+                let (id, aim) = trial_aim?;
+                let (_, speaker, _, _) = active_trial?;
+                (state.actors.get(id)?.name == *speaker).then(|| aim.to_owned())
+            }),
         completed: closed
             || player_focus.is_none()
                 && watch.map_or_else(

@@ -771,20 +771,29 @@ pub(super) fn answer(
             && (has("where") || has("controls") || has("position") || has("stand") || has("stood"))
             || has("sightline")
             || has("viewpoint");
+        // A room-wide limit can describe another observer. Even a single
+        // available fact is not automatically this speaker's own sighting.
+        if scoped_view && !scene.marking_observation && !scene.perception_limits.is_empty()
+            && scene.report_reply.is_none() && scene.situated_account.is_none()
+        {
+            statements = facts.iter().map(|fact| {
+                format!("{fact} I’d need to check my own view before I could vouch for it.")
+            }).collect();
+        }
         if facts.is_empty() {
             statements
                 .push("I haven’t seen what’s marked on that surface. We can check it.".into());
         } else if !scene.marking_observation && (facts.len() != 1 || !scoped_view) {
             statements.push("Different question".into());
         }
-        let prompt = format!("You are {}. The visitor asks {}. Which of these shared observations or physical limits directly answers them? Pick the actual sentence, or Different question. Say what can be established from this viewpoint. A fact about one viewpoint does not establish what people at another position saw. {}",scene.speaker,json!(draft),json!(facts));
+        let prompt = format!("You are {}. The visitor asks {}. Which of these shared observations or physical limits directly answers them? Pick the actual sentence, or Different question. Say what can be established from this viewpoint. A fact about one viewpoint does not establish what people at another position saw. {}",scene.speaker,json!(draft),json!(statements));
         let line = generate(Generation { role: Role::Narrator, prompt, max_tokens: 80, schema:Some(json!({
             "type":"object","properties":{"answer":{"enum":statements.clone()}},"required":["answer"],"additionalProperties":false
         })) }).ok().and_then(|r|serde_json::from_str::<Value>(&r).ok())?["answer"].as_str()?.to_owned();
         if line == "Different question" || !statements.contains(&line) {
             return None;
         }
-        let basis = facts.contains(&line).then(|| line.clone());
+        let basis = facts.iter().find(|fact| line.starts_with(fact.as_str())).cloned();
         (
             line,
             "Answer from this viewpoint",

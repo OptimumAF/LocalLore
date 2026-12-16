@@ -797,6 +797,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
                 }),
             );
+            // Consider possibilities before work recall or division can
+            // mistake the conditional for a cue or a request for a report.
+            if spoken_question::hypothetical_question(&draft) {
+                if let Some((text,label)) = spoken_question::answer_hypothetical(&scene,&draft,
+                    |request| attempt.generate(request)) {
+                    if current() && checked_answer(&text,label).is_some_and(|e| e.title == "Scene conversation") {
+                        return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile };
+                    }
+                }
+                return if current() { CreatorInterpretation::Clarification { candidates:Vec::new(), model_profile:None } } else { fallback(Fallback::Stale) };
+            }
+            if !player_moves() {
+                if let Some(answer) = division::pending_answer(&scene, &draft, &profile,
+                    |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // A hypothetical signal is not an offer. Check this narrow
             // reading before a literal "would you" can open a negotiation.
             if wayfinding::gesture_condition(&draft) {
@@ -1231,15 +1248,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{label:label.into(), text}, model_profile:profile };
                     }
                 }
-            }
-            if spoken_question::hypothetical_question(&draft) {
-                if let Some((text,label)) = spoken_question::answer_hypothetical(&scene,&draft,
-                    |request| attempt.generate(request)) {
-                    if current() && checked_work(&text,label).as_deref() == Some("Scene conversation") {
-                        return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile };
-                    }
-                }
-                return fallback(Fallback::Grounded);
             }
             // A stated reason and an invitation can share a single Send. Ask
             // the invitee for a decision before interpreting those clauses as

@@ -748,6 +748,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
             }
+            let practical = original.as_ref().is_some_and(|preview| preview.practical);
             let raw_summary = original.and_then(|preview| preview.last_effect);
             if raw_summary.as_ref().is_some_and(|(effect, _)| effect.title == "Supervised trial offered")
                 && !player_moves() && scoped_question::asks_for_separate_check(&scene, &draft)
@@ -1141,7 +1142,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     // authored decision; the player sees a confirmation for scope.
                     if let Some(open) = open_candidate {
                         let generic = matches!(&reading, None | Some(CreatorInterpretation::AuthoredFallback {..}));
-                        if (generic || open.changes_course() || open_scene::player_offers_view(&scene, &draft))
+                        // The generic request for missing equipment has no
+                        // lasting effect. A validated placement supplies the
+                        // missing object without granting custody or access.
+                        let supplied = !practical && !scene.agreed_player_attempt
+                            && direct.as_deref() == Some("Work still open")
+                            && open.includes_placement(&draft);
+                        if supplied || (generic || open.changes_course() || open_scene::player_offers_view(&scene, &draft))
                             && direct.is_none()
                         {
                             return open.accepted(&profile);

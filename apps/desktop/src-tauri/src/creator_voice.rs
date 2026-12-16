@@ -583,6 +583,27 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
+            // Give a proposed line of fiction a speech-only preview before
+            // the general planner can mistake a noun for a physical prop.
+            if scene.inquiry.is_none() && scene.position_question.is_none()
+                && scene.report_reply.is_none() && scene.surface_contact.is_none()
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+            {
+                if let Some(text) = open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = if open_scene::improv::needs_cue(&scene, &draft) { "Ask for a cue" } else { "Improvise together" };
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation),
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             // Give a decision question priority over a keyword's evidence
             // excerpt. The checked response only contributes speech.
             let inspection = named_parties::inspection_permission(

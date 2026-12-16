@@ -2,6 +2,8 @@
 //! worker proposes a line and an act. Only an engine preview with the original
 //! actor, audience and player wording can turn it into a candidate.
 use super::*;
+#[path = "creator_improv.rs"]
+pub(super) mod improv;
 use locallore::host::creator_voice::WayfindingScene;
 use locallore::intent_guard::chooses_time_passage;
 pub(super) use locallore::intent_guard::ends_with_elapsed_interval;

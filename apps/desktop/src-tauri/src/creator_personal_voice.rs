@@ -21,12 +21,25 @@ pub(super) fn take_floor(
         return None;
     }
     let ready = line.strip_prefix("I'm ready to ")?;
-    let (address, request) = draft.trim().split_once(',')?;
+    let (address, request) = draft.trim().split_once(',').unwrap_or((who, draft));
     let first = who.split_whitespace().next()?;
     if !address.eq_ignore_ascii_case(first) && !address.eq_ignore_ascii_case(who) {
         return None;
     }
     let request = request.trim().to_lowercase();
+    let brief = matches!(
+        request.trim_end_matches(['.', '!']),
+        "go ahead" | "you first" | "go on" | "the floor is yours" | "your turn"
+    );
+    // Ellipsis can refer only to an immediately preceding, shared offer.
+    let brief = brief
+        && scene
+            .recent
+            .iter()
+            .rev()
+            .find(|s| s.contains(": "))
+            .is_some_and(|s| s.ends_with(line));
+    let request = if brief { ready.to_lowercase() } else { request };
     let act = [
         "go ahead and ",
         "go ahead. ",
@@ -99,7 +112,7 @@ pub(super) fn take_floor(
         opening_sentences(scene.current_place.as_deref().unwrap_or_default()).collect::<Vec<_>>();
     let anchors: Vec<_> = facts.iter().map(|s| named_parties::tokens(s)).collect();
     let schema = json!({"type":"object","additionalProperties":false,"required":["text"],"properties":{
-        "text":{"type":"string","pattern":r"^(Look at |Notice |See |My |The |Watch |I can |Here's )[A-Za-z][^.!?\n]{5,116}\.$"}
+        "text":{"type":"string","pattern":r"^(Look at |Notice |See |My |Watch |Here's )[A-Za-z][^.!?\n]{5,116}\.$"}
     }});
     for guide in [
         "Point out a physical detail in your own words.",
@@ -148,51 +161,61 @@ pub(super) fn take_floor(
             return Some(reply);
         }
     }
-    // A companion may be new to the room. If there's no shared description
-    // to point to, a speaker can still suggest how they would do their part.
-    // The suggestion is speech only, never evidence that anybody acted.
-    if matches!(verb.as_str(), "describe" | "explain") {
-        let prompt=format!("You are {}. Your role: {}. You agreed to {}. Now give the group an original, practical idea in one sentence. Describe what YOU would do, making a proposal, not a command. Use voice or body language, no tools or new props. Mention the subject. No names.",who,json!(scene.own_persona),json!(ready));
-        let schema = json!({"type":"object","additionalProperties":false,"required":["text"],"properties":{
-            "text":{"type":"string","pattern":r"^(I'd |I could |I would |My )[A-Za-z][^.!?\n]{6,100}\.$"}
-        }});
-        let raw = generate(Generation {
-            role: Role::Narrator,
-            prompt,
-            schema: Some(schema),
-            max_tokens: 76,
-        })
-        .ok()?;
-        let reply = spoken_question::spoken_reply(&raw, draft, who)?;
-        let terms = named_parties::tokens(&reply);
-        if !terms.iter().any(|w| {
-            w.len() >= 3
-                && planned.contains(w)
-                && !matches!(
-                    w.as_str(),
-                    "the" | "now" | "describe" | "explain" | "your" | "you"
-                )
-        }) || terms.iter().any(|s| {
-            s.eq_ignore_ascii_case(first)
-                || matches!(
-                    s.as_str(),
-                    "you"
-                        | "your"
-                        | "please"
-                        | "agreed"
-                        | "saw"
-                        | "heard"
-                        | "describe"
-                        | "explain"
-                        | "already"
-                )
-        }) || !spoken_question::displayable_speech(&reply, &scene.own_persona)
-        {
-            return None;
-        }
-        return accepted_words(draft, reply, Some(*source), profile, &checked);
+    // When some listeners have no shared view, propose a way to communicate
+    // instead of importing a private observation or inventing a prop. Even
+    // accepting this proposal still takes a separate turn.
+    if !matches!(verb.as_str(), "describe" | "explain") {
+        return None;
     }
-    None
+    let subject = ready
+        .split_once(' ')?
+        .1
+        .trim_end_matches('.')
+        .trim_end_matches(" now");
+    let moves = [
+        "raise one hand",
+        "tap my wrist",
+        "nod",
+        "open my fingers",
+        "hum a note",
+        "lift my chin",
+        "say it aloud",
+    ];
+    let timing = [
+        "once",
+        "twice",
+        "on the next beat",
+        "and wait for a nod",
+        "when you're ready",
+    ];
+    let prompt=format!("As {}, {} The group asks you to {}. Decide whether to suggest a gesture or sound, ask for clarification, or decline. Select how you would do it. No one has acted yet.",who,scene.own_persona,json!(ready));
+    let schema = json!({"type":"object","additionalProperties":false,"required":["idea","method","timing"],"properties":{
+        "idea":{"enum":["suggest","clarify","decline"]},
+        "method":{"enum":moves},
+        "timing":{"enum":timing}
+    }});
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        schema: Some(schema),
+        max_tokens: 84,
+    })
+    .ok()?;
+    let answer: Value = serde_json::from_str(&raw).ok()?;
+    let reply = match answer["idea"].as_str()? {
+        "suggest" => {
+            let method = answer["method"].as_str()?;
+            let when = answer["timing"].as_str()?;
+            if !moves.contains(&method) || !timing.contains(&when) {
+                return None;
+            }
+            format!("For {subject}, I could {method} {when}. Would that work?")
+        }
+        "clarify" => format!("What part of {subject} should I start with?"),
+        "decline" => format!("I'd rather leave {subject} for another time."),
+        _ => return None,
+    };
+    accepted_words(draft, reply, Some(*source), profile, &checked)
 }
 
 pub(super) fn interpret(

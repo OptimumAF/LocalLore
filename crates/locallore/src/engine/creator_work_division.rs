@@ -507,7 +507,6 @@ impl Engine {
 
     /// Only a proposal. A short refusal additionally requires the exact
     /// question on the immediately preceding shared receipt at validation.
-
     pub fn stand_down_reply(role: &WorkDivisionView, draft: &str) -> Option<[String; 2]> {
         if role.step != "accept"
             || role.answer.is_empty()
@@ -5645,7 +5644,7 @@ pub(super) fn accept(
     {
         return Err(Error::Rule);
     }
-    let (kind, title) = stage_meta(&r.step).ok_or(Error::Rule)?;
+    let (kind, mut title) = stage_meta(&r.step).ok_or(Error::Rule)?;
     let lower = normalized(line);
     let mut rec = if let Some(id) = r.source {
         let visible = engine
@@ -5709,7 +5708,8 @@ pub(super) fn accept(
             && Engine::stand_down_reply(&visible, original)
                 .is_some_and(|lines| lines.iter().any(|l| l == line));
         match (r.step.as_str(), visible.step.as_str()) {
-            ("decline", "accept") if signal_decision || released => {}
+            ("decline", "accept") if released => title = "Task called off",
+            ("decline", "accept") if signal_decision => {}
             ("accept" | "counter" | "decline", "counter") if is_helper => {}
             ("carry", "accept") if is_helper && visible.recipient_here => {}
             ("choose", "carry") if visible.recipient_here => {}
@@ -6109,6 +6109,10 @@ pub(super) fn accept(
         ),
         "choose" => format!("{} has answered. Decide how to respond.", rec.speaker),
         "counter" => format!("Decide whether {}'s terms work for you.", rec.helper),
+        "decline" if title == "Task called off" => format!(
+            "You asked {} to stand down. What would you like to do instead?",
+            rec.helper
+        ),
         "decline" => format!("{} declined. How would you like to proceed?", rec.helper),
         _ => "Decide what you want to do next.".into(),
     };

@@ -588,19 +588,24 @@ pub(super) fn pending_answer(
         let (label, expected) = if step == "perform" {
             ("Show the agreed signal", "Role carried out")
         } else if releasing {
-            ("Call off the agreed task", "Role declined")
+            ("Call off the agreed task", "Task called off")
         } else {
             ("Leave the signal out", "Role declined")
         };
-        return (preview(&text, label).as_deref() == Some(expected)).then(|| {
-            CreatorInterpretation::LocalModel {
+        if preview(&text, label).as_deref() == Some(expected) {
+            return Some(CreatorInterpretation::LocalModel {
                 candidate: CreatorActionCandidate {
                     text,
                     label: label.into(),
                 },
                 model_profile: profile.into(),
-            }
-        });
+            });
+        }
+        // The engine may see that a bare "no" has lost its referent.
+        // Ask about this specific job without changing it.
+        if !releasing {
+            return None;
+        }
     }
     let [acceptance, _] = own_offer(task, &role.helper);
     let part = acceptance.strip_prefix("I will ")?;
@@ -619,9 +624,10 @@ pub(super) fn pending_answer(
             .strip_prefix(p)
             .is_some_and(|s| s == task.trim_end_matches(['.', '!']).to_lowercase())
     });
-    let lines = if cancellation_question {
-        Engine::confirm_current_job(role)
-    } else if open_scene::improv::rethinking(draft) && !draft.contains('?') {
+    let lines = if releasing
+        || cancellation_question
+        || (open_scene::improv::rethinking(draft) && !draft.contains('?'))
+    {
         Engine::confirm_current_job(role)
     } else if matches!(
         assent.as_str(),

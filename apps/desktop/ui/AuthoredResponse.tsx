@@ -64,6 +64,7 @@ const accountSourceLabel: Record<string, string> = {
     "Work account": "Read the exchange they heard",
     "Visual cue recalled": "Read the cue count",
     "Role carried out": "Read the agreement",
+    "Task called off": "Read the agreement",
     "Role declined": "Read the offer",
     "Recalls the player’s view": "Read the earlier account",
     "What the duty established": "Read the duty record",

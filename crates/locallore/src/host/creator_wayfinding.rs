@@ -712,6 +712,8 @@ impl Host {
                 || lower.contains('“')
                 || ![
                     "i can ",
+                    "i can't ",
+                    "i cannot ",
                     "i could ",
                     "i would ",
                     "we could ",

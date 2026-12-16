@@ -261,6 +261,100 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
 
 /// Only an explicitly proposed pose can use this reading. Keep the
 /// automatic recorder unchanged when old turns are replayed.
+// A path shown with a bare hand conveys the shape, not a mark on an
+// object. Require a proposal for the exact pose, so existing speech-only
+// receipts and questions never acquire a demonstration during replay.
+fn air_path(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, article, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    let past = match verb.as_str() {
+        "trace" => "traced",
+        "draw" => "drew",
+        "sketch" => "sketched",
+        "outline" => "outlined",
+        _ => return None,
+    };
+    if !matches!(article.as_str(), "a" | "an" | "the") {
+        return None;
+    }
+    let split = rest.iter().position(|s| s == "with")?;
+    let (shape, tool) = rest.split_at(split);
+    let shape = shape
+        .strip_suffix(&["in".into(), "the".into(), "air".into()])
+        .unwrap_or(shape);
+    let tool = tool
+        .strip_suffix(&["in".into(), "the".into(), "air".into()])
+        .unwrap_or(tool);
+    let [_, own, hand @ ..] = tool else {
+        return None;
+    };
+    if own != "my"
+        || !matches!(
+            hand.join(" ").as_str(),
+            "finger"
+                | "index finger"
+                | "fingertip"
+                | "forefinger"
+                | "hand"
+                | "thumb"
+                | "palm"
+                | "two fingers"
+        )
+    {
+        return None;
+    }
+    let (outline, modifiers) = shape.split_last()?;
+    if modifiers.len() > 2
+        || !modifiers.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "slow"
+                    | "quick"
+                    | "small"
+                    | "wide"
+                    | "broad"
+                    | "narrow"
+                    | "long"
+                    | "short"
+                    | "large"
+                    | "tiny"
+                    | "gentle"
+                    | "sharp"
+                    | "little"
+                    | "smooth"
+                    | "upward"
+                    | "downward"
+            )
+        })
+        || !matches!(
+            outline.as_str(),
+            "arc"
+                | "curve"
+                | "line"
+                | "circle"
+                | "loop"
+                | "spiral"
+                | "zigzag"
+                | "wave"
+                | "square"
+                | "triangle"
+                | "cross"
+                | "oval"
+                | "path"
+                | "shape"
+        )
+    {
+        return None;
+    }
+    Some(format!(
+        "you {past} {article} {} with your {}",
+        shape.join(" "),
+        hand.join(" ")
+    ))
+}
+
 fn situated_gesture(clause: &str) -> Option<String> {
     let (site, action) = clause.trim().split_once(',')?;
     let terms: Vec<_> = words(site).collect();
@@ -1256,6 +1350,7 @@ impl Engine {
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
             .or_else(|| physical_clauses(text, situated_gesture))
+            .or_else(|| physical_clauses(text, air_path))
     }
     fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)

@@ -447,12 +447,21 @@ pub(super) fn interpret(
     {
         let (source, _, offer) = heard?;
         let idea = offer.split(['.', '?', '!']).next()?.trim();
-        let replies = [
-            format!("I said “{idea}”. That's an idea, not a result. What should we watch for?"),
-            format!("We discussed “{idea}”. Do you want to try it together and see?"),
-            format!("I can tell you what I proposed: “{idea}”. I can't say how it turned out."),
-        ];
-        let prompt = format!("As {} ({}) answer {}. You suggested a method. There is no witnessed result. Choose how to respond.",scene.speaker,scene.disposition,json!(draft));
+        let blocked = idea.to_lowercase().replace('’', "'");
+        let replies = if blocked.starts_with("i can't ") || blocked.starts_with("i cannot ") {
+            [
+                format!("I said “{idea}”. That's what stopped me. Could we change that part?"),
+                format!("I can only tell you the problem: “{idea}”. What could we try instead?"),
+                format!("“{idea}” was my objection. I don't have a result for you."),
+            ]
+        } else {
+            [
+                format!("I said “{idea}”. That's an idea, not a result. What should we watch for?"),
+                format!("We discussed “{idea}”. Do you want to try it together and see?"),
+                format!("I can tell you what I proposed: “{idea}”. I can't say how it turned out."),
+            ]
+        };
+        let prompt = format!("As {} ({}) answer {}. You discussed a method. There is no witnessed result. Choose how to respond.",scene.speaker,scene.disposition,json!(draft));
         let answer = select_scene_fact(&replies, prompt, &mut generate)?;
         return accepted_words(draft, answer.clone(), Some(*source), profile, &checked);
     }

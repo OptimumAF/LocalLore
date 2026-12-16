@@ -111,3 +111,7 @@ The character and byte limits both apply. Use one line per text field with singl
 **Check the edition before publishing a revision.** You can use an earlier edition as your source. Preview shows the next edition based on the copies in My Titles. Existing campaigns stay with the edition they started from.
 
 Legacy and edition-only files retain format versions 1 and 2. Files with a public creator ID use version 3. A story with earlier-ending links uses version 4. Each link records the canonical public source title-file identity, an authored ending ID and a target alternate opening ID. For a source with publication metadata, the link also records its title ID and edition number. Legacy source titles use the exact title-file identity. To share with a reader that supports only the earlier formats, publish a separate edition without any earlier-ending links. The recipient can still choose its default or alternate openings. Catalog publication metadata is separate from story dialogue, private player identity and file locations.
+
+### Carry a plan past a visit
+
+You can tell a companion who you want to help and ask them to try a method in the same message. A suggestion leaves the result open. Ask what they actually tried or offer a different approach. When the visit was your only goal, Library can use your stated purpose or the question you asked while demonstrating a cue. An independently chosen goal stays in place.

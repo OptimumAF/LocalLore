@@ -563,6 +563,8 @@ pub fn project_with_suggestion(
     let mut latest_division = None;
     let mut player_parts = BTreeMap::new();
     let mut lead = None;
+    let mut stated_aim = None;
+    let mut demonstrated_idea = None;
     let mut prior_evidence: Option<(u64, String)> = None;
     let goal_words: BTreeSet<_> = goal
         .into_iter()
@@ -606,6 +608,31 @@ pub fn project_with_suggestion(
             let Effect::CreatorDialogue(turn) = event.outcome() else {
                 continue;
             };
+            // Project the purpose from the player's words, never generated dialogue
+            // or the interpreted wire. A cue question is only a fallback when
+            // the player has not already told us why they are doing this.
+            if goal.is_some_and(|g| event.sequence() > g.source) {
+                if let Some(input) = receipt.request().intent.original_input() {
+                    if let Some(aim) =
+                        crate::host::creator_voice::WayfindingScene::stated_outcome(input)
+                    {
+                        stated_aim = Some(aim);
+                    }
+                    if turn.gameplay.iter().any(|e| e.demonstration.is_some()) {
+                        if let Some(question) = input
+                            .split_inclusive(['.', '!', '?', '\n'])
+                            .map(|s| s.trim().trim_start_matches(['“', '”', '"']))
+                            .find(|s| {
+                                s.ends_with('?')
+                                    && (6..=160).contains(&s.chars().count())
+                                    && s.split_whitespace().count() >= 5
+                            })
+                        {
+                            demonstrated_idea = Some(question);
+                        }
+                    }
+                }
+            }
             for effect in &turn.gameplay {
                 if effect.kind == CreatorGameplayKind::GoalAbandoned
                     && goal.is_some_and(|g| g.source == effect.source)
@@ -881,9 +908,14 @@ pub fn project_with_suggestion(
                             .filter_map(|id| state.actors.get(id).map(|a| a.name.as_str()))
                             .collect();
                         let text = if let Some(movement) = &effect.demonstration {
-                            let observers: Vec<_> = event
-                                .witnesses()
-                                .iter()
+                            let observers: Vec<_> =
+                                crate::player_presentation_v2::player_action_witnesses(
+                                    player,
+                                    speaker,
+                                    audience,
+                                    event.witnesses(),
+                                )
+                                .into_iter()
                                 .filter(|id| *id != player)
                                 .filter_map(|id| {
                                     state.actors.get(id).map(|actor| actor.name.as_str())
@@ -1756,12 +1788,18 @@ pub fn project_with_suggestion(
     // Only the invitation itself can have created this implicit goal.
     // Preserve any independently stated goal, even if the same person joined.
     let visiting = player_focus.and_then(|(direction, goal)| {
-        let (id, partner) = direction.partners.iter().find(|(id, partner)| {
-            partner.source == goal.source
-                && partner.terms == goal.title
-                && &partner.location == location
-                && engine.visiting_companion(id)
-        })?;
+        let (id, partner) = direction
+            .partners
+            .iter()
+            .find(|(_, partner)| partner.source == goal.source && partner.terms == goal.title)?;
+        if goal.status == CreatorGoalStatus::Active {
+            if let Some(aim) = stated_aim.or(demonstrated_idea) {
+                return Some(aim.to_owned());
+            }
+        }
+        if &partner.location != location || !engine.visiting_companion(id) {
+            return None;
+        }
         let companion = &state.actors.get(id)?.name;
         let purpose = partner
             .terms

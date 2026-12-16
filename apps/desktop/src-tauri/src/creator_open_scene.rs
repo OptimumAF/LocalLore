@@ -1142,25 +1142,27 @@ pub(super) fn propose(
     } else {
         ""
     };
-    let purpose = if retiring_tactic || elapsed_interval || performs_display || speech {
-        ""
-    } else {
-        explicit.unwrap_or_else(|| {
-            if scene.agreed_player_attempt
-                || draft.contains('?')
-                || matches!(act, Act::Wait | Act::Delegate | Act::Finish)
-            {
-                ""
-            } else {
-                let purpose = quotes_from(draft, &proposed.purpose, 160);
-                if purpose.split_whitespace().count() >= 2 {
-                    purpose
-                } else {
+    let stated = WayfindingScene::stated_outcome(draft);
+    let purpose =
+        if stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
+            ""
+        } else {
+            explicit.unwrap_or_else(|| {
+                if scene.agreed_player_attempt
+                    || draft.contains('?')
+                    || matches!(act, Act::Wait | Act::Delegate | Act::Finish)
+                {
                     ""
+                } else {
+                    let purpose = quotes_from(draft, &proposed.purpose, 160);
+                    if purpose.split_whitespace().count() >= 2 {
+                        purpose
+                    } else {
+                        ""
+                    }
                 }
-            }
-        })
-    };
+            })
+        };
     let terms = draft
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| s.len() > 3)
@@ -1206,7 +1208,9 @@ pub(super) fn propose(
     {
         act = Act::Respond;
     }
-    let subject = if let Some(question) = question {
+    let subject = if let Some(aim) = stated {
+        draft.trim()[aim.len()..].trim_start_matches(['.', ';', '!', ' ', '\n'])
+    } else if let Some(question) = question {
         question
     } else if !detail.is_empty() {
         detail
@@ -1236,6 +1240,7 @@ pub(super) fn propose(
     let schema = json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":185}},"required":["reply"]});
     let prompt=format!("Roleplay as {} at {}. Your motive: {}. Earlier shared observation: {}.{recall} The player writes {}. Reply to the player about {}. {} Give one or two short first-person spoken sentences. Guess honestly instead of claiming what an absent person sees. Do not restate the player's line or write stage directions. Write only your reply, like a text message.",json!(scene.speaker),json!(scene.here),json!(scene.disposition),json!(chosen),json!(draft),json!(subject),task);
     let mut line = None;
+    let mut correction = String::new();
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
@@ -1243,7 +1248,7 @@ pub(super) fn propose(
             let prior = acknowledgment.as_ref().map_or_else(String::new, |line| {
                 format!(" Earlier shared exchange: {}.{recall}", json!(line))
             });
-            format!("Write the first-person dialogue of {} alone.{prior} Player says {}. Subject: {}. {} Answer with your own view, a counteroffer, or an honest uncertainty. Include what YOU are willing to do. No repetition or narration. Respond in the reply field.",json!(scene.speaker),json!(draft),json!(subject),task)
+            format!("Write the first-person dialogue of {} alone.{prior} {correction} Player says {}. Subject: {}. {} Answer with your own view, a counteroffer, or an honest uncertainty. Include what YOU are willing to do. No repetition or narration. Respond in the reply field.",json!(scene.speaker),json!(draft),json!(subject),task)
         };
         let result = generate(Generation {
             role: Role::Narrator,
@@ -1253,6 +1258,10 @@ pub(super) fn propose(
         })
         .ok()?;
         if let Some(spoken) = spoken_line(&result, draft, scene) {
+            if let Some(object) = scene.unsupported_object(draft, &spoken) {
+                correction = format!("No shared evidence establishes {object:?}. Use only these shared facts: {}. If a prop is missing ask whether it is available.", json!(scene.evidence));
+                continue;
+            }
             if (act != Act::Delegate || !retained_by_player(draft, &spoken))
                 && (!matches!(act, Act::Observe | Act::Respond)
                     || supported_visible_position(&spoken, scene, draft))

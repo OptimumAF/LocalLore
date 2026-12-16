@@ -126,7 +126,7 @@ fn timed_arrival(events: &[AcceptedEvent]) -> Option<(&str, &str, u64)> {
     })
 }
 
-fn player_action_witnesses<'a>(
+pub(crate) fn player_action_witnesses<'a>(
     player: &'a str,
     speaker: &'a str,
     audience: &'a BTreeSet<String>,

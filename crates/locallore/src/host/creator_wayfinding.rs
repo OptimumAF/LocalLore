@@ -14,6 +14,8 @@ pub struct CreatorDialoguePreview {
 
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct WayfindingScene {
+    #[serde(skip)]
+    pub(super) known_terms: BTreeSet<String>,
     pub speaker: String,
     pub disposition: String,
     pub here: String,
@@ -127,6 +129,8 @@ pub struct WayfindingScene {
     pub mentioned_tasks: Vec<String>,
     #[serde(skip)]
     pub personal_words: Option<(u64, String, String)>,
+    #[serde(skip)]
+    pub pending_suggestion: bool,
     #[serde(skip)]
     pub witnessed_prompt: Option<String>,
     #[serde(skip)]
@@ -584,8 +588,13 @@ impl Host {
         // current listeners must also have witnessed that exact line.
         let question_for_me = engine.receipts().last().and_then(|receipt| {
             let event = receipt.events().last()?;
-            let Effect::Said(line) = event.outcome() else { return None };
-            if !shared(event) || line.speaker == speaker || !engine.visiting_companion(&line.speaker) {
+            let Effect::Said(line) = event.outcome() else {
+                return None;
+            };
+            if !shared(event)
+                || line.speaker == speaker
+                || !engine.visiting_companion(&line.speaker)
+            {
                 return None;
             }
             let (address, question) = line.text.split_once(',')?;
@@ -695,6 +704,17 @@ impl Host {
                 engine.shared_personal_words(&audience)
             }
         };
+        // A response to words is tagged Performed for the act of speaking.
+        // It says nothing about whether the suggested work took place.
+        let pending_suggestion = personal_words.as_ref().is_some_and(|(source,who,line)| {
+            who == &character.speaker && ["i can ", "i could ", "i would ", "we could ", "i'd ", "i'm ready to "].iter()
+                .any(|p| line.to_lowercase().starts_with(p))
+                && !engine.receipts().iter().rev().flat_map(|r| r.events().iter().rev())
+                    .take_while(|e|e.sequence() > *source)
+                    .filter(|e|shared(e))
+                    .any(|e| matches!(e.outcome(),Effect::CreatorDialogue(fx) if
+                        fx.gameplay.iter().any(|g| !matches!(g.kind, crate::engine::CreatorGameplayKind::Lead | crate::engine::CreatorGameplayKind::Proposed))))
+        });
         let witnessed_prompt = personal_words.as_ref().and_then(|(source, _, _)| {
             let receipt = engine.receipts().iter().find(|r| {
                 r.events()
@@ -711,6 +731,7 @@ impl Host {
             })
         });
         Ok(WayfindingScene {
+            known_terms: character.shared_vocabulary,
             speaker: character.speaker,
             disposition: character.persona.unwrap_or_default(),
             reported_preference: engine
@@ -736,6 +757,7 @@ impl Host {
                 .or_else(|| witnessed_placement(engine, speaker, here, &audience, draft)),
             observation_under_constraint: character.observation_under_constraint,
             personal_words,
+            pending_suggestion,
             witnessed_prompt,
             // The speaker can use their own public character sheet before
             // every listener has seen it. This excludes confidences and
@@ -1180,6 +1202,27 @@ impl WayfindingScene {
             return false;
         };
         retires_tactic(goal, draft)
+    }
+
+    /// In a mixed turn, "I want [someone] to ... . [request]" explains
+    /// why we are trying something. It does not cancel an existing job.
+    pub fn stated_outcome(draft: &str) -> Option<&str> {
+        let (aim, request) = draft.trim().split_once(['.', '!', ';', '\n'])?;
+        let aim = aim.trim();
+        if request.trim().is_empty() || aim.contains(['?', '“', '"']) || aim.chars().count() > 160
+        {
+            return None;
+        }
+        let lower = aim.to_ascii_lowercase();
+        let target = ["i want ", "i'd like ", "i’d like ", "i need "]
+            .into_iter()
+            .find_map(|p| lower.strip_prefix(p))?;
+        let (who, what) = target.split_once(" to ")?;
+        (!who.starts_with("to ")
+            && who != "you"
+            && !who.trim().is_empty()
+            && !what.trim().is_empty())
+        .then_some(aim)
     }
 
     pub fn has_player_goal(&self) -> bool {

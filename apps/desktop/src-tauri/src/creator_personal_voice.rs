@@ -351,6 +351,33 @@ pub(super) fn interpret(
         }
     }
     let heard = scene.personal_words.as_ref();
+    // A leading question can assume an attempt. Answer from the shared
+    // proposal, not that assumption. Leave real trials to their result path.
+    if scene.pending_suggestion
+        && draft.contains('?')
+        && has(&["you", "it", "that"])
+        && has(&[
+            "happened",
+            "worked",
+            "tried",
+            "attempted",
+            "result",
+            "outcome",
+            "went",
+        ])
+        && !has(&["if", "would", "could", "suppose", "might"])
+    {
+        let (source, _, offer) = heard?;
+        let idea = offer.split(['.', '?', '!']).next()?.trim();
+        let replies = [
+            format!("I said “{idea}”. That's an idea, not a result. What should we watch for?"),
+            format!("I haven't tried that yet. “{idea}” was my suggestion. Do you want to try it together?"),
+            format!("I can tell you what I proposed: “{idea}”. I can't say how it turned out."),
+        ];
+        let prompt = format!("As {} ({}) answer {}. You suggested a method. There is no witnessed result. Choose how to respond.",scene.speaker,scene.disposition,json!(draft));
+        let answer = select_scene_fact(&replies, prompt, &mut generate)?;
+        return accepted_words(draft, answer.clone(), Some(*source), profile, &checked);
+    }
     if !asks || !(expresses || heard.is_some() && draft.contains('?')) {
         return None;
     }
@@ -432,8 +459,19 @@ pub(super) fn interpret(
     let line = if let Some((_, who, words)) = other.filter(|_| asks_to_revoice) {
         witness_voice::answer(scene, draft, who, words, &mut generate)?
     } else {
-        let raw = generate(generation).ok()?;
-        let first = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+        let mut request = generation;
+        let mut first = None;
+        for _ in 0..2 {
+            let raw = generate(request.clone()).ok()?;
+            let spoken = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+            if let Some(object) = scene.unsupported_object(draft, &spoken) {
+                request.prompt.push_str(&format!(" There is no source for {object:?}. Use only the shared evidence {} and this question. Admit uncertainty if needed.",json!(scene.evidence)));
+                continue;
+            }
+            first = Some(spoken);
+            break;
+        }
+        let first = first?;
         if let Some((_, who, words)) =
             other.filter(|(_, _, words)| witness_voice::same_statement(words, &first))
         {

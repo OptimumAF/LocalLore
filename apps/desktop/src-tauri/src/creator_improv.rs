@@ -310,33 +310,38 @@ pub(in super::super) fn answer(
             .filter(|(name, _)| scene.speaker.starts_with(name.trim()))
             .map_or(draft, |(_, rest)| rest.trim())
     };
-    let prompt = if !explicit || excerpt.is_some_and(|s| s.ends_with('?')) {
-        // The quoted question is a direction, not a line to copy. Keep the
-        // surrounding action as context without making the named listener
-        // into the character who is supposed to be speaking.
-        let ask = excerpt.filter(|s| s.ends_with('?')).unwrap_or(draft);
-        format!("Write one surprising line for the visitor's imaginary scene. Earlier line: {}. Full context: {}. Request: {}. Put an impossible, funny image into the action. Give actual dialogue when requested. Make something happen now. Only one sentence, no preamble.", json!(seed), json!(draft), json!(ask))
+    // Don't hand the model a question as both the seed and the answer.
+    // In particular, tiny models can copy an entire stage direction if it
+    // appears twice. Keep the line to perform separate from the instruction.
+    let question = excerpt.filter(|s| s.ends_with('?'));
+    let request = question.unwrap_or_else(|| {
+        draft
+            .trim_end_matches(['.', '!', '?'])
+            .rsplit(['.', '!', '?', '\n'])
+            .next()
+            .map(str::trim)
+            .unwrap_or(draft)
+    });
+    let prompt = if !explicit || question.is_some() {
+        let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
+        format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Give a vivid answer in one short line. Invent an unexpected detail. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
-    let schema = json!({"type":"object","additionalProperties":false,
-        "properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{6,132}[.!?]$"#}},"required":["reply"]});
-    let schema = if explicit {
-        schema
-    } else {
-        let pattern = if excerpt.is_some_and(|s| s.ends_with('?')) {
-            r#"^(I |I'm |I’m |My |We |Let |Look |Come |Welcome |Watch |Hold |Don't |You )[^“”"*.!?\n]{6,96}[.!?]$"#
+    for retry in [false, true] {
+        let (prompt, pattern) = if retry {
+            // Use a different task on retry. Re-running the same instruction
+            // with a low-temperature worker can produce the identical echo.
+            (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(request)),
+             r#"^(Suddenly |Instead |Then |My |Look |We |Even |Imagine |Right |The |Out |What |Welcome |Here |Oops)[^“”"*.!?\n]{6,94}[.!?]$"#)
         } else {
-            r#"^(The |A |An |I |My |We |Suddenly |Instead |Then |It )[^“”"*.!?\n]{6,100}[.!]$"#
+            (prompt.clone(), r#"^[^“”"*.!?\n]{6,122}[.!?]$"#)
         };
-        json!({"type":"object","additionalProperties":false,
-            "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})
-    };
-    for pass in ["", " Try a different idea and keep it very short."] {
         let result = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("{prompt}{pass} Write only the line in reply."),
-            schema: Some(schema.clone()),
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})),
             max_tokens: 75,
         })
         .ok()?;
@@ -393,10 +398,10 @@ fn choose_reply(
 ) -> Option<String> {
     let raw = generate(Generation{
         role: Role::Narrator, max_tokens: 52,
-        prompt:format!("{context} Choose your spoken reaction as {}. Your priorities: {}",scene.speaker,scene.disposition),
-        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"enum":options}},"required":["reply"]})),
+        prompt:format!("{context} Choose the index of your spoken reaction as {}. Your priorities: {}. Options, counting from zero: {}",scene.speaker,scene.disposition,json!(options)),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"integer","minimum":0,"maximum":options.len().checked_sub(1)?}},"required":["reply"]})),
     }).ok()?;
     let parsed: Value = serde_json::from_str(&raw).ok()?;
-    let choice = parsed["reply"].as_str()?;
-    options.contains(&choice).then(|| wire(draft, choice))?
+    let choice = usize::try_from(parsed["reply"].as_u64()?).ok()?;
+    wire(draft, options.get(choice)?)
 }

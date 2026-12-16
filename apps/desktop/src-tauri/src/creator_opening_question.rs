@@ -1542,7 +1542,10 @@ fn opening_placement_account<'a>(
             if let Some((actor, verb, location)) =
                 named_opening_placement(sentence, target, asked_place)
             {
-                let options = if at_opening {
+                let options = if placement_actor_matches(speaker, actor) {
+                    let when = if at_opening { "" } else { " at the start" };
+                    [format!("I {verb} it {location}{when}."), format!("That was me{when}.")]
+                } else if at_opening {
                     [
                         format!("{actor} {verb} it {location}."),
                         format!("That was {actor}."),

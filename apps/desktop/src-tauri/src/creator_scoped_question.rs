@@ -85,12 +85,12 @@ fn considered_advice(
     action: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prompt=format!("You are {}. {} At {}. Your view: {}. Shared facts: {}. Recent conversation: {}. Visitor: {}. Is the evidence sufficient to {}? Decide whether to advise waiting, suggest a reversible option, or support the idea subject to checking. Write a specific next step in your own voice. Use a visible detail or someone who can answer. No new objects, conclusions, agreements or acts. Begin with I'd, Could we, or Let's.",
-        scene.speaker, scene.own_persona, scene.here, json!(scene.opening_evidence),json!(scene.evidence),json!(scene.recent),json!(draft),json!(action));
+    let prompt=format!("You are {}. {} Situation: {}. Facts you can use: {}. Recent words: {}. Question: {}. They are weighing the evidence for a choice. Decide whether they should wait, leave the choice reversible, or check first. Propose one concrete way to learn what the evidence means. Mention a person, object or place FROM THE SCENE. Do not discuss availability, repeat their decision or invent facts. Speak directly, as one short suggestion.",
+        scene.speaker, scene.own_persona, json!(scene.opening_evidence),json!(scene.evidence),json!(scene.recent),json!(draft));
     let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:92,
         schema:Some(json!({"type":"object","additionalProperties":false,"required":["stance","text"],
             "properties":{"stance":{"enum":["wait","provisional","check"]},
-            "text":{"type":"string","pattern":r"^(I'd |Could we |Let's )[A-Za-z][^.!?\n]{10,118}[.?]$"}}}))}).ok()?;
+            "text":{"type":"string","pattern":r"^(I'd |Could we |Let's )(ask|look|compare|check|try|test|show|watch|listen|find|see|take|hear|read|give|have|let|put|start|speak|follow) [^.!?\n]{9,118}[.?]$"}}}))}).ok()?;
     let response: Value = serde_json::from_str(&raw).ok()?;
     let stance = match response["stance"].as_str()? {
         "wait" => "I wouldn't act on that alone.",
@@ -106,19 +106,30 @@ fn considered_advice(
         || !spoken_question::displayable_speech(&line, &scene.own_persona)
         || scene.unsupported_object(draft, &line).is_some()
         || scene.assigns_self_as_other(&line)
-        || lower.contains("prop ")
+        || [
+            "availability",
+            "available",
+            "whether it is free",
+            "sufficient",
+            "the evidence",
+            "the prop",
+            "the situation",
+            "the decision",
+        ]
+        .iter()
+        .any(|term| lower.contains(term) && !draft.to_lowercase().contains(term))
         || lower.contains("already ")
     {
         return None;
     }
     let named = named_parties::tokens(&line);
     let sources = named_parties::tokens(&format!(
-        "{} {} {} {}",
-        draft,
+        "{} {} {}",
         scene.opening_evidence.as_deref().unwrap_or(""),
         scene.evidence.join(" "),
         scene.recent.join(" ")
     ));
+    let target = named_parties::tokens(action);
     if !named.iter().any(|w| {
         w.len() >= 4
             && !matches!(
@@ -136,8 +147,23 @@ fn considered_advice(
                     | "could"
                     | "would"
                     | "should"
+                    | "give"
+                    | "show"
+                    | "look"
+                    | "check"
+                    | "want"
+                    | "please"
+                    | "make"
+                    | "does"
+                    | "they"
+                    | "their"
+                    | "might"
+                    | "hear"
+                    | "first"
+                    | "start"
             )
             && sources.contains(w)
+            && !target.contains(w)
     }) {
         return None;
     }

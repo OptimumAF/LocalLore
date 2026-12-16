@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,7 +19,8 @@ import desktop_vulkan_worker as vulkan
 SCRIPTS = Path(__file__).resolve().parent
 PACKAGE = runpy.run_path(str(SCRIPTS / "desktop-package.py"))["build"].__globals__
 ASSEMBLE = runpy.run_path(str(SCRIPTS / "assemble-free-windows.py"))["assemble"]
-STEAM = runpy.run_path(str(SCRIPTS / "stage-steam.py"))["stage"]
+STAGING = runpy.run_path(str(SCRIPTS / "stage-steam.py"))
+STEAM = STAGING["stage"]
 GUI = runpy.run_path(str(SCRIPTS / "desktop_package_fixture.py"))["gui_executable_header"]
 CPU = b"MZ synthetic pinned CPU worker"
 GPU = b"MZ synthetic approved Vulkan worker"
@@ -71,6 +73,91 @@ class VulkanPackageTests(unittest.TestCase):
         if not cpu_only:
             files.update({vulkan.WORKER: GPU, vulkan.CHECKSUM: vulkan.checksum_bytes(APPROVED)})
         return self.seal(files, None if cpu_only else APPROVED)
+
+    def standalone(self):
+        model = self.root / "default.gguf"
+        model.write_bytes(b"model")
+        profile = runpy.run_path(str(SCRIPTS / "stage-default-model.py"))
+        profile.update(MODEL_BYTES=5, MODEL_HASH=SHA(b"model"))
+        base = self.archive(self.root / "base.zip", self.files(cpu_only=True))
+        standalone = self.root / "standalone.zip"
+        with patch.object(runpy, "run_path", side_effect=[PACKAGE, profile]):
+            ASSEMBLE(base, model, standalone)
+        return standalone
+
+    def test_standalone_verification_outputs_receipt_without_staging(self):
+        package = self.standalone()
+        before = package.read_bytes()
+        initial_paths = set(self.root.iterdir())
+        command = [sys.executable, "-B", str(SCRIPTS / "stage-steam.py"), str(package), "--verify-standalone",
+                   "--source-commit", "a" * 40, "--sha256", SHA(before)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with ZipFile(package) as archive:
+            self.assertEqual(json.loads(result.stdout), {"format": "locallore-standalone-verify-v1",
+                "edition": "standalone", "source_commit": "a" * 40, "sha256": SHA(before),
+                "files": len(archive.infolist()), "uncompressed_bytes": sum(e.file_size for e in archive.infolist()),
+                "extraction_verified": False})
+        self.assertEqual(package.read_bytes(), before)
+        self.assertEqual(set(self.root.iterdir()), initial_paths)
+        for option, error in (("--sha256", "ZIP hash mismatch"), ("--source-commit", "source commit mismatch")):
+            bad = command.copy()
+            index = bad.index(option) + 1
+            bad[index] = "b" * len(bad[index])
+            result = subprocess.run(bad, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(error, result.stderr)
+            self.assertFalse(result.stdout)
+
+    def test_standalone_verification_rejects_altered_or_unapproved_members(self):
+        with ZipFile(self.standalone()) as archive:
+            original = {name: archive.read(name) for name in archive.namelist()}
+        model = STAGING["MODEL"]
+        for name, replacement, sealed, error in (
+            ("LocalLore Desktop.exe", b"tampered", False, "program manifest mismatch"),
+            (model, b"altered model", True, "model differs from pinned CPU profile"),
+            ("Player Data/profile.json", b"private", True, "unexpected depot content"),
+            ("runtime/Profile-v1.json", b"duplicate", True, "duplicate Windows member"),
+            ("Runtime/models/extra", b"case alias", True, "case-conflicting Windows directory"),
+            ("LocalLore.portable", b"changed marker", False, "invalid portable marker"),
+            ("runtime/models/LICENSE-Qwen.txt", None, True, "licensed default model"),
+            ("Stories/The Last Seat Under Saturn.locallore-title", b"changed title", True, "embedded shelf"),
+        ):
+            with self.subTest(name=name):
+                files = original.copy()
+                if replacement is None:
+                    del files[name]
+                else:
+                    files[name] = replacement
+                if sealed:
+                    edition = json.loads(files[STAGING["EDITION_MANIFEST"]])
+                    edition["files"] = {path: {"bytes": len(data), "sha256": SHA(data)}
+                        for path, data in files.items() if path != STAGING["EDITION_MANIFEST"]}
+                    files[STAGING["EDITION_MANIFEST"]] = PACKAGE["encode"](edition)
+                with ZipFile(self.archive(self.root / "changed.zip", files)) as archive:
+                    with self.assertRaisesRegex(ValueError, error):
+                        STAGING["validate_content"](archive, expected_source="a" * 40)
+
+    def test_standalone_verification_compares_a_clean_extraction(self):
+        package = self.standalone()
+        extraction = self.root / "extracted"
+        with ZipFile(package) as archive:
+            archive.extractall(extraction)
+            _, files = STAGING["validate_content"](archive)
+            receipt = archive.read(STAGING["EDITION_MANIFEST"])
+        verify = STAGING["verify_extraction"]
+        verify(extraction, files)
+        manifest = extraction / STAGING["EDITION_MANIFEST"]
+        manifest.write_bytes(b" " + receipt[1:])
+        with self.assertRaisesRegex(ValueError, "extraction member differs from ZIP: distribution-manifest.json"):
+            verify(extraction, files)
+        manifest.unlink()
+        with self.assertRaisesRegex(ValueError, "missing extraction member: distribution-manifest.json"):
+            verify(extraction, files)
+        manifest.write_bytes(receipt)
+        (extraction / "Player Data").mkdir()
+        with self.assertRaisesRegex(ValueError, "unexpected extraction member: Player Data"):
+            verify(extraction, files)
 
     def test_native_archive_requires_independent_approval_and_exposes_digest(self):
         path = self.archive(self.root / "base.zip", self.files())

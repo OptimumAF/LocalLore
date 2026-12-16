@@ -75,8 +75,8 @@ fn quoted_line(s: &str) -> Option<&str> {
 
 // A line reference without any shared text needs a cue rather than a
 // guess. Don't record this clarification as the start of a new piece.
-pub(in super::super) fn needs_cue(scene: &WayfindingScene, draft: &str) -> bool {
-    if scene.shared_improv.is_some() || !draft.trim().ends_with('?') {
+pub(in super::super) fn needs_cue(_scene: &WayfindingScene, draft: &str) -> bool {
+    if !draft.trim().ends_with('?') {
         return false;
     }
     let lower = draft.to_lowercase();
@@ -86,9 +86,12 @@ pub(in super::super) fn needs_cue(scene: &WayfindingScene, draft: &str) -> bool 
         .collect();
     matches!(words.last(), Some(&"line" | &"verse" | &"lyric"))
         && words.len() <= 7
-        && words
-            .iter()
-            .any(|w| matches!(*w, "last" | "next" | "first" | "opening" | "previous"))
+        && words.iter().any(|w| {
+            matches!(
+                *w,
+                "your" | "last" | "next" | "first" | "opening" | "previous"
+            )
+        })
         && words.iter().all(|w| {
             matches!(
                 *w,
@@ -121,16 +124,34 @@ pub(in super::super) fn answer(
 ) -> Option<String> {
     let prior = scene.shared_improv.as_ref();
     if needs_cue(scene, draft) {
-        return choose_reply(
-            scene,
-            "",
-            draft,
-            &[
-                "Which line do you mean? Give me a few words to start from.",
-                "Where should I pick up? I need a cue.",
-            ],
-            &mut generate,
-        );
+        let request = draft.to_lowercase();
+        if let Some((_, last)) = prior.filter(|_| !request.contains("next")) {
+            if let Some(line) = last.strip_prefix(OFFER) {
+                let quote = line.trim_end_matches('”');
+                return choose_reply(
+                    scene,
+                    "",
+                    draft,
+                    &[
+                        &format!("My line was “{quote}”"),
+                        &format!("I suggested “{quote}”"),
+                    ],
+                    &mut generate,
+                );
+            }
+        }
+        if prior.is_none() {
+            return choose_reply(
+                scene,
+                "",
+                draft,
+                &[
+                    "Which line do you mean? Give me a few words to start from.",
+                    "Where should I pick up? I need a cue.",
+                ],
+                &mut generate,
+            );
+        }
     }
     if chooses_time_passage(draft) {
         return None;
@@ -163,10 +184,35 @@ pub(in super::super) fn answer(
                     | "impersonate"
             )
         });
-    if !explicit && !playful && !mixed && prior.is_none() {
+    let lower = draft.to_lowercase();
+    let last_clause = lower
+        .trim_end_matches(['?', '.', '!'])
+        .rsplit(['.', '!', ';', '\n'])
+        .next()?
+        .trim();
+    let revision = prior.is_some()
+        && [
+            "make ", "give ", "change ", "try ", "swap ", "keep ", "replace ", "another ", "let ",
+        ]
+        .iter()
+        .any(|lead| last_clause.starts_with(lead));
+    let real_question = [
+        "who ",
+        "did ",
+        "what did ",
+        "what was ",
+        "where is ",
+        "where did ",
+        "do you remember ",
+        "should i ",
+        "do i ",
+        "have you ",
+    ]
+    .iter()
+    .any(|lead| last_clause.starts_with(lead));
+    if !explicit && !playful && !revision && (!mixed || real_question) {
         return None;
     }
-    let lower = draft.to_lowercase();
     let excerpt = quoted_line(draft);
     let context = format!(
         "You are {}. Earlier make-believe shared with these listeners: {}. New player turn: {}.",
@@ -197,7 +243,9 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|p| lower.contains(p));
-    let open = if explicit && yielding && excerpt.is_some() {
+    let open = if revision && mixed && !draft.contains('?') && !yielding {
+        false
+    } else if explicit && yielding && excerpt.is_some() {
         true
     } else if explicit && cue && (excerpt.is_some() || prior.is_some()) {
         false
@@ -254,7 +302,7 @@ pub(in super::super) fn answer(
         // surrounding action as context without making the named listener
         // into the character who is supposed to be speaking.
         let ask = excerpt.filter(|s| s.ends_with('?')).unwrap_or(draft);
-        format!("Write the actual punchline or dialogue for a children's performance. Prior line: {}. Setup: {}. Request: {}. Example: What would a sleepy kite say? -> Please tuck me in under the clouds! Example: A goose makes a bad choice -> The goose tried to hatch the moon. Now answer the request with a new image or an unexpected action. No praise, explanation, names of actors or quotes.", json!(seed),json!(draft),json!(ask))
+        format!("Invent a vivid, funny line of dialogue for a puppet show. Previous line: {}. Setup: {}. The director asks: {}. Write the line itself. Answer in the first person as the imaginary creature or object. Make up one unexpected detail like a place, food or sound. Never name the director or the actors. No quotation marks or introduction.", json!(seed),json!(draft),json!(ask))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };

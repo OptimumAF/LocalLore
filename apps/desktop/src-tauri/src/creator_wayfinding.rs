@@ -271,6 +271,18 @@ pub(super) fn practice_clause(scene: &WayfindingScene, draft: &str) -> Option<St
         })
 }
 
+pub(super) fn gesture_condition(draft: &str) -> bool {
+    let lower = draft.trim().to_ascii_lowercase();
+    let Some((condition, response)) = lower.strip_prefix("if ").and_then(|s| s.split_once(','))
+    else {
+        return false;
+    };
+    let action = condition.split(" at ").next().unwrap_or(condition);
+    lower.ends_with('?')
+        && response.trim().starts_with("would you ")
+        && locallore::engine::Engine::visible_player_action(action).is_some()
+}
+
 /// These are conversational boundaries, not a new prop, a commitment or
 /// a performed trial. Accept only a single clause with no second action.
 pub(super) fn discuss_limits(
@@ -291,19 +303,9 @@ pub(super) fn discuss_limits(
     }) {
         return None;
     }
-    let acts = |s: &str| locallore::engine::Engine::visible_player_action(s).is_some();
-    let lower = sentence.to_lowercase();
-    let options = if let Some((condition, response)) =
-        lower.strip_prefix("if ").and_then(|s| s.split_once(','))
-    {
-        if !draft.trim_end().ends_with('?')
-            || !response.trim().starts_with("would you ")
-            || !acts(condition.split(" at ").next()?)
-        {
-            return None;
-        }
+    let options = if gesture_condition(draft) {
         vec![
-            "What would you like me to do when I see that signal?".to_owned(),
+            "I need to see the signal before I can promise that.".to_owned(),
             "Would you show me the signal once before I agree?".to_owned(),
             "I could try. How long would you hold the signal?".to_owned(),
         ]

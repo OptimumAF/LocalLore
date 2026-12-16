@@ -482,10 +482,35 @@ impl Engine {
             .strip_suffix(". You can change your mind.")?;
         Self::SIGNAL_METHODS.contains(&method).then_some(method)
     }
-    /// A change of mind alone is ambiguous. The person who accepted the
-    /// job can stand down when the player explicitly names that same task.
+    pub fn confirm_current_job(role: &WorkDivisionView) -> [String; 2] {
+        let action = Self::work_action_for_helper(&role.helper_task, &role.helper)
+            .trim()
+            .trim_end_matches(['.', '!']);
+        [
+            format!("Should I still {action}?"),
+            format!("Where does that leave my part? Do you still want me to {action}?"),
+        ]
+    }
+
+    fn short_refusal(draft: &str) -> bool {
+        matches!(
+            normalized(draft).trim().trim_end_matches(['.', '!']),
+            "no" | "no thanks"
+                | "no, thanks"
+                | "no, don't"
+                | "please don't"
+                | "no, please don't"
+                | "no, leave it"
+                | "no, drop it"
+        )
+    }
+
+    /// Only a proposal. A short refusal additionally requires the exact
+    /// question on the immediately preceding shared receipt at validation.
+
     pub fn stand_down_reply(role: &WorkDivisionView, draft: &str) -> Option<[String; 2]> {
         if role.step != "accept"
+            || role.answer.is_empty()
             || role.relay.is_some()
             || role.shift.is_some()
             || role.condition.is_some()
@@ -513,22 +538,26 @@ impl Engine {
             })
             .map_or(words, |(_, rest)| rest.trim());
         let words = words.strip_prefix("please ").unwrap_or(words);
-        let target = [
-            "don't ",
-            "do not ",
-            "no need to ",
-            "you don't need to ",
-            "you don't have to ",
-            "you can skip ",
-            "let's not ",
-            "please don't ",
-        ]
-        .iter()
-        .find_map(|p| words.strip_prefix(p))?
-        .trim_end_matches(" anymore")
-        .trim_end_matches(" after all")
-        .trim();
-        if task.is_empty() || target != normalized(task) {
+        if !Self::short_refusal(draft) {
+            let target = [
+                "don't ",
+                "do not ",
+                "no need to ",
+                "you don't need to ",
+                "you don't have to ",
+                "you can skip ",
+                "let's not ",
+            ]
+            .iter()
+            .find_map(|p| words.strip_prefix(p))?
+            .trim_end_matches(" anymore")
+            .trim_end_matches(" after all")
+            .trim();
+            if target != normalized(task) {
+                return None;
+            }
+        }
+        if task.is_empty() {
             return None;
         }
         Some([
@@ -5666,6 +5695,17 @@ pub(super) fn accept(
         let released = recipe.proposed_signals()
             && is_helper
             && r.step == "decline"
+            && (!Engine::short_refusal(original)
+                || engine
+                    .receipts()
+                    .last()
+                    .and_then(|prior| prior.events().last())
+                    .is_some_and(|event| {
+                        event.sequence() > visible.source
+                            && audience.is_subset(event.witnesses())
+                            && matches!(event.outcome(), Effect::Said(q) if q.speaker == speaker
+                            && Engine::confirm_current_job(&visible).contains(&q.text))
+                    }))
             && Engine::stand_down_reply(&visible, original)
                 .is_some_and(|lines| lines.iter().any(|l| l == line));
         match (r.step.as_str(), visible.step.as_str()) {

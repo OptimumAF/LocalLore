@@ -561,6 +561,7 @@ pub(super) fn pending_answer(
     let role = scene.division.as_ref()?;
     if role.step != "accept"
         || role.helper != scene.speaker
+        || role.answer.is_empty()
         || role.relay.is_some()
         || role.cover_line.is_some()
     {
@@ -604,12 +605,24 @@ pub(super) fn pending_answer(
     let [acceptance, _] = own_offer(task, &role.helper);
     let part = acceptance.strip_prefix("I will ")?;
     let assent = draft.trim().trim_end_matches(['.', '!']).to_lowercase();
-    let lines = if open_scene::improv::rethinking(draft) && !draft.contains('?') {
-        let action = part.trim_end_matches(['.', '!']);
-        [
-            format!("Should I still {action}, or shall we leave that part out?"),
-            format!("Where does that leave my part? Do you still want me to {action}?"),
-        ]
+    let question = assent.trim_end_matches('?').replace('’', "'");
+    let cancellation_question = [
+        "what if you don't ",
+        "what if you didn't ",
+        "what happens if you don't ",
+        "what happens if you skip ",
+        "what if we don't ",
+    ]
+    .iter()
+    .any(|p| {
+        question
+            .strip_prefix(p)
+            .is_some_and(|s| s == task.trim_end_matches(['.', '!']).to_lowercase())
+    });
+    let lines = if cancellation_question {
+        Engine::confirm_current_job(role)
+    } else if open_scene::improv::rethinking(draft) && !draft.contains('?') {
+        Engine::confirm_current_job(role)
     } else if matches!(
         assent.as_str(),
         "i accept your offer" | "i accept" | "i agree" | "it's a deal" | "we have a deal"

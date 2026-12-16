@@ -801,6 +801,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
                 return if current() { answer } else { fallback(Fallback::Stale) };
             }
+            if !player_moves() {
+                if let Some(answer) = division::pending_answer(&scene, &draft, &profile,
+                    |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // Consider possibilities before work recall or division can
             // mistake the conditional for a cue or a request for a report.
             if spoken_question::hypothetical_question(&draft) {
@@ -811,12 +817,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
                 return if current() { CreatorInterpretation::Clarification { candidates:Vec::new(), model_profile:None } } else { fallback(Fallback::Stale) };
-            }
-            if !player_moves() {
-                if let Some(answer) = division::pending_answer(&scene, &draft, &profile,
-                    |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
-                    return if current() { answer } else { fallback(Fallback::Stale) };
-                }
             }
             // A hypothetical signal is not an offer. Check this narrow
             // reading before a literal "would you" can open a negotiation.

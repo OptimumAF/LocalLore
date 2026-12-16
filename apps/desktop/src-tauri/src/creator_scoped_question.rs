@@ -87,7 +87,7 @@ fn considered_advice(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let prompt = if conditional {
-        format!("Speak as {}. {}. Recent shared conversation: {}. Here: {}. The player asks {}. You cannot assume anyone must {}. Suggest a small next step with something we just did or saw. Use an exact detail from the recent conversation. No invented rules, new equipment, new people or claims of success. Speak directly, in under 15 words, starting I'd or Could we.",
+        format!("Speak as {}. {}. Recent shared conversation: {}. Here: {}. The player asks {}. You cannot assume anyone must {}. Suggest one small practical check before anyone decides. Use a concrete detail from your own recent work. Speak in your voice. Do not invent a rule, people, supplies or a result. Give only a short suggestion beginning I'd or Could we.",
             scene.speaker, scene.own_persona, json!(scene.recent), json!(scene.current_place), json!(draft), json!(action))
     } else {
         format!("You are {}. {} Situation: {}. Facts you can use: {}. Recent words: {}. Question: {}. They are weighing the evidence for a choice. Decide whether they should wait, leave the choice reversible, or check first. Propose one concrete way to learn what the evidence means. Mention a person, object or place FROM THE SCENE. Do not discuss availability, repeat their decision or invent facts. Speak directly, as one short suggestion.",
@@ -130,7 +130,14 @@ fn considered_advice(
     }
     let named = named_parties::tokens(&line);
     let sources = if conditional {
-        named_parties::tokens(&scene.recent.join(" "))
+        // The player can introduce the condition. Its objects may be used in
+        // a suggestion, without recording the hypothetical as an observation.
+        named_parties::tokens(&format!(
+            "{} {} {}",
+            scene.recent.join(" "),
+            scene.here,
+            draft
+        ))
     } else {
         named_parties::tokens(&format!(
             "{} {} {}",

@@ -551,10 +551,10 @@ export function ProductionShell({
     const [query, setQuery] = useState("");
     const [libraryQuery, setLibraryQuery] = useState("");
     const [discoverOptions, setDiscoverOptions] = useState<DiscoverOptions>({
-        playStyle: "", genre: "", source: "all", alphabetical: false,
+        playStyle: "", genre: "", language: "", source: "all", alphabetical: false,
     });
     const [libraryOptions, setLibraryOptions] = useState<LibraryOptions>({
-        genre: "", titleOrder: "library",
+        genre: "", language: "", titleOrder: "library",
     });
     const { value: recentPreference } = useSyncExternalStore(
         subscribePlayerPreferences,
@@ -1221,7 +1221,7 @@ export function ProductionShell({
                                 onImported={() => {
                                     setLibraryFilter("all");
                                     setLibraryQuery("");
-                                    setLibraryOptions((current) => ({ ...current, genre: "" }));
+                                    setLibraryOptions((current) => ({ ...current, genre: "", language: "" }));
                                 }}
                                 onOpenTitle={(title) =>
                                     navigate({

@@ -41,39 +41,51 @@ pub(super) fn disclosure_under_discussion(words: &[String]) -> Option<&[String]>
     let pos = words
         .iter()
         .position(|word| RELAY_VERBS.contains(&word.as_str()))?;
-    let before = &words[..pos];
-    let considering = before.windows(2).any(|pair| {
-        let (left, right) = (pair[0].as_str(), pair[1].as_str());
-        let modal = |s: &str| {
+    // A "walk" or a "give" can be an actual trip or transfer. Only
+    // information requests belong in the advice branch.
+    if matches!(words[pos].as_str(), "walk" | "give" | "pass" | "show")
+        && !words[pos + 1..].iter().any(|word| {
             matches!(
-                s,
-                "might" | "could" | "would" | "can" | "should" | "may" | "will" | "must"
+                word.as_str(),
+                "account" | "message" | "report" | "news" | "what" | "through"
             )
-        };
-        matches!(
-            (left, right),
-            ("between", "us")
-                | ("in", "confidence")
-                | ("thinking", "of")
-                | ("thinking", "about")
-                | ("about", "to")
-                | ("going", "to")
-                | ("what", "if")
-                | ("okay", "to")
-                | ("safe", "to")
-                | ("fair", "to")
-                | ("want", "to")
-                | ("plan", "to")
-        ) || matches!(right, "i" | "we") && modal(left)
-            || matches!(left, "i" | "we")
-                && (modal(right)
-                    || matches!(right, "ll" | "d" | "shouldn" | "couldn" | "won" | "wouldn"))
-    }) || before.iter().any(|word| {
-        matches!(
-            word.as_str(),
-            "whether" | "confidentially" | "perhaps" | "maybe" | "suppose" | "supposing"
-        )
-    });
+        })
+    {
+        return None;
+    }
+    let before = &words[..pos];
+    // An infinitive normally describes a possibility, except when the
+    // player explicitly directs the current speaker ("I want you to tell…").
+    let infinitive = before.last().is_some_and(|w| w == "to")
+        && !before.iter().rev().nth(1).is_some_and(|w| w == "you");
+    let considering = infinitive
+        || before.windows(2).any(|pair| {
+            let (left, right) = (pair[0].as_str(), pair[1].as_str());
+            let modal = |s: &str| {
+                matches!(
+                    s,
+                    "might" | "could" | "would" | "can" | "should" | "may" | "will" | "must"
+                )
+            };
+            matches!(
+                (left, right),
+                ("if" | "unless", "i" | "we")
+                    | ("between", "us")
+                    | ("in", "confidence")
+                    | ("thinking", "of")
+                    | ("thinking", "about")
+                    | ("what", "if")
+            ) || matches!(right, "i" | "we") && modal(left)
+                || matches!(left, "i" | "we")
+                    && (modal(right)
+                        || matches!(right, "ll" | "d" | "shouldn" | "couldn" | "won" | "wouldn"))
+        })
+        || before.iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "whether" | "confidentially" | "perhaps" | "maybe" | "suppose" | "supposing"
+            )
+        });
     considering.then_some(&words[pos + 1..])
 }
 

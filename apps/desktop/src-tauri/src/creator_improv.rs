@@ -408,7 +408,8 @@ pub(in super::super) fn answer(
     // don't turn an ordinary change of plans into a request for dialogue.
     if !explicit
         && quoted_line(draft).is_none()
-        && (rethinking(draft)
+        && (named_parties::disclosure_under_discussion(&named_parties::tokens(draft)).is_some()
+            || rethinking(draft)
             || (!playful && scene.division.is_some() && !revision && !draft.contains('?')))
     {
         return None;

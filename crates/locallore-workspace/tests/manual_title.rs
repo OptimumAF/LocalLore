@@ -57,6 +57,98 @@ fn garden_fixture() -> (Value, Value) {
 }
 
 #[test]
+fn library_recap_keeps_held_trial_with_goal_until_it_is_set_aside() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-held-trial-recap-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let (input, proposal) = garden_fixture();
+    let review = call(
+        &host,
+        json!({
+            "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden",
+            "creator_kind":"story","creator_rules":{"keyword_book":[],"stats":[],"endings":[],
+                "practical_objects":[{"name":"Swatch","affordances":["Feel a raised cord"],
+                    "place":"Glass garden","keeper":"lead"}]}
+        }),
+    );
+    let opened = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"1345bdf4665946d39bda01c9e1d1443f"
+        }),
+    );
+    let session = &opened["session"];
+    let scope = &opened["scope"];
+    let speaker = &review["cast"][0]["id"];
+    let recap = || {
+        let mut store = locallore_storage::Store::open_read_only(&db).unwrap();
+        let scope = serde_json::from_value(scope.clone()).unwrap();
+        let episode = store.resume(&scope).unwrap();
+        locallore::episode_recap::project(&episode.engine)
+            .unwrap()
+            .unwrap()
+    };
+
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        0,
+        "My goal is to help our guests see the display from the doorway.",
+    );
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        3,
+        "I close my eyes and run my knuckle along both edges of the swatch to see if they feel different.",
+    );
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        6,
+        "Don't start the trial yet. Wait for my cue.",
+    );
+    let held = recap();
+    assert_eq!(
+        held.waiting.as_deref(),
+        Some("Trial paused with Rhea. “I haven't started. The Swatch stays here until you give a fresh cue.”")
+    );
+    assert!(!held.completed);
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        9,
+        "Rhea, when does the glass garden open?",
+    );
+    let resumed = recap();
+    assert_eq!(resumed.waiting, held.waiting);
+    assert_eq!(resumed.goal, held.goal);
+    assert!(resumed.goal.as_deref().unwrap().contains("see the display"));
+    assert!(!resumed.completed);
+
+    speak(&host, session, scope, speaker, 12, "Never mind the trial.");
+    let cancelled = recap();
+    let card = serde_json::to_string(&cancelled).unwrap();
+    assert!(!card.contains("Trial paused"), "{card}");
+    assert!(!card.contains("fresh cue"), "{card}");
+    assert_eq!(cancelled.goal, resumed.goal);
+    assert!(!cancelled.completed);
+    drop(host);
+    std::fs::remove_file(db).unwrap();
+}
+
+#[test]
 fn introduced_detail_answer_uses_the_speakers_witnessed_source() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

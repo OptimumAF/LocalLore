@@ -427,6 +427,10 @@ pub(super) fn pending_answer(
         assent.as_str(),
         "i accept your offer" | "i accept" | "i agree" | "it's a deal" | "we have a deal"
     ) && role.recipient.is_some()
+        && scene
+            .recent
+            .iter()
+            .any(|entry| entry.contains(&role.answer))
     {
         [
             format!("Then we’re agreed. I’ll {part}"),

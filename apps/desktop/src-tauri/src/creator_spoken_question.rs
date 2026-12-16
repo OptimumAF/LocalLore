@@ -1677,6 +1677,80 @@ pub(super) fn answer_hypothetical(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
+    // Preserve the person who gets the choice. The assistant must not
+    // replace "let them choose" with a decision by the two speakers.
+    let lower = draft.trim_end_matches('?').to_ascii_lowercase();
+    let delegated = lower.split_once(" let ").and_then(|(_, rest)| {
+        [" choose ", " decide ", " pick ", " vote ", " select "]
+            .iter()
+            .find_map(|action| rest.split_once(action))
+            .map(|(who, _)| who.trim())
+            .filter(|name| {
+                !name.is_empty()
+                    && name.split_whitespace().count() <= 4
+                    && !name.split_whitespace().any(|word| {
+                        matches!(
+                            word,
+                            "me" | "my" | "you" | "your" | "us" | "our" | "them" | "him" | "her"
+                        )
+                    })
+            })
+    });
+    let names = scene
+        .present_helpers
+        .iter()
+        .chain(scene.exits.iter().flat_map(|(_, people)| people))
+        .filter(|person| {
+            person.split_whitespace().next().is_some_and(|first| {
+                lower
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w.eq_ignore_ascii_case(first))
+            })
+        })
+        .collect::<Vec<_>>();
+    let consultation = if let Some(who) = delegated {
+        Some([
+            format!("We could give {who} a choice and try their version once before we commit."),
+            format!(
+                "I’d ask {who} first. If they’d rather watch, we could keep the original plan."
+            ),
+        ])
+    } else if let [who] = names.as_slice() {
+        if lower.split_whitespace().any(|w| {
+            matches!(
+                w,
+                "invite" | "invited" | "ask" | "asked" | "consult" | "consulted"
+            )
+        }) {
+            Some([
+                format!("We could ask {who}. Until they answer, I wouldn’t count on their help."),
+                format!("That might work if {who} agrees. I’d want to hear their terms first."),
+            ])
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(lines) = consultation {
+        let prompt=format!("You are {}. {} Question: {}. Nobody has acted. Pick a reply reflecting your own priorities. Which next step would you suggest?",scene.speaker,scene.own_persona,json!(draft));
+        let raw = generate(request(
+            Role::Narrator,
+            prompt,
+            json!({"reply":{"enum":lines}}),
+            &["reply"],
+        ))
+        .ok()?;
+        let result: Value = serde_json::from_str(&raw).ok()?;
+        let line = result["reply"].as_str()?;
+        if !lines.iter().any(|item| item == line) {
+            return None;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        let text = format!("Open scene: {wire}");
+        return (text.len() <= locallore::contracts::MAX_TEXT_BYTES)
+            .then_some((text, "Consider who decides"));
+    }
     if let Some(contact) = &scene.hypothetical_contact {
         let prompt = format!(
             "You are {}, at {}. {} The visitor asks what might happen, without doing it: {}. The proposed contact is {}. What would you suggest first: check whether the pattern is distinct, check from the place the signal needs to reach, or agree on its meaning before using it? Choose one. Return JSON only.",

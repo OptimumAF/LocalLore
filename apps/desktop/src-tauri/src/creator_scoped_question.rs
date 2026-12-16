@@ -95,7 +95,7 @@ fn considered_advice(
     let stance = match response["stance"].as_str()? {
         "wait" => "I wouldn't act on that alone.",
         "provisional" => "Only if there's room to change our minds.",
-        "check" => "I'd want one more check first.",
+        "check" => "I'd want another check.",
         _ => return None,
     };
     let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
@@ -377,7 +377,7 @@ pub(super) fn decision_answer(
         ]
     } else if let (Some(_), Some(person)) = (advice, scene.present_helpers.first()) {
         [
-            format!("I wouldn’t rely on that alone. Ask {person} what they can see from where they stand."),
+            format!("I wouldn’t rely on that alone. Ask {person} what they’d check before deciding."),
             format!("I’d keep that open. Let’s ask {person} for a second opinion before we decide."),
         ]
     } else if let Some(limit) = relevant_limit {

@@ -1,0 +1,10 @@
+# Find a story in your language
+
+In **Discover** or **Library**, use **Language** to find editions whose creators supplied that label. A word in a title, description or transcript may appear in a text search for English. Only editions labelled English match the English filter. Creators supply this information, and the filter does not translate a story or change the local model.
+
+- If you don't see a Language menu, none of the listed editions provide a language. Choose **All languages** to include unlabelled titles or editions with different labels.
+- Combine Language with Genre and a search such as an edition number. In Discover, use **Title source** to narrow the results to included titles or your own collection.
+- Return from a title to keep browsing with the same filters. Discover and Library keep their selections separate during this session. Importing a title resets the Library filters to reveal the new arrival.
+- If a search has no matches, clear the filters to keep the search text or clear the search to keep the filters. Filtering hides other editions and their saved episodes without changing them.
+
+[Back to the Windows guide](PLAY_AND_CREATE.md)

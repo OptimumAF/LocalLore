@@ -30,12 +30,14 @@ type LibraryFilter = "all" | "stories" | "conversations";
 export type DiscoverOptions = {
     playStyle: string;
     genre: string;
+    language: string;
     source: CatalogSource;
     alphabetical: boolean;
 };
 
 export type LibraryOptions = {
     genre: string;
+    language: string;
     titleOrder: "library" | "alphabetical";
 };
 
@@ -201,26 +203,36 @@ function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyL
     );
 }
 
-function titleGenres(titles: readonly Pick<CreatorDraft, "publication">[]) {
-    return [...new Set(titles.map((title) => title.publication?.genre)
-        .filter((genre): genre is string => Boolean(genre)))].sort();
+type PublishedTitle = Pick<CreatorDraft, "publication">;
+type PublicationFilters = Pick<DiscoverOptions, "genre" | "language">;
+
+function matchesPublication(title: PublishedTitle | undefined, { genre, language }: PublicationFilters) {
+    return (!genre || title?.publication?.genre === genre) &&
+        (!language || title?.publication?.language === language);
 }
 
-function GenrePicker({ value, genres, onChange }: {
-    value: string;
-    genres: readonly string[];
-    onChange: (genre: string) => void;
+function PublicationPickers({ titles, options, onChange }: {
+    titles: readonly PublishedTitle[];
+    options: PublicationFilters;
+    onChange: (change: Partial<PublicationFilters>) => void;
 }) {
-    if (!value && genres.length === 0) return null;
-    return (
-        <label className="shell-genre-picker">
-            Genre{" "}
-            <select value={value} onChange={(event) => onChange(event.target.value)}>
-                <option value="">All genres</option>
-                {genres.map((genre) => <option key={genre}>{genre}</option>)}
-            </select>
-        </label>
-    );
+    return <>
+        {(["genre", "language"] as const).map((field) => {
+            const values = [...new Set(titles.map((title) => title.publication?.[field])
+                .filter((value): value is string => Boolean(value)))].sort();
+            if (!options[field] && !values.length) return null;
+            const label = field === "genre" ? "Genre" : "Language";
+            return (
+                <label key={field} className="shell-genre-picker">
+                    {label}{" "}
+                    <select value={options[field]} onChange={(event) => onChange({ [field]: event.target.value })}>
+                        <option value="">{field === "genre" ? "All genres" : "All languages"}</option>
+                        {values.map((value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                </label>
+            );
+        })}
+    </>;
 }
 
 function Gallery({
@@ -654,20 +666,18 @@ export function Discover({
     onTitle: (title: CreatorTitle, returnFocusId: string) => void;
     opening: boolean;
 }) {
-    const { playStyle, genre, source, alphabetical } = options;
+    const { playStyle, genre, language, source, alphabetical } = options;
     const searchInput = useRef<HTMLInputElement>(null);
-    const genres = titleGenres([featuredStory, ...shelfTitles,
-        ...titles.filter((title) => !title.id.startsWith("cast-"))]);
-    const matchesGenre = (title: Pick<CreatorDraft, "publication">) =>
-        !genre || title.publication?.genre === genre;
+    const filterTitles = [featuredStory, ...shelfTitles,
+        ...titles.filter((title) => !title.id.startsWith("cast-"))];
     const includeBundled = source !== "local";
     const includeLocal = source !== "included";
     const activeStyle = filter === "characters" ? "" : playStyle;
-    const filtering = filter !== "all" || Boolean(activeStyle || genre) || source !== "all";
+    const filtering = filter !== "all" || Boolean(activeStyle || genre || language) || source !== "all";
     const words = searchWords(query);
     const searching = words.length > 0;
     const browsingResults =
-        searching || !!activeStyle || !!genre || source !== "all" || alphabetical;
+        searching || !!activeStyle || !!genre || !!language || source !== "all" || alphabetical;
     const sourceLabel =
         source === "included"
             ? "Included with LocalLore"
@@ -679,7 +689,7 @@ export function Discover({
         !activeStyle || storyFocus(title).includes(activeStyle);
     const showFeatured =
         includeBundled &&
-        !genre &&
+        !genre && !language &&
         filter !== "characters" &&
         (!activeStyle || activeStyle === "Narrative") &&
         matches(
@@ -688,7 +698,7 @@ export function Discover({
             "interactive story fantasy harbor",
         );
     const members =
-        includeBundled && filter !== "stories" && !activeStyle && !genre
+        includeBundled && filter !== "stories" && !activeStyle && !genre && !language
             ? cast.filter(({ name, role, description }) =>
                   matches(name, role, description, "Lantern Quay cast"),
               )
@@ -702,7 +712,7 @@ export function Discover({
             (filter === "stories" && entry.kind !== "character") ||
             (filter === "characters" && entry.kind === "character")) &&
         matchesStyle(entry) &&
-        matchesGenre(entry) &&
+        matchesPublication(entry, options) &&
         matchesTitle(words, entry, titleCopyLabel(entry, titles))
     );
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
@@ -717,7 +727,7 @@ export function Discover({
         filter !== "characters" &&
         !shelfTitles.some(({ id }) => id === feature.id) &&
         matchesStyle(feature) &&
-        matchesGenre(feature) &&
+        matchesPublication(feature, options) &&
         matchesTitle(words, feature);
     const lanternCard = (
         <CatalogCard
@@ -747,7 +757,7 @@ export function Discover({
                 (filter === "all" ||
                     (filter === "stories") === (entry.kind === "story")) &&
                 matchesStyle(entry) &&
-                matchesGenre(entry) &&
+                matchesPublication(entry, options) &&
                 matchesTitle(words, entry),
         )
         .map((entry) => {
@@ -860,7 +870,7 @@ export function Discover({
                         </select>
                     </label>
                 )}
-                <GenrePicker value={genre} genres={genres} onChange={(genre) => onOptionsChange({ genre })} />
+                <PublicationPickers titles={filterTitles} options={options} onChange={onOptionsChange} />
                 <label>
                     Title source{" "}
                     <select
@@ -926,7 +936,7 @@ export function Discover({
             {browsingResults && resultCount > 0 && (
                 <Gallery
                     heading={
-                        searching ? "Search results" : genre || activeStyle || sourceLabel
+                        searching ? "Search results" : genre || language || activeStyle || sourceLabel
                     }
                     covers
                 >
@@ -968,7 +978,7 @@ export function Discover({
                     } : undefined}
                     onClearFilters={filtering ? () => {
                         onFilter("all");
-                        onOptionsChange({ genre: "", playStyle: "", source: "all" });
+                        onOptionsChange({ genre: "", language: "", playStyle: "", source: "all" });
                         searchInput.current?.focus();
                     } : undefined}
                 />
@@ -1014,19 +1024,18 @@ export function PersonalLibrary({
     opening: boolean;
     transfer?: ReactNode;
 }) {
-    const { genre, titleOrder } = options;
+    const { genre, language, titleOrder } = options;
     const searchInput = useRef<HTMLInputElement>(null);
     const heading = useRef<HTMLHeadingElement>(null);
     const hasEntries = items.length > 0 || titles.some((title) => !title.id.startsWith("cast-"));
-    const filtering = filter !== "all" || Boolean(genre);
-    const genres = titleGenres(titles);
+    const filtering = filter !== "all" || Boolean(genre || language);
     const isConversation = (item: LibraryItem) =>
         item.title?.kind === "character";
     const words = searchWords(query);
     const searching = words.length > 0;
-    const showLatest = filter === "all" && !searching && !genre && latest;
+    const showLatest = filter === "all" && !searching && !genre && !language && latest;
     const listed = items.filter((item) => {
-        if (genre && item.title?.publication?.genre !== genre) return false;
+        if (!matchesPublication(item.title, options)) return false;
         if (showLatest && item.recentKey === latest.recentKey) return false;
         if (!searching) return true;
         const { displayTitle, heading, context, fallback } = sessionDetails(item, titles);
@@ -1056,7 +1065,7 @@ export function PersonalLibrary({
     const conversations = listed.filter(isConversation);
     const published = titles.filter((entry) =>
         !entry.id.startsWith("cast-") &&
-        (!genre || entry.publication?.genre === genre) &&
+        matchesPublication(entry, options) &&
         matchesTitle(words, entry, titleCopyLabel(entry, titles)) &&
         (filter === "all" ||
             (filter === "conversations" && entry.kind === "character") ||
@@ -1096,7 +1105,7 @@ export function PersonalLibrary({
                         </select>
                     </label>
                 )}
-                <GenrePicker value={genre} genres={genres} onChange={(genre) => onOptionsChange({ genre })} />
+                <PublicationPickers titles={titles} options={options} onChange={onOptionsChange} />
                 <FilterTabs<LibraryFilter>
                     name="Library categories"
                     choices={[
@@ -1170,7 +1179,7 @@ export function PersonalLibrary({
                         } : undefined}
                         onClearFilters={hasEntries && filtering ? () => {
                             onFilter("all");
-                            onOptionsChange({ genre: "" });
+                            onOptionsChange({ genre: "", language: "" });
                             searchInput.current?.focus();
                         } : undefined}
                     />

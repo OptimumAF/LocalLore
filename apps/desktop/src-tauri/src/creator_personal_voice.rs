@@ -299,8 +299,9 @@ fn spoken_cue(text: &str) -> Option<(&str, &str)> {
 
 fn asks_word(question: &str) -> bool {
     let q = question.trim().to_lowercase();
-    q.ends_with('?')
-        && !q[..q.len() - 1].contains(['!', '.', '?', ';'])
+    !q.strip_suffix('?')
+        .unwrap_or(&q)
+        .contains(['!', '.', '?', ';'])
         && [
             "which word",
             "what word",
@@ -352,16 +353,32 @@ pub(super) fn cue_recall(
         ]
     } else {
         let cue = if let Some((word, _)) = spoken_cue(draft).filter(|(_, q)| !q.is_empty()) {
-            word
+            Some(word)
         } else if question.as_deref().is_some_and(asks_word) {
-            spoken_cue(scene.prior_shared_line.as_deref()?)?.0
+            scene
+                .prior_shared_line
+                .as_deref()
+                .and_then(spoken_cue)
+                .map(|c| c.0)
         } else {
             return None;
         };
-        [
-            format!("I heard “{cue}”. Did I catch that at the right moment?"),
-            format!("“{cue}” reached me. I can't tell you who else heard it."),
-        ]
+        if let Some(cue) = cue {
+            [
+                format!("I heard “{cue}.” Did I catch that at the right moment?"),
+                format!("“{cue}” reached me. I can't tell you who else heard it."),
+            ]
+        } else if question.as_deref().is_some_and(|q| {
+            q.ends_with("that time") || q.ends_with("just then") || q.ends_with("just now")
+        }) && !scene.recent.is_empty()
+        {
+            [
+                "I can't place that sound. Would you try it again while I listen?".into(),
+                "Which moment do you mean? I don't want to guess what you said.".into(),
+            ]
+        } else {
+            return None;
+        }
     };
     let line = select_scene_fact(
         &options,

@@ -256,6 +256,130 @@ pub(super) fn group_recall(
     ))
 }
 
+// Quote a small cue as words shared with the current audience. A spoken
+// question cannot establish anyone else's perception, reaction or consent.
+fn spoken_cue(text: &str) -> Option<(&str, &str)> {
+    let (head, tail) = text.split_once(['“', '"'])?;
+    let start = head
+        .rsplit(['.', '!', '\n', ';'])
+        .next()?
+        .trim()
+        .trim_end_matches(',')
+        .trim()
+        .to_lowercase();
+    if !matches!(
+        start.as_str(),
+        "i whisper"
+            | "i say"
+            | "i call"
+            | "i murmur"
+            | "i call out"
+            | "i softly say"
+            | "i say softly"
+            | "i whisper softly"
+    ) {
+        return None;
+    }
+    let (words, rest) = tail.split_once(['”', '"'])?;
+    let words = words.trim().trim_end_matches(['.', '!', ',']);
+    let question = rest
+        .trim()
+        .trim_start_matches("once")
+        .trim_start_matches(['.', '!', ','])
+        .trim();
+    (!words.is_empty()
+        && words.len() <= 38
+        && words.split_whitespace().count() <= 5
+        && words
+            .chars()
+            .all(|c| c.is_alphabetic() || c == ' ' || c == '-')
+        && (question.is_empty() || asks_word(question)))
+    .then_some((words, question))
+}
+
+fn asks_word(question: &str) -> bool {
+    let q = question.trim().to_lowercase();
+    q.ends_with('?')
+        && !q[..q.len() - 1].contains(['!', '.', '?', ';'])
+        && [
+            "which word",
+            "what word",
+            "what did you hear",
+            "what could you hear",
+            "what did you catch",
+            "what did i say",
+            "what did i whisper",
+            "what reached you",
+            "what did you make out",
+        ]
+        .iter()
+        .any(|intro| q.starts_with(intro))
+}
+
+/// Reply as the witness, never as the performer. A previous private
+/// demonstration is unavailable when the audience changes.
+pub(super) fn cue_recall(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    if !draft.trim_end().ends_with('?') {
+        return None;
+    }
+    let question =
+        super::opening_question::question_for_speaker(&scene.speaker, draft).map(str::to_lowercase);
+    let options = if question.as_deref().is_some_and(|q| {
+        [
+            "what shape did i ",
+            "which shape did i ",
+            "what shape was i ",
+            "what did i trace",
+            "what did i sketch",
+        ]
+        .iter()
+        .any(|p| q.starts_with(p))
+    }) {
+        let motion = scene.last_shared_movement.as_deref()?;
+        if !["you traced ", "you sketched ", "you drew ", "you outlined "]
+            .iter()
+            .any(|p| motion.starts_with(p))
+        {
+            return None;
+        }
+        [
+            format!("I saw that {motion}. What should it mean?"),
+            format!("From here, {motion}. Is that the cue you want me to watch for?"),
+        ]
+    } else {
+        let cue = if let Some((word, _)) = spoken_cue(draft).filter(|(_, q)| !q.is_empty()) {
+            word
+        } else if question.as_deref().is_some_and(asks_word) {
+            spoken_cue(scene.prior_shared_line.as_deref()?)?.0
+        } else {
+            return None;
+        };
+        [
+            format!("I heard “{cue}”. Did I catch that at the right moment?"),
+            format!("“{cue}” reached me. I can't tell you who else heard it."),
+        ]
+    };
+    let line = select_scene_fact(
+        &options,
+        format!(
+            "Speak as {}. {} Choose how to answer {} from your own observation only.",
+            scene.speaker,
+            scene.own_persona,
+            json!(draft)
+        ),
+        &mut generate,
+    )?;
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
+}
+
 /// A requested test does not establish its result. Link to the speaker's
 /// own offer only if it was shared with everyone being addressed now.
 pub(super) fn follow_offer(

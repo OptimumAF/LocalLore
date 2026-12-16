@@ -29,6 +29,9 @@ pub struct WayfindingScene {
     pub opening_belongs_to_speaker: bool,
     #[serde(skip)]
     pub last_shared_movement: Option<String>,
+    /// Only the immediately preceding player utterance, and only for the same witnesses.
+    #[serde(skip)]
+    pub prior_shared_line: Option<String>,
     #[serde(skip)]
     pub shared_demonstrations: Vec<(u64, String)>,
     #[serde(skip)]
@@ -855,6 +858,15 @@ impl Host {
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,
+            prior_shared_line: engine.receipts().last().and_then(|r| {
+                r.events().iter().find_map(|event| {
+                    let Effect::Said(line) = event.outcome() else {
+                        return None;
+                    };
+                    (shared(event) && line.speaker == seed.player && line.text.len() <= 600)
+                        .then(|| line.text.clone())
+                })
+            }),
             shared_demonstrations,
             surface_contact: engine
                 .creator_surface_contact(speaker, draft)

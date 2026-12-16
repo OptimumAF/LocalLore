@@ -587,6 +587,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
+            if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply && p.last_effect.is_none())
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+            {
+                if let Some(text) = personal_voice::cue_recall(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Recall the cue";
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker, &listeners, &text, Some(interpretation)).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile
+                        };
+                    }
+                    return fallback(Fallback::Grounded);
+                }
+            }
             // A group preview may consist of speech alone. Use the engine's
             // recall lookup, but never forward a private reply to the group.
             // Resolve the exact source again through the full audience.

@@ -1445,6 +1445,96 @@ fn opening_location<'a>(
 
 /// Both interpretation and recovery use the same authored words. A late model
 /// can select delivery, but cannot replace the visible opening fact.
+// A request after a named action beat suggests a speaker, but the
+// quotation does not establish that anyone agreed or carried it out.
+fn opening_request<'a>(
+    opening: &'a str,
+    question: &str,
+    speaker: &str,
+) -> Option<OpeningAnswer<'a>> {
+    let task = question
+        .strip_prefix("who asked to ")
+        .or_else(|| question.strip_prefix("who wanted to "))?;
+    let mut words = tokens(task).filter(|w| !connective(w));
+    let verb = words.next()?;
+    let anchors = words.collect::<Vec<_>>();
+    if anchors.is_empty() || anchors.len() > 10 {
+        return None;
+    }
+    let mut parts = opening.split(['"', '“', '”']);
+    let mut previous = parts.next()?;
+    let mut answer = None;
+    while let Some(quote) = parts.next() {
+        let following = parts.next()?;
+        let lower = quote.to_lowercase();
+        let matched = lower
+            .split(['.', '?', '!'])
+            .map(str::trim)
+            .filter_map(|line| line.strip_prefix("let me "))
+            .any(|line| tokens(line).next() == Some(verb));
+        if matched
+            && anchors
+                .iter()
+                .all(|word| tokens(&lower).any(|w| w == *word))
+        {
+            if answer.is_some()
+                || quote.len() > 220
+                || following
+                    .trim_start()
+                    .starts_with(|c: char| c.is_lowercase())
+            {
+                return None;
+            }
+            let beat = previous
+                .trim_end()
+                .strip_suffix('.')?
+                .rsplit(['.', '!', '?'])
+                .next()?
+                .trim();
+            let mut action = tokens(beat);
+            let actor = action.next()?;
+            if !actor.chars().next()?.is_uppercase()
+                || !actor.chars().all(char::is_alphabetic)
+                || [
+                    "I", "He", "She", "They", "It", "You", "We", "The", "A", "An", "Someone",
+                    "Nobody", "Everyone",
+                ]
+                .contains(&actor)
+                || speaker.split_whitespace().next() == Some(actor)
+                || !matches!(
+                    action.next()?,
+                    "puts"
+                        | "sets"
+                        | "lifts"
+                        | "raises"
+                        | "leans"
+                        | "nods"
+                        | "turns"
+                        | "steps"
+                        | "looks"
+                        | "holds"
+                        | "points"
+                        | "taps"
+                        | "asks"
+                        | "says"
+                )
+                || action.any(|w| w == "and" || w.chars().next().is_some_and(char::is_uppercase))
+            {
+                return None;
+            }
+            answer = Some(OpeningAnswer {
+                fact: beat,
+                options: [
+                    format!("I think that was {actor}."),
+                    format!("It sounded like {actor} to me."),
+                ],
+            });
+        }
+        previous = following;
+    }
+    answer
+}
+
 pub(super) fn choices<'a>(
     opening: &'a str,
     speaker: &str,
@@ -1495,6 +1585,11 @@ pub(super) fn choices<'a>(
             (preface && question && !frame.contains(['"', '“', '”', ';'])).then_some(next)
         });
     let normalized = framed.unwrap_or(&normalized);
+    if at_opening {
+        if let Some(answer) = opening_request(opening, normalized, speaker) {
+            return Some(answer);
+        }
+    }
     if let Some(answer) =
         opening_placement_account(opening, speaker, normalized, at_opening, belongs_to_speaker)
             .or_else(|| opening_location(opening, normalized, at_opening, belongs_to_speaker))

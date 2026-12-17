@@ -154,6 +154,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub trial_setup: Option<TrialVoice>,
     #[serde(skip)]
+    pub learned_skill: Option<String>,
+    #[serde(skip)]
     pub checked_trial: Option<String>,
     #[serde(flatten)]
     character: SharedCharacterContext,
@@ -2227,6 +2229,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut witnessed_motion = None;
     let mut witnessed_signal = None;
     let mut trial_setup = None;
+    let mut learned_skill = None;
     let mut checked_trial = None;
     let mut protected = false;
     let mut authored_response = false;
@@ -2297,6 +2300,20 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 })
             });
             if let [action] = effects.gameplay.as_slice() {
+                if action.kind == CreatorGameplayKind::Learned
+                    && action.title == "Lesson completed"
+                    && action.source == event.sequence()
+                    && action.detail == reply.text
+                    && effects.ending.is_none()
+                {
+                    learned_skill = engine
+                        .seed()
+                        .initial_world
+                        .as_ref()
+                        .and_then(|world| world.creator_rules.as_ref()?.advancement.as_ref())
+                        .filter(|rule| action.detail.ends_with(&rule.invitation))
+                        .map(|rule| rule.ability.clone());
+                }
                 if action.title == "Visible demonstration" && !text.contains('?') {
                     witnessed_signal = Engine::counted_player_signal(text)
                         .filter(|motion| action.demonstration.as_ref() == Some(motion));
@@ -2566,6 +2583,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 || character.shared_facts.contains(text)
         })
         .cloned();
+    let trial_words = learned_skill.is_some() || trial_setup.is_some();
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),
         field_method: proposed_study,
@@ -2580,12 +2598,21 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         witnessed_motion,
         witnessed_signal,
         trial_setup,
+        learned_skill,
         checked_trial,
         comparison_exchange,
         observer_account_source,
         example_style: agenda.and_then(|agenda| example_style(&agenda.voice_examples)),
         character,
-        player_words: bounded(text, 900),
+        player_words: bounded(
+            receipt
+                .request()
+                .intent
+                .original_input()
+                .filter(|_| trial_words)
+                .unwrap_or(text),
+            900,
+        ),
         player_self_description: None,
         accepted_reply,
         want: agenda

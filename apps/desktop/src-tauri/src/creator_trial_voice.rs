@@ -316,3 +316,31 @@ pub(super) fn lesson_request<'a>(speaker: &str, draft: &'a str) -> Option<&'a st
     .any(|s| lower.starts_with(s))
     .then_some(rest)
 }
+
+// Keep the lesson mechanics and the creator's invitation in the record.
+// The teacher supplies an in-scene tip rather than reciting the stat change.
+pub(super) fn teach(
+    context: &CreatorVoiceContext,
+    skill: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let raw = generate(Generation {
+        role:Role::Narrator,max_tokens:75,
+        prompt:format!("You are {}. {} You have just taught {}. The student asked: {}. Give one practical tip for their next try, addressing what they want to practice. Just speak to them. No new facts, promises, scores or results.",context.speaker(),context.example_voice_direction(""),json!(skill),json!(context.player_words())),
+        schema:Some(json!({"type":"object","properties":{"tip":{"type":"string","pattern":r"^(Try |Keep |Let |Remember |When you |Next time|Start |Look |Feel |Take |Use |If you |Watch |Listen |Practice |Go |Focus |Give |Trust |Hold )[^.!?\n]{8,116}[.!]$"}},"required":["tip"],"additionalProperties":false})),
+    })?;
+    let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+    reply["tip"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| {
+            s.ends_with(['.', '!'])
+                && s.len() <= 180
+                && !s.chars().any(|c| c.is_control() || c.is_numeric())
+                && !s.contains(['*', '[', ']', '<', '>'])
+                && !super::spoken_question::echoes_player(context.player_words(), s)
+                && context.ungrounded_prop(s).is_none()
+        })
+        .map(str::to_owned)
+        .ok_or(Fallback::WordingRejected)
+}

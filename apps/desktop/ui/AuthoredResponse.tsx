@@ -482,7 +482,10 @@ export function AuthoredResponse({
             {variant?.wording === 1 ? action.short : action.prose}
         </p>
     );
-    const quietOutcome = emphasize && outcome && (
+    const trialMark = voiceText && !reaction && effects?.gameplay?.some(e => e.practical)
+        ? effects.gameplay.find(e => e.kind === "fulfilled" && effects.stats.some(s => s.phrase === e.detail))
+        : undefined;
+    const quietOutcome = emphasize && !trialMark && outcome && (
         <p className="authored-prose">{outcome}</p>
     );
     const replyFirst = variant?.direction === "dialogue";
@@ -579,6 +582,7 @@ export function AuthoredResponse({
                 {replyFirst && spoken}
                 {deed}
                 {!replyFirst && spoken}
+                {trialMark && <p className="reader-status">{trialMark.detail}</p>}
                 {!emphasize && quietOutcome}
                 {effects?.gameplay?.map((effect) =>
                     effect.kind === "proposed" && effect.title === "Terms still open" ? (

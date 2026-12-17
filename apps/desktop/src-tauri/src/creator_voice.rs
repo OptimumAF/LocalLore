@@ -345,9 +345,6 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => answer(reason),
             };
         }
-        if context.sourced_account || context.has_course_outcome() {
-            return CreatorVoice::AuthoredFallback {reason:Fallback::RuleResponse,text:None,witnessed_event:context.remembered_event()};
-        }
         if let Some(plan) = &context.trial_setup {
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
@@ -361,44 +358,22 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => fallback(reason, None),
             };
         }
+        if context.sourced_account || context.has_course_outcome() {
+            return CreatorVoice::AuthoredFallback {reason:Fallback::RuleResponse,text:None,witnessed_event:context.remembered_event()};
+        }
         if let Some(evidence) = &context.checked_trial {
-            // The accepted physical outcome is already visible. Let the model
-            // choose a next question without writing another past event.
-            let options = [
-                "Could we use this setup as a reference for the next check?",
-                "What would you like me to check next?",
-                "Would you like to compare this with another setup?",
-            ];
-            let Some(profile) = attempt.profile() else {
-                return fallback(Fallback::ModelUnavailable, None);
-            };
-            let Ok(_permit) = permits.try_acquire() else {
-                return fallback(Fallback::Busy, None);
-            };
-            let raw = match attempt.generate(Generation {
-                role: Role::Narrator,
-                max_tokens: 44,
-                prompt: format!("You are {}. {} Here is your accepted trial result: {}. Pick one question to ask the player next. No other part of the trial has taken place.",
-                    context.speaker(), context.example_voice_direction(""), json!(evidence)),
-                schema: Some(json!({"type":"object","properties":{"question":{"enum":options}},
-                    "required":["question"],"additionalProperties":false})),
-            }) {
-                Ok(raw) => raw,
-                Err(reason) => return fallback(reason, None),
-            };
+            // Keep all effects visible for mixed outcomes. Only the question
+            // after the record is generated, without a menu of stock replies.
+            let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
+            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+            let generated = trial_voice::follow_up(&context, evidence, |request| attempt.generate(request));
             if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
                 return fallback(Fallback::Stale, None);
             }
-            let reply = serde_json::from_str::<Value>(&raw).ok();
-            let selected = options.into_iter().find(|line| {
-                reply.as_ref().and_then(|value| value["question"].as_str()) == Some(*line)
-            });
-            return match selected {
-                Some(text) => CreatorVoice::LocalModel {
-                    text: text.into(), model_profile: profile, presentation: Some(VoicePresentation::Reaction),
-                    suggested_lead: None, witnessed_event: None,
-                },
-                None => fallback(Fallback::WordingRejected, None),
+            return match generated {
+                Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile, presentation:Some(VoicePresentation::Reaction),
+                    suggested_lead:None, witnessed_event:None },
+                Err(reason) => fallback(reason, None),
             };
         }
         let connection =

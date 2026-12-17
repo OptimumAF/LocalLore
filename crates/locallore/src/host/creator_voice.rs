@@ -117,6 +117,7 @@ pub struct TrialVoice {
     pub speaker_position: Option<String>,
     pub player_position: Option<String>,
     pub performed: bool,
+    pub training: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -2249,26 +2250,53 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         if let Effect::CreatorDialogue(effects) = event.outcome() {
             // Voice-only recovery can use this turn's one visible action. Never
             // derive a witnessed fact from uncommitted words or another audience.
-            if let [action] = effects.gameplay.as_slice() {
-                if action.source == event.sequence()
-                    && action.detail == reply.text
-                    && effects.notes.is_empty()
-                    && effects.scenes.is_empty()
-                    && effects.stats.is_empty()
-                {
-                    trial_setup = engine.state().creator.as_ref().and_then(|creator| {
-                        let location = &engine.state().actors.get(speaker)?.location;
-                        let plan =
-                            creator.trial_setup(action, location, speaker, player, audience)?;
-                        Some(TrialVoice {
-                            tool: plan.tool.into(),
-                            operation: plan.operation.into(),
-                            speaker_position: plan.site.map(str::to_owned),
-                            player_position: plan.observer.map(str::to_owned),
-                            performed: plan.performed,
-                        })
-                    });
+            trial_setup = trial_setup.or_else(|| {
+                if !effects.notes.is_empty() || !effects.scenes.is_empty() {
+                    return None;
                 }
+                let (action, training) = match effects.gameplay.as_slice() {
+                    [a] if a.detail == reply.text && effects.stats.is_empty() => (a, None),
+                    [a, mark]
+                        if a.practical.is_some()
+                            && mark.kind == CreatorGameplayKind::Fulfilled
+                            && mark.source == a.source
+                            && effects.stats.len() == 1
+                            && reply.text.starts_with(&a.detail) =>
+                    {
+                        let rule = engine
+                            .seed()
+                            .initial_world
+                            .as_ref()?
+                            .creator_rules
+                            .as_ref()?
+                            .advancement
+                            .as_ref()?;
+                        if mark.title != rule.assessment || effects.stats[0].id != rule.award_stat {
+                            return None;
+                        }
+                        (a, Some(rule.ability.clone()))
+                    }
+                    _ => return None,
+                };
+                if action.source != event.sequence() {
+                    return None;
+                }
+                let location = &engine.state().actors.get(speaker)?.location;
+                let plan = engine
+                    .state()
+                    .creator
+                    .as_ref()?
+                    .trial_setup(action, location, speaker, player, audience)?;
+                Some(TrialVoice {
+                    tool: plan.tool.into(),
+                    operation: plan.operation.into(),
+                    speaker_position: plan.site.map(str::to_owned),
+                    player_position: plan.observer.map(str::to_owned),
+                    performed: plan.performed,
+                    training,
+                })
+            });
+            if let [action] = effects.gameplay.as_slice() {
                 if action.title == "Visible demonstration" && !text.contains('?') {
                     witnessed_signal = Engine::counted_player_signal(text)
                         .filter(|motion| action.demonstration.as_ref() == Some(motion));

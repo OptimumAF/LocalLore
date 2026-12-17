@@ -9,17 +9,65 @@ pub(super) fn speak(
     plan: &TrialVoice,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
-    let direction = if plan.performed {
-        "You just used the tool. Describe what you did in the past tense, naming your tool and your position. You can only attest to that setup. Ask the visitor about their view. No measured result yet."
-    } else if plan.speaker_position.is_none() {
-        "You are willing but need a spot. Name your tool and ask WHERE to put it. Nothing has happened."
-    } else {
-        "You agree to this setup. In future tense name your tool and your own position. Wait for the visitor's cue before starting. Ask for that signal. Nothing has happened yet."
+    let tool = plan.tool.to_lowercase();
+    let site = plan.speaker_position.as_deref();
+    let observer = plan.player_position.as_deref();
+    let direction = match (plan.performed, site) {
+        (true, _) => {
+            "Report your action. Ask for my observation. Do not guess what happened at my end."
+        }
+        (false, None) => "Offer to help. Ask where to set up.",
+        (false, _) => "Agree to my plan. Ask me for a cue to start. We're still waiting.",
     };
     let mut prompt = format!(
-        "Speak as {} to the visitor. {} Visitor says: {}. Current setup: {}. speaker_position is yours; player_position is the visitor's. {} {} Give a short first-person reply and a question. No stage directions. Output JSON with text.",
-        context.speaker(), context.example_voice_direction(""), json!(context.player_words()),
-        json!(plan), direction, if plan.player_position.is_some() {"Mention the visitor's position separately as theirs."} else {"Do not assign a position to the visitor."}
+        "You are {}. {} I said {}. {} Your task: {} with the {}{}. {} Write two short sentences of dialogue, first about your part, then one question to me.",
+        context.speaker(), context.example_voice_direction(""), json!(context.player_words()), direction,
+        plan.operation.to_lowercase(), tool, site.map_or(String::new(),|s|format!(" at the {s}")),
+        observer.map_or(String::new(),|s|format!("The other observer is at the {s}. Address them as you."))
+    );
+    if let Some(skill) = &plan.training {
+        prompt = format!("You're {}. {} You just used the {} to {}. Your visitor earned a mark. Ask whether they'd like to train in {}. They have not learned it yet. Two short sentences of dialogue.",context.speaker(),context.example_voice_direction(""),tool,plan.operation.to_lowercase(),skill);
+    }
+    let opening = if plan.performed {
+        "I (used|held|tried|kept|placed|set|put|worked with)"
+    } else {
+        "I('ll| will| can) (use|hold|try|keep|place|set|put|work with)"
+    };
+    let question = match (plan.performed,site) {
+        (true,_) => "(What (did|could|can) you|How (did|was|does)|Did you|Could you)",
+        (false,None) => "(Where|Which spot|Which position)",
+        _ => "(When (should I|can I|will you|do you)|Are you ready|Can you signal|Will you signal|Could you signal|Shall I wait|Can you give me a cue|What signal)",
+    };
+    // Bound the anchors to literal author data. Keep schema syntax out of it.
+    let literal = |s: &str| {
+        s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\''))
+            && s.len() <= 64
+    };
+    let anchor = if literal(&tool) && site.is_none_or(literal) {
+        format!(
+            " the {tool}{}",
+            site.map_or(String::new(), |s| format!(" (at|by|near) the {s}"))
+        )
+    } else {
+        String::new()
+    };
+    let question = if let Some(skill) = plan.training.as_deref().filter(|s| literal(s)) {
+        format!(
+            r"(Would you|Are you|Shall we|When would you|Do you)[^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
+        )
+    } else if let Some(view) = observer.filter(|s| literal(s)) {
+        let start = if plan.performed {
+            "(what (did|can|could) you|how (did|does)|did you|could you)"
+        } else {
+            "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you)"
+        };
+        format!(r"From the {view}, {start}[^.!?\n]{{2,60}}")
+    } else {
+        format!(r"{question}[^.!?\n]{{2,68}}")
+    };
+    let pattern = format!(
+        r"^{opening}{anchor}( (to|for|while|and|until|with) [^.!?\n]{{2,45}})?[.] {question}[?]$"
     );
     for _ in 0..2 {
         let raw = generate(Generation {
@@ -27,7 +75,7 @@ pub(super) fn speak(
             max_tokens: 110,
             prompt: prompt.clone(),
             schema: Some(
-                json!({"type":"object","properties":{"text":{"type":"string","maxLength":225}},"required":["text"],"additionalProperties":false}),
+                json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false}),
             ),
         })?;
         let value: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
@@ -38,7 +86,8 @@ pub(super) fn speak(
         {
             return Ok(text.into());
         }
-        prompt.push_str(" Be specific. Use the exact tool and position names. Start with I. End with one direct question.");
+        prompt
+            .push_str(" Address me directly. Mention my position in the question if you know it.");
     }
     Err(Fallback::WordingRejected)
 }
@@ -72,53 +121,37 @@ fn grounded(text: &str, plan: &TrialVoice) -> bool {
     {
         return false;
     }
+    let Some((account, question)) = line.split_once(". ") else {
+        return false;
+    };
     if let Some(site) = &plan.speaker_position {
-        let Some(mine) = line.find(&site.to_lowercase()) else {
+        if !account.contains(&site.to_lowercase()) {
             return false;
-        };
+        }
         if let Some(other) = &plan.player_position {
-            let Some(theirs) = line.find(&other.to_lowercase()) else {
-                return false;
-            };
-            if mine >= theirs || !line[mine..].contains("you") {
+            let view = other.to_lowercase();
+            if account.split_whitespace().any(|w| w == view) || !question.contains(&view) {
                 return false;
             }
         }
     }
-    if plan.performed {
-        return has(&[
-            "i used",
-            "i held",
-            "i tried",
-            "i placed",
-            "i kept",
-            "i put",
-            "i tested",
-            "i set",
-            "i caught",
-            "i've used",
-            "i've held",
-            "i took",
-            "we used",
-            "we held",
-        ]) && text.ends_with('?');
+    if let Some(skill) = &plan.training {
+        return question.contains(&skill.to_lowercase()) && text.ends_with('?');
     }
-    !has(&[
-        "i've ",
-        "we've ",
-        "already ",
-        "i used",
-        "i saw",
-        "we saw",
-        "i held",
-        "we tried",
-        "i placed",
-        "i checked",
-        "i caught",
-        "i found",
-        "i started",
-    ]) && if plan.speaker_position.is_none() {
-        has(&["where", "which position", "which spot"]) && text.ends_with('?')
+    if !text.ends_with('?') || account.contains(" you ") || account.contains(" i ") {
+        return false;
+    }
+    if plan.performed {
+        return account.starts_with("i ") && !has(&["i will ", "i'll ", "i can "]);
+    }
+    if !account.starts_with("i'll ")
+        && !account.starts_with("i can ")
+        && !account.starts_with("i will ")
+    {
+        return false;
+    }
+    if plan.speaker_position.is_none() {
+        has(&["where", "which position", "which spot"])
     } else {
         has(&[
             "cue",
@@ -127,9 +160,36 @@ fn grounded(text: &str, plan: &TrialVoice) -> bool {
             "give me",
             "let me know",
             "when should",
-            "wait for",
+            "when will",
+            "wait",
+            "how will",
             "when can",
-            "shall i",
+            "when do",
         ])
     }
+}
+
+pub(super) fn follow_up(
+    context: &CreatorVoiceContext,
+    evidence: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let raw = generate(Generation {
+        role: Role::Narrator, max_tokens:60,
+        prompt: format!("As {}, ask the player one short question about what to do next with this result: {}. {} Offer a choice, without claiming any new result or action.",context.speaker(),json!(evidence),context.example_voice_direction("")),
+        schema:Some(json!({"type":"object","properties":{"question":{"type":"string","pattern":r"^(What (would|should|do)|Would you|Should (I|we)|How (should|would|can)) [^.!?\n]{4,96}[?]$"}},"required":["question"],"additionalProperties":false})),
+    })?;
+    let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+    reply["question"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| {
+            s.ends_with('?')
+                && s.len() <= 128
+                && !s.chars().any(char::is_control)
+                && context.ungrounded_prop(s).is_none()
+                && !super::spoken_question::echoes_player(context.player_words(), s)
+        })
+        .map(str::to_owned)
+        .ok_or(Fallback::WordingRejected)
 }

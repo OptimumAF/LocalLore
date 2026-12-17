@@ -28,6 +28,39 @@ pub(super) fn speak(
     if let Some(skill) = &plan.training {
         prompt = format!("You're {}. {} You just used the {} to {}. Your visitor earned a mark. Ask whether they'd like to train in {}. They have not learned it yet. Two short sentences of dialogue.",context.speaker(),context.example_voice_direction(""),tool,plan.operation.to_lowercase(),skill);
     }
+    // A named signal is part of the proposal. A hold cancels permission
+    // to proceed. Neither calls for a new question or runs the trial.
+    let words = context
+        .player_words()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let waiting = !plan.performed
+        && site.is_some()
+        && (plan.held
+            || [
+                "wait for ",
+                "wait until ",
+                "on my ",
+                "when i ",
+                "until i ",
+                "as soon as i ",
+                "my signal",
+                "my cue",
+                "my nod",
+                "my wave",
+            ]
+            .iter()
+            .any(|part| words.contains(part)));
+    if waiting {
+        let instruction = if plan.held {
+            "Acknowledge the pause. Wait for fresh permission."
+        } else {
+            "Acknowledge my arrangement. Describe the cue you will wait for in my words."
+        };
+        prompt = format!("You are {}. {} I said {}. {} The {} stays at the {}. You haven't started. One spoken sentence in the future tense. No question.",context.speaker(),context.example_voice_direction(""),json!(context.player_words()),instruction,tool,site.unwrap_or_default());
+    }
     let opening = if plan.performed {
         "I (used|held|tried|kept|placed|set|put|worked with)"
     } else {
@@ -73,8 +106,13 @@ pub(super) fn speak(
     } else {
         "to|for|while|and|until|with"
     };
-    let pattern =
-        format!(r"^{opening}{anchor}( ({connector}) [^.!?\n]{{2,45}})?[.] {question}[?]$");
+    let pattern = if waiting {
+        format!(
+            r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for|until|out for) [^.!?\n]{{2,66}}[.]$"
+        )
+    } else {
+        format!(r"^{opening}{anchor}( ({connector}) [^.!?\n]{{2,45}})?[.] {question}[?]$")
+    };
     for _ in 0..2 {
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -86,19 +124,22 @@ pub(super) fn speak(
         })?;
         let value: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
         let text = value["text"].as_str().unwrap_or("").trim();
-        if grounded(text, plan)
+        if grounded(text, plan, waiting)
             && !context.addresses_self(text)
             && !super::spoken_question::echoes_player(context.player_words(), text)
         {
             return Ok(text.into());
         }
-        prompt
-            .push_str(" Address me directly. Mention my position in the question if you know it.");
+        if !waiting {
+            prompt.push_str(
+                " Address me directly. Mention my position in the question if you know it.",
+            );
+        }
     }
     Err(Fallback::WordingRejected)
 }
 
-fn grounded(text: &str, plan: &TrialVoice) -> bool {
+fn grounded(text: &str, plan: &TrialVoice, waiting: bool) -> bool {
     if !(10..=225).contains(&text.chars().count())
         || !text.ends_with(['?', '.', '!'])
         || text.chars().any(char::is_control)
@@ -133,6 +174,15 @@ fn grounded(text: &str, plan: &TrialVoice) -> bool {
         ])
     {
         return false;
+    }
+    if waiting {
+        return line.ends_with('.')
+            && !line.contains('?')
+            && plan
+                .speaker_position
+                .as_ref()
+                .is_some_and(|s| line.contains(&s.to_lowercase()))
+            && has(&[" and wait ", " and watch ", " and listen ", " and look "]);
     }
     let Some((account, question)) = line.split_once(". ") else {
         return false;

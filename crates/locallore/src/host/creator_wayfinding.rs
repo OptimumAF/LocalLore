@@ -34,6 +34,9 @@ pub struct WayfindingScene {
     /// Never cross a receipt the whole current audience did not hear.
     #[serde(skip)]
     pub shared_cue_context: Vec<String>,
+    /// A method is still open for this operator and these listeners.
+    #[serde(skip)]
+    pub undecided_instrument: Option<String>,
     /// Latest accepted cue direction for this speaker heard by this audience.
     #[serde(skip)]
     pub signal_direction: Option<(String, String)>,
@@ -833,6 +836,9 @@ impl Host {
             }
         }
         Ok(WayfindingScene {
+            undecided_instrument: engine.state().creator.as_ref()
+                .and_then(|state| state.undecided_instrument(speaker, here, &audience))
+                .map(str::to_owned),
             known_terms: character.shared_vocabulary,
             speaker: character.speaker,
             disposition: character.persona.unwrap_or_default(),

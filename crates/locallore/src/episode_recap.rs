@@ -916,8 +916,11 @@ pub fn project_with_suggestion(
                                 trial_summary = creator
                                     .trial_setup(effect, location, id, player, listeners)
                                     .map(|plan| {
-                                        let mut summary =
-                                            format!("{} · {}", plan.tool, plan.operation);
+                                        let mut summary = format!(
+                                            "{} · {}",
+                                            plan.tool,
+                                            plan.operation.unwrap_or("Method open")
+                                        );
                                         if let Some(site) = plan.site {
                                             summary.push_str(&format!(
                                                 ". {} at the {site}",
@@ -926,7 +929,9 @@ pub fn project_with_suggestion(
                                             if let Some(other) = plan.observer {
                                                 summary.push_str(&format!(", you at the {other}"));
                                             }
-                                            summary.push_str(if stage == "paused" {
+                                            summary.push_str(if plan.operation.is_none() {
+                                                ". Choose what to try."
+                                            } else if stage == "paused" {
                                                 ". Waiting for a fresh cue."
                                             } else {
                                                 ". Waiting for your cue."

@@ -1310,6 +1310,13 @@ pub(super) fn declared_title_turn(
 ) -> bool {
     let sources = evidence(origin, n, world);
     let available = tools(origin, n, &sources, state);
+    // A declared instrument normally wins over other scene actions. Resolve
+    // both roles before its single-operator path can discard the second one.
+    if n.recipe.shared_setup()
+        && declared::observer_trial(state, origin, n, &sources, &available, text, source, turn)
+    {
+        return true;
+    }
     declared::resolve(state, origin, n, &sources, &available, text, source, turn)
 }
 
@@ -1969,7 +1976,7 @@ fn p_is_known(plan: &Plan, n: &Participants<'_>) -> bool {
 /// represents plans that have not been run and is never written to history.
 pub(crate) struct TrialSetup<'a> {
     pub tool: &'a str,
-    pub operation: &'a str,
+    pub operation: Option<&'a str>,
     pub site: Option<&'a str>,
     pub observer: Option<&'a str>,
     pub performed: bool,
@@ -1985,8 +1992,17 @@ impl CreatorState {
         audience: &BTreeSet<String>,
     ) -> Option<TrialSetup<'_>> {
         use CreatorGameplayKind as K;
-        let performed = effect.kind == K::Performed;
+        let performed = effect.kind == K::Performed || effect.title == "Observer recalls position";
         let plan = match (effect.kind, effect.title.as_str()) {
+            (K::Lead, "Observer recalls position") => {
+                let basis = effect.conduct.as_ref()?.basis;
+                &self
+                    .practical
+                    .finished
+                    .iter()
+                    .find(|w| w.source == basis)?
+                    .plan
+            }
             (K::Performed, _) if effect.practical.is_some() => {
                 let work = self.practical.finished.last()?;
                 if work.source != effect.source {
@@ -2004,9 +2020,10 @@ impl CreatorState {
                 | "Observer changes position",
             )
             | (K::Proposed, "Supervised trial offered")
-            | (K::Lead, "Awaiting the cue" | "Observer ready" | "Trial held") => {
-                self.practical.pending.as_ref()?
-            }
+            | (
+                K::Lead,
+                "Awaiting the cue" | "Observer ready" | "Trial held" | "Choose what to observe",
+            ) => self.practical.pending.as_ref()?,
             _ => return None,
         };
         if plan.method != Method::Declared
@@ -2021,7 +2038,7 @@ impl CreatorState {
         }
         Some(TrialSetup {
             tool: &plan.tool,
-            operation: plan.declared.as_deref()?,
+            operation: plan.declared.as_deref(),
             site: plan.revised.then_some(&plan.subject),
             observer: plan.observer.as_ref().map(|v| v.position.as_str()),
             performed,
@@ -2030,6 +2047,22 @@ impl CreatorState {
 
     pub(super) fn set_aside_practical_work(&mut self) {
         self.practical.pending = None;
+    }
+
+    pub(crate) fn undecided_instrument(
+        &self,
+        speaker: &str,
+        here: &str,
+        audience: &BTreeSet<String>,
+    ) -> Option<&str> {
+        let plan = self.practical.pending.as_ref()?;
+        (plan.operator == speaker
+            && plan.location == here
+            && plan.approved
+            && plan.observer.is_some()
+            && plan.declared.is_none()
+            && audience.is_subset(&plan.audience))
+        .then_some(plan.tool.as_str())
     }
 
     pub(crate) fn pending_trial_origin(&self) -> Option<(u64, &str)> {

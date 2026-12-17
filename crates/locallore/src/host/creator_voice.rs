@@ -295,12 +295,14 @@ fn decision_voice(
 
 #[derive(Serialize)]
 pub struct TrialVoice {
+    pub choices: Vec<String>,
     pub tool: String,
     pub operation: String,
     pub speaker_position: Option<String>,
     pub player_position: Option<String>,
     pub performed: bool,
     pub held: bool,
+    pub recalling: bool,
     pub training: Option<String>,
 }
 
@@ -337,6 +339,8 @@ pub struct CreatorVoiceContext {
     pub witnessed_signal: Option<String>,
     #[serde(skip)]
     pub trial_setup: Option<TrialVoice>,
+    #[serde(skip)]
+    pub set_aside: bool,
     #[serde(skip)]
     pub decision: Option<DecisionVoice>,
     #[serde(skip)]
@@ -2420,6 +2424,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut witnessed_signal = None;
     let mut decision = None;
     let mut trial_setup = None;
+    let mut set_aside = false;
     let mut learned_skill = None;
     let mut course_answer = None;
     let mut reports_view = false;
@@ -2496,17 +2501,50 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     .creator
                     .as_ref()?
                     .trial_setup(action, location, speaker, player, audience)?;
+                let choices = if plan.operation.is_none() {
+                    // Only offer the actions declared on this witnessed setup.
+                    if plan.performed || plan.observer.is_none() || plan.site.is_none() {
+                        return None;
+                    }
+                    let object = engine
+                        .seed()
+                        .initial_world
+                        .as_ref()?
+                        .creator_rules
+                        .as_ref()?
+                        .practical_objects
+                        .iter()
+                        .find(|o| o.name == plan.tool)?;
+                    if object.affordances.is_empty() {
+                        return None;
+                    }
+                    object.affordances.clone()
+                } else {
+                    vec![]
+                };
                 Some(TrialVoice {
+                    choices,
                     tool: plan.tool.into(),
-                    operation: plan.operation.into(),
+                    operation: plan.operation.unwrap_or_default().into(),
                     speaker_position: plan.site.map(str::to_owned),
                     player_position: plan.observer.map(str::to_owned),
                     performed: plan.performed,
                     held: action.title == "Trial held",
+                    recalling: action.title == "Observer recalls position",
                     training,
                 })
             });
             if let [action] = effects.gameplay.as_slice() {
+                if action.detail == reply.text && action.source == event.sequence() {
+                    if action.title == "Observer recalls position" {
+                        observer_account_source = action.conduct.as_ref().map(|c| Some(c.basis));
+                    }
+                    set_aside |= action.title == "Trial set aside"
+                        && action.kind == CreatorGameplayKind::Declined
+                        && effects.stats.is_empty()
+                        && effects.notes.is_empty()
+                        && effects.scenes.is_empty();
+                }
                 reports_view |= action.title == "Player reports their view"
                     && action.detail == reply.text
                     && !text.contains('?');
@@ -2839,6 +2877,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         witnessed_motion,
         witnessed_signal,
         trial_setup,
+        set_aside,
         decision,
         view_report: if reports_view {
             Some((None, bounded(text, 320)))

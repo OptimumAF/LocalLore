@@ -46,6 +46,8 @@ Use **Settings → Reading → Text size** to enlarge the reader. In a narrow wi
 
 **Context window.** **Auto** uses 4,096 tokens. With an installation that supports larger windows, choose **Manual**, set the slider, then choose **Apply and test**. Manual offers 4K through 32K in 1K steps. The selected model and current hardware must pass a live check. Above 8K that check uses a progressively longer prompt. A refusal leaves the previous setting in place. Settings shows the requested and effective values separately. If the game starts with a smaller window, your larger setting stays saved. Choose **Auto** and **Apply and test** to save 4,096 tokens, or test a smaller Manual window where available. A short turn uses only the context it needs.
 
+You can split a check between two places. Tell the person holding the tool where to stand and where you'll watch. If they ask how to use it, choosing a method still leaves time to change it or pause. Give the go-ahead when you're ready. Your view is yours to describe. Library keeps the setup with the person waiting for you.
+
 ## Create and share a story
 
 1. **Author.** Open **Create**, choose **Story**, and expand **Start with an example** for an editable template. In the **Relationship example**, *The Last Carbon Copy*, Sal can file a corrected heading while keeping a source unnamed. Remi can vouch for how the heading was printed. The signed original stays in the copy room. To write your own opening, start with the blank form and give each person a reason to care, something they can act on, and a limit to what they know or can do. Leave the player's method open.

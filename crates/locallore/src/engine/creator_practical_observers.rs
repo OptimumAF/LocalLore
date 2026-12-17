@@ -463,6 +463,62 @@ pub(in super::super) fn observer_trial(
         return true;
     }
     let w = tokens(text);
+    if n.recipe.shared_setup()
+        && !text.contains('?')
+        && !text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
+        && !negated(&w, n.recipe)
+        && !any(&w, "if would could should unless until when")
+        && any(&w, "put set leave")
+        && [
+            "it aside",
+            "this aside",
+            "that aside",
+            "experiment aside",
+            "trial aside",
+            "test aside",
+            "plan aside",
+        ]
+        .iter()
+        .any(|part| contains(&w, part))
+        && state
+            .practical
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.observer.is_some() && p_is_known(p, n))
+    {
+        state.set_aside_practical_work();
+        note(
+            turn,
+            K::Declined,
+            "Trial set aside",
+            "We haven't run that check. I'll leave it there.".into(),
+            source,
+        );
+        return true;
+    }
+    if n.recipe.shared_setup()
+        && !text.contains('?')
+        && !text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
+        && (contains(&w, "hold on")
+            || contains(&w, "not yet")
+            || starts(&w, &["wait"])
+            || starts(&w, &["pause"]))
+        && !any(&w, "if could would cancel instead abandon")
+        && state
+            .practical
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.observer.is_some() && p_is_known(p, n))
+    {
+        note(
+            turn,
+            K::Lead,
+            "Trial held",
+            "I'll wait for a fresh cue.".into(),
+            source,
+        );
+        return true;
+    }
     if text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
         || negated(&w, n.recipe)
         || any(&w, "pretend imagine rehearse promise cancel abandon")
@@ -517,7 +573,16 @@ pub(in super::super) fn observer_trial(
             && any(request, "take carry bring")
             && request.iter().any(|w| w == "to")
             && !tool.declared.is_empty();
-        if op.is_none() && !carrying {
+        // Positioning a tool is useful even before the visitor chooses a
+        // method. Keep the two viewpoints together without inferring a use.
+        let staging = n.recipe.shared_setup()
+            && any(
+                request,
+                "hold keep put set place position steady rest balance station",
+            )
+            && !any(request, "give lend borrow pass hand")
+            && !tool.declared.is_empty();
+        if op.is_none() && !carrying && !staging {
             continue;
         }
         if !operator_has_tool(state, origin, n, tool) {
@@ -533,7 +598,7 @@ pub(in super::super) fn observer_trial(
             );
             return true;
         }
-        let destination = carrying
+        let destination = (carrying || staging)
             .then(|| position(request))
             .flatten()
             .filter(|place| sources.iter().any(|s| contains(&tokens(s), place)));
@@ -564,20 +629,36 @@ pub(in super::super) fn observer_trial(
             ask_for_relay(turn, source);
             return true;
         }
-        let purpose = said.get(idx + 1).and_then(|part| {
-            let w = tokens(part);
-            let reason: String = part.chars().take(210).collect();
-            if part.ends_with('?') {
+        let prior_goal = || {
+            if !n.recipe.shared_setup() {
                 return None;
             }
-            if contains(&w, "we can") || contains(&w, "so we") || contains(&w, "so that") {
-                Some(reason)
-            } else if n.recipe.observer_setup() && starts(&w, &["i", "want"]) {
-                Some(format!("You said, “{reason}”"))
-            } else {
-                None
-            }
-        });
+            let before = said.get(idx.checked_sub(1)?)?;
+            let w = tokens(before);
+            (starts(&w, &["i", "want"]) && !before.ends_with('?')).then(|| {
+                format!(
+                    "You said, “{}”",
+                    before.chars().take(210).collect::<String>()
+                )
+            })
+        };
+        let purpose = said
+            .get(idx + 1)
+            .and_then(|part| {
+                let w = tokens(part);
+                let reason: String = part.chars().take(210).collect();
+                if part.ends_with('?') {
+                    return None;
+                }
+                if contains(&w, "we can") || contains(&w, "so we") || contains(&w, "so that") {
+                    Some(reason)
+                } else if n.recipe.observer_setup() && starts(&w, &["i", "want"]) {
+                    Some(format!("You said, “{reason}”"))
+                } else {
+                    None
+                }
+            })
+            .or_else(prior_goal);
         let view = PlayerView {
             actor: n.player.into(),
             position: player_site,
@@ -622,8 +703,23 @@ pub(in super::super) fn observer_trial(
         };
         let view = p.observer.as_ref().expect("filtered observer plan");
         let question = text.trim_end().ends_with('?');
-        if p.declared.is_none() && n.recipe.observer_setup() && !question {
-            if let Some(action) = operation(&w, tool) {
+        let selecting = n.recipe.shared_setup()
+            && !any(&w, "if unless maybe whether or imagine later")
+            && (contains(&w, "could you") || contains(&w, "would you") || contains(&w, "can we"));
+        let discuss =
+            n.recipe.shared_setup() && any(&w, "if unless whether imagine suppose maybe later");
+        let revising = n.recipe.shared_setup()
+            && (selecting
+                || any(&w, "instead rather actually change switch")
+                || contains(&w, "let s"));
+        if (p.declared.is_none() || revising)
+            && n.recipe.observer_setup()
+            && (!question || selecting)
+            && !discuss
+        {
+            if let Some(action) =
+                operation(&w, tool).filter(|action| Some(*action) != p.declared.as_deref())
+            {
                 let mut agreed = p.clone();
                 agreed.declared = Some(action.into());
                 agreed.source = source;
@@ -667,13 +763,22 @@ pub(in super::super) fn observer_trial(
             let in_position = contains(&w, "in position")
                 || contains(&w, "in place")
                 || contains(&w, &view.position) && any(&w, "take settle watch ready reach");
-            if present_cue(text, p, tool, n)
-                || !future_or_conditional(&w)
-                    && !states_intention(&w)
-                    && (any(&w, "ready") && any(&w, "i we")
-                        || in_position && any(&w, "i we")
-                        || contains(&w, "let s do it")
-                        || contains(&w, "let s try it"))
+            let ready = n.recipe.shared_setup() && contains(&w, "go ahead");
+            let blocked = n.recipe.shared_setup()
+                && (future_or_conditional(&w)
+                    || any(
+                        &w,
+                        "wait stop pause later when until after before or unless",
+                    ));
+            if !blocked
+                && (present_cue(text, p, tool, n)
+                    || !future_or_conditional(&w)
+                        && !states_intention(&w)
+                        && (ready
+                            || any(&w, "ready") && any(&w, "i we")
+                            || in_position && any(&w, "i we")
+                            || contains(&w, "let s do it")
+                            || contains(&w, "let s try it")))
             {
                 if p.declared.is_none() && n.recipe.observer_setup() {
                     note(
@@ -714,13 +819,33 @@ pub(in super::super) fn observer_trial(
         return false;
     };
     let view = past.plan.observer.as_ref().expect("filtered observer plan");
-    if report_about_work(&w)
+    // Resolve a deictic question against this operator's latest witnessed
+    // setup. A question about the player's end is not a new observation.
+    let own_end = n.recipe.shared_setup()
+        && text.contains('?')
+        && any(&w, "see saw hear heard observe observed notice noticed")
+        && !any(&w, "if unless would might")
+        && ["your end", "your side", "your position", "your spot"]
+            .iter()
+            .any(|part| contains(&w, part));
+    if own_end
+        || report_about_work(&w)
         || text.contains('?')
             && any(&w, "see saw hear heard observe observed")
             && (contains(&w, &past.plan.subject) || contains(&w, &view.position))
     {
         if let Some(reply) = account(past, n) {
-            note(turn, K::Lead, "Firsthand trial account", reply, source);
+            note(
+                turn,
+                K::Lead,
+                if own_end {
+                    "Observer recalls position"
+                } else {
+                    "Firsthand trial account"
+                },
+                reply,
+                source,
+            );
             turn.effects.last_mut().unwrap().conduct = Some(conduct::Conduct {
                 kind: conduct::ConductKind::AccountRecalled,
                 observer: n.listener.into(),

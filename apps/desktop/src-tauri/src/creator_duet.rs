@@ -307,7 +307,7 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
     })
 }
 
-pub(super) fn play(
+pub(in super::super::super) fn play(
     scene: &WayfindingScene,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,

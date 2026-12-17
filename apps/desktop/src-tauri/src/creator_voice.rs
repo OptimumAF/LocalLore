@@ -325,11 +325,8 @@ pub(crate) async fn creator_turn_voice_for_player(
             }
             // Only a firsthand account with an unresolved interpretation
             // is replaceable. Preserve attributed and negotiated accounts.
-            if let Some(motion) = evidence.strip_prefix("I saw that ")
-                .and_then(|s| s.strip_suffix(". I can tell you what it looked like. Only you know what you meant."))
-                .filter(|s|s.starts_with("you ") && !s.contains(['.', '!', '?']))
-            {
-                if let Some(text) = free_voice::gesture(context.speaker(), &context.example_voice_direction(""),
+            if let Some(motion) = context.firsthand_motion.as_deref() {
+                if let Some(text) = free_voice::gesture(context.speaker(), &context.speaking_style(),
                     context.player_words(), motion, true, &mut |r|attempt.generate(r))
                     .filter(|t|context.ungrounded_prop(t).is_none() && !context.addresses_self(t))
                 {

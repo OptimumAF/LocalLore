@@ -339,6 +339,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub witnessed_motion: Option<(u64, String)>,
     #[serde(skip)]
+    pub firsthand_motion: Option<String>,
+    #[serde(skip)]
     pub witnessed_signal: Option<String>,
     #[serde(skip)]
     pub trial_setup: Option<TrialVoice>,
@@ -626,6 +628,10 @@ impl CreatorVoiceContext {
 
     pub fn player_words(&self) -> &str {
         &self.player_words
+    }
+
+    pub fn speaking_style(&self) -> String {
+        self.example_voice_direction(self.character.persona.as_deref().unwrap_or_default())
     }
 
     pub fn speaker(&self) -> &str {
@@ -2424,6 +2430,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut visit_invitation = None;
     let mut sourced_account = false;
     let mut witnessed_motion = None;
+    let mut firsthand_motion = None;
     let mut witnessed_signal = None;
     let mut decision = None;
     let mut trial_setup = None;
@@ -2636,6 +2643,14 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 })
                 .find_map(|g| g.agreement)
             {
+                // Only use a movement already attributed to this speaker on
+                // this turn. A listener may have a report with the same ID.
+                firsthand_motion = effects.gameplay.iter()
+                    .filter(|g| g.agreement == Some(source) && g.title == "Witness recalls demonstration")
+                    .filter_map(|g| g.testimony.as_ref())
+                    .find(|t| &t.observer == speaker)
+                    .and_then(|t| t.evidence.strip_prefix("I saw that ")?.strip_suffix('.'))
+                    .map(str::to_owned);
                 witnessed_motion = Some((source, reply.text.clone()));
             }
             sourced_account |= effects.gameplay.iter().any(|g| {
@@ -2881,6 +2896,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         spoken_scene,
         sourced_account,
         witnessed_motion,
+        firsthand_motion,
         witnessed_signal,
         trial_setup,
         set_aside,

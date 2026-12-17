@@ -692,23 +692,17 @@ impl OpeningAnswer<'_> {
                 .skip(2)
                 .collect::<Vec<_>>()
                 .join(" ");
-            let task = format!(
-                "You can see this: {}. Tell the visitor what you see in your own words. Then ask them to demonstrate their idea {}. Keep their specific cue. No one has tested it yet.",
-                json!(self.fact), json!(anchor)
-            );
-            if let Some(reply) = super::free_voice::draft(speaker, "", draft, &task, &mut generate) {
-                let lower = reply.to_lowercase();
-                let fact = self.fact.to_lowercase();
-                if let Some((seen, ask)) = lower.rsplit_once(['.', '!']) {
-                    let keeps = |part: &str, original: &str| tokens(original)
-                        .filter(|w| !connective(w) && !matches!(*w, "use"|"try"|"a"|"the"|"with"|"under"))
-                        .all(|w| tokens(part).any(|word| word == w));
-                    if super::free_voice::question(ask.trim()) && keeps(seen,&fact) && keeps(ask,&anchor)
-                        && !["not ", "n't ", "never ", "already", "heard", "you did", "it worked", "we saw"]
-                            .iter().any(|term|lower.contains(term))
-                    {
-                        return Ok(reply);
-                    }
+            if let Some(ask) = super::free_voice::follow(
+                speaker, "", self.fact,
+                &format!("The visitor suggests this: {}. Invite them to try that precise action. Keep the details, but use your own words.",json!(anchor)), &mut generate
+            ) {
+                let lower=ask.to_lowercase();
+                let keeps_constraint=tokens(&anchor)
+                    .filter(|w| !matches!(*w, "use"|"try"|"a"|"the"|"with"|"give"|"make"|"signal"|"cue"))
+                    .all(|w| tokens(&lower).any(|word|word==w));
+                if keeps_constraint && tokens(&lower).any(|w|matches!(w,"hand"|"signal"|"cue"|"gesture"|"wave"))
+                    && !lower.contains("why did") {
+                    return Ok(format!("{} {ask}",self.fact));
                 }
             }
             let pattern = if !anchor.is_empty()

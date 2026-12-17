@@ -312,21 +312,36 @@ fn counteroffer(
         return Err(Fallback::UnsupportedTurn);
     }
     let prompt=format!("Speak as {}. {} The player asks {}. You cannot see the {} here. Offer to {} the {} against the {} instead, asking for permission. Keep the motion, change just the surface. You have not done it. No prediction of sound. One statement and one question.",context.speaker(),context.example_voice_direction(""),json!(context.player_words()),missing,verb,tool,site);
-    if let Some(text) = super::free_voice::draft(
-        context.speaker(), &context.example_voice_direction(""), context.player_words(),
-        &format!("The {missing} isn't visible here. You do have the {tool} and the {site}. You could {verb} the {tool} against the {site} instead. Explain the obstacle and ask permission for that alternative. Nothing has happened yet."), &mut generate,
+    let task = format!("Your hand holds the {tool}. The {missing} isn't in view. Ask the visitor whether YOU may {verb} the {tool} against the {site} instead. Make it a question about your own action. No sound has been made.");
+    if let Some(ask) = super::free_voice::follow(
+        context.speaker(),
+        &context.speaking_style(),
+        context.player_words(),
+        &task,
+        &mut generate,
     ) {
-        let line = text.to_lowercase().replace('’', "'");
-        let proposal = line.rsplit_once(['.', '!']).map_or(&*line, |(_,q)|q);
-        if line.contains(missing) && proposal.contains(site) && line.contains(&tool)
-            && proposal.split_whitespace().any(|w| w==verb)
-            && super::free_voice::question(proposal.trim())
-            && (!plan.operation.contains("its edge") || proposal.contains("edge"))
-            && ["can't","cannot","don't","not ","no ","isn't","nowhere","missing","out of sight"].iter().any(|w|line.contains(w))
-            && !["you heard","i heard","we heard","i'll","i will","already","i tried","i did","i've","you saw","i saw","it made","i used","i found","break ","give ","take "].iter().any(|w|line.contains(w))
-            && !context.addresses_self(&text) && context.ungrounded_prop(&text).is_none()
+        let lower = ask.to_lowercase().replace('’', "'");
+        if lower.contains(site)
+            && lower.contains(&tool)
+            && !lower.contains(missing)
+            && lower.split_whitespace().any(|w| w == verb)
+            && [" i ", " me to ", " my "].iter().any(|s| lower.contains(s))
+            && (!plan.operation.contains("its edge") || lower.contains("edge"))
+            && ![
+                "you hear",
+                "you see",
+                "you tried",
+                "already",
+                "break ",
+                "give ",
+                "take ",
+            ]
+            .iter()
+            .any(|w| lower.contains(w))
+            && !context.addresses_self(&ask)
+            && context.ungrounded_prop(&ask).is_none()
         {
-            return Ok(text);
+            return Ok(format!("I can't see the {missing}. {ask}"));
         }
     }
     let edge = if plan.operation.contains("its edge") {
@@ -968,9 +983,9 @@ pub(super) fn respond_to_report(
     };
     if heard && !recalling {
         let task = format!("{task} Respond with one practical question in character. Let them choose. No new action or observation.");
-        if let Some(text) = super::free_voice::draft(
+        if let Some(text) = super::free_voice::follow(
             context.speaker(),
-            &context.example_voice_direction(""),
+            &context.speaking_style(),
             statement,
             &task,
             &mut generate,

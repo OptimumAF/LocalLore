@@ -70,9 +70,8 @@ impl ExpressiveCue {
         let any = |terms: &[&str]| tokens(&lower).any(|w| terms.contains(&w));
         if any(&[
             "not", "don", "never", "won", "shouldn", "wouldn", "couldn", "without", "instead",
-            "unless", "if", "later", "wait", "before", "after", "firstly", "tomorrow", "why",
-            "where", "whose", "did", "was", "would've", "borrow", "hand", "buy", "give", "pass",
-            "sign", "let", "hear", "see",
+            "unless", "if", "later", "wait", "before", "after", "tomorrow", "why", "where",
+            "whose", "did", "was", "borrow", "hand", "buy", "pass", "sign", "let", "hear", "see",
         ]) {
             return None;
         }
@@ -95,6 +94,7 @@ impl ExpressiveCue {
                 "take",
                 "invent",
                 "supply",
+                "give",
                 "join",
                 "lend",
                 "contribute",

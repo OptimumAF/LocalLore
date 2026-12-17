@@ -44,7 +44,7 @@ fn speak(
             "i remember you",
             "you meant",
             "you wanted",
-            "i heard you",
+            "i heard ",
             "we agreed",
             "we proved",
             "you were trying",
@@ -75,16 +75,22 @@ pub(super) fn respond(
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
     if let Some(invitation) = cue.invitation(draft) {
-        let prompt=format!("Your duet partner just suggested {image} with a gesture and asks: {}. As {speaker}, perform your contribution now in your own voice. Write ONLY what we hear: a playful sound in syllables or a sung line. No explanation. Eight words at most.",json!(invitation));
+        // Addressing someone by name shouldn't make them sing their own
+        // name back. Keep the exact address in the interpreted turn.
+        let name = speaker.split_whitespace().next()?;
+        let invitation = invitation
+            .split_once(',')
+            .filter(|(who, _)| {
+                who.trim().eq_ignore_ascii_case(name) || who.trim().eq_ignore_ascii_case(speaker)
+            })
+            .map_or(invitation, |(_, words)| words.trim_start());
+        let prompt=format!("I am performing a duet about {image}. My partner asks {}. Write the sound I make with my voice, using onomatopoeia. Just a short, rhythmic phrase, no description.",json!(invitation));
         let contribution = speak("performance", prompt, &mut generate)
-            .filter(|s| !s.contains(speaker) && !s.to_lowercase().starts_with("i can"))
+            .filter(|s| !s.contains(name) && !s.to_lowercase().starts_with("i can"))
             .or_else(|| {
                 speak(
                     "verse",
-                    format!(
-                        "Sing a line in reply to {} about {image}. Use sound words. Just one line.",
-                        json!(invitation)
-                    ),
+                    format!("Sing eight words about {image} using rhyming sounds."),
                     &mut generate,
                 )
             });

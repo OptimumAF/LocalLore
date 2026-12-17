@@ -774,9 +774,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let opening_question = scene.recent.is_empty()
                 || opening_question::explicitly_recalls_opening_sound(&draft)
                 || opening_question::direct_location_or_placement_question(&scene.speaker, &draft);
+            // A retrospective "who asked if ..." can preview as a declined
+            // bargain because its quoted request contains an action. Only
+            // override that preview for an attributed opening question. The
+            // checked replacement must still be speech without an agreement.
+            let reported_request = revision == 0
+                && opening_question::reported_request(&scene, &draft);
             if scene.position_question.is_none() && scene.inquiry.is_none() && opening_question && original.as_ref().is_none_or(|result| {
                 !result.earns_ending && result.last_effect.as_ref().is_none_or(|(effect, checked)| {
                     !checked && matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead)
+                        || reported_request && effect.title == "Offer declined"
                 })
             }) {
                 if let Some((text, label)) = opening_question::answer(

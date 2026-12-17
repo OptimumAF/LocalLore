@@ -1697,18 +1697,46 @@ fn opening_location<'a>(
 /// can select delivery, but cannot replace the visible opening fact.
 // A request after a named action beat suggests a speaker, but the
 // quotation does not establish that anyone agreed or carried it out.
+pub(super) fn reported_request(scene: &WayfindingScene, draft: &str) -> bool {
+    question_for_speaker(&scene.speaker, draft)
+        .zip(scene.opening_evidence.as_deref())
+        .is_some_and(|(q, opening)| {
+            opening_request(opening, &q.to_lowercase(), &scene.speaker).is_some()
+        })
+}
+
 fn opening_request<'a>(
     opening: &'a str,
     question: &str,
     speaker: &str,
 ) -> Option<OpeningAnswer<'a>> {
-    let task = question
-        .strip_prefix("who asked to ")
-        .or_else(|| question.strip_prefix("who wanted to "))?;
-    let mut words = tokens(task).filter(|w| !connective(w));
+    // Match the request, not the exact retelling. A reporter can say
+    // "we" for the original "you" and describe a second try as "again".
+    // Keep the action, objects and timing constraints as evidence. Never
+    // turn the retelling into an assertion that the action took place.
+    let who = question.strip_prefix("who ")?;
+    let who = who.strip_prefix("was it that ").unwrap_or(who);
+    let task = [
+        "asked to ",
+        "wanted to ",
+        "asked if they could ",
+        "asked for permission to ",
+    ]
+    .into_iter()
+    .find_map(|p| who.strip_prefix(p))?;
+    let task = task.replace("once more", "again");
+    let mut words = tokens(&task).filter(|w| !connective(w));
     let verb = words.next()?;
-    let anchors = words.collect::<Vec<_>>();
-    if anchors.is_empty() || anchors.len() > 10 {
+    let anchors = words
+        .filter(|w| !matches!(*w, "we" | "you" | "they" | "again" | "please"))
+        .collect::<Vec<_>>();
+    if anchors.is_empty()
+        || anchors.len() > 10
+        || matches!(verb, "not" | "never")
+        || anchors
+            .iter()
+            .any(|w| matches!(*w, "not" | "never" | "without"))
+    {
         return None;
     }
     let mut parts = opening.split(['"', '“', '”']);
@@ -1717,15 +1745,18 @@ fn opening_request<'a>(
     while let Some(quote) = parts.next() {
         let following = parts.next()?;
         let lower = quote.to_lowercase();
-        let matched = lower
-            .split(['.', '?', '!'])
-            .map(str::trim)
-            .filter_map(|line| line.strip_prefix("let me "))
-            .any(|line| tokens(line).next() == Some(verb));
-        if matched
-            && anchors
-                .iter()
-                .all(|word| tokens(&lower).any(|w| w == *word))
+        let request = quote.split(['.', '?', '!']).map(str::trim).find(|line| {
+            let line = line.to_lowercase();
+            line.strip_prefix("let me ")
+                .is_some_and(|action| tokens(action).next() == Some(verb))
+        });
+        let Some(request) = request else {
+            previous = following;
+            continue;
+        };
+        if anchors
+            .iter()
+            .all(|word| tokens(&lower).any(|w| w == *word))
         {
             if answer.is_some()
                 || quote.len() > 220
@@ -1772,11 +1803,16 @@ fn opening_request<'a>(
             {
                 return None;
             }
+            let reminder = if request.len() <= 110 && !request.chars().any(char::is_control) {
+                format!("I think that was {actor}. I remember “{request}.”")
+            } else {
+                format!("I think that was {actor}.")
+            };
             answer = Some(OpeningAnswer {
                 fact: beat,
                 options: [
-                    format!("I think that was {actor}."),
-                    format!("It sounded like {actor} to me."),
+                    reminder,
+                    format!("It sounded like {actor} to me. That's what they asked for."),
                 ],
             });
         }

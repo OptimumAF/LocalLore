@@ -199,6 +199,19 @@ pub(crate) async fn creator_turn_voice_for_player(
             return CreatorVoice::LocalModel { text, model_profile, presentation:None,
                 suggested_lead:None, witnessed_event:context.remembered_event() };
         }
+        if let Some((source, statement)) = &context.view_report {
+            let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
+            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+            let generated = trial_voice::respond_to_report(&context, statement, source.is_some(), |request| attempt.generate(request));
+            if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            return match generated {
+                Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile, presentation:None,
+                    suggested_lead:None, witnessed_event:*source },
+                Err(reason) => fallback(reason, None),
+            };
+        }
         if let Some((comes_along, brief)) = context.checked_visit() {
             let Some(profile) = attempt.profile() else {
                 return fallback(Fallback::ModelUnavailable, None);
@@ -576,6 +589,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if scene.asks_about_view_report && original.as_ref().is_some_and(|p|
+                !p.earns_ending && !p.practical && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind==locallore::engine::CreatorGameplayKind::Lead)) {
+                return fallback(if current(){Fallback::Grounded}else{Fallback::Stale});
+            }
             // A trial signal or direct acceptance can look like recruiting
             // a companion or rehearsing a role. Check the full effect first.
             if let Some(p) = &original {

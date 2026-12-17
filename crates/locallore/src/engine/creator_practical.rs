@@ -322,6 +322,81 @@ impl Engine {
         ]))
     }
 
+    /// Resolve the latest relevant account before checking its listeners.
+    /// Never substitute an older public observation for a newer private one.
+    pub(crate) fn shared_view_report(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(Option<u64>, String)> {
+        let body = draft.trim().strip_suffix('?')?;
+        if body.contains(['.', '?', '!', ';', '\n', '"', '“']) {
+            return None;
+        }
+        let input = tokens(body);
+        if !any(&input, "what remember recall repeat remind")
+            || any(
+                &input,
+                "if would could should instead unless imagine and then",
+            )
+        {
+            return None;
+        }
+        let name_at = ["did i tell", "did i say to", "i told", "i reported to"]
+            .iter()
+            .find_map(|prefix| {
+                let query = tokens(prefix);
+                input
+                    .windows(query.len())
+                    .position(|w| w == query)
+                    .map(|i| i + query.len())
+            })?;
+        let named = input.get(name_at)?;
+        let work = self
+            .state()
+            .creator
+            .as_ref()?
+            .practical
+            .finished
+            .iter()
+            .rev()
+            .find(|past| {
+                let Some(view) = past.plan.observer.as_ref() else {
+                    return false;
+                };
+                if !contains(&input, &view.position)
+                    && !any(&input, "saw noticed heard reading view")
+                {
+                    return false;
+                }
+                self.state()
+                    .actors
+                    .get(&past.plan.operator)
+                    .is_some_and(|actor| {
+                        named == "you" && past.plan.operator == speaker
+                            || words(&actor.name).next().as_ref() == Some(named)
+                                && self
+                                    .state()
+                                    .actors
+                                    .values()
+                                    .filter(|p| words(&p.name).next().as_ref() == Some(named))
+                                    .count()
+                                    == 1
+                    })
+            })?;
+        let Some(account) = work.player_account.as_ref() else {
+            return Some((None, String::new()));
+        };
+        if !account.listeners.contains(speaker) || !audience.is_subset(&account.listeners) ||
+            !trial_visible_to(self,work,speaker,audience) || !self.receipts().iter().rev().flat_map(|r|r.events()).any(|e|{
+                e.sequence()==account.source && e.witnesses().contains(&self.seed().player)
+                && e.witnesses().contains(speaker) && audience.is_subset(e.witnesses())
+                && matches!(e.outcome(),Effect::CreatorDialogue(t) if t.gameplay.iter().any(|g|g.title=="Player reports their view"))
+            }) {return Some((None,String::new()));}
+        Some((Some(account.source), account.statement.clone()))
+    }
+
     /// Resolve a question about what someone could say about a finished
     /// experiment. A result is available only in an audience that saw it.
     /// This read does not submit a report, start another trial or grant a loan.

@@ -154,6 +154,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub trial_setup: Option<TrialVoice>,
     #[serde(skip)]
+    pub view_report: Option<(Option<u64>, String)>,
+    #[serde(skip)]
     pub learned_skill: Option<String>,
     #[serde(skip)]
     pub checked_trial: Option<String>,
@@ -2230,6 +2232,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut witnessed_signal = None;
     let mut trial_setup = None;
     let mut learned_skill = None;
+    let mut reports_view = false;
     let mut checked_trial = None;
     let mut protected = false;
     let mut authored_response = false;
@@ -2313,6 +2316,9 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 })
             });
             if let [action] = effects.gameplay.as_slice() {
+                reports_view |= action.title == "Player reports their view"
+                    && action.detail == reply.text
+                    && !text.contains('?');
                 if action.kind == CreatorGameplayKind::Learned
                     && action.title == "Lesson completed"
                     && action.source == event.sequence()
@@ -2611,6 +2617,13 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         witnessed_motion,
         witnessed_signal,
         trial_setup,
+        view_report: if reports_view {
+            Some((None, bounded(text, 320)))
+        } else if !protected && !directed_work && !authored_response {
+            engine.shared_view_report(speaker, audience, text)
+        } else {
+            None
+        },
         learned_skill,
         checked_trial,
         comparison_exchange,

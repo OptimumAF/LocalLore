@@ -141,3 +141,7 @@ You can tell a companion who you want to help and ask them to try a method in th
 In River, you can spread the two ribbons and ask the children which stream the otter should follow in the same turn. Look for the movement and a spectator’s response under **Changes**. A single pointing finger tells you what one person wants. You can follow that path or send the otter the other way. Fern’s invitation is a separate decision.
 
 For a Studio performance, introduce the spectators, the pair of props and the figure in the room description. This interaction supports a choice between two directions. It does not run a ballot, give you custody of a tool, or decide for a named character.
+
+### Sharing a performance
+
+You can follow an audience vote and add a gesture in the same message. Describe what you do and what you want it to sound or look like. Ask the person watching what they noticed, or give them the next beat. Their reply is theirs to invent. Someone outside a private exchange will need to hear about it separately.

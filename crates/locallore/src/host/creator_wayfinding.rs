@@ -140,6 +140,8 @@ pub struct WayfindingScene {
     pub shared_improv: Vec<(String, String)>,
     #[serde(skip)]
     pub audience_options: Vec<(String, String)>,
+    #[serde(skip)]
+    pub expressive_cue: Option<crate::engine::ExpressiveCue>,
     /// Spoken beats by this speaker and the named listeners, newest first.
     /// Never expose another actor's private direction or an unshared line.
     #[serde(skip)]
@@ -843,6 +845,7 @@ impl Host {
         }
         Ok(WayfindingScene {
             audience_options: engine.audience_options(speaker, &audience, draft),
+            expressive_cue: engine.expressive_cue(speaker, &audience, draft),
             undecided_instrument: engine.state().creator.as_ref()
                 .and_then(|state| state.undecided_instrument(speaker, here, &audience))
                 .map(str::to_owned),

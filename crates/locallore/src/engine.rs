@@ -11,6 +11,7 @@ pub use creator_dialogue::{
 };
 mod creator_gameplay;
 pub use creator_gameplay::conduct::ConductKind;
+pub use creator_gameplay::open_episode::expression::{CueReply, ExpressiveCue};
 pub use creator_gameplay::coordination::CreatorPlacement;
 #[cfg(feature = "host")]
 pub(crate) use creator_gameplay::literal_creator_action;

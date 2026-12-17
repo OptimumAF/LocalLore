@@ -158,6 +158,18 @@ impl Engine {
             .collect()
     }
 
+    pub(super) fn stage_followthrough(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        clause: &str,
+    ) -> Option<(String, u64)> {
+        let mut choices = self.stage_choices(speaker, audience, clause)?;
+        let beat = choices.pop()?;
+        (choices.is_empty() && matches!(beat.key, "follow" | "other"))
+            .then_some((beat.observation, beat.source?))
+    }
+
     fn stage_choices(
         &self,
         speaker: &str,

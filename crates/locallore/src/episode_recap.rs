@@ -954,9 +954,18 @@ pub fn project_with_suggestion(
                         history.remember(id, &actor.name, effect);
                         if observed.contains(&effect.source)
                             && event.witnesses().contains(player)
-                            && matches!(effect.title.as_str(), "Audience choice" | "Played the next turn")
+                            && matches!(effect.title.as_str(), "Audience choice" | "Played the next turn"
+                                | "Expressive gesture" | "Answered the cue")
                         {
-                            audience_change = Some((effect.source, effect.detail.clone()));
+                            let detail = match effect.title.as_str() {
+                                "Played the next turn" => turn.gameplay.iter()
+                                    .find(|other| other.source == effect.source && other.title == "Expressive gesture")
+                                    .map(|gesture| format!("{} {}", effect.detail, gesture.detail))
+                                    .unwrap_or_else(|| effect.detail.clone()),
+                                "Answered the cue" => format!("{} answered: “{}”", actor.name, effect.detail),
+                                _ => effect.detail.clone(),
+                            };
+                            audience_change = Some((effect.source, detail));
                         }
                         if observed.contains(&effect.source)
                             && matches!(

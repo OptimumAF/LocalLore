@@ -159,6 +159,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub learned_skill: Option<String>,
     #[serde(skip)]
+    pub course_answer: Option<(bool, String)>,
+    #[serde(skip)]
     pub checked_trial: Option<String>,
     #[serde(flatten)]
     character: SharedCharacterContext,
@@ -2233,6 +2235,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut witnessed_signal = None;
     let mut trial_setup = None;
     let mut learned_skill = None;
+    let mut course_answer = None;
     let mut reports_view = false;
     let mut checked_trial = None;
     let mut protected = false;
@@ -2321,6 +2324,34 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 reports_view |= action.title == "Player reports their view"
                     && action.detail == reply.text
                     && !text.contains('?');
+                // Companion visits have the same title. Only the instructor's
+                // signed course decision on this event may use this voice.
+                // Do not restate private terms to additional listeners, or
+                // replace a completion notice when the answer ends the term.
+                if action.title == "Invitation answered"
+                    && action.source == event.sequence()
+                    && action.detail == reply.text
+                    && effects.ending.is_none()
+                    && audience.iter().all(|a| a == speaker || a == player)
+                {
+                    course_answer = engine
+                        .state()
+                        .creator
+                        .as_ref()
+                        .and_then(|state| state.advancement.as_ref())
+                        .filter(|record| {
+                            record.invitation_source == Some(action.source)
+                                && record.performance_source.is_none()
+                        })
+                        .and_then(|record| {
+                            let yes = match (record.invitation_answer.as_deref(), action.kind) {
+                                (Some("accepted"), CreatorGameplayKind::Agreed) => true,
+                                (Some("declined"), CreatorGameplayKind::Declined) => false,
+                                _ => return None,
+                            };
+                            Some((yes, record.invitation.clone()))
+                        });
+                }
                 if action.kind == CreatorGameplayKind::Learned
                     && action.title == "Lesson completed"
                     && action.source == event.sequence()
@@ -2627,6 +2658,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             None
         },
         learned_skill,
+        course_answer,
         checked_trial,
         comparison_exchange,
         observer_account_source,

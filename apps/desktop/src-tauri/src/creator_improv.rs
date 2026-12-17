@@ -623,11 +623,28 @@ pub(in super::super) fn answer(
     let shared_question = lower
         .split_once('?')
         .is_some_and(|(request, _)| wayfinding::joint_question(request));
+    // A vocative after an explanation still addresses the same person.
+    // Remove only their name for routing, never from the model's input.
+    let name = scene.speaker.to_lowercase();
+    let addressed = [
+        name.as_str(),
+        name.split_whitespace().next().unwrap_or_default(),
+    ]
+    .into_iter()
+    .filter(|n| !n.is_empty())
+    .find_map(|n| {
+        last_clause
+            .strip_prefix(n)?
+            .strip_prefix([',', ':', ' '])
+            .map(str::trim_start)
+    })
+    .unwrap_or(last_clause);
     let real_question = shared_question
         || [
             "can you ",
             "would you ",
             "could you ",
+            "will you ",
             "who ",
             "which ",
             "where would ",
@@ -643,7 +660,7 @@ pub(in super::super) fn answer(
             "have you ",
         ]
         .iter()
-        .any(|lead| last_clause.starts_with(lead));
+        .any(|lead| addressed.starts_with(lead));
     // Earlier performances can be recalled after an interruption. They
     // don't turn an ordinary change of plans into a request for dialogue.
     if !explicit

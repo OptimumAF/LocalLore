@@ -640,7 +640,11 @@ pub(in super::super) fn answer(
                 let Some(action) = line.strip_prefix(subject) else {
                     continue;
                 };
-                if action.chars().count() >= 79 || scene.assigns_self_as_other(&line) {
+                // Retry without the cue if the second actor merely copied it.
+                if action.chars().count() >= 79
+                    || scene.assigns_self_as_other(&line)
+                    || cue.trim_end().ends_with(action)
+                {
                     continue;
                 }
                 cue = format!("The {actor}{action} ");

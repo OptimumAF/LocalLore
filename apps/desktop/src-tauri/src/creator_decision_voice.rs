@@ -51,23 +51,50 @@ pub(super) fn speak(
                 ("Celebrate the visible change the visitor made using their own skill. Bring the last image to life in your own voice.",
                 "(Look|You|We|There|I (can see|saw|knew|love)|That|It|Now|The|Watch)")
             };
-            (json!({"witnessed outcome":evidence}),instruction,start)
+            (json!({"witnessed outcome":final_image(evidence)}),instruction,start)
         }
     };
     // Only simple names may enter a grammar. Leave the performance to
     // the model but keep the scope of a signature in the sentence.
+    let literal = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 55
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '\''))
+    };
     let tail = match decision {
-        Signed{site,..}|Offer{site,..} if site.len()<=55 && !site.is_empty()
-            && site.chars().all(|c|c.is_ascii_alphanumeric()||matches!(c,' '|'-'|'\'')) => {
-            let mark=if matches!(decision,Offer{..}){"[?]"}else{"[.!]"};
-            format!(r"(the|my|our|this) (report|record|account|statement|note)[^.!?\n]{{0,48}} (at|from|by|near|on) the {}[^.!?\n]{{0,45}}{mark}",site.to_lowercase())
+        Signed{site,..}|Offer{site,..} if literal(site) => {
+            let finish=if matches!(decision,Offer{..}){"[?]"}else{r"[.][ ](I|We|That|This|Let|It|My|No|Only|Just|Now|Nobody|One) [^.!?\n]{5,85}[.!]"};
+            format!(r"(the|my|our|this) (report|record|account|statement|note)( (of|for|on|about) (our|my|the|that) (view|check|test|trial|observation|reading))? (at|from|by|near|on) the {}{finish}",site.to_lowercase())
         }
         Offer{..}=>r"[^.!?\n]{6,115}[?]".into(),
-        Private=>r"(the|this|that|our|my) (check|report|account|test|record|finding|observation|notes) (private|between us|to ourselves|confidential|to myself)[^.!?\n]{0,68}[.!]".into(),
+        Private=>r"(the|this|that|our|my) (check|report|account|test|record|finding|observation|notes) (private|between us|to ourselves|confidential|to myself)[.][ ](I|We|That|This|Let|It|My|No|Only|Just|Now|Nobody|One) [^.!?\n]{5,85}[.!]".into(),
+        Recall{answer,invitation}=>{
+            // An ordinal distinguishes one event from another. Bind the
+            // named event, not just whichever noun the model repeats.
+            if let Some(event)=numbered_event(invitation).filter(|s|literal(s)) {
+                let prefix=match answer {
+                    Some(true)=>"(You (said yes to|accepted|agreed to take|agreed to join)|I remember you (saying yes to|agreeing to take|accepting)) (the|our|that)",
+                    Some(false)=>"(You (said no to|declined|turned down|chose not to take)|I remember you (saying no to|declining)) (the|our|that)",
+                    None=>"(I'm still waiting for your (reply|decision|answer) (about|on)|You haven't (answered about|decided about)|It's still up to you whether to take) the",
+                };
+                format!(r"^{prefix} {event}[^.!?\n]{{0,65}}[.!]$")
+            } else {r"[^.!?\n]{5,125}[.!]".into()}
+        }
         _=>r"[^.!?\n]{5,125}[.!]".into(),
     };
-    let pattern = format!(r"^{start} {tail}$");
-    let mut prompt=format!("Speak as {} directly to the visitor in one short sentence. {} {} Evidence: {}. Say only what you know. No stage directions or new promises. No scores.", context.speaker(), context.example_voice_direction(""),instruction,facts);
+    let pattern = if tail.starts_with('^') {
+        tail
+    } else {
+        format!(r"^{start} {tail}$")
+    };
+    let close = matches!(decision, Signed { .. } | Private);
+    let style = if close {
+        "Say what you did. End with a personal line on why this matters to you. Two short sentences. Don't predict others' actions."
+    } else {
+        "One short sentence."
+    };
+    let mut prompt=format!("Speak as {} directly to the visitor. {} {} {} Evidence: {}. Say only what you know. No stage directions, new promises or scores.", context.speaker(), context.example_voice_direction(""),instruction,style,facts);
     for _ in 0..2 {
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -90,6 +117,40 @@ pub(super) fn speak(
         );
     }
     Err(Fallback::WordingRejected)
+}
+
+fn numbered_event(text: &str) -> Option<String> {
+    let s = text.to_lowercase();
+    let mut words = s.split_whitespace();
+    while let Some(w) = words.next() {
+        if matches!(
+            w,
+            "first"
+                | "second"
+                | "third"
+                | "fourth"
+                | "fifth"
+                | "sixth"
+                | "seventh"
+                | "eighth"
+                | "ninth"
+                | "tenth"
+        ) {
+            let next = words.next()?.trim_matches(|c: char| !c.is_alphanumeric());
+            if next.len() > 2 {
+                return Some(format!("{w} {next}"));
+            }
+        }
+    }
+    None
+}
+
+fn final_image(evidence: &str) -> &str {
+    evidence
+        .rsplit(['.', '!', '?', ',', ';'])
+        .map(str::trim)
+        .find(|s| s.split_whitespace().count() >= 4)
+        .unwrap_or(evidence)
 }
 
 fn overlaps(text: &str, fact: &str) -> bool {
@@ -161,6 +222,10 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
             "we proved",
             "guarantee",
             "you decided to",
+            "i can help",
+            "happy to help",
+            "signed the card",
+            "signed the rail",
             "you felt",
             "how you feel",
             "with my",
@@ -218,6 +283,9 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                     "completed",
                     "you'll have to",
                     "you will have to",
+                    "will you take",
+                    "you said yes to take",
+                    "you said no to take",
                 ])
                 && match answer {
                     Some(true) => !has(&[
@@ -245,7 +313,7 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                 }
         }
         Result { evidence, .. } => {
-            overlaps(&lower, evidence)
+            overlaps(&lower, final_image(evidence))
                 && !has(&[
                     "failed",
                     "can't",
@@ -260,6 +328,10 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                     "spent ",
                     "you earned",
                     "my skill",
+                    "i did",
+                    "you still need",
+                    "i already",
+                    "i remember how you felt",
                     "you feel",
                     "your feelings",
                     "i used",

@@ -427,6 +427,41 @@ impl Engine {
                 cue.recalled = Some(effect.source);
                 return Some(cue);
             }
+            // The visitor can first ask about their own gesture, then about
+            // the companion's reply. Link through the cited event only.
+            if asks_for_words && effect.title == "Recalled gesture" {
+                let source = effect.agreement?;
+                let shared = history.open_scenes.iter().find(|b| {
+                    b.source == source
+                        && b.speaker == speaker
+                        && b.location == beat.location
+                        && audience.is_subset(&b.audience)
+                })?;
+                let original = self
+                    .receipts()
+                    .iter()
+                    .rev()
+                    .flat_map(|r| r.events())
+                    .find(|e| {
+                        e.sequence() == shared.source
+                            && audience.is_subset(e.witnesses())
+                            && e.witnesses().contains(&self.seed.player)
+                    })?;
+                let Effect::CreatorDialogue(first) = original.outcome() else {
+                    return None;
+                };
+                let spoken = first
+                    .gameplay
+                    .iter()
+                    .find(|e| e.title == RESPONSE && e.source == source)?;
+                return Some(ExpressiveCue {
+                    reply: CueReply::Quote(spoken.detail.clone()),
+                    motion: String::new(),
+                    image: String::new(),
+                    stage: None,
+                    recalled: Some(source),
+                });
+            }
             if asks_for_words && effect.title == RESPONSE {
                 return Some(ExpressiveCue {
                     reply: CueReply::Quote(effect.detail.clone()),

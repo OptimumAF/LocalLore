@@ -66,15 +66,30 @@ fn voice_effect(
     image: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prompt=format!("For a live performance about {image}, your partner asks {}. Perform ONE sound effect out loud. Spell out the noises with rhythmic syllables. No description, just the sounds.",json!(invitation));
+    let hum = invitation
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| w.eq_ignore_ascii_case("hum"));
+    let pattern = if hum {
+        r"^[HhMm][MmNnHh ,.~!-]{3,25}$"
+    } else {
+        r"^[A-Za-z][a-zA-Z! ,.~'-]{2,54}$"
+    };
+    let prompt = if hum {
+        format!("Hum a little wordless tune for {image}. Spell the melody in short and long humming sounds with pauses.")
+    } else {
+        format!("For a live performance about {image}, your partner asks {}. Perform ONE sound effect out loud. Spell out the noises with rhythmic syllables. No description, just the sounds.",json!(invitation))
+    };
     let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:64,
-        schema:Some(json!({"type":"object","properties":{"sound":{"type":"string","pattern":r"^[A-Za-z][a-zA-Z! ,.~'-]{2,54}$"}},"required":["sound"],"additionalProperties":false}))}).ok()?;
+        schema:Some(json!({"type":"object","properties":{"sound":{"type":"string","pattern":pattern}},"required":["sound"],"additionalProperties":false}))}).ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
     let sound = data["sound"]
         .as_str()?
         .trim()
         .trim_end_matches([',', '-', ' ']);
     let lower = sound.to_lowercase();
+    if hum && lower.chars().filter(|c| *c == 'm').count() < 2 {
+        return None;
+    }
     if sound.len() < 3
         || sound.len() > 48
         || lower.split_whitespace().any(|word| {
@@ -101,6 +116,7 @@ fn voice_effect(
     {
         return None;
     }
+    let sound = format!("{}{}", sound.get(..1)?.to_ascii_uppercase(), &sound[1..]);
     Some(if sound.ends_with(['!', '.', '~']) {
         sound.to_owned()
     } else {
@@ -220,7 +236,14 @@ pub(super) fn respond(
             })?
         }
         CueReply::React => {
-            let task = if draft.contains('?') {
+            let task = if draft
+                .to_lowercase()
+                .replace('’', "'")
+                .split_whitespace()
+                .any(|w| matches!(w, "don't" | "not" | "wait" | "silent" | "quiet"))
+            {
+                "Acknowledge the request for quiet. No sound effect or stage direction."
+            } else if draft.contains('?') {
                 "Answer their question with your opinion and a reason. Speak to them directly."
             } else {
                 "Offer to add one specific sound of your own."

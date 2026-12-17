@@ -455,9 +455,15 @@ fn contact_setup(
     tool: &Tool,
     p: &Plan,
 ) -> Option<(String, String)> {
-    if !tool_named(w,tool) || !any(w,"sound noise ear hear listen audible listening echo")
-        || any(w,"if unless whether maybe or break tear cut burn damage smash hit hard force give hand lend return")
-    {return None;}
+    if !any(w, "sound noise ear hear listen audible listening echo")
+        || any(
+            w,
+            "if unless whether maybe or break tear cut burn damage smash hit hard force",
+        )
+        || any(w, "give hand lend return")
+    {
+        return None;
+    }
     let (index, verb) = w.iter().enumerate().find(|(_, v)| {
         matches!(
             v.as_str(),
@@ -475,7 +481,6 @@ fn contact_setup(
     ]
     .iter()
     .any(|s| contains(lead, s))
-        || !tool_named(&w[index + 1..], tool)
     {
         return None;
     }
@@ -484,7 +489,25 @@ fn contact_setup(
         .position(|s| matches!(s.as_str(), "on" | "against" | "across" | "along" | "over"))?
         + index
         + 1;
-    if !tool_named(&w[index + 1..prep], tool) {
+    if !tool_named(&w[index + 1..prep], tool)
+        || !w[index + 1..prep].iter().all(|s| {
+            contains(&tokens(&tool.name), s)
+                || matches!(
+                    s.as_str(),
+                    "the"
+                        | "a"
+                        | "an"
+                        | "edge"
+                        | "of"
+                        | "your"
+                        | "its"
+                        | "gently"
+                        | "lightly"
+                        | "softly"
+                        | "once"
+                )
+        })
+    {
         return None;
     }
     let mut surface = Vec::new();
@@ -819,7 +842,8 @@ pub(in super::super) fn observer_trial(
                 && any(&w, "hear sound audible noise")
                 && any(&w, "what if would could will")
             {
-                note(turn,K::Lead,"Listening check pending",format!("I haven't tried it at the {} yet. Only you can tell me whether the sound carries to the {}.",p.subject,view.position),source);
+                let limits = format!("I haven't tried it at the {} yet. Only you can tell me whether the sound carries to the {}.",p.subject,view.position);
+                note(turn, K::Lead, "Listening check pending", limits, source);
                 return true;
             }
         }

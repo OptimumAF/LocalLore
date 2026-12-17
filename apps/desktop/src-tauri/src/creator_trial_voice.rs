@@ -313,7 +313,7 @@ pub(super) fn speak(
         )
     } else if let Some(view) = observer.filter(|s| literal(s)) {
         let start = if plan.performed && plan.listening {
-            "(what did you hear|could you hear|did you hear)"
+            "(what did you hear|could you hear|did you hear|how did it sound)"
         } else if plan.performed {
             "(what (did|can|could) you|how (did|does)|did you notice)"
         } else {
@@ -353,6 +353,30 @@ pub(super) fn speak(
     } else if waiting {
         format!(
             r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for your|for you to|until you|out for your) [^.!?\n]{{2,66}}[.]$"
+        )
+    } else if plan.listening && !anchor.is_empty() && site.is_some() {
+        let (verb, past, prep) = match method.split_whitespace().next() {
+            Some("rub") => ("rub", "rubbed", "along"),
+            Some("slide") => ("slide", "slid", "along"),
+            Some("brush") => ("brush", "brushed", "against"),
+            Some("tap") => ("tap", "tapped", "against"),
+            Some("knock") => ("knock", "knocked", "against"),
+            Some("drum") => ("drum", "drummed", "against"),
+            _ => return Err(Fallback::UnsupportedTurn),
+        };
+        let start = if plan.performed {
+            format!("I {past}")
+        } else {
+            format!("I('ll| will| can) {verb}")
+        };
+        let edge = if method.contains("its edge") {
+            "the edge of "
+        } else {
+            ""
+        };
+        let site = site.unwrap_or_default();
+        format!(
+            r"^{start} {edge}the {tool} (lightly|gently|softly) {prep} the {site}[.] {question}[?]$"
         )
     } else if observer.is_some() && !anchor.is_empty() && literal(&method) && !method.is_empty() {
         format!(r"^{opening}{anchor} to {method}[.] {question}[?]$")

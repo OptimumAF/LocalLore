@@ -303,6 +303,8 @@ pub struct TrialVoice {
     pub performed: bool,
     pub held: bool,
     pub recalling: bool,
+    pub listening: bool,
+    pub limits: bool,
     pub training: Option<String>,
 }
 
@@ -2531,6 +2533,8 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     performed: plan.performed,
                     held: action.title == "Trial held",
                     recalling: action.title == "Observer recalls position",
+                    listening: plan.listening,
+                    limits: action.title == "Listening check pending",
                     training,
                 })
             });

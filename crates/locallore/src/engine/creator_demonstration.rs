@@ -1306,7 +1306,7 @@ impl Engine {
         })
     }
 
-    fn current_fixture_scene(&self, speaker: &str) -> Option<&str> {
+    pub(super) fn current_fixture_scene(&self, speaker: &str) -> Option<&str> {
         let player = self.state.actors.get(&self.seed.player)?;
         let other = self.state.actors.get(speaker)?;
         if player.location != other.location || !player.alive || !other.alive {

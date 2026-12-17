@@ -1980,6 +1980,7 @@ pub(crate) struct TrialSetup<'a> {
     pub site: Option<&'a str>,
     pub observer: Option<&'a str>,
     pub performed: bool,
+    pub listening: bool,
 }
 
 impl CreatorState {
@@ -2022,7 +2023,11 @@ impl CreatorState {
             | (K::Proposed, "Supervised trial offered")
             | (
                 K::Lead,
-                "Awaiting the cue" | "Observer ready" | "Trial held" | "Choose what to observe",
+                "Awaiting the cue"
+                | "Observer ready"
+                | "Trial held"
+                | "Choose what to observe"
+                | "Listening check pending",
             ) => self.practical.pending.as_ref()?,
             _ => return None,
         };
@@ -2042,6 +2047,7 @@ impl CreatorState {
             site: plan.revised.then_some(&plan.subject),
             observer: plan.observer.as_ref().map(|v| v.position.as_str()),
             performed,
+            listening: plan.observer.is_some() && plan.destination.is_some(),
         })
     }
 

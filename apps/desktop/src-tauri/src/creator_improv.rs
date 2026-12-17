@@ -639,6 +639,23 @@ pub(in super::super) fn answer(
             .map(str::trim_start)
     })
     .unwrap_or(last_clause);
+    // A request to put a preference to another person is neither an
+    // invented performance nor evidence that they heard or answered it.
+    if !explicit && !playful && draft.trim_end().ends_with('?') && quoted_line(draft).is_none() {
+        if let Some(topic) = [
+            "could you ask ",
+            "would you ask ",
+            "can you ask ",
+            "will you ask ",
+        ]
+        .iter()
+        .find_map(|s| addressed.strip_prefix(s))
+        {
+            if let Some(line) = offer_question(scene, draft, topic, &mut generate) {
+                return wire(draft, &line);
+            }
+        }
+    }
     let real_question = shared_question
         || [
             "can you ",
@@ -891,6 +908,23 @@ pub(in super::super) fn answer(
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
+    // The opening can supply the protagonist before the player addresses
+    // a storyteller. Keep that subject even if the final question says "it".
+    let subject = explicit
+        .then(|| {
+            lower
+                .strip_prefix("imagine ")?
+                .split_once(" that ")?
+                .0
+                .split_once(' ')
+        })
+        .flatten()
+        .filter(|(article, noun)| {
+            matches!(*article, "a" | "an" | "the")
+                && noun.len() <= 35
+                && noun.split_whitespace().count() <= 3
+                && noun.chars().all(|c| c.is_alphabetic() || c == ' ')
+        });
     for retry in [false, true] {
         let fixed;
         let (prompt, pattern) = if let Some([a, b]) =
@@ -908,6 +942,11 @@ pub(in super::super) fn answer(
                 format!("A story about {a} and {b}. Last line: {}. {} Describe one NEW action in ten words.",json!(seed),json!(direction))
             };
             (next, fixed.as_str())
+        } else if let Some((_, subject)) = subject.filter(|_| !giving_voice && !recast) {
+            fixed = format!(
+                r#"^(The|A|An|Once the|Even the|Then the) {subject} [^“”"*.!?\n]{{6,108}}[.!]$"#
+            );
+            (format!("{} Tell one short funny incident about the {}. Keep its unusual trait and show how it copes. Start with its action.",json!(draft),subject),fixed.as_str())
         } else if !retry && giving_voice {
             (
                 prompt.clone(),
@@ -980,6 +1019,39 @@ pub(in super::super) fn answer(
         ],
         &mut generate,
     )
+}
+
+// Keep the requested subject in a prospective question. The audience
+// and any eventual reply still require a real encounter.
+fn offer_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    topic: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let mut words = topic.split_whitespace();
+    words.find(|s| matches!(*s, "which" | "what"))?;
+    let noun = words.next()?;
+    if !(2..=32).contains(&noun.len())
+        || !noun.chars().all(char::is_alphabetic)
+        || !words.any(|w| {
+            matches!(
+                w,
+                "want" | "prefer" | "like" | "choose" | "pick" | "wanting"
+            )
+        })
+    {
+        return None;
+    }
+    let prompt=format!("You are {}. {} The player says {}. Suggest how you could ask about that preference. Offer ONE concrete question in their terms. They have not heard or answered you.",scene.speaker,scene.disposition,json!(draft));
+    let pattern = format!(
+        r"^I('d| could| would) ask, (which|what) {noun} (would you|do you|should we|would they|do they) [a-zA-Z' ,’-]{{3,60}}[?]$"
+    );
+    let raw=generate(Generation{
+        role:Role::Narrator,prompt,max_tokens:75,
+        schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    spoken_line(&raw, draft, scene)
 }
 
 fn wire(draft: &str, line: &str) -> Option<String> {

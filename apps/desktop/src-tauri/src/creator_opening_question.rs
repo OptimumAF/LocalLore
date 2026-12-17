@@ -693,8 +693,8 @@ impl OpeningAnswer<'_> {
                 .collect::<Vec<_>>()
                 .join(" ");
             if let Some(ask) = super::free_voice::follow(
-                speaker, "", self.fact,
-                &format!("The visitor suggests this: {}. Invite them to try that precise action. Keep the details, but use your own words.",json!(anchor)), &mut generate
+                speaker, "", &format!("Your partner offers to {anchor}."),
+                &format!("Ask your partner directly to show you how they would {anchor}. Include the details, but use your own words."), &mut generate
             ) {
                 let lower=ask.to_lowercase();
                 let keeps_constraint=tokens(&anchor)

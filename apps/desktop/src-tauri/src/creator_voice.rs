@@ -328,7 +328,7 @@ pub(crate) async fn creator_turn_voice_for_player(
             if let Some(motion) = context.firsthand_motion.as_deref() {
                 if let Some(text) = free_voice::gesture(context.speaker(), &context.speaking_style(),
                     context.player_words(), motion, true, &mut |r|attempt.generate(r))
-                    .filter(|t|context.ungrounded_prop(t).is_none() && !context.addresses_self(t))
+                    .filter(|t|t.split_once(". ").is_some_and(|(_,ask)|context.ungrounded_prop(ask).is_none() && !context.addresses_self(ask)))
                 {
                     if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
                         return fallback(Fallback::Stale);
@@ -647,6 +647,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial && !p.practical
+                && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind == locallore::engine::CreatorGameplayKind::Lead))
+            {
+                if let Some(text) = free_voice::meaning(&scene, &draft, &mut |r|attempt.generate(r)) {
+                    let label = "Recall your explanation";
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             // Visibility questions can resemble a request for testimony.
             // The initial keyword preview can even read a hypothetical as
             // declining an offer. Only a validated physical condition plus

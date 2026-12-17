@@ -116,24 +116,30 @@ pub(super) fn gesture(
     recall: bool,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let when = if recall { "Earlier" } else { "Just now" };
-    let context = format!(
-        "{when}, speaking to the visitor: I saw that {motion}. They ask: {}",
-        json!(player)
-    );
+    let context =
+        format!("You witnessed your partner's gesture. Your account: I saw that {motion}.");
     let question = follow(
         speaker,
         style,
         &context,
         if recall {
-            "Find out how they want you to respond next time. The meaning of their gesture is still up to them."
+            "Ask them directly how they would like you to react next time they signal. Address them as you. Leave the meaning up to them."
         } else {
-            "The visitor is trying a signal. Ask something that would help you recognize it or know when to respond. The visitor decides what it means."
+            "Ask your partner directly what their gesture means to them or when it would help. Call it a gesture or signal."
         },
         generate,
     )?;
     let lower = question.to_lowercase();
     if [
+        "the visitor",
+        "your partner",
+        "my gesture",
+        "my signal",
+        "i made",
+        "i pressed",
+        "i raised",
+        "i moved",
+        "i fanned",
         "how fast",
         "why did you",
         "what did you see",
@@ -154,4 +160,73 @@ pub(super) fn gesture(
     // Glue only the literal evidence to the reply. No inference about the
     // gesture can be added to the witnessed fact.
     Some(format!("I saw that {motion}. {question}"))
+}
+
+/// The explanation belongs to the player. A witness may quote it without
+/// treating the player's interpretation as a fact about a third party.
+pub(super) fn meaning(
+    scene: &locallore::host::creator_voice::WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let words: Vec<_> = q.split_whitespace().collect();
+    if !q.starts_with("what ")
+        || !words
+            .iter()
+            .any(|w| matches!(*w, "mean" | "meant" | "signify" | "stand"))
+        || !words.iter().any(|w| {
+            matches!(
+                *w,
+                "signal" | "cue" | "gesture" | "movement" | "motion" | "that" | "it"
+            )
+        })
+        || words.iter().any(|w| {
+            matches!(
+                *w,
+                "would" | "could" | "should" | "if" | "and" | "or" | "now" | "else"
+            )
+        })
+    {
+        return None;
+    }
+    scene.last_shared_movement.as_ref()?;
+    // This window stops at any change of audience. Don't use a remembered
+    // gesture to disclose a private explanation to a new listener.
+    let clause = scene
+        .shared_cue_context
+        .first()?
+        .split(['.', '!', '?'])
+        .next()?
+        .trim();
+    let lower = clause.to_lowercase();
+    if !(12..=155).contains(&clause.len())
+        || clause.contains(['“', '”', '"', '\n', ':'])
+        || ![
+            "it means ",
+            "that means ",
+            "this means ",
+            "i meant ",
+            "the signal means ",
+            "the gesture means ",
+            "by that i mean ",
+        ]
+        .iter()
+        .any(|p| lower.starts_with(p))
+    {
+        return None;
+    }
+    let ask = follow(&scene.speaker,&scene.disposition,clause,
+        "They explained their signal. Ask them how you could help with that next time. Do not claim to know anyone else's wishes.",generate)?;
+    if scene.unsupported_object(clause, &ask).is_some()
+        || super::spoken_question::echoes_player(draft, &ask)
+    {
+        return None;
+    }
+    let line = format!("You told me, “{clause}.” {ask}");
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }

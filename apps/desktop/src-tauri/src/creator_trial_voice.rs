@@ -170,6 +170,18 @@ fn ask_method(
             && s.chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\''))
     };
+    // Their positions are settled. Leave the method to the player.
+    if let Some(ask) = super::free_voice::follow(context.speaker(), &context.speaking_style(),
+        &format!("I hold the {tool} at the {site}. You watch from the {view}."),
+        &format!("Ask how they want you to use the {tool}. The method is completely up to them. Address them directly."), &mut generate) {
+        let lower = ask.to_lowercase();
+        if lower.contains(&tool) && (lower.starts_with("how ") || lower.starts_with("what "))
+            && lower.split_whitespace().any(|w|matches!(w,"i"|"me"))
+            && !lower.contains("did ") && !lower.contains("already")
+            && context.ungrounded_prop(&ask).is_none() && !context.addresses_self(&ask) {
+            return Ok(format!("I'll hold the {tool} at the {site} while you watch from the {view}. {ask}"));
+        }
+    }
     let repair = if safe(&tool)
         && safe(site)
         && safe(view)
@@ -316,7 +328,7 @@ fn counteroffer(
     if let Some(ask) = super::free_voice::follow(
         context.speaker(),
         &context.speaking_style(),
-        context.player_words(),
+        &format!("I have the {tool}. I can reach the {site}."),
         &task,
         &mut generate,
     ) {

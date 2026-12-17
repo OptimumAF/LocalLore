@@ -4,7 +4,7 @@ Extract your Windows candidate to a writable folder and open **LocalLore Desktop
 
 **Find an exchange.** In Tools → Timeline, search your words, a speaker or listener, or an event number such as `#20`. Combine terms to narrow the list. Open a result and choose Return to reading position to pick up your draft. Story record lists the original words alongside the recorded consequences.
 
-**Direct a scene.** Give a prop a voice, tell your scene partner who should play each part, or ask for a different version. Let the scene run for another line, swap the parts, or ask for the last line after a break. You can suggest a move for a prop and then give it a different action in your own words. A performance is something the listeners heard. It does not move an object or finish a job.
+**Direct a scene.** Give a prop a voice, tell your scene partner who should play each part, or ask for a different version. Let the scene run for another line, swap the parts, or ask for the last line after a break. You can suggest a move for a prop and then give it a different action in your own words. You can pair a sound with an imagined action, change the image while keeping the sound, or invite another listener to play a part. Ask them how they would do it. They can ask to hear the timing first. A performance is something the listeners heard. It does not move an object or finish a job.
 
 **Invite someone along.** Ask whether they want to come. Once they agree, tell the reader where you’re going and who’s coming. A name or a short place name can work when it identifies one destination. If you include what you want to do there, check the arrival draft. Getting there leaves the next step up to you.
 

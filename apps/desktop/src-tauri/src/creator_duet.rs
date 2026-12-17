@@ -49,6 +49,7 @@ pub(in super::super::super) fn performance(scene: &WayfindingScene, draft: &str)
     {
         return None;
     }
+    let cue = cue.strip_suffix(", quietly at first").unwrap_or(cue);
     let start = if let Some(number) = cue.strip_prefix("count down from ") {
         let names = [
             "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -131,13 +132,17 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
     let (cue, partner, image) = if let Some(revised) = revision(scene, text) {
         (revised.cue, None, revised.image)
     } else {
-        let (one, two) = [" while ", " as ", " and then ", " and let ", " and have "]
-            .into_iter()
-            .find_map(|join| {
-                lower
-                    .find(join)
-                    .map(|i| (&text[..i], &text[i + join.len()..]))
-            })?;
+        let (one, two) = if lower.starts_with("while ") {
+            text[6..].split_once(',')?
+        } else {
+            [" while ", " as ", " and then ", " and let ", " and have "]
+                .into_iter()
+                .find_map(|join| {
+                    lower
+                        .find(join)
+                        .map(|i| (&text[..i], &text[i + join.len()..]))
+                })?
+        };
         let strip = |s: &'a str, prefixes: &[&str]| {
             prefixes.iter().find_map(|p| {
                 s.get(..p.len())
@@ -166,6 +171,7 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
             (lead(one).unwrap_or(one), two)
         };
         let cue = cue.trim_matches([',', ' ']);
+        let cue = strip(cue, &["please "]).unwrap_or(cue);
         let (partner, cue) = if let Some(request) = strip(cue, &["ask ", "invite "]) {
             let (who, action) = request.split_once(" to ")?;
             let mut matches = scene.present_helpers.iter().filter(|name| {
@@ -206,52 +212,12 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
             .chars()
             .chain(image.chars())
             .all(|c| c.is_alphanumeric() || " -'’,".contains(c))
-        || !words.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "hum"
-                    | "whistle"
-                    | "count"
-                    | "sing"
-                    | "clap"
-                    | "whisper"
-                    | "narrate"
-                    | "play"
-                    | "chant"
-                    | "recite"
-                    | "speak"
-                    | "tap"
-                    | "beat"
-                    | "snap"
-                    | "drum"
-                    | "dance"
-                    | "mime"
-                    | "voice"
-            )
-        })
         || words.iter().chain(&picture).any(|w| {
-            matches!(
-                w.as_str(),
-                "not"
-                    | "don"
-                    | "never"
-                    | "stop"
-                    | "without"
-                    | "instead"
-                    | "promise"
-                    | "borrow"
-                    | "give"
-                    | "return"
-                    | "lend"
-                    | "spend"
-                    | "sign"
-                    | "take"
-                    | "hand"
-                    | "my"
-                    | "me"
-                    | "i"
-                    | "we"
-            )
+            [
+                "not", "don", "never", "stop", "without", "instead", "promise", "borrow", "give",
+                "return", "lend", "spend", "sign", "take", "hand", "my", "me", "i", "we",
+            ]
+            .contains(&w.as_str())
         })
     {
         return None;
@@ -273,18 +239,29 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
                     )
             })
         });
-    if !established
-        && ![
-            "story",
-            "imagine",
-            "imaginary",
-            "pretend",
-            "puppet",
-            "scene",
-            "make-believe",
-        ]
-        .iter()
-        .any(|w| lower.contains(w))
+    let fictional = [
+        "story",
+        "imagine",
+        "imaginary",
+        "pretend",
+        "puppet",
+        "scene",
+        "make-believe",
+    ]
+    .iter()
+    .any(|w| lower.split_whitespace().any(|s| s == *w));
+    // Explicit fiction can introduce a completely new part. In an unmarked
+    // practical scene require both a known subject and a performance cue.
+    if !fictional
+        && !(established
+            && words.iter().any(|w| {
+                [
+                    "hum", "whistle", "count", "sing", "clap", "whisper", "narrate", "play",
+                    "chant", "recite", "speak", "tap", "beat", "snap", "drum", "dance", "mime",
+                    "voice",
+                ]
+                .contains(&w.as_str())
+            }))
     {
         return None;
     }
@@ -307,11 +284,72 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
     })
 }
 
+fn invited(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (who, line) = scene.heard_invitation.as_ref()?;
+    let first = scene.speaker.split_whitespace().next()?;
+    let request = line.strip_prefix(first)?.strip_prefix(", ")?;
+    let question = request
+        .strip_prefix("would you ")
+        .or_else(|| request.strip_prefix("could you "))?;
+    let (cue, image) = question.split_once('?')?.0.split_once(" while ")?;
+    let text = draft.to_lowercase();
+    let words = named_parties::tokens(&text);
+    if !words.iter().any(|w| {
+        [
+            "part",
+            "role",
+            "join",
+            "invitation",
+            "offer",
+            "sound",
+            "cue",
+            "try",
+            "in",
+        ]
+        .contains(&w.as_str())
+            || cue.split_whitespace().any(|s| s == w)
+    }) || words.iter().any(|w| {
+        [
+            "never", "don", "stop", "instead", "change", "without", "not",
+        ]
+        .contains(&w.as_str())
+    }) {
+        return None;
+    }
+    let name = who.split_whitespace().next()?;
+    let idea = image
+        .strip_prefix("I ")
+        .map(|v| format!("let {name} {v}"))
+        .unwrap_or_else(|| image.to_owned());
+    let options = [
+        format!("{OFFER}I'll {cue}. {}.”", upper_first(&idea)),
+        format!(
+            "{OFFER}I'll {cue}, quietly at first. {}.”",
+            upper_first(&idea)
+        ),
+        format!("I'd rather listen first. Can {name} show me the timing before I {cue}?"),
+    ];
+    let raw=generate(Generation {
+        role:Role::Director,
+        prompt:format!("You are {}. {}. {} asked you: {} Player now says: {}. Is the player asking you about joining that act or your part? If so pick one reply as yourself. 0, 1, 2 = {}. Pick 3 for anything unrelated or a new direction.",scene.speaker,scene.disposition,who,json!(line),json!(draft),json!(options)),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"enum":[0,1,2,3]}},"required":["reply"]})),max_tokens:18,
+    }).ok()?;
+    let pick = serde_json::from_str::<Value>(&raw).ok()?["reply"].as_u64()?;
+    wire(draft, options.get(pick as usize)?)
+}
+
 pub(in super::super::super) fn play(
     scene: &WayfindingScene,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    if let Some(reply) = invited(scene, draft, generate) {
+        return Some(reply);
+    }
     let Duet {
         cue,
         partner,
@@ -370,11 +408,13 @@ pub(in super::super::super) fn play(
         let raw=generate(Generation{
             role:Role::Narrator,
             prompt:format!("You're {}. {}. You are improvising a short story. Your line so far is {}. {prompt} Finish the sentence with one fresh detail in six words. Do not repeat the setup.",scene.speaker,scene.disposition,json!(format!("{start}, "))),
-            schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":"^(and |as |with |until |leaving |sending |making |like )[a-zA-Z,'’ -]{7,66}[.!]$"}},"required":["reply"]})),max_tokens:59
+            schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":"^(and |as |with |until |leaving |sending |making |like )[a-zA-Z, -]{7,56}[.!]$"}},"required":["reply"]})),max_tokens:59
         }).ok()?;
-        if let Some(line) = spoken_line(&raw, draft, scene)
-            .filter(|s| s.chars().count() < 70 && !scene.assigns_self_as_other(s))
-        {
+        if let Some(line) = spoken_line(&raw, draft, scene).filter(|s| {
+            s.chars().count() < 65
+                && !scene.assigns_self_as_other(s)
+                && !s.to_lowercase().contains(&cue)
+        }) {
             let take = format!("{start}, {line}");
             if take.len() <= 235 {
                 return wire(draft, &format!("{OFFER}{take}”"));

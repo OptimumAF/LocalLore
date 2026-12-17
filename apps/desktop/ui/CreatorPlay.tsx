@@ -261,6 +261,16 @@ type SheetKind =
     | "openings"
     | "abilities";
 
+// If the player quit after committing a decision but before hearing it,
+// recover the voice on that receipt. Never resubmit the signed action.
+function decisionReply(exchange: CreatorExchange | undefined) {
+    return exchange?.creator?.gameplay?.some(effect => [
+        "Invitation record", "Assignment completed", "Completed assignment",
+        "Witness offers a handoff", "Witness signs the handoff",
+        "Witness keeps the account private",
+    ].includes(effect.title)) === true;
+}
+
 type PendingExchange = { request: Request; committed: boolean; expectVoice?: boolean; arrivalDraft?: string };
 type ReaderDraft = {
     text: string;
@@ -1256,11 +1266,11 @@ function CreatorConversation({
                         ({ id, before }) =>
                             id === attempt.basis && before === attempt.revision,
                     );
-                    const expectVoice = restored.text["dialogue:first-local-reply"] === attempt.basis;
+                    const expectVoice = restored.text["dialogue:first-local-reply"] === attempt.basis || decisionReply(exchange);
                     const storedVoice = exchange && parseSavedCreatorTurnVoice(
                         getPlayerPreference(creatorTurnVoiceKey(opened.scope, accepted.playerId, exchange)) ?? null,
                     );
-                    const needsVoice = !!exchange && expectVoice && !pendingMove && !exchange.creator?.ending
+                    const needsVoice = !!exchange && expectVoice && !pendingMove && (!exchange.creator?.ending || decisionReply(exchange))
                         && exchange.after === opened.revision && (!storedVoice || localReplyFailed(storedVoice));
                     if (exchange && !needsVoice) {
                         if (!pendingMove) {
@@ -1817,8 +1827,9 @@ function CreatorConversation({
                 !traveling &&
                 newest?.id === request.turn &&
                 newest.after === latest.revision &&
-                !newest.creator?.ending
+                (!newest.creator?.ending || decisionReply(newest))
             ) {
+                if (decisionReply(newest) && model?.loaded) work.expectVoice = true;
                 const voiceKey = creatorTurnVoiceKey(latest.scope, accepted.playerId, newest);
                 let voice = parseSavedCreatorTurnVoice(getPlayerPreference(voiceKey) ?? null);
                 if (!voice || (work.expectVoice && localReplyFailed(voice) && !acceptStoryReply)) {

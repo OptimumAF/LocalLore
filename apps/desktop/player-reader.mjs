@@ -184,7 +184,7 @@ function saved(profile, presentation, turn, scope, allowPending = false) {
     const visibleEnd = events.at(-1).sequence;
     const canForkAfter = shown.can_fork_after !== false && end === visibleEnd;
     const voice = canForkAfter
-        ? savedVoice(profile, row, receipt.play, end)
+        ? savedVoice(profile, row, receipt.play, end, presentation, shown)
         : { provenance: "engine_authored", text: shown.narration };
     return {
         story: row.story_id,
@@ -211,30 +211,26 @@ function saved(profile, presentation, turn, scope, allowPending = false) {
     };
 }
 
-function savedVoice(profile, row, play, end) {
+function savedVoice(profile, row, play, end, presentation, shown) {
     const prefs = new DatabaseSync(
         path.join(profile, "player-preferences-v1.sqlite"),
         { readOnly: true },
     );
     let voice = null;
     try {
-        for (const r of prefs
-            .prepare(
-                "select preference_key,value from player_preferences where preference_key like 'locallore.reader.response.%'",
-            )
-            .iterate()) {
-            const k = JSON.parse(
-                r.preference_key.slice(r.preference_key.indexOf("[")),
-            );
-            if (
-                k[1] === row.story_id &&
-                k[2] === row.branch_id &&
-                k.at(-1) === end
-            ) {
-                voice = JSON.parse(r.value);
-                break;
-            }
-        }
+        // Match the same turn as AuthoredResponse. Interpretation and
+        // response history keys also end in the same revision number.
+        const lookup = (kind, scope) => {
+            const key = "locallore.reader.response.v1." + JSON.stringify([
+                kind, scope.story, scope.branch, presentation.player.observer,
+                row.turn_id, shown.event_ids[0] - 1, end,
+            ]);
+            const value = prefs.prepare("select value from player_preferences where preference_key=?").get(key)?.value;
+            return value ? JSON.parse(value) : null;
+        };
+        const history = lookup("authored", presentation.scope);
+        voice = history?.variants?.[history.selected]?.voice ??
+            lookup("authored-model-v2", shown.original_scope);
     } finally {
         prefs.close();
     }
@@ -668,7 +664,7 @@ export async function createPlayer(paths, options) {
                             // reader clears its durable pending draft only after saving it.
                             if (retrying && before && list[list.length - 1]?.id === before &&
                                 composer && !composer.disabled && composer.value === "" &&
-                                !document.querySelector(".reader-status button")) return true;
+                                !document.querySelector(".authored-turn-recovery button")) return true;
                             return (
                                 (list.length &&
                                     list[list.length - 1].id !== before) ||

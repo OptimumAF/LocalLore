@@ -46,6 +46,8 @@ mod spoken_question;
 mod task_scope;
 #[path = "creator_two_part_question.rs"]
 mod two_part_question;
+#[path = "creator_decision_voice.rs"]
+mod decision_voice;
 #[path = "creator_trial_voice.rs"]
 mod trial_voice;
 #[path = "creator_visit_voice.rs"]
@@ -366,15 +368,17 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => answer(reason),
             };
         }
-        if context.trial_setup.is_some() || context.learned_skill.is_some() || context.course_answer.is_some() {
+        if context.decision.is_some() || context.trial_setup.is_some() || context.learned_skill.is_some() || context.course_answer.is_some() {
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
-            let generated = match (&context.trial_setup, &context.learned_skill, &context.course_answer) {
+            let generated = if let Some(decision) = &context.decision {
+                decision_voice::speak(&context, decision, |request| attempt.generate(request))
+            } else { match (&context.trial_setup, &context.learned_skill, &context.course_answer) {
                 (_, _, Some((yes, invitation))) => trial_voice::acknowledge(&context, *yes, invitation, |request| attempt.generate(request)),
                 (Some(plan), _, _) => trial_voice::speak(&context, plan, |request| attempt.generate(request)),
                 (_, Some(skill), _) => trial_voice::teach(&context, skill, |request| attempt.generate(request)),
                 _ => unreachable!(),
-            };
+            }};
             if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
                 return fallback(Fallback::Stale, None);
             }

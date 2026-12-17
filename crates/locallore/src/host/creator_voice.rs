@@ -110,6 +110,138 @@ fn allows_opening_voice(receipt: &Receipt) -> bool {
         })
 }
 
+/// Only facts eligible for this exchange. Never give a witness the narrator's
+/// epilogue, events on another branch, or an absent student's private answer.
+pub enum DecisionVoice {
+    Offer {
+        tool: String,
+        site: String,
+    },
+    Signed {
+        tool: String,
+        site: String,
+    },
+    Private,
+    Recall {
+        answer: Option<bool>,
+        invitation: String,
+    },
+    Result {
+        evidence: String,
+        repeated: bool,
+    },
+}
+
+fn decision_voice(
+    engine: &Engine,
+    effects: &CreatorDialogueEffects,
+    speaker: &str,
+    audience: &std::collections::BTreeSet<String>,
+    reply: &str,
+) -> Option<DecisionVoice> {
+    use CreatorGameplayKind as K;
+    let [action] = effects.gameplay.as_slice() else {
+        return None;
+    };
+    if !effects.notes.is_empty()
+        || !effects.scenes.is_empty()
+        || action.detail != reply
+        || action.source != effects.source
+    {
+        return None;
+    }
+    let shared = |source| {
+        engine
+            .receipts()
+            .iter()
+            .rev()
+            .flat_map(|r| r.events())
+            .find_map(|event| {
+                if event.sequence() != source
+                    || source >= action.source
+                    || !event.witnesses().contains(&engine.seed().player)
+                    || !event.witnesses().contains(speaker)
+                    || !audience.is_subset(event.witnesses())
+                {
+                    return None;
+                }
+                let Effect::CreatorDialogue(prior) = event.outcome() else {
+                    return None;
+                };
+                prior.gameplay.iter().find(|g| g.source == source)
+            })
+    };
+    let course = || engine.state().creator.as_ref()?.advancement.as_ref();
+    match (action.title.as_str(), action.kind) {
+        ("Witness offers a handoff", K::Proposed) | ("Witness signs the handoff", K::Fulfilled) => {
+            let record = action.conduct.as_ref()?;
+            if record.observer != speaker {
+                return None;
+            }
+            let work = shared(record.basis)?.practical.as_ref()?;
+            let tool = work.tool.clone();
+            let site = work.target.clone();
+            Some(if action.kind == K::Proposed {
+                DecisionVoice::Offer { tool, site }
+            } else {
+                DecisionVoice::Signed { tool, site }
+            })
+        }
+        ("Witness keeps the account private", K::Declined) => Some(DecisionVoice::Private),
+        ("Invitation record", K::Lead) => {
+            let record = course()?;
+            let source = action.agreement?;
+            let prior = shared(source)?;
+            let answer = match (prior.title.as_str(), prior.kind) {
+                ("Invitation answered", K::Agreed) if record.invitation_source == Some(source) => {
+                    Some(true)
+                }
+                ("Invitation answered", K::Declined)
+                    if record.invitation_source == Some(source) =>
+                {
+                    Some(false)
+                }
+                ("Lesson completed", K::Learned)
+                    if record.training_source == Some(source)
+                        && record.invitation_source.is_none() =>
+                {
+                    None
+                }
+                _ => return None,
+            };
+            Some(DecisionVoice::Recall {
+                answer,
+                invitation: record.invitation.clone(),
+            })
+        }
+        ("Assignment completed", K::Applied) | ("Completed assignment", K::Lead) => {
+            let record = course()?;
+            let source = record.performance_source?;
+            let repeated = action.kind == K::Lead;
+            if repeated {
+                if action.agreement != Some(source) || shared(source)?.kind != K::Applied {
+                    return None;
+                }
+            } else if source != action.source {
+                return None;
+            }
+            let rule = engine
+                .seed()
+                .initial_world
+                .as_ref()?
+                .creator_rules
+                .as_ref()?
+                .advancement
+                .as_ref()?;
+            Some(DecisionVoice::Result {
+                evidence: rule.result.clone(),
+                repeated,
+            })
+        }
+        _ => None,
+    }
+}
+
 #[derive(Serialize)]
 pub struct TrialVoice {
     pub tool: String,
@@ -154,6 +286,8 @@ pub struct CreatorVoiceContext {
     pub witnessed_signal: Option<String>,
     #[serde(skip)]
     pub trial_setup: Option<TrialVoice>,
+    #[serde(skip)]
+    pub decision: Option<DecisionVoice>,
     #[serde(skip)]
     pub view_report: Option<(Option<u64>, String)>,
     #[serde(skip)]
@@ -2233,6 +2367,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut sourced_account = false;
     let mut witnessed_motion = None;
     let mut witnessed_signal = None;
+    let mut decision = None;
     let mut trial_setup = None;
     let mut learned_skill = None;
     let mut course_answer = None;
@@ -2522,7 +2657,8 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 })
                 .map(|e| bounded(&e.detail, 350))
                 .or(open_method);
-            if effects.ending.is_some() {
+            decision = decision_voice(engine, effects, speaker, audience, &reply.text);
+            if effects.ending.is_some() && decision.is_none() {
                 return None;
             }
             // An unvoiced negotiation stays open. An improvised second
@@ -2650,6 +2786,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         witnessed_motion,
         witnessed_signal,
         trial_setup,
+        decision,
         view_report: if reports_view {
             Some((None, bounded(text, 320)))
         } else if !protected && !directed_work && !authored_response {

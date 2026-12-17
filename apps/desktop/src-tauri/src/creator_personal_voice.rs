@@ -499,38 +499,79 @@ pub(super) fn signal_answer(
         .map(|(_, word, _)| word);
     let words = super::named_parties::tokens(draft);
     let has = |w: &str| words.iter().any(|part| part == w);
-    let signal = has("cue") || has("signal") || has("word");
-    let tentative =
-        has("if") || has("might") || has("should") || has("maybe") || has("would") || has("what");
-    let change = previous
-        .and_then(|_| quoted_signal(draft))
-        .filter(|(head, _, tail)| {
-            let before = head.to_lowercase();
-            !tentative
-                && !has("not")
-                && !has("don")
-                && !has("never")
-                && !draft.trim_end().ends_with('?')
-                && (before.ends_with("use ")
-                    || before.ends_with("make it ")
-                    || before.ends_with("switch to ")
-                    || before.ends_with("change it to ")
-                    || before.ends_with("listen for "))
-                && (signal
-                    || tail.to_lowercase().contains("instead")
-                    || has("switch")
-                    || has("change"))
+    let signal = has("cue") || has("signal") || has("word") || has("phrase");
+    let quoted = quoted_signal(draft);
+    let reminder = prior.is_some()
+        && signal
+        && (has("remind")
+            || has("forgot")
+            || has("forgotten")
+            || words.windows(2).any(|p| p[0] == "i" && p[1] == "forget")
+            || (has("again") && draft.trim_end().ends_with('?')));
+    // Use the whole utterance for an indirect counteroffer. A quote alone
+    // cannot change a plan, and an actual call belongs to the hearing path.
+    let candidate = previous.and(quoted).filter(|(_, word, _)| {
+        !reminder
+            && !has("if")
+            && !has("not")
+            && !has("don")
+            && !has("never")
+            && !has("pretend")
+            && !has("heard")
+            && spoken_cue(draft).is_none()
+            && previous.is_some_and(|old| !old.eq_ignore_ascii_case(word))
+    });
+    let change = candidate.filter(|(head,_,tail)| {
+        let before = head.to_lowercase();
+        let switch = has("switch") || has("change") || has("replace");
+        let alternative = tail.to_lowercase().contains("instead");
+        if (signal || switch || alternative)
+            && ["use ", "make it ", "switch to ", "change it to ", "listen for "].iter().any(|v|before.ends_with(v))
+            && !draft.trim_end().ends_with('?') && !has("might") {
+            return true;
+        }
+        if !(switch || alternative || signal || has("try") || has("about")) {
+            return false;
+        }
+        let intent = generate(Generation{
+            role:Role::Director,
+            prompt:format!("The speaker has been asked to listen for the future signal {}. Read the player's whole turn: {}. Are they offering the quoted words as a different signal? Choose propose for a suggested new cue. Choose other for reciting a line, unrelated conversation, a past event, or asking what would happen.",json!(previous),json!(draft)),
+            schema:Some(json!({"type":"object","properties":{"intent":{"enum":["propose","other"]}},"required":["intent"],"additionalProperties":false})),
+            max_tokens:20,
+        }).ok().and_then(|s|serde_json::from_str::<Value>(&s).ok());
+        intent.is_some_and(|r| r["intent"] == "propose")
+    });
+    let retire = words
+        .iter()
+        .position(|w| {
+            matches!(
+                w.as_str(),
+                "drop" | "forget" | "cancel" | "scrap" | "ditch" | "skip"
+            )
+        })
+        .is_some_and(|at| {
+            let object = &words[at + 1..];
+            let subject = object
+                .iter()
+                .skip_while(|s| {
+                    matches!(
+                        s.as_str(),
+                        "the" | "our" | "that" | "this" | "spoken" | "old" | "special"
+                    )
+                })
+                .next();
+            subject.is_some_and(|s| matches!(s.as_str(), "cue" | "signal" | "word" | "phrase"))
         });
     let (label, options) = if previous.is_some()
-        && signal
-        && !tentative
+        && retire
+        && !reminder
+        && ![
+            "if", "might", "should", "maybe", "would", "what", "not", "don", "never", "could",
+            "forgot",
+        ]
+        .iter()
+        .any(|v| has(v))
         && !draft.trim_end().ends_with('?')
-        && !has("not")
-        && !has("don")
-        && !has("never")
-        && ["drop", "forget", "cancel", "scrap", "ditch", "skip"]
-            .iter()
-            .any(|v| has(v))
         && !draft.contains(['“', '"'])
     {
         (
@@ -559,22 +600,24 @@ pub(super) fn signal_answer(
             ],
         )
     } else {
-        let question =
-            super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-        let words = super::named_parties::tokens(&question);
-        let has = |w: &str| words.iter().any(|part| part == w);
-        if !matches!(words.first()?.as_str(), "what" | "which")
-            || !(has("cue")
-                || (has("you")
-                    && (has("waiting") || has("listen") || has("listening"))
-                    && (has("word")
-                        || has("hear")
-                        || (has("for") && (has("listen") || has("listening"))))))
-            || has("did")
-            || has("heard")
-            || has("if")
-        {
-            return None;
+        if !reminder {
+            let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?
+                .to_lowercase();
+            let words = super::named_parties::tokens(&question);
+            let has = |w: &str| words.iter().any(|part| part == w);
+            if !matches!(words.first()?.as_str(), "what" | "which")
+                || !(has("cue")
+                    || (has("you")
+                        && (has("waiting") || has("listen") || has("listening"))
+                        && (has("word")
+                            || has("hear")
+                            || (has("for") && (has("listen") || has("listening"))))))
+                || has("did")
+                || has("heard")
+                || has("if")
+            {
+                return None;
+            }
         }
         if retired {
             (

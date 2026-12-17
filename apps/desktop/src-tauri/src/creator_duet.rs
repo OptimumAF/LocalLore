@@ -75,6 +75,15 @@ fn sound(cue: &str) -> String {
                 }
                 upper_first(&beats.join(", "))
             })
+    } else if cue == "whistle" || cue == "whistle twice" {
+        Some(
+            if cue.ends_with("twice") {
+                "Whee-ee, whee-ee"
+            } else {
+                "Whee-ee"
+            }
+            .to_owned(),
+        )
     } else if cue.starts_with("hum ") || cue == "hum" {
         Some(
             if quiet {
@@ -401,15 +410,37 @@ fn count_in(
     let last = &scene.shared_improv.first()?.1;
     let pickup = last.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
     let (cue, picture) = request_parts(pickup.map_or(last.as_str(), |(_, line)| line), first)?;
-    if !scene.co_listeners.contains(who) || !response.starts_with("I'd rather listen first.") {
+    let accepted = response
+        .strip_prefix(OFFER)
+        .and_then(|line| line.strip_prefix("I'll "))
+        .and_then(|line| line.split_once(". "))
+        .is_some_and(|(part, _)| part.strip_suffix(", quietly at first").unwrap_or(part) == cue);
+    if !scene.co_listeners.contains(who)
+        || !(accepted || response.starts_with("I'd rather listen first."))
+    {
         return None;
     }
     let terms = named_parties::tokens(draft);
-    if !terms
-        .iter()
-        .any(|w| ["timing", "beat", "rhythm", "cue", "tempo"].contains(&w.as_str()))
+    let counting = pickup.is_some_and(|(part, _)| part.starts_with("count "))
+        && (terms.ends_with(&["the".into(), "count".into()])
+            || terms.ends_with(&["us".into(), "in".into()]) && terms.iter().any(|w| w == "count"));
+    if !counting
+        && !terms
+            .iter()
+            .any(|w| ["timing", "beat", "rhythm", "cue", "tempo"].contains(&w.as_str()))
         || !terms.iter().any(|w| {
-            ["show", "give", "set", "demonstrate", "try", "offer", "play"].contains(&w.as_str())
+            [
+                "show",
+                "give",
+                "set",
+                "demonstrate",
+                "try",
+                "offer",
+                "play",
+                "count",
+                "start",
+            ]
+            .contains(&w.as_str())
         })
         || terms
             .iter()
@@ -417,7 +448,13 @@ fn count_in(
     {
         return None;
     }
-    let options = if let Some((part, _)) = pickup {
+    let options = if accepted {
+        let count = pickup.map_or_else(|| "One, two, three".to_owned(), |(part, _)| sound(part));
+        [
+            format!("{count}… {first}, that’s your cue to {cue}."),
+            format!("Ready? {count}… {first}, over to you."),
+        ]
+    } else if let Some((part, _)) = pickup {
         let count = sound(part);
         [
             format!("{count}… {first}, would you {cue} while {picture}?"),

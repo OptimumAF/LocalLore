@@ -295,6 +295,7 @@ fn decision_voice(
 
 #[derive(Serialize)]
 pub struct TrialVoice {
+    pub choices: Vec<String>,
     pub tool: String,
     pub operation: String,
     pub speaker_position: Option<String>,
@@ -2496,9 +2497,31 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     .creator
                     .as_ref()?
                     .trial_setup(action, location, speaker, player, audience)?;
+                let choices = if plan.operation.is_none() {
+                    // Only offer the actions declared on this witnessed setup.
+                    if plan.performed || plan.observer.is_none() || plan.site.is_none() {
+                        return None;
+                    }
+                    let object = engine
+                        .seed()
+                        .initial_world
+                        .as_ref()?
+                        .creator_rules
+                        .as_ref()?
+                        .practical_objects
+                        .iter()
+                        .find(|o| o.name == plan.tool)?;
+                    if object.affordances.is_empty() {
+                        return None;
+                    }
+                    object.affordances.clone()
+                } else {
+                    vec![]
+                };
                 Some(TrialVoice {
+                    choices,
                     tool: plan.tool.into(),
-                    operation: plan.operation.into(),
+                    operation: plan.operation.unwrap_or_default().into(),
                     speaker_position: plan.site.map(str::to_owned),
                     player_position: plan.observer.map(str::to_owned),
                     performed: plan.performed,

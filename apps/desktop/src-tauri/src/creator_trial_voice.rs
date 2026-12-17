@@ -4,11 +4,107 @@ use super::{CreatorVoiceContext, Fallback, Generation, Role};
 use locallore::host::creator_voice::TrialVoice;
 use serde_json::{json, Value};
 
+// Positioning and selecting a method are separate decisions. Ask about
+// the gap without reporting a result or speaking for the second observer.
+fn ask_method(
+    context: &CreatorVoiceContext,
+    plan: &TrialVoice,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let site = plan
+        .speaker_position
+        .as_deref()
+        .ok_or(Fallback::UnsupportedTurn)?;
+    let view = plan
+        .player_position
+        .as_deref()
+        .ok_or(Fallback::UnsupportedTurn)?;
+    let tool = plan.tool.to_lowercase();
+    let options = plan
+        .choices
+        .iter()
+        .map(|s| s.to_lowercase())
+        .collect::<Vec<_>>();
+    let prompt = format!(
+        "Speak as {}. {} You keep the {} at the {}. The visitor watches from the {}. They said {}. Acknowledge both places and ask which use they want. Options: {}. One statement and one question. No results, no cue yet.",
+        context.speaker(),context.example_voice_direction(""),tool,site,view,json!(context.player_words()),json!(options)
+    );
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 60
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\''))
+    };
+    let repair = if safe(&tool)
+        && safe(site)
+        && safe(view)
+        && options.len() <= 3
+        && options.iter().all(|s| safe(s))
+    {
+        let choice = options.join(" or ");
+        Some(format!(
+            r"^I('ll| will| can) (hold|keep|place|set|use) the {tool} (at|by|near) the {site}[.] (From|At) the {view}, (would you like me to|do you want me to|should I|shall I) {choice}[?]$"
+        ))
+    } else {
+        None
+    };
+    for pattern in [
+        Some(r"^I('ll| can| will) [^.!?\n]{8,105}[.] [^.!?\n]{8,128}[?]$".to_owned()),
+        repair,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 110,
+            prompt: prompt.clone(),
+            schema: Some(
+                json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false}),
+            ),
+        })?;
+        let Ok(item) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let line = item["text"].as_str().unwrap_or("").trim();
+        let lower = line.to_lowercase();
+        let Some((first, question)) = lower.split_once(". ") else {
+            continue;
+        };
+        if first.contains(&tool)
+            && first.contains(site)
+            && (question.contains(view) || first.contains(&format!("you at the {view}")))
+            && options.iter().take(2).all(|s| question.contains(s))
+            && ![
+                "you saw",
+                "i saw",
+                "already",
+                "i found",
+                "signal",
+                "start now",
+                "give you",
+                "hand you",
+                "you chose",
+            ]
+            .iter()
+            .any(|s| lower.contains(s))
+            && !line.chars().any(char::is_control)
+            && !context.addresses_self(line)
+        {
+            return Ok(line.to_owned());
+        }
+    }
+    Err(Fallback::WordingRejected)
+}
+
 pub(super) fn speak(
     context: &CreatorVoiceContext,
     plan: &TrialVoice,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
+    if !plan.choices.is_empty() {
+        return ask_method(context, plan, generate);
+    }
     let tool = plan.tool.to_lowercase();
     let site = plan.speaker_position.as_deref();
     let observer = plan.player_position.as_deref();

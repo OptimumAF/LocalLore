@@ -1969,7 +1969,7 @@ fn p_is_known(plan: &Plan, n: &Participants<'_>) -> bool {
 /// represents plans that have not been run and is never written to history.
 pub(crate) struct TrialSetup<'a> {
     pub tool: &'a str,
-    pub operation: &'a str,
+    pub operation: Option<&'a str>,
     pub site: Option<&'a str>,
     pub observer: Option<&'a str>,
     pub performed: bool,
@@ -2004,9 +2004,10 @@ impl CreatorState {
                 | "Observer changes position",
             )
             | (K::Proposed, "Supervised trial offered")
-            | (K::Lead, "Awaiting the cue" | "Observer ready" | "Trial held") => {
-                self.practical.pending.as_ref()?
-            }
+            | (
+                K::Lead,
+                "Awaiting the cue" | "Observer ready" | "Trial held" | "Choose what to observe",
+            ) => self.practical.pending.as_ref()?,
             _ => return None,
         };
         if plan.method != Method::Declared
@@ -2021,7 +2022,7 @@ impl CreatorState {
         }
         Some(TrialSetup {
             tool: &plan.tool,
-            operation: plan.declared.as_deref()?,
+            operation: plan.declared.as_deref(),
             site: plan.revised.then_some(&plan.subject),
             observer: plan.observer.as_ref().map(|v| v.position.as_str()),
             performed,

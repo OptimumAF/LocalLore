@@ -634,7 +634,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         };
                     }
                 }
-                if pending || p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
+                // A checked two-person plan has a place in the world already.
+                // Do not turn it into a fictional duet or a social aside.
+                let observers = p.last_effect.as_ref().is_some_and(|(e,_)| matches!(e.title.as_str(),
+                    "Observers agree on positions" | "Observers agree on a method" | "Observer changes position" | "Choose what to observe"));
+                if pending || observers || p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
                     return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
                 }
                 if !p.earns_ending && !p.witnessed_reply && p.last_effect.as_ref().is_none_or(|(e,_)|

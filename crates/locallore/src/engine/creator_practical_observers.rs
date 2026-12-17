@@ -517,7 +517,16 @@ pub(in super::super) fn observer_trial(
             && any(request, "take carry bring")
             && request.iter().any(|w| w == "to")
             && !tool.declared.is_empty();
-        if op.is_none() && !carrying {
+        // Positioning a tool is useful even before the visitor chooses a
+        // method. Keep the two viewpoints together without inferring a use.
+        let staging = n.recipe.shared_setup()
+            && any(
+                request,
+                "hold keep put set place position steady rest balance station",
+            )
+            && !any(request, "give lend borrow pass hand")
+            && !tool.declared.is_empty();
+        if op.is_none() && !carrying && !staging {
             continue;
         }
         if !operator_has_tool(state, origin, n, tool) {
@@ -564,20 +573,36 @@ pub(in super::super) fn observer_trial(
             ask_for_relay(turn, source);
             return true;
         }
-        let purpose = said.get(idx + 1).and_then(|part| {
-            let w = tokens(part);
-            let reason: String = part.chars().take(210).collect();
-            if part.ends_with('?') {
+        let prior_goal = || {
+            if !n.recipe.shared_setup() {
                 return None;
             }
-            if contains(&w, "we can") || contains(&w, "so we") || contains(&w, "so that") {
-                Some(reason)
-            } else if n.recipe.observer_setup() && starts(&w, &["i", "want"]) {
-                Some(format!("You said, “{reason}”"))
-            } else {
-                None
-            }
-        });
+            let before = said.get(idx.checked_sub(1)?)?;
+            let w = tokens(before);
+            (starts(&w, &["i", "want"]) && !before.ends_with('?')).then(|| {
+                format!(
+                    "You said, “{}”",
+                    before.chars().take(210).collect::<String>()
+                )
+            })
+        };
+        let purpose = said
+            .get(idx + 1)
+            .and_then(|part| {
+                let w = tokens(part);
+                let reason: String = part.chars().take(210).collect();
+                if part.ends_with('?') {
+                    return None;
+                }
+                if contains(&w, "we can") || contains(&w, "so we") || contains(&w, "so that") {
+                    Some(reason)
+                } else if n.recipe.observer_setup() && starts(&w, &["i", "want"]) {
+                    Some(format!("You said, “{reason}”"))
+                } else {
+                    None
+                }
+            })
+            .or_else(prior_goal);
         let view = PlayerView {
             actor: n.player.into(),
             position: player_site,
@@ -622,7 +647,10 @@ pub(in super::super) fn observer_trial(
         };
         let view = p.observer.as_ref().expect("filtered observer plan");
         let question = text.trim_end().ends_with('?');
-        if p.declared.is_none() && n.recipe.observer_setup() && !question {
+        let selecting = n.recipe.shared_setup()
+            && !any(&w, "if unless maybe whether or imagine later")
+            && (contains(&w, "could you") || contains(&w, "would you") || contains(&w, "can we"));
+        if p.declared.is_none() && n.recipe.observer_setup() && (!question || selecting) {
             if let Some(action) = operation(&w, tool) {
                 let mut agreed = p.clone();
                 agreed.declared = Some(action.into());

@@ -611,7 +611,7 @@ pub(in super::super) fn answer(
         None
     };
     let prompt = if let Some([a, b]) = &parts {
-        format!("Previous line: {}. Director: {}. Continue in two complete sentences. First show {a} doing one thing. Then show {b} reacting. Use one concrete action per sentence. Keep each under nine words.",json!(seed),json!(draft))
+        format!("Previous line: {}. Director: {}. Continue in two complete sentences. Show how each character feels through action. What does {a} do because of that feeling? How does {b} react? Make the two actions contrast. Keep each under nine words.",json!(seed),json!(draft))
     } else if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.

@@ -44,7 +44,7 @@ fn speak(
             "i remember you",
             "you meant",
             "you wanted",
-            "i heard you",
+            "i heard ",
             "we agreed",
             "we proved",
             "you were trying",
@@ -57,6 +57,76 @@ fn speak(
         return None;
     }
     Some(line.into())
+}
+
+// Request an actual utterance rather than a description of making one.
+// Sound effects can be much shorter than a sentence of dialogue.
+fn voice_effect(
+    invitation: &str,
+    image: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let hum = invitation
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| w.eq_ignore_ascii_case("hum"));
+    let pattern = if hum {
+        r"^[HhMm][MmNnHh ,.~!-]{3,25}$"
+    } else {
+        r"^[A-Za-z][a-zA-Z! ,.~'-]{2,54}$"
+    };
+    let prompt = if hum {
+        format!("Hum a little wordless tune for {image}. Spell the melody in short and long humming sounds with pauses.")
+    } else if invitation.to_lowercase().contains("of your own") {
+        format!("Write a little rhythmic pattern in sound words for {image}. Spell out at least two beats. Just the sounds, no explanation.")
+    } else {
+        format!("For a live performance about {image}, your partner asks {}. Perform ONE sound effect out loud. Spell out the noises with rhythmic syllables. No description, just the sounds.",json!(invitation))
+    };
+    let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:64,
+        schema:Some(json!({"type":"object","properties":{"sound":{"type":"string","pattern":pattern}},"required":["sound"],"additionalProperties":false}))}).ok()?;
+    let data: Value = serde_json::from_str(&raw).ok()?;
+    let sound = data["sound"]
+        .as_str()?
+        .trim()
+        .trim_end_matches([',', '-', ' ']);
+    if !sound.is_ascii() {
+        return None;
+    }
+    let lower = sound.to_lowercase();
+    if hum && lower.chars().filter(|c| *c == 'm').count() < 2 {
+        return None;
+    }
+    if sound.len() < 3
+        || sound.len() > 48
+        || lower.split_whitespace().any(|word| {
+            matches!(
+                word,
+                "i" | "say"
+                    | "the"
+                    | "this"
+                    | "my"
+                    | "a"
+                    | "your"
+                    | "you"
+                    | "of"
+                    | "and"
+                    | "with"
+                    | "sound"
+                    | "it"
+                    | "is"
+                    | "to"
+                    | "an"
+                    | "for"
+            )
+        })
+    {
+        return None;
+    }
+    let sound = format!("{}{}", sound.get(..1)?.to_ascii_uppercase(), &lower[1..]);
+    Some(if sound.ends_with(['!', '.', '~']) {
+        sound.to_owned()
+    } else {
+        format!("{sound}!")
+    })
 }
 
 pub(super) fn respond(
@@ -74,6 +144,38 @@ pub(super) fn respond(
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
+    if let Some(invitation) = cue.invitation(draft) {
+        // Addressing someone by name shouldn't make them sing their own
+        // name back. Keep the exact address in the interpreted turn.
+        let name = speaker.split_whitespace().next()?;
+        let invitation = invitation
+            .split_once(',')
+            .filter(|(who, _)| {
+                who.trim().eq_ignore_ascii_case(name) || who.trim().eq_ignore_ascii_case(speaker)
+            })
+            .map_or(invitation, |(_, words)| words.trim_start());
+        let lyrics = invitation.split_whitespace().any(|w| {
+            matches!(
+                w.trim_matches(|c: char| !c.is_alphabetic())
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "sing" | "lyrics" | "verse" | "rhyme" | "line"
+            )
+        });
+        let contribution=(!lyrics).then(||voice_effect(invitation,image,&mut generate)).flatten().or_else(||{
+            let prompt=format!("Your duet partner just suggested {image} with a gesture and asks: {}. As {speaker}, perform your contribution now in your own voice. Write ONLY what we hear: a playful sound in syllables or a sung line. No explanation. Eight words at most.",json!(invitation));
+            speak("performance",prompt,&mut generate)
+                .filter(|s| !s.contains(name) && !s.to_lowercase().starts_with("i can"))
+                .or_else(||speak("verse",format!("Write one short playful line of an original song about {image}."),&mut generate))
+        });
+        if let Some(words) = contribution {
+            let line = format!("{stage} {words}").trim().to_owned();
+            return Some(format!(
+                "Open scene: {}",
+                json!({"act":"respond","duet":true,"expressive_cue":cue.motion,"original":draft,"line":line})
+            ));
+        }
+    }
     let part = match &cue.reply {
         CueReply::Quote(prior) => {
             let after = free_voice::follow(
@@ -139,6 +241,27 @@ pub(super) fn respond(
             })?
         }
         CueReply::React => {
+            let tail = draft.rsplit_once(image.as_str()).map_or("", |(_, s)| s);
+            let terms = tail.to_lowercase().replace('’', "'");
+            let has = |words: &[&str]| {
+                terms
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|w| words.contains(&w))
+            };
+            if (has(&["don", "not", "no", "wait", "without"])
+                && has(&["sound", "sing", "add", "noise", "join", "hum"]))
+                || (has(&["stay", "keep", "remain"]) && has(&["quiet", "silent"]))
+            {
+                let answer = speak("reply", format!(
+                    "Your partner says {}. In your own words, agree to watch quietly without joining in. Start with I. One short line.",
+                    json!(tail)), &mut generate)
+                    .filter(|s| {
+                        let lower=s.to_lowercase();
+                        lower.starts_with('i') && ["quiet","watch","listen","turn","silent","wait","hold","stay","out","alone"].iter().any(|w|lower.contains(w))
+                    })
+                    .or_else(|| free_voice::follow(speaker,style,tail,"Ask when it will be your turn to join in.",&mut generate))?;
+                return Some(respond(format!("{stage} {answer}").trim()));
+            }
             let task = if draft.contains('?') {
                 "Answer their question with your opinion and a reason. Speak to them directly."
             } else {

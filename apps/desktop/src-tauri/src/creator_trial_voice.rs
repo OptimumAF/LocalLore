@@ -170,16 +170,26 @@ fn ask_method(
             && s.chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\''))
     };
-    // Their positions are settled. Leave the method to the player.
-    if let Some(ask) = super::free_voice::follow(context.speaker(), &context.speaking_style(),
-        &format!("I hold the {tool} at the {site}. You watch from the {view}."),
-        &format!("Ask how they want you to use the {tool}. The method is completely up to them. Address them directly."), &mut generate) {
+    // Keep both positions. The authored choices are examples, not a
+    // requirement to list or choose one in order to propose a method.
+    let role = if plan.listening || context.player_words().to_lowercase().contains("listen") {
+        "listen"
+    } else {
+        "watch"
+    };
+    let setup = format!("I'll hold the {tool} at the {site} while you {role} from the {view}.");
+    if let Some(ask) = super::free_voice::follow(
+        context.speaker(),
+        &context.speaking_style(),
+        &setup,
+        "You are waiting for directions. Ask the person in front of you what they would like you to try with it. Let them invent the method.",
+        &mut generate,
+    ) {
         let lower = ask.to_lowercase();
-        if lower.contains(&tool) && (lower.starts_with("how ") || lower.starts_with("what "))
-            && lower.split_whitespace().any(|w|matches!(w,"i"|"me"))
-            && !lower.contains("did ") && !lower.contains("already")
+        if lower.split_whitespace().any(|w|matches!(w,"i"|"me"|"we"|"us"))
+            && !["did ", "already", "give you", "hand you", "shall we start","start now"].iter().any(|s|lower.contains(s))
             && context.ungrounded_prop(&ask).is_none() && !context.addresses_self(&ask) {
-            return Ok(format!("I'll hold the {tool} at the {site} while you watch from the {view}. {ask}"));
+            return Ok(format!("{setup} {ask}"));
         }
     }
     let repair = if safe(&tool)

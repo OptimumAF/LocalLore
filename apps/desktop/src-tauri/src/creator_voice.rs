@@ -647,11 +647,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial && !p.practical
+            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial && !p.practical && !p.witnessed_reply
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
                 && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind == locallore::engine::CreatorGameplayKind::Lead))
             {
                 if let Some(text) = free_voice::meaning(&scene, &draft, &mut |r|attempt.generate(r)) {
-                    let label = "Recall your explanation";
+                    let label = "Discuss the meaning";
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };

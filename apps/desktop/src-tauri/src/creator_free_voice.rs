@@ -162,47 +162,12 @@ pub(super) fn gesture(
     Some(format!("I saw that {motion}. {question}"))
 }
 
-/// The explanation belongs to the player. A witness may quote it without
-/// treating the player's interpretation as a fact about a third party.
-pub(super) fn meaning(
-    scene: &locallore::host::creator_voice::WayfindingScene,
-    draft: &str,
-    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
-    let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-    let words: Vec<_> = q.split_whitespace().collect();
-    if !q.starts_with("what ")
-        || !words
-            .iter()
-            .any(|w| matches!(*w, "mean" | "meant" | "signify" | "stand"))
-        || !words.iter().any(|w| {
-            matches!(
-                *w,
-                "signal" | "cue" | "gesture" | "movement" | "motion" | "that" | "it"
-            )
-        })
-        || words.iter().any(|w| {
-            matches!(
-                *w,
-                "would" | "could" | "should" | "if" | "and" | "or" | "now" | "else"
-            )
-        })
-    {
-        return None;
-    }
-    scene.last_shared_movement.as_ref()?;
-    // This window stops at any change of audience. Don't use a remembered
-    // gesture to disclose a private explanation to a new listener.
-    let clause = scene
-        .shared_cue_context
-        .first()?
-        .split(['.', '!', '?'])
-        .next()?
-        .trim();
+fn explanation(text: &str) -> Option<&str> {
+    let clause = text.split(['.', '!', '?']).next()?.trim();
     let lower = clause.to_lowercase();
-    if !(12..=155).contains(&clause.len())
-        || clause.contains(['“', '”', '"', '\n', ':'])
-        || ![
+    ((12..=155).contains(&clause.len())
+        && !clause.contains(['“', '”', '"', '\n', ':'])
+        && [
             "it means ",
             "that means ",
             "this means ",
@@ -212,21 +177,90 @@ pub(super) fn meaning(
             "by that i mean ",
         ]
         .iter()
-        .any(|p| lower.starts_with(p))
-    {
-        return None;
-    }
-    let ask = follow(&scene.speaker,&scene.disposition,clause,
-        "They explained their signal. Ask them how you could help with that next time. Do not claim to know anyone else's wishes.",generate)?;
-    if scene.unsupported_object(clause, &ask).is_some()
-        || super::spoken_question::echoes_player(draft, &ask)
-    {
-        return None;
-    }
-    let line = format!("You told me, “{clause}.” {ask}");
+        .any(|p| lower.starts_with(p)))
+    .then_some(clause)
+}
+
+/// The explanation belongs to the player. A witness may quote it without
+/// treating the player's interpretation as a fact about a third party.
+pub(super) fn meaning(
+    scene: &locallore::host::creator_voice::WayfindingScene,
+    player: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let has_motion = scene.last_shared_movement.is_some();
+    let line = if has_motion && explanation(player).is_some() {
+        let (_, part) = player.split_once(['.', '!'])?;
+        let question = super::opening_question::question_for_speaker(&scene.speaker, part.trim())?;
+        if !question
+            .to_lowercase()
+            .split_whitespace()
+            .any(|w| matches!(w, "can" | "could" | "would" | "should" | "shall"))
+        {
+            return None;
+        }
+        let response=draft(&scene.speaker, &scene.disposition, player,
+            "They just explained their gesture and asked you a question. Answer the question directly. Offer your view or a condition in one sentence. Leave the decision to them. No action has happened.", generate)?;
+        let lower = response.to_lowercase();
+        if scene.unsupported_object(player, &response).is_some()
+            || super::spoken_question::echoes_player(player, &response)
+            || [
+                "i'll ", "we'll ", "i will ", "we will ", "i saw ", "i heard ", "we did ",
+            ]
+            .iter()
+            .any(|k| lower.contains(k))
+        {
+            return None;
+        }
+        response
+    } else {
+        let q =
+            super::opening_question::question_for_speaker(&scene.speaker, player)?.to_lowercase();
+        let words: Vec<_> = q.split_whitespace().collect();
+        let explicit = words
+            .iter()
+            .any(|w| matches!(*w, "signal" | "gesture" | "motion" | "movement"));
+        if !q.starts_with("what ")
+            || !words.contains(&"i")
+            || !words
+                .iter()
+                .any(|w| matches!(*w, "mean" | "meant" | "signify" | "stand"))
+            || !(explicit
+                || has_motion && words.iter().any(|w| matches!(*w, "cue" | "it" | "that")))
+            || words.iter().any(|w| {
+                matches!(
+                    *w,
+                    "would" | "could" | "should" | "if" | "and" | "or" | "now" | "else"
+                )
+            })
+        {
+            return None;
+        }
+        // Stop at a change of audience. A witness of a gesture might
+        // have missed the later private explanation.
+        let prior = scene
+            .shared_cue_context
+            .first()
+            .and_then(|s| explanation(s))
+            .filter(|_| has_motion);
+        let (fact,task)=match prior {
+            Some(clause)=>(clause,"Ask them directly how you could help with that next time. Leave other people's wishes open."),
+            None=>("You do not have their explanation here.","Ask them to explain their signal to you. You do not know what it means. Do not guess."),
+        };
+        let ask = follow(&scene.speaker, &scene.disposition, fact, task, generate)?;
+        if scene.unsupported_object(fact, &ask).is_some()
+            || super::spoken_question::echoes_player(player, &ask)
+        {
+            return None;
+        }
+        match prior {
+            Some(clause) => format!("You told me, “{clause}.” {ask}"),
+            None => ask,
+        }
+    };
     let text = format!(
         "Open scene: {}",
-        json!({"act":"respond","line":line,"original":draft})
+        json!({"act":"respond","line":line,"original":player})
     );
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }

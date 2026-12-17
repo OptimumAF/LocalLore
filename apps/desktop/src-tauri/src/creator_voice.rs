@@ -631,6 +631,26 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // Visibility questions can resemble a request for testimony.
+            // Keep the conditional as the source of a speech-only response.
+            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial
+                && p.last_effect.as_ref().is_none_or(|(e,_)| e.kind==locallore::engine::CreatorGameplayKind::Lead)) {
+                if let Some(line) = spoken_question::possible_gesture(&scene.speaker,&draft,|r| attempt.generate(r)) {
+                    let label = "Discuss visibility";
+                    let wire = json!({"act":"respond","original":draft,"line":line});
+                    let text = format!("Open scene: {wire}");
+                    let interpreted = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpreted),
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                        };
+                    }
+                }
+            }
             if scene.asks_about_view_report && original.as_ref().is_some_and(|p|
                 !p.earns_ending && !p.practical && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind==locallore::engine::CreatorGameplayKind::Lead)) {
                 return fallback(if current(){Fallback::Grounded}else{Fallback::Stale});
@@ -1029,19 +1049,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if let Some(answer) = division::pending_answer(&scene, &draft, &profile,
                     |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
                     return if current() { answer } else { fallback(Fallback::Stale) };
-                }
-            }
-            // No direct receipt is common for a hypothetical. A preview of
-            // the reply still has to be pure speech before it can be used.
-            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.witnessed_reply
-                && p.last_effect.as_ref().is_none_or(|(e,checked)| !checked && e.kind==locallore::engine::CreatorGameplayKind::Lead)) {
-                if let Some(text) = spoken_question::possible_gesture(&scene, &draft, |r| attempt.generate(r)) {
-                    let label = "Discuss visibility";
-                    if current() && checked_answer(&text,label).is_some_and(|e| e.title == "Scene conversation") {
-                        return CreatorInterpretation::LocalModel {
-                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
-                        };
-                    }
                 }
             }
             // Consider possibilities before work recall or division can

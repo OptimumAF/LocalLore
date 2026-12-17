@@ -1656,14 +1656,13 @@ pub(super) fn answer_contact_followup(
 /// An explicit hypothetical is a question about a possible outcome. It
 /// cannot supply a role, consent, or a performed clause.
 // A player can ask about visibility before showing anything. Parse only
-// the condition for context. The actual wire keeps the conditional intact
-// and includes neither evidence nor an action.
+// the condition for context. The conditional supplies no new evidence.
 pub(super) fn possible_gesture(
-    scene: &WayfindingScene,
+    speaker: &str,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let lower = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let lower = opening_question::question_for_speaker(speaker, draft)?.to_lowercase();
     let (gesture, query) = lower.strip_prefix("if ")?.split_once(',')?;
     if ![
         "could you see",
@@ -1683,8 +1682,8 @@ pub(super) fn possible_gesture(
     }
     let motion = locallore::engine::Engine::visible_player_action(gesture)?;
     let prompt = format!(
-        "Speak as {}. {} The visitor asks {}. The movement {} is only hypothetical. Explain that you would need to test its visibility, then invite them to show you. No agreement or test yet.",
-        scene.speaker, scene.disposition, json!(draft), json!(motion)
+        "Speak as {}. The visitor asks {}. The movement {} is only hypothetical. Explain that you would need to test its visibility, then invite them to show you. No agreement or test yet.",
+        speaker, json!(draft), json!(motion)
     );
     let raw = generate(request(
         Role::Narrator, prompt,
@@ -1693,8 +1692,7 @@ pub(super) fn possible_gesture(
     )).ok()?;
     let answer: Value = serde_json::from_str(&raw).ok()?;
     let line = answer["text"].as_str()?;
-    let wire = json!({"act":"respond","original":draft,"line":line});
-    Some(format!("Open scene: {wire}"))
+    Some(line.to_owned())
 }
 
 pub(super) fn hypothetical_question(draft: &str) -> bool {

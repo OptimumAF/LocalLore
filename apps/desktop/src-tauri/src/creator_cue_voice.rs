@@ -86,6 +86,9 @@ fn voice_effect(
         .as_str()?
         .trim()
         .trim_end_matches([',', '-', ' ']);
+    if !sound.is_ascii() {
+        return None;
+    }
     let lower = sound.to_lowercase();
     if hum && lower.chars().filter(|c| *c == 'm').count() < 2 {
         return None;
@@ -116,7 +119,7 @@ fn voice_effect(
     {
         return None;
     }
-    let sound = format!("{}{}", sound.get(..1)?.to_ascii_uppercase(), &sound[1..]);
+    let sound = format!("{}{}", sound.get(..1)?.to_ascii_uppercase(), &lower[1..]);
     Some(if sound.ends_with(['!', '.', '~']) {
         sound.to_owned()
     } else {
@@ -236,14 +239,22 @@ pub(super) fn respond(
             })?
         }
         CueReply::React => {
-            let task = if draft
-                .to_lowercase()
-                .replace('’', "'")
-                .split_whitespace()
-                .any(|w| matches!(w, "don't" | "not" | "wait" | "silent" | "quiet"))
+            let tail = draft.rsplit_once(image.as_str()).map_or("", |(_, s)| s);
+            let terms = tail.to_lowercase().replace('’', "'");
+            let has = |words: &[&str]| {
+                terms
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|w| words.contains(&w))
+            };
+            if (has(&["don", "not", "no", "wait", "without"])
+                && has(&["sound", "sing", "add", "noise", "join", "hum"]))
+                || (has(&["stay", "keep", "remain"]) && has(&["quiet", "silent"]))
             {
-                "Acknowledge the request for quiet. No sound effect or stage direction."
-            } else if draft.contains('?') {
+                let answer=speak("acknowledgment",format!("You are {speaker}. Your partner wants to perform alone this time. In one very short sentence, agree to wait quietly until invited."),&mut generate)
+                    .or_else(||free_voice::follow(speaker,style,tail,"Ask when you should come in.",&mut generate))?;
+                return Some(respond(format!("{stage} {answer}").trim()));
+            }
+            let task = if draft.contains('?') {
                 "Answer their question with your opinion and a reason. Speak to them directly."
             } else {
                 "Offer to add one specific sound of your own."

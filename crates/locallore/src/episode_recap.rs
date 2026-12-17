@@ -295,7 +295,7 @@ fn practical_progress(
             ),
             (Lead, "Player reports their view") => (
                 format!("{speaker} heard your account."),
-                effect.detail.clone(),
+                "Decide whether to share the two observations or check again.".into(),
                 true,
             ),
             (Performed, "Practical work") => {
@@ -875,7 +875,14 @@ pub fn project_with_suggestion(
                                     view_aim = trial_aim
                                         .take()
                                         .filter(|(operator, _)| *operator == id)
-                                        .map(|(_, aim)| (effect.source, aim));
+                                        .map(|(_, aim)| (effect.source, id, aim));
+                                }
+                                "Player reports their view" => {
+                                    if let Some((_, operator, aim)) =
+                                        view_aim.filter(|(_, op, _)| *op == id)
+                                    {
+                                        view_aim = Some((effect.source, operator, aim));
+                                    }
                                 }
                                 "Trial set aside" | "Trial abandoned" => trial_aim = None,
                                 _ => {}
@@ -1927,7 +1934,7 @@ pub fn project_with_suggestion(
             .or_else(|| assignment.map(|j| j.name.clone()))
             .or_else(|| goal.map(|g| g.title.clone()))
             .or_else(|| {
-                if let Some((source, aim)) = view_aim {
+                if let Some((source, _, aim)) = view_aim {
                     if practical
                         .as_ref()
                         .is_some_and(|p| p.summary.source == source)

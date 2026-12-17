@@ -388,12 +388,35 @@ impl Engine {
         let Some(account) = work.player_account.as_ref() else {
             return Some((None, String::new()));
         };
-        if !account.listeners.contains(speaker) || !audience.is_subset(&account.listeners) ||
-            !trial_visible_to(self,work,speaker,audience) || !self.receipts().iter().rev().flat_map(|r|r.events()).any(|e|{
-                e.sequence()==account.source && e.witnesses().contains(&self.seed().player)
-                && e.witnesses().contains(speaker) && audience.is_subset(e.witnesses())
-                && matches!(e.outcome(),Effect::CreatorDialogue(t) if t.gameplay.iter().any(|g|g.title=="Player reports their view"))
-            }) {return Some((None,String::new()));}
+        if !account.listeners.contains(speaker)
+            || !audience.is_subset(&account.listeners)
+            || !trial_visible_to(self, work, speaker, audience)
+        {
+            return Some((None, String::new()));
+        }
+        let witnessed = self
+            .receipts()
+            .iter()
+            .rev()
+            .flat_map(|r| r.events())
+            .any(|event| {
+                if event.sequence() != account.source
+                    || !event.witnesses().contains(&self.seed().player)
+                    || !event.witnesses().contains(speaker)
+                    || !audience.is_subset(event.witnesses())
+                {
+                    return false;
+                }
+                let Effect::CreatorDialogue(turn) = event.outcome() else {
+                    return false;
+                };
+                turn.gameplay
+                    .iter()
+                    .any(|g| g.title == "Player reports their view")
+            });
+        if !witnessed {
+            return Some((None, String::new()));
+        }
         Some((Some(account.source), account.statement.clone()))
     }
 

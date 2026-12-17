@@ -367,13 +367,15 @@ pub(super) fn respond_to_report(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
     let heard = !statement.is_empty();
-    let (task, pattern) = if heard {
+    let (task, pattern) = if recalling {
+        ("The visitor wants their exact words back. Their own account will appear before your question. Ask which part they want checked, using a specific detail they mentioned.", r"^(Which|What|Would you|Do you|Should we|How) [^.!?\n]{5,84}[?]$")
+    } else if heard {
         ("This is the visitor's own report from another position. Ask what they want to do with it. Keep its meaning and further disclosure up to them.",
         r"^(What (would you|should we|do you)|Would you like|How (do you|should we|would you)|Should we) [^.!?\n]{4,80}[?]$")
     } else {
         (
-            "You have no account you can quote here. Ask the visitor to fill you in. No guesses.",
-            r"^(Could you|Can you|Would you) (tell|remind|explain|give|share) [^.!?\n]{4,70}[?]$",
+            "You missed this report. Ask the visitor what they noticed from their own position. Do not guess or repeat their question.",
+            r"^(Could you|Can you|Would you) (tell me|remind me|describe) what you (saw|heard|noticed|told|said) [^.!?\n]{3,55}[?]$",
         )
     };
     let prompt = format!(
@@ -381,7 +383,11 @@ pub(super) fn respond_to_report(
         context.speaker(),
         context.example_voice_direction(""),
         task,
-        json!(statement)
+        json!(if heard {
+            statement
+        } else {
+            context.player_words()
+        })
     );
     let raw = generate(Generation {
         role: Role::Narrator,

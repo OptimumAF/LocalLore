@@ -1697,6 +1697,14 @@ fn opening_location<'a>(
 /// can select delivery, but cannot replace the visible opening fact.
 // A request after a named action beat suggests a speaker, but the
 // quotation does not establish that anyone agreed or carried it out.
+pub(super) fn reported_request(scene: &WayfindingScene, draft: &str) -> bool {
+    question_for_speaker(&scene.speaker, draft)
+        .zip(scene.opening_evidence.as_deref())
+        .is_some_and(|(q, opening)| {
+            opening_request(opening, &q.to_lowercase(), &scene.speaker).is_some()
+        })
+}
+
 fn opening_request<'a>(
     opening: &'a str,
     question: &str,
@@ -1716,7 +1724,8 @@ fn opening_request<'a>(
     ]
     .into_iter()
     .find_map(|p| who.strip_prefix(p))?;
-    let mut words = tokens(task).filter(|w| !connective(w));
+    let task = task.replace("once more", "again");
+    let mut words = tokens(&task).filter(|w| !connective(w));
     let verb = words.next()?;
     let anchors = words
         .filter(|w| !matches!(*w, "we" | "you" | "they" | "again" | "please"))

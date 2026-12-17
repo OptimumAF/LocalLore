@@ -576,11 +576,13 @@ pub(in super::super) fn answer(
             let raw = generate(Generation {
                 role: Role::Narrator,
                 prompt: format!("A new scene proposed by the player: {}. Play it out. Let {action}. {direction} Write one short sentence showing the next movement.",json!(draft)),
-                schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":format!(r#"^The {subject} [a-zA-Z,'’ -]{{6,90}}[.]$"#)}},"required":["reply"]})),
-                max_tokens: 65,
+                schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":format!(r#"^The {subject} [a-zA-Z,'’ -]{{6,144}}[.]$"#)}},"required":["reply"]})),
+                max_tokens: 95,
             }).ok()?;
             if let Some(line) = spoken_line(&raw, draft, scene).filter(|s| {
-                s.chars().count() < subject.len() + 96 && !scene.assigns_self_as_other(s)
+                s.chars().count() < subject.len() + 150
+                    && s.len() <= 200
+                    && !scene.assigns_self_as_other(s)
             }) {
                 return wire(draft, &format!("{OFFER}{line}”"));
             }

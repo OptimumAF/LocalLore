@@ -3,7 +3,7 @@
 use super::*;
 
 #[path = "creator_duet.rs"]
-mod duet;
+pub(in super::super) mod duet;
 
 const OFFER: &str = "How about this line? “";
 
@@ -433,6 +433,21 @@ fn staged_action<'a>(
     (known && !present).then_some((subject, action, fixed))
 }
 
+pub(in super::super) fn perform(
+    scene: &WayfindingScene,
+    draft: &str,
+    line: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    choose_reply(
+        scene,
+        "Perform the agreed line in character.",
+        draft,
+        &[line, &format!("Here goes. {line}")],
+        &mut generate,
+    )
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -444,7 +459,10 @@ pub(in super::super) fn answer(
         if let Some((_, last)) = prior.filter(|_| {
             !request.contains("next") && !request.contains("first") && !request.contains("opening")
         }) {
-            if let Some(line) = last.strip_prefix(OFFER) {
+            if let Some(line) = last
+                .strip_prefix(OFFER)
+                .or_else(|| last.contains('…').then_some(last.as_str()))
+            {
                 let quote = line.trim_end_matches('”');
                 return choose_reply(
                     scene,
@@ -474,9 +492,7 @@ pub(in super::super) fn answer(
     if chooses_time_passage(draft) || opening_question::after_topic_change(draft).is_some() {
         return None;
     }
-    if let Some(take) = duet::play(scene, draft, &mut generate) {
-        return Some(take);
-    }
+
     // A player can start a scene by putting words in a prop's mouth or
     // playing a part. Don't require a named literary form or a command.
     let explicit = creative_cue(draft, prior.is_some());

@@ -8,6 +8,103 @@ struct Duet<'a> {
     image: &'a str,
 }
 
+fn offered(scene: &WayfindingScene) -> Option<(&str, &str)> {
+    let (_, line) = scene.shared_improv.first()?;
+    line.strip_prefix(OFFER)?
+        .strip_suffix('”')?
+        .strip_prefix("I'll ")?
+        .split_once(". ")
+}
+
+// Only a request for the actual performance can outrank an unfinished
+// physical task. "Go ahead" by itself is not enough to choose this route.
+pub(in super::super::super) fn performance(scene: &WayfindingScene, draft: &str) -> Option<String> {
+    let (cue, picture) = offered(scene)?;
+    let lower = draft.to_lowercase().replace('’', "'");
+    let short = scene.speaker.split_whitespace().next()?.to_lowercase();
+    let mut text = lower.trim().trim_end_matches(['.', '!', '?']);
+    for prefix in ["go ahead", "please", short.as_str(), "please"] {
+        if let Some(rest) = text
+            .strip_prefix(prefix)
+            .filter(|t| t.starts_with([' ', '.', ',', '!']))
+        {
+            text = rest.trim_start_matches([' ', '.', ',', '!']);
+        }
+    }
+    if ![
+        "let's hear it",
+        "let me hear it",
+        "let's hear that",
+        "let's hear the line",
+        "let's hear your line",
+        "do the line",
+        "say your line",
+        "perform it",
+        "give us the line",
+        "try the line",
+        "can we hear it",
+        "let's hear you",
+    ]
+    .contains(&text)
+    {
+        return None;
+    }
+    let start = if let Some(number) = cue.strip_prefix("count down from ") {
+        let names = [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        ];
+        number
+            .parse::<usize>()
+            .ok()
+            .or_else(|| names.iter().position(|n| *n == number).map(|i| i + 1))
+            .filter(|n| (1..=10).contains(n))
+            .map(|n| {
+                upper_first(
+                    &names[..n]
+                        .iter()
+                        .rev()
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            })
+    } else if cue.starts_with("hum ") || cue == "hum" {
+        Some("Mmm, mmm".to_owned())
+    } else {
+        None
+    };
+    Some(format!(
+        "{}… {picture}",
+        start.unwrap_or_else(|| format!("I {cue}"))
+    ))
+}
+
+fn revision<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>> {
+    let (cue, _) = offered(scene)?;
+    let lower = draft.to_ascii_lowercase();
+    if !lower.starts_with("keep ") {
+        return None;
+    }
+    let (i, join) = ["but have ", "but let ", "and have ", "and let "]
+        .iter()
+        .find_map(|j| lower.find(j).map(|i| (i, *j)))?;
+    let kept = named_parties::tokens(&lower[5..i]);
+    let words = named_parties::tokens(cue);
+    if !kept
+        .iter()
+        .any(|w| w.len() > 2 && w != "the" && words.contains(w))
+    {
+        return None;
+    }
+    let rest = draft[i + join.len()..].trim_end_matches(['.', '!', '?']);
+    let image = rest.strip_suffix(" instead").unwrap_or(rest);
+    Some(Duet {
+        cue,
+        partner: None,
+        image,
+    })
+}
+
 fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>> {
     let speaker = scene.speaker.split_whitespace().next()?;
     let text = draft
@@ -31,67 +128,74 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
         return None;
     }
     let lower = text.to_ascii_lowercase();
-    let (one, two) = [" while ", " as ", " and then ", " and let ", " and have "]
-        .into_iter()
-        .find_map(|join| {
-            lower
-                .find(join)
-                .map(|i| (&text[..i], &text[i + join.len()..]))
-        })?;
-    let strip = |s: &'a str, prefixes: &[&str]| {
-        prefixes.iter().find_map(|p| {
-            s.get(..p.len())
-                .filter(|v| v.eq_ignore_ascii_case(p))
-                .map(|_| s[p.len()..].trim())
-        })
-    };
-    let lead = |clause: &'a str| {
-        strip(
-            clause.trim_matches([',', ' ']),
-            &[
-                "could you ",
-                "would you ",
-                "can you ",
-                "will you ",
-                "please ",
-                "you ",
-            ],
-        )
-    };
-    let (cue, image) = if let Some(cue) = lead(two) {
-        (cue, one)
+    let (cue, partner, image) = if let Some(revised) = revision(scene, text) {
+        (revised.cue, None, revised.image)
     } else {
-        (lead(one).unwrap_or(one), two)
+        let (one, two) = [" while ", " as ", " and then ", " and let ", " and have "]
+            .into_iter()
+            .find_map(|join| {
+                lower
+                    .find(join)
+                    .map(|i| (&text[..i], &text[i + join.len()..]))
+            })?;
+        let strip = |s: &'a str, prefixes: &[&str]| {
+            prefixes.iter().find_map(|p| {
+                s.get(..p.len())
+                    .filter(|v| v.eq_ignore_ascii_case(p))
+                    .map(|_| s[p.len()..].trim())
+            })
+        };
+        let lead = |clause: &'a str| {
+            strip(
+                clause.trim_matches([',', ' ']),
+                &[
+                    "could you ",
+                    "would you ",
+                    "can you ",
+                    "will you ",
+                    "please ",
+                    "you ",
+                ],
+            )
+        };
+        let (cue, image) = if lead(one).is_some() || strip(one, &["ask ", "invite "]).is_some() {
+            (lead(one).unwrap_or(one), two)
+        } else if let Some(cue) = lead(two) {
+            (cue, one)
+        } else {
+            (lead(one).unwrap_or(one), two)
+        };
+        let cue = cue.trim_matches([',', ' ']);
+        let (partner, cue) = if let Some(request) = strip(cue, &["ask ", "invite "]) {
+            let (who, action) = request.split_once(" to ")?;
+            let mut matches = scene.present_helpers.iter().filter(|name| {
+                name.eq_ignore_ascii_case(who)
+                    || name
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(who))
+            });
+            let name = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            (Some(name.as_str()), action)
+        } else {
+            (None, cue)
+        };
+        let image = image.trim_matches([',', ' ']);
+        let image = strip(image, &["let ", "imagine ", "pretend "]).unwrap_or(image);
+        let image = [
+            " in our story",
+            " in the story",
+            " in our scene",
+            " in the scene",
+        ]
+        .iter()
+        .find_map(|tail| image.strip_suffix(tail))
+        .unwrap_or(image);
+        (cue, partner, image)
     };
-    let cue = cue.trim_matches([',', ' ']);
-    let (partner, cue) = if let Some(request) = strip(cue, &["ask ", "invite "]) {
-        let (who, action) = request.split_once(" to ")?;
-        let mut matches = scene.present_helpers.iter().filter(|name| {
-            name.eq_ignore_ascii_case(who)
-                || name
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(who))
-        });
-        let name = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        (Some(name.as_str()), action)
-    } else {
-        (None, cue)
-    };
-    let image = image.trim_matches([',', ' ']);
-    let image = strip(image, &["let ", "imagine ", "pretend "]).unwrap_or(image);
-    let image = [
-        " in our story",
-        " in the story",
-        " in our scene",
-        " in the scene",
-    ]
-    .iter()
-    .find_map(|tail| image.strip_suffix(tail))
-    .unwrap_or(image);
     let words = named_parties::tokens(cue);
     let picture = named_parties::tokens(image);
     if cue.is_empty()
@@ -255,7 +359,11 @@ pub(super) fn play(
         return None;
     }
     let cue = cue.to_lowercase();
-    let start = format!("I'll {cue}. {}", upper_first(image));
+    let start = if revision(scene, draft).is_some() {
+        format!("I'll {cue}. Watch {image}")
+    } else {
+        format!("I'll {cue}. {}", upper_first(image))
+    };
     // The two given beats are fixed. The performer supplies a new image
     // rather than regenerating the instructions and dropping one of them.
     for prompt in ["What happens next?", "Add a surprising sound or movement."] {

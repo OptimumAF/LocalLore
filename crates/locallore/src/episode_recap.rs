@@ -954,7 +954,8 @@ pub fn project_with_suggestion(
                         history.remember(id, &actor.name, effect);
                         if observed.contains(&effect.source)
                             && event.witnesses().contains(player)
-                            && matches!(effect.title.as_str(), "Audience choice" | "Played the next turn")
+                            && matches!(effect.title.as_str(), "Audience choice" | "Played the next turn"
+                                | "Expressive gesture" | "Answered the cue")
                         {
                             audience_change = Some((effect.source, effect.detail.clone()));
                         }

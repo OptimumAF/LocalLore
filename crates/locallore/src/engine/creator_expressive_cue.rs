@@ -2,9 +2,19 @@
 //! that a sound reached anyone or that the intended image was understood.
 use super::*;
 const CUE: &str = "Expressive gesture";
+const RESPONSE: &str = "Answered the cue";
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum CueReply {
+    React,
+    Remember,
+    Improvise(String),
+    Quote(String),
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExpressiveCue {
+    pub reply: CueReply,
     pub motion: String,
     pub image: String,
     pub recalled: Option<u64>,
@@ -65,8 +75,20 @@ fn performance(draft: &str) -> Option<(&str, ExpressiveCue)> {
         .rmatch_indices("i ")
         .find(|(i, _)| *i == 0 || before[..*i].ends_with(char::is_whitespace))?
         .0;
-    let action = before[start + 2..].trim();
-    let prefix = text[..start]
+    let mut action_start = start + 2;
+    // A coordinated verb can share the first clause's subject.
+    if let Some((movement, continuation)) = before[action_start..].rsplit_once(" and ") {
+        if !tokens(movement).any(body) && tokens(continuation).any(body) {
+            action_start += movement.len() + 5;
+        }
+    }
+    let action = before[action_start..].trim();
+    let prefix = if action_start == start + 2 {
+        &text[..start]
+    } else {
+        &text[..action_start - 5]
+    };
+    let prefix = prefix
         .trim()
         .trim_end_matches([',', '.', ';', '!'])
         .trim_end();
@@ -147,6 +169,7 @@ fn performance(draft: &str) -> Option<(&str, ExpressiveCue)> {
     Some((
         prefix,
         ExpressiveCue {
+            reply: CueReply::React,
             motion,
             image: image.into(),
             recalled: None,
@@ -174,7 +197,115 @@ impl Engine {
             }
             return Some(cue);
         }
-        let lower = draft.to_lowercase();
+        let lower = draft.to_lowercase().replace('’', "'");
+        let has = |terms: &[&str]| tokens(&lower).any(|w| terms.contains(&w));
+        let asks_for_words = lower.trim_end().ends_with('?')
+            && has(&["what", "how", "recall", "repeat", "remember"])
+            && has(&["you", "your"])
+            && has(&[
+                "turn",
+                "verse",
+                "line",
+                "response",
+                "beat",
+                "reply",
+                "sang",
+                "sing",
+                "improvise",
+                "sounded",
+            ])
+            && !has(&[
+                "could", "would", "might", "if", "should", "will", "not", "didn", "my",
+            ]);
+        let offers_floor = !has(&[
+            "if", "not", "no", "never", "don", "stop", "unless", "won", "without", "before",
+            "instead", "leave", "what", "how", "why", "wait", "rather",
+        ]) && (lower.contains("your turn")
+            || lower.contains("you go first")
+            || (has(&["you", "your"])
+                && has(&[
+                    "beat",
+                    "verse",
+                    "line",
+                    "rhythm",
+                    "sound",
+                    "part",
+                    "cue",
+                    "improvise",
+                    "solo",
+                ])
+                && has(&[
+                    "take",
+                    "first",
+                    "answer",
+                    "add",
+                    "give",
+                    "sing",
+                    "start",
+                    "try",
+                    "improvise",
+                    "play",
+                    "invent",
+                    "make",
+                ])));
+        if asks_for_words || offers_floor {
+            // Only build on a performance shared in this room with the same
+            // speaker. Don't volunteer someone else's private reply.
+            let history = self.state.creator.as_ref()?;
+            let beat = history.open_scenes.last()?;
+            if beat.speaker != speaker
+                || beat.location != self.state.actors.get(speaker)?.location
+                || !audience.is_subset(&beat.audience)
+            {
+                return None;
+            }
+            let event = self
+                .receipts()
+                .last()?
+                .events()
+                .iter()
+                .find(|e| e.sequence() == beat.source)?;
+            if !audience.is_subset(event.witnesses())
+                || !event.witnesses().contains(&self.seed.player)
+            {
+                return None;
+            }
+            let Effect::CreatorDialogue(fx) = event.outcome() else {
+                return None;
+            };
+            let effect = fx
+                .gameplay
+                .iter()
+                .find(|g| matches!(g.title.as_str(), CUE | "Recalled gesture" | RESPONSE))?;
+            if asks_for_words && effect.title == RESPONSE {
+                return Some(ExpressiveCue {
+                    reply: CueReply::Quote(beat.line.clone()),
+                    motion: String::new(),
+                    image: String::new(),
+                    stage: None,
+                    recalled: Some(beat.source),
+                });
+            }
+            if offers_floor && effect.title != RESPONSE {
+                let basis = if effect.title == CUE {
+                    effect.source
+                } else {
+                    effect.agreement?
+                };
+                let receipt = self.receipts().iter().rev().find(|r| {
+                    r.events().iter().any(|e| {
+                        e.sequence() == basis
+                            && audience.is_subset(e.witnesses())
+                            && e.witnesses().contains(&self.seed.player)
+                    })
+                })?;
+                let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
+                let (_, mut cue) = performance(&parse(wire).ok()?.original)?;
+                cue.reply = CueReply::Improvise(beat.line.clone());
+                cue.recalled = Some(basis);
+                return Some(cue);
+            }
+        }
         if !lower.trim_end().ends_with('?')
             || !tokens(&lower)
                 .any(|w| matches!(w, "what" | "how" | "remember" | "recall" | "describe"))
@@ -234,6 +365,7 @@ impl Engine {
                 {
                     continue;
                 }
+                cue.reply = CueReply::Remember;
                 cue.recalled = Some(g.source);
                 return Some(cue);
             }
@@ -268,7 +400,9 @@ pub(super) fn accept(
     let line = p.line.trim();
     if p.act != Act::Respond
         || cue.motion != p.expressive_cue
-        || (cue.recalled.is_some() && !line.starts_with(&format!("I saw you {}.", cue.motion)))
+        || (cue.reply == CueReply::Remember
+            && !line.starts_with(&format!("I saw you {}.", cue.motion)))
+        || matches!(&cue.reply,CueReply::Quote(prior) if !line.contains(prior))
         || !(8..=310).contains(&line.chars().count())
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"'])
@@ -278,13 +412,19 @@ pub(super) fn accept(
     let mut turn = GameplayTurn::recall(&p.original, recipe);
     turn.social_reply = true;
     if let Some(prior) = cue.recalled {
-        turn.record(
-            CreatorGameplayKind::Lead,
-            "Recalled gesture",
-            line,
-            source,
-            Some(prior),
-        );
+        let (kind, title) = match &cue.reply {
+            CueReply::Improvise(_) => {
+                let dir = state.direction.get_or_insert_with(Default::default);
+                dir.source = source;
+                dir.decision = format!("{} answered: “{line}”", engine.state.actors[speaker].name);
+                dir.next = String::new();
+                (CreatorGameplayKind::Shared, RESPONSE)
+            }
+            CueReply::Quote(_) => (CreatorGameplayKind::Lead, "Recalled own performance"),
+            CueReply::Remember => (CreatorGameplayKind::Lead, "Recalled gesture"),
+            CueReply::React => return Err(Error::Rule),
+        };
+        turn.record(kind, title, line, source, Some(prior));
     } else {
         turn.input_kind = CreatorInputKind::Mixed;
         let detail = format!("You {} to suggest {}.", cue.motion, cue.image);
@@ -305,7 +445,7 @@ pub(super) fn accept(
                 source,
                 Some(basis),
             );
-            dir.decision = result;
+            dir.decision = format!("{result} {detail}");
         } else {
             dir.decision = detail
         }

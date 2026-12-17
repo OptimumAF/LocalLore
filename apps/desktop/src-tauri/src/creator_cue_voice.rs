@@ -1,5 +1,5 @@
 use super::{free_voice, Fallback, Generation};
-use locallore::engine::ExpressiveCue;
+use locallore::engine::{CueReply, ExpressiveCue};
 use serde_json::json;
 
 pub(super) fn respond(
@@ -9,6 +9,41 @@ pub(super) fn respond(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    let respond = |line: &str| {
+        format!(
+            "Open scene: {}",
+            json!({"act":"respond","expressive_cue":cue.motion,"original":draft,"line":line})
+        )
+    };
+    match &cue.reply {
+        CueReply::Quote(prior) => {
+            let after = free_voice::follow(
+                speaker,
+                style,
+                prior,
+                "Ask the performer whether they'd like to add a sound or change the rhythm.",
+                &mut generate,
+            )?;
+            return Some(respond(&format!("I said, “{prior}” {after}")));
+        }
+        CueReply::Improvise(previous) => {
+            let context = format!(
+                "{style} You are performing a duet about {}. Your last words: {previous}",
+                cue.image
+            );
+            for instruction in [
+                "Perform a short, vivid line for the show right now. Use the image in your own way. No questions, explanation, stage directions or instructions.",
+                "Sing one line of an original song in the first person. Lyrics only."
+            ] {
+                let Some(line)=free_voice::draft(speaker,&context,draft,instruction,&mut generate) else {continue};
+                if !line.contains('?') && line.chars().count() <= 136 {
+                    return Some(respond(&line));
+                }
+            }
+            return None;
+        }
+        CueReply::React | CueReply::Remember => {}
+    }
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let memory = cue.recalled.is_some();
     let evidence = format!("I saw you {}.", cue.motion);
@@ -72,9 +107,9 @@ pub(super) fn respond(
     } else {
         let question = free_voice::follow(
             speaker,
-            style,
             &direction,
-            "Ask how to develop the moment, without attributing actions to yourself.",
+            &cue.image,
+            "Ask the performer whether to add a new sound or change the rhythm. Address them as you.",
             &mut generate,
         )?;
         if memory {
@@ -84,8 +119,5 @@ pub(super) fn respond(
         }
     };
     let line = format!("{stage} {voice}").trim().to_owned();
-    Some(format!(
-        "Open scene: {}",
-        json!({"act":"respond","expressive_cue":cue.motion,"original":draft,"line":line})
-    ))
+    Some(respond(&line))
 }

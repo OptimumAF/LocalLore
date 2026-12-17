@@ -300,6 +300,24 @@ fn practical_progress(
             ),
             (Performed, "Practical work") => {
                 let mark = effect.practical.as_ref()?;
+                if let Some(view) = mark
+                    .observer
+                    .as_ref()
+                    .filter(|v| v.actor == engine.seed().player)
+                {
+                    return Some(EpisodeProgress {
+                        quoted_by: None,
+                        summary: OpenThread {
+                            waiting: format!(
+                                "{speaker} used the {} at the {}. You watched from the {}.",
+                                mark.tool, mark.target, view.position
+                            ),
+                            next: format!("Decide what to tell {speaker} about your view."),
+                            source: effect.source,
+                        },
+                        finished: true,
+                    });
+                }
                 (
                     effect.detail.clone(),
                     format!(
@@ -560,7 +578,9 @@ pub fn project_with_suggestion(
         .pending_trial_origin()
         .filter(|(source, _)| observed.contains(source));
     let mut active_trial = None;
+    let mut trial_summary = None;
     let mut trial_aim = None;
+    let mut view_aim = None;
     let mut decisions = BTreeMap::new();
     let mut witness_requests = BTreeMap::new();
     let mut witness_decision = None;
@@ -828,7 +848,7 @@ pub fn project_with_suggestion(
                         comparison_progress(&mut comparison, &speaker.name, effect);
                     }
                 }
-                if let Some((_, id, _)) = address {
+                if let Some((_, id, listeners)) = address {
                     if let Some(actor) = state
                         .actors
                         .get(id)
@@ -844,6 +864,18 @@ pub fn project_with_suggestion(
                                     trial_aim = receipt.request().intent.original_input()
                                         .and_then(crate::host::creator_voice::WayfindingScene::stated_outcome)
                                         .map(|aim| (id,aim));
+                                }
+                                "Practical work"
+                                    if effect.practical.as_ref().is_some_and(|work| {
+                                        work.observer
+                                            .as_ref()
+                                            .is_some_and(|view| view.actor == *player)
+                                    }) =>
+                                {
+                                    view_aim = trial_aim
+                                        .take()
+                                        .filter(|(operator, _)| *operator == id)
+                                        .map(|(_, aim)| (effect.source, aim));
                                 }
                                 "Trial set aside" | "Trial abandoned" => trial_aim = None,
                                 _ => {}
@@ -872,6 +904,31 @@ pub fn project_with_suggestion(
                             if let Some(stage) = stage {
                                 active_trial =
                                     Some((effect.source, &actor.name, &effect.detail, stage));
+                                // The receipt can predate a change of position. Use the
+                                // live, witnessed setup rather than quoting an old line.
+                                trial_summary = creator
+                                    .trial_setup(effect, location, id, player, listeners)
+                                    .map(|plan| {
+                                        let mut summary =
+                                            format!("{} · {}", plan.tool, plan.operation);
+                                        if let Some(site) = plan.site {
+                                            summary.push_str(&format!(
+                                                ". {} at the {site}",
+                                                actor.name
+                                            ));
+                                            if let Some(other) = plan.observer {
+                                                summary.push_str(&format!(", you at the {other}"));
+                                            }
+                                            summary.push_str(if stage == "paused" {
+                                                ". Waiting for a fresh cue."
+                                            } else {
+                                                ". Waiting for your cue."
+                                            });
+                                        } else {
+                                            summary.push_str(". Choose where to try it.");
+                                        }
+                                        summary
+                                    });
                             }
                         }
                         history.remember(id, &actor.name, effect);
@@ -1816,7 +1873,10 @@ pub fn project_with_suggestion(
     // Another conversation can change the latest reply while a witnessed
     // trial is still waiting for the player's cue.
     if let Some((source, speaker, detail, stage)) = active_trial {
-        let notice = format!("Trial {stage} with {speaker}. “{detail}”");
+        let notice = trial_summary.map_or_else(
+            || format!("Trial {stage} with {speaker}. “{detail}”"),
+            |setup| format!("Trial {stage} with {speaker}. {setup}"),
+        );
         if waiting.is_none() {
             waiting = Some(notice);
         } else {
@@ -1867,6 +1927,15 @@ pub fn project_with_suggestion(
             .or_else(|| assignment.map(|j| j.name.clone()))
             .or_else(|| goal.map(|g| g.title.clone()))
             .or_else(|| {
+                if let Some((source, aim)) = view_aim {
+                    if practical
+                        .as_ref()
+                        .is_some_and(|p| p.summary.source == source)
+                        && lead.as_ref().is_some_and(|(at, _)| *at == source)
+                    {
+                        return Some(aim.to_owned());
+                    }
+                }
                 let (id, aim) = trial_aim?;
                 let (_, speaker, _, _) = active_trial?;
                 (state.actors.get(id)?.name == *speaker).then(|| aim.to_owned())

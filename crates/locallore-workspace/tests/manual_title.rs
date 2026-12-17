@@ -120,7 +120,7 @@ fn library_recap_keeps_held_trial_with_goal_until_it_is_set_aside() {
     let held = recap();
     assert_eq!(
         held.waiting.as_deref(),
-        Some("Trial paused with Rhea. “I haven't started. The Swatch stays here until you give a fresh cue.”")
+        Some("Trial paused with Rhea. Swatch · Feel a raised cord. Rhea at the two edges of the swatch. Waiting for a fresh cue.")
     );
     assert!(!held.completed);
     speak(

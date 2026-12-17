@@ -5,6 +5,7 @@ use super::*;
 struct Duet<'a> {
     cue: &'a str,
     partner: Option<&'a str>,
+    pickup: Option<&'a str>,
     image: &'a str,
 }
 
@@ -49,9 +50,16 @@ pub(in super::super::super) fn performance(scene: &WayfindingScene, draft: &str)
     {
         return None;
     }
+    Some(format!("{}… {picture}", sound(cue)))
+}
+
+fn sound(cue: &str) -> String {
     let quiet = cue.ends_with(", quietly at first");
     let cue = cue.strip_suffix(", quietly at first").unwrap_or(cue);
-    let start = if let Some(number) = cue.strip_prefix("count down from ") {
+    let start = if let Some(number) = cue
+        .strip_prefix("count down from ")
+        .or_else(|| cue.strip_prefix("count to "))
+    {
         let names = [
             "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         ];
@@ -61,15 +69,21 @@ pub(in super::super::super) fn performance(scene: &WayfindingScene, draft: &str)
             .or_else(|| names.iter().position(|n| *n == number).map(|i| i + 1))
             .filter(|n| (1..=10).contains(n))
             .map(|n| {
-                upper_first(
-                    &names[..n]
-                        .iter()
-                        .rev()
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )
+                let mut beats = names[..n].to_vec();
+                if cue.starts_with("count down") {
+                    beats.reverse();
+                }
+                upper_first(&beats.join(", "))
             })
+    } else if cue == "whistle" || cue == "whistle twice" {
+        Some(
+            if cue.ends_with("twice") {
+                "Whee-ee, whee-ee"
+            } else {
+                "Whee-ee"
+            }
+            .to_owned(),
+        )
     } else if cue.starts_with("hum ") || cue == "hum" {
         Some(
             if quiet {
@@ -82,10 +96,7 @@ pub(in super::super::super) fn performance(scene: &WayfindingScene, draft: &str)
     } else {
         None
     };
-    Some(format!(
-        "{}… {picture}",
-        start.unwrap_or_else(|| format!("I {cue}"))
-    ))
+    start.unwrap_or_else(|| format!("I {cue}"))
 }
 
 fn revision<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>> {
@@ -110,6 +121,7 @@ fn revision<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>> 
     Some(Duet {
         cue,
         partner: None,
+        pickup: None,
         image,
     })
 }
@@ -137,8 +149,8 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
         return None;
     }
     let lower = text.to_ascii_lowercase();
-    let (cue, partner, image) = if let Some(revised) = revision(scene, text) {
-        (revised.cue, None, revised.image)
+    let (cue, partner, pickup, image) = if let Some(revised) = revision(scene, text) {
+        (revised.cue, None, None, revised.image)
     } else {
         let (one, two) = if lower.starts_with("while ") {
             text[6..].split_once(',')?
@@ -180,7 +192,21 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
         };
         let cue = cue.trim_matches([',', ' ']);
         let cue = strip(cue, &["please "]).unwrap_or(cue);
-        let (partner, cue) = if let Some(request) = strip(cue, &["ask ", "invite "]) {
+        // A request can give the speaker their own part as well as
+        // asking them to invite another person. Keep the two owners.
+        let invitation = |s: &'a str| strip(s, &["ask ", "invite "]);
+        let (pickup, cue) = if let Some((left, right)) = cue.split_once(" and ") {
+            if invitation(right).is_some() {
+                (Some(left.trim_end_matches(',')), right)
+            } else if invitation(left).is_some() && lead(right).is_some() {
+                (lead(right), left)
+            } else {
+                (None, cue)
+            }
+        } else {
+            (None, cue)
+        };
+        let (partner, cue) = if let Some(request) = invitation(cue) {
             let (who, action) = request.split_once(" to ")?;
             let mut matches = scene.present_helpers.iter().filter(|name| {
                 name.eq_ignore_ascii_case(who)
@@ -208,9 +234,20 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
         .iter()
         .find_map(|tail| image.strip_suffix(tail))
         .unwrap_or(image);
-        (cue, partner, image)
+        (cue, partner, pickup, image)
     };
-    let words = named_parties::tokens(cue);
+    let mut words = named_parties::tokens(cue);
+    if let Some(part) = pickup {
+        if part.is_empty()
+            || part.len() > 48
+            || !part
+                .chars()
+                .all(|c| c.is_alphabetic() || c.is_ascii_digit() || c == ' ')
+        {
+            return None;
+        }
+        words.extend(named_parties::tokens(part));
+    }
     let picture = named_parties::tokens(image);
     if cue.is_empty()
         || cue.len() > 65
@@ -288,6 +325,7 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
     Some(Duet {
         cue,
         partner,
+        pickup,
         image,
     })
 }
@@ -369,16 +407,40 @@ fn count_in(
 ) -> Option<String> {
     let (who, response) = scene.heard_invitation.as_ref()?;
     let first = who.split_whitespace().next()?;
-    let (cue, picture) = request_parts(&scene.shared_improv.first()?.1, first)?;
-    if !scene.co_listeners.contains(who) || !response.starts_with("I'd rather listen first.") {
+    let last = &scene.shared_improv.first()?.1;
+    let pickup = last.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
+    let (cue, picture) = request_parts(pickup.map_or(last.as_str(), |(_, line)| line), first)?;
+    let accepted = response
+        .strip_prefix(OFFER)
+        .and_then(|line| line.strip_prefix("I'll "))
+        .and_then(|line| line.split_once(". "))
+        .is_some_and(|(part, _)| part.strip_suffix(", quietly at first").unwrap_or(part) == cue);
+    if !scene.co_listeners.contains(who)
+        || !(accepted || response.starts_with("I'd rather listen first."))
+    {
         return None;
     }
     let terms = named_parties::tokens(draft);
-    if !terms
-        .iter()
-        .any(|w| ["timing", "beat", "rhythm", "cue", "tempo"].contains(&w.as_str()))
+    let counting = pickup.is_some_and(|(part, _)| part.starts_with("count "))
+        && (terms.ends_with(&["the".into(), "count".into()])
+            || terms.ends_with(&["us".into(), "in".into()]) && terms.iter().any(|w| w == "count"));
+    if !counting
+        && !terms
+            .iter()
+            .any(|w| ["timing", "beat", "rhythm", "cue", "tempo"].contains(&w.as_str()))
         || !terms.iter().any(|w| {
-            ["show", "give", "set", "demonstrate", "try", "offer", "play"].contains(&w.as_str())
+            [
+                "show",
+                "give",
+                "set",
+                "demonstrate",
+                "try",
+                "offer",
+                "play",
+                "count",
+                "start",
+            ]
+            .contains(&w.as_str())
         })
         || terms
             .iter()
@@ -386,10 +448,24 @@ fn count_in(
     {
         return None;
     }
-    let options = [
-        format!("One, two, three… {first}, would you {cue} while {picture}?"),
-        format!("Slowly. One… two… {first}, could you {cue} while {picture}?"),
-    ];
+    let options = if accepted {
+        let count = pickup.map_or_else(|| "One, two, three".to_owned(), |(part, _)| sound(part));
+        [
+            format!("{count}… {first}, that’s your cue to {cue}."),
+            format!("Ready? {count}… {first}, over to you."),
+        ]
+    } else if let Some((part, _)) = pickup {
+        let count = sound(part);
+        [
+            format!("{count}… {first}, would you {cue} while {picture}?"),
+            format!("Slowly. {count}… {first}, could you {cue} while {picture}?"),
+        ]
+    } else {
+        [
+            format!("One, two, three… {first}, would you {cue} while {picture}?"),
+            format!("Slowly. One… two… {first}, could you {cue} while {picture}?"),
+        ]
+    };
     choose_reply(
         scene,
         &format!(
@@ -409,10 +485,12 @@ fn invited(
 ) -> Option<String> {
     let (who, line) = scene.heard_invitation.as_ref()?;
     let first = scene.speaker.split_whitespace().next()?;
-    let timing = ["One, two, three… ", "Slowly. One… two… "]
-        .iter()
-        .find_map(|p| line.strip_prefix(p));
-    let (cue, image) = request_parts(timing.unwrap_or(line), first)?;
+    let timing = line.rsplit_once("… ").map(|(_, s)| s);
+    let proposal = line.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
+    let (cue, image) = request_parts(
+        timing.or_else(|| proposal.map(|(_, s)| s)).unwrap_or(line),
+        first,
+    )?;
     let words = named_parties::tokens(draft);
     if !words.iter().any(|w| {
         [
@@ -476,6 +554,7 @@ pub(in super::super::super) fn play(
     let Duet {
         cue,
         partner,
+        pickup,
         image,
     } = direction(scene, draft)?;
     let name = partner.and_then(|p| p.split_whitespace().next());
@@ -497,15 +576,18 @@ pub(in super::super::super) fn play(
             .strip_prefix("you ")
             .map(|s| format!("I {s}"))
             .unwrap_or_else(|| image.to_owned());
+        let pickup = pickup
+            .map(|part| format!("I'll {part}. "))
+            .unwrap_or_default();
         let options = if partner.is_some_and(|p| scene.co_listeners.iter().any(|n| n == p)) {
             [
-                format!("{name}, would you {cue} while {part}?"),
-                format!("{name}, could you {cue} while {part}? It's your call."),
+                format!("{pickup}{name}, would you {cue} while {part}?"),
+                format!("{pickup}{name}, could you {cue} while {part}? It's your call."),
             ]
         } else {
             [
-                format!("{name} can't hear us. Shall we ask them to {cue} while {part}?"),
-                format!("I'd ask {name} to {cue} while {part}. Shall we bring them in?"),
+                format!("{pickup}{name} can't hear us. Shall we ask them to {cue} while {part}?"),
+                format!("{pickup}I'd ask {name} to {cue} while {part}. Shall we bring them in?"),
             ]
         };
         return choose_reply(

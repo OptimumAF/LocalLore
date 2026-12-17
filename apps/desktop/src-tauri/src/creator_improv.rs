@@ -378,7 +378,10 @@ pub(in super::super) fn rethinking(draft: &str) -> bool {
 
 // Audition a prop from the shared opening or a character from the last
 // performance. The director still decides whether this is make-believe.
-fn staged_action<'a>(scene: &WayfindingScene, question: &'a str) -> Option<(&'a str, &'a str)> {
+fn staged_action<'a>(
+    scene: &WayfindingScene,
+    question: &'a str,
+) -> Option<(&'a str, &'a str, Option<&'a str>)> {
     let action = ["what if we ", "how about we ", "what if i ", "could we "]
         .iter()
         .find_map(|p| question.strip_prefix(p))
@@ -402,7 +405,7 @@ fn staged_action<'a>(scene: &WayfindingScene, question: &'a str) -> Option<(&'a 
         "the" | "our" | "a" | "an" => words.next()?,
         _ => head,
     };
-    words.next()?;
+    let verb = words.next()?;
     if !(3..=30).contains(&subject.len())
         || !subject.chars().all(char::is_alphabetic)
         || matches!(
@@ -418,7 +421,13 @@ fn staged_action<'a>(scene: &WayfindingScene, question: &'a str) -> Option<(&'a 
     let present = std::iter::once(&scene.speaker)
         .chain(scene.present_helpers.iter())
         .any(|who| mentioned(who));
-    (known && !present).then_some((subject, action))
+    // A direct revision already has a conjugated action. Keep that beat
+    // and let the model invent the response to it. After "let", the bare
+    // infinitive still needs to be inflected by the performer.
+    let fixed =
+        (!introduced && (2..=24).contains(&verb.len()) && verb.chars().all(char::is_alphabetic))
+            .then_some(verb);
+    (known && !present).then_some((subject, action, fixed))
 }
 
 pub(in super::super) fn answer(
@@ -579,7 +588,7 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|p| lower.contains(p));
-    if let Some((subject, action)) = suggestion.filter(|_| parts.is_none() && !mixed) {
+    if let Some((subject, action, fixed)) = suggestion.filter(|_| parts.is_none() && !mixed) {
         let raw = generate(Generation {
             role: Role::Director,
             prompt: format!("Scene: {}. Proposal: {}. Does this give a fictional character, prop or puppet a new action for a performance? Choose play for imaginative staging. Choose other for practical work, real people, delegation, a check, a promise, equipment use or custody.", json!(scene.opening_evidence), json!(draft)),
@@ -590,15 +599,19 @@ pub(in super::super) fn answer(
         if intent["kind"] != "play" {
             return None;
         }
+        let start = match fixed {
+            Some(verb) => format!("The {subject} {verb}"),
+            None => format!("The {subject}"),
+        };
         for direction in ["Make it vivid.", "Make it funny."] {
             let raw = generate(Generation {
                 role: Role::Narrator,
                 prompt: format!("A new scene proposed by the player: {}. Play it out. Direction: {action}. {direction} Write one short sentence showing the next movement.",json!(draft)),
-                schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":format!(r#"^The {subject} [a-zA-Z,'’ -]{{6,144}}[.]$"#)}},"required":["reply"]})),
+                schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":format!(r#"^{start} [a-zA-Z,'’ -]{{6,144}}[.]$"#)}},"required":["reply"]})),
                 max_tokens: 95,
             }).ok()?;
             if let Some(line) = spoken_line(&raw, draft, scene).filter(|s| {
-                s.chars().count() < subject.len() + 150
+                s.chars().count() < start.chars().count() + 145
                     && s.len() <= 200
                     && !scene.assigns_self_as_other(s)
             }) {

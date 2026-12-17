@@ -620,8 +620,10 @@ pub(in super::super) fn answer(
             let partner = actors[1 - index].split_whitespace().last()?;
             let actor = subject.split_whitespace().last()?;
             let quality = subject.split_whitespace().nth(1)?;
-            for retry in [false, true] {
-                let prompt = if retry {
+            for attempt in 0..if cue.is_empty() { 2 } else { 3 } {
+                let prompt = if attempt == 2 || (attempt == 1 && cue.is_empty()) {
+                    format!("{subject} is {quality}. Show this through one brief physical action. Write one simple sentence.")
+                } else if attempt == 1 {
                     format!("In a fairy tale, what surprising thing does {subject} do to impress a {partner}? Give it a physical action. Start with {subject} and a movement verb.")
                 } else {
                     format!("Tell a story about a {actor} and a {partner}. {cue}What does {subject} do that shows how {quality} it is? Write one vivid action in eight words. Start with {subject}.")

@@ -295,24 +295,54 @@ impl Engine {
         // in the same turn. A mention, the prompt and physical presence alone
         // never grant knowledge. Keep the audience check for both events.
         let heard = self.receipts().iter().filter_map(|receipt| {
-            if !include_witnessed {return None;}
+            if !include_witnessed {
+                return None;
+            }
             let intent = &receipt.request().intent;
             let (_, actor, _) = intent.addressed_dialogue()?;
-            if actor != id {return None;}
-            let witnessed = |event: &&AcceptedEvent| event.witnesses().contains(speaker)
-                && event.witnesses().contains(&self.seed.player);
+            if actor != id {
+                return None;
+            }
+            let witnessed = |event: &&AcceptedEvent| {
+                event.witnesses().contains(speaker) && event.witnesses().contains(&self.seed.player)
+            };
             let decision = receipt.events().iter().filter(witnessed).find(|event| {
-                matches!(event.outcome(), Effect::CreatorDialogue(t) if t.gameplay.iter().any(|entry|
-                    matches!(entry.title.as_str(), "In their own words"|"Answered a witnessed choice")))
+                let Effect::CreatorDialogue(turn) = event.outcome() else {
+                    return false;
+                };
+                turn.gameplay.iter().any(|entry| {
+                    matches!(
+                        entry.title.as_str(),
+                        "In their own words" | "Answered a witnessed choice"
+                    )
+                })
             })?;
-            let (spoken,line) = receipt.events().iter().filter(witnessed).find_map(|event| match event.outcome() {
-                Effect::Said(line) if &line.speaker == id && event.sequence()>decision.sequence() && line.text.len()<=200 => Some((event,line.text.as_str())),
-                _ => None
-            })?;
-            if !own_preference(line) && !line.to_ascii_lowercase().starts_with("i would like ") { return None; }
-            let score = asks_about(line,&sought)*3 + asks_about(intent.original_input().unwrap_or(""), &sought);
-            (sought.is_empty() || score>0).then_some((score,decision.sequence(),line,
-                audience.is_subset(decision.witnesses()) && audience.is_subset(spoken.witnesses()),true))
+            let (spoken, line) = receipt
+                .events()
+                .iter()
+                .filter(witnessed)
+                .find_map(|event| match event.outcome() {
+                    Effect::Said(line)
+                        if &line.speaker == id
+                            && event.sequence() > decision.sequence()
+                            && line.text.len() <= 200 =>
+                    {
+                        Some((event, line.text.as_str()))
+                    }
+                    _ => None,
+                })?;
+            if !own_preference(line) && !line.to_ascii_lowercase().starts_with("i would like ") {
+                return None;
+            }
+            let score = asks_about(line, &sought) * 3
+                + asks_about(intent.original_input().unwrap_or(""), &sought);
+            (sought.is_empty() || score > 0).then_some((
+                score,
+                decision.sequence(),
+                line,
+                audience.is_subset(decision.witnesses()) && audience.is_subset(spoken.witnesses()),
+                true,
+            ))
         });
         let received = self
             .receipts()

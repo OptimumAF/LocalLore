@@ -130,6 +130,63 @@ fn preference(topic: &str) -> Option<String> {
     Some(question)
 }
 
+// A request to hold off stays with the selected audience. In particular,
+// never add the person the visitor was asked *not* to approach.
+pub(super) fn pause(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let normalized = draft
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .to_lowercase()
+        .replace('’', "'");
+    let first = scene.speaker.split_whitespace().next()?;
+    let body = match normalized.split_once(',') {
+        Some((name, body))
+            if name.eq_ignore_ascii_case(first) || name.eq_ignore_ascii_case(&scene.speaker) =>
+        {
+            body.trim()
+        }
+        Some(_) => return None,
+        None => normalized.as_str(),
+    };
+    let body = body.strip_prefix("please ").unwrap_or(body);
+    let held = [
+        "don't ask ",
+        "do not ask ",
+        "hold off on asking ",
+        "wait before asking ",
+    ]
+    .iter()
+    .find_map(|lead| body.strip_prefix(lead))?;
+    let (person, _) = target(
+        &scene.speaker,
+        scene.present_helpers.iter().map(String::as_str),
+        &format!("{first}, ask {held}"),
+    )?;
+    let name = person.split_whitespace().next()?;
+    let options = [
+        format!("All right. I'll leave the question for {name} alone."),
+        format!("I'll hold off. Would you like to take the lead with {name}?"),
+    ];
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt:format!("You're {}. {}. The player says {}. Respect their decision. Choose a reply from {}.",scene.speaker,scene.disposition,json!(draft),json!(options)),
+        schema:Some(json!({"type":"object","required":["line"],"additionalProperties":false,"properties":{"line":{"enum":options}}})),
+        max_tokens:64
+    }).ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let line = parsed["line"].as_str()?;
+    options.iter().any(|s| s == line).then(|| {
+        format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        )
+    })
+}
+
 pub(super) fn speak(
     scene: &WayfindingScene,
     draft: &str,

@@ -680,8 +680,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return fallback(Fallback::Grounded);
                 }
             }
-            let follow = safe_to_direct.then(|| visit_question::speak(&scene, &draft, |r| attempt.generate(r))).flatten()
-                .map(|text| (text, "Let the visitor ask"))
+            let follow = if safe_to_direct {
+                visit_question::pause(&scene, &draft, |r| attempt.generate(r))
+                    .map(|text| (text, "Hold the question"))
+                    .or_else(|| visit_question::speak(&scene, &draft, |r| attempt.generate(r))
+                        .map(|text| (text, "Let the visitor ask")))
+            } else { None }
                 .or_else(|| visit_question::respond(&scene, &draft, |r| attempt.generate(r))
                     .map(|text| (text, "Answer the question I heard")))
                 .or_else(|| consult_later::answer(&scene, &draft, |r| attempt.generate(r))

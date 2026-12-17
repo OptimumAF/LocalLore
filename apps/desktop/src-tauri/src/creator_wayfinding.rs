@@ -340,10 +340,13 @@ pub(super) fn discuss_limits(
     )
 }
 
-/// A request to rehearse with a local tool is not permission to recruit
-/// a traveling companion, spend anything or perform the trial.
-// A question and a condition can arrive in either order. Ask for the
-// partner's next move, leaving execution, custody and consent to later turns.
+// Consider the actual question even when the last sentence is a condition.
+pub(super) fn joint_question(question: &str) -> bool {
+    tokens(question).windows(2).any(|w| {
+        ["can", "could", "should", "shall", "may", "might"].contains(&w[0].as_str()) && w[1] == "we"
+    })
+}
+
 pub(super) fn joint_plan(
     scene: &WayfindingScene,
     draft: &str,
@@ -357,53 +360,31 @@ pub(super) fn joint_plan(
     } else {
         (before.trim(), after.trim().trim_end_matches('.'))
     };
-    if constraint.contains(['?', '!', ';', '.', '\n', '"', '“', '”']) || constraint.len() > 106
+    if !joint_question(question)
+        || constraint.contains(['?', '!', ';', '.', '\n', '"', '“', '”'])
+        || constraint.len() > 106
     {
         return None;
     }
     let request = tokens(question);
-    let joint = request.windows(2).any(|w| {
-        matches!(
-            w[0].as_str(),
-            "can" | "could" | "should" | "shall" | "may" | "might"
-        ) && w[1] == "we"
-    });
-    if !joint
-        || !request.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "try"
-                    | "test"
-                    | "start"
-                    | "attempt"
-                    | "practice"
-                    | "rehearse"
-                    | "begin"
-                    | "way"
-                    | "idea"
-                    | "plan"
-                    | "method"
-                    | "approach"
-            )
-        })
-        || request.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "imagine"
-                    | "pretend"
-                    | "invent"
-                    | "fictional"
-                    | "imaginary"
-                    | "not"
-                    | "never"
-                    | "instead"
-                    | "travel"
-                    | "visit"
-                    | "go"
-                    | "invite"
-            )
-        })
-    {
+    let has = |list: &[&str]| request.iter().any(|w| list.contains(&w.as_str()));
+    if !has(&[
+        "try", "test", "start", "attempt", "practice", "rehearse", "begin", "way", "idea", "plan",
+        "method", "approach",
+    ]) || has(&[
+        "imagine",
+        "pretend",
+        "invent",
+        "fictional",
+        "imaginary",
+        "not",
+        "never",
+        "instead",
+        "travel",
+        "visit",
+        "go",
+        "invite",
+    ]) {
         return None;
     }
     let limit = [
@@ -417,34 +398,12 @@ pub(super) fn joint_plan(
     .find_map(|p| constraint.strip_prefix(p))?;
     let terms = tokens(limit);
     if terms.len() < 2
-        || !matches!(
-            terms[0].as_str(),
-            "keep"
-                | "leave"
-                | "avoid"
-                | "use"
-                | "stay"
-                | "wait"
-                | "work"
-                | "hold"
-                | "protect"
-                | "save"
-        )
         || terms.iter().any(|s| {
-            matches!(
-                s.as_str(),
-                "my" | "your"
-                    | "you"
-                    | "me"
-                    | "i"
-                    | "instead"
-                    | "then"
-                    | "promise"
-                    | "give"
-                    | "take"
-                    | "ask"
-                    | "sign"
-            )
+            [
+                "my", "your", "you", "me", "i", "instead", "then", "promise", "give", "take",
+                "ask", "sign", "not", "never", "don't",
+            ]
+            .contains(&s.as_str())
         })
     {
         return None;
@@ -458,37 +417,12 @@ pub(super) fn joint_plan(
     ));
     anchors.retain(|w| {
         w.len() > 3
-            && !matches!(
-                w.as_str(),
-                "this"
-                    | "first"
-                    | "could"
-                    | "would"
-                    | "your"
-                    | "want"
-                    | "then"
-                    | "what"
-                    | "with"
-                    | "that"
-                    | "from"
-                    | "like"
-                    | "here"
-                    | "them"
-                    | "when"
-                    | "should"
-                    | "have"
-                    | "there"
-                    | "before"
-                    | "both"
-                    | "some"
-                    | "will"
-                    | "about"
-                    | "into"
-                    | "time"
-                    | "make"
-                    | "keep"
-                    | "leave"
-            )
+            && ![
+                "this", "first", "could", "would", "your", "want", "then", "what", "with", "that",
+                "from", "like", "here", "them", "when", "should", "have", "there", "before",
+                "both", "some", "will", "about", "into", "time", "make", "keep", "leave",
+            ]
+            .contains(&w.as_str())
     });
     let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{"reply":{"type":"string","pattern":r"^(I'd |We could |Let's |Could we |Can we |What if we |Would you |I'd rather )[A-Za-z][^.!?\n]{8,107}[.?]$"}}});
     for steer in [
@@ -518,6 +452,12 @@ pub(super) fn joint_plan(
                         | "remember"
                 )
             })
+            || scene.present_helpers.iter().any(|person| {
+                person
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| words.contains(&first.to_lowercase()))
+            })
             || line.to_lowercase().contains(limit)
             || scene.assigns_self_as_other(line)
             || line.contains(['*', '"', ':', '“', '”'])
@@ -542,6 +482,8 @@ pub(super) fn joint_plan(
     )
 }
 
+/// A request to rehearse with a local tool is not permission to recruit
+/// a traveling companion, spend anything or perform the trial.
 pub(super) fn local_rehearsal(
     scene: &WayfindingScene,
     draft: &str,

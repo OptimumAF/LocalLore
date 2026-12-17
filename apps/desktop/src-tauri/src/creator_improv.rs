@@ -433,6 +433,61 @@ fn staged_action<'a>(
     (known && !present).then_some((subject, action, fixed))
 }
 
+fn continue_beat(
+    scene: &WayfindingScene,
+    draft: &str,
+    action: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let words = named_parties::tokens(action);
+    if !(3..=22).contains(&words.len())
+        || action.len() > 128
+        || action.contains(['?', '"', ':', ';', '\n'])
+        || words.iter().any(|s| {
+            [
+                "you", "we", "my", "i", "your", "me", "if", "actually", "already", "must", "should",
+            ]
+            .contains(&s.as_str())
+        })
+    {
+        return None;
+    }
+    let evidence = scene.opening_evidence.as_deref()?;
+    let known = named_parties::tokens(evidence);
+    if !known.contains(&words[0])
+        || scene
+            .present_helpers
+            .iter()
+            .chain([&scene.speaker])
+            .any(|person| {
+                person
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|n| words.contains(&n.to_lowercase()))
+            })
+    {
+        return None;
+    }
+    let raw=generate(Generation {
+        role:Role::Director, max_tokens:20,
+        prompt:format!("Opening {}. Player {}. Is this an imagined performance with a story prop or puppet? Choose fiction for a creative beat, otherwise real for equipment, tests, people and facts.",json!(evidence),json!(draft)),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["real","fiction"]}},"required":["kind"]}))
+    }).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["kind"] != "fiction" {
+        return None;
+    }
+    let raw=generate(Generation{
+        role:Role::Narrator,max_tokens:65,
+        prompt:format!("You are {} improvising the next movement. Player: {}. Complete this sentence with one playful detail, not a repetition: The {action}, ...",scene.speaker,json!(draft)),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":"^(and |as |with |until |leaving |sending |making |like )[a-zA-Z, -]{7,55}[.!]$"}},"required":["reply"]}))
+    }).ok()?;
+    let tag = spoken_line(&raw, draft, scene)?;
+    if scene.assigns_self_as_other(&tag) {
+        return None;
+    }
+    wire(draft, &format!("{OFFER}The {action}, {tag}”"))
+}
+
 pub(in super::super) fn perform(
     scene: &WayfindingScene,
     draft: &str,
@@ -532,6 +587,19 @@ pub(in super::super) fn answer(
         .ends_with('?')
         .then(|| staged_action(scene, last_clause))
         .flatten();
+    // A player can answer a practical question and then give an existing
+    // story object a beat of its own. Preserve the entire proposed action,
+    // including the trigger. The model can add a consequence to the fiction.
+    if mixed && draft.trim().ends_with('?') && !explicit && suggestion.is_none() {
+        if let Some(action) = last_clause
+            .strip_prefix("what if the ")
+            .or_else(|| last_clause.strip_prefix("suppose the "))
+        {
+            if let Some(line) = continue_beat(scene, draft, action, &mut generate) {
+                return Some(line);
+            }
+        }
+    }
     let parts = assigned_parts(&scene.shared_improv, draft, &mut generate);
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
@@ -552,14 +620,9 @@ pub(in super::super) fn answer(
         .any(|lead| last_clause.starts_with(lead));
     // Don't strip a practical question just because the player follows
     // it with an explanation on the same turn.
-    let shared_question = lower.split_once('?').is_some_and(|(request, _)| {
-        named_parties::tokens(request).windows(2).any(|words| {
-            matches!(
-                words[0].as_str(),
-                "can" | "could" | "shall" | "should" | "may" | "might"
-            ) && words[1] == "we"
-        })
-    });
+    let shared_question = lower
+        .split_once('?')
+        .is_some_and(|(request, _)| wayfinding::joint_question(request));
     let real_question = shared_question
         || [
             "can you ",

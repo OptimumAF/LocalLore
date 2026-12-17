@@ -1754,12 +1754,12 @@ function CreatorConversation({
                         setToolsOpen(false);
                         return;
                     }
-                    if (interpretation.kind === "local_model") {
+                    if (interpretation.kind === "local_model" || interpretation.kind === "checked") {
                         accepted = {
                             original: draft,
                             accepted: interpretation.candidate.text,
                             label: interpretation.candidate.label,
-                            model_profile: interpretation.modelProfile,
+                            model_profile: interpretation.kind === "local_model" ? interpretation.modelProfile : undefined,
                         };
                     } else {
                         if (interpretation.reason === "stale")

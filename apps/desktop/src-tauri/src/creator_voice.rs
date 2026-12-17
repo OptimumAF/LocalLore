@@ -84,6 +84,7 @@ pub enum VoicePresentation {
 #[derive(Serialize)]
 #[serde(tag = "provenance", rename_all = "snake_case")]
 pub enum CreatorInterpretation {
+    Checked { candidate: CreatorActionCandidate },
     LocalModel {
         candidate: CreatorActionCandidate,
         model_profile: String,
@@ -586,24 +587,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         let text = lesson.unwrap_or("I give the cue to begin the trial now.");
                         let label = if start {"Signal the agreed trial"} else {"Take the lesson"};
                         let interpretation = locallore::contracts::DialogueInterpretation {
-                            original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())
+                            original:draft.clone(),label:label.into(),model_profile:None
                         };
                         if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,text,Some(interpretation))
                             .is_some_and(|r| if start {r.runs_trial} else {
                                 r.last_effect.is_some_and(|(e,_)|e.kind==locallore::engine::CreatorGameplayKind::Learned)
                             })
                         {
-                            let raw=attempt.generate(Generation {
-                                role:Role::Director, max_tokens:24,
-                                prompt:format!("In this scene {} is waiting. Is the player explicitly asking to {} right now, or only discussing it? Classify this message: {}",scene.speaker,label,json!(draft)),
-                                schema:Some(json!({"type":"object","properties":{"intent":{"enum":["act_now","discuss"]}},"required":["intent"],"additionalProperties":false})),
-                            });
                             if !current() {return fallback(Fallback::Stale);}
-                            if raw.ok().and_then(|s|serde_json::from_str::<Value>(&s).ok()).is_some_and(|v|v["intent"]=="act_now") {
-                                return CreatorInterpretation::LocalModel {
-                                    candidate:CreatorActionCandidate{text:text.into(),label:label.into()},model_profile:profile,
-                                };
-                            }
+                            return CreatorInterpretation::Checked {
+                                candidate:CreatorActionCandidate{text:text.into(),label:label.into()},
+                            };
                         }
                     }
                 }

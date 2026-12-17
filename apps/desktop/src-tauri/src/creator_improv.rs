@@ -610,9 +610,63 @@ pub(in super::super) fn answer(
     } else {
         None
     };
-    let prompt = if let Some([a, b]) = &parts {
-        format!("Previous line: {}. Director: {}. Continue in two complete sentences. Show how each character feels through action. What does {a} do because of that feeling? How does {b} react? Make the two actions contrast. Keep each under nine words.",json!(seed),json!(draft))
-    } else if giving_voice {
+    if let Some(actors) = &parts {
+        // Keep retired directions out of the actor's prompt. A small model
+        // can copy the old action even under a corrected subject. Hand the
+        // second performer the new action, without the partner's adjective.
+        let mut lines = Vec::new();
+        let mut cue = String::new();
+        for (index, subject) in actors.iter().enumerate() {
+            let partner = actors[1 - index].split_whitespace().last()?;
+            let actor = subject.split_whitespace().last()?;
+            let quality = subject.split_whitespace().nth(1)?;
+            for retry in [false, true] {
+                let prompt = if retry {
+                    format!("{subject} is {quality}. Show this through one brief physical action. Write one simple sentence.")
+                } else {
+                    format!("Tell a story about a {actor} and a {partner}. {cue}What does {subject} do that shows how {quality} it is? Write one vivid action in eight words. Start with {subject}.")
+                };
+                let pattern = format!(r#"^{subject} [a-zA-Z,'’ -]{{5,77}}[.]$"#);
+                let result = generate(Generation {
+                    role: Role::Narrator, prompt,
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})),
+                    max_tokens: 55,
+                }).ok();
+                let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene))
+                else {
+                    continue;
+                };
+                let Some(action) = line.strip_prefix(subject) else {
+                    continue;
+                };
+                if action.chars().count() >= 79 || scene.assigns_self_as_other(&line) {
+                    continue;
+                }
+                cue = format!("The {actor}{action} ");
+                lines.push(line);
+                break;
+            }
+            if lines.len() <= index {
+                break;
+            }
+        }
+        let joined = lines.join(" ");
+        if lines.len() == 2 && joined.len() <= 200 {
+            return wire(draft, &format!("{OFFER}{joined}”"));
+        }
+        return choose_reply(
+            scene,
+            &context,
+            draft,
+            &[
+                "I know the parts. Where should we set the scene?",
+                "Could you give me a first word for my line?",
+            ],
+            &mut generate,
+        );
+    }
+    let prompt = if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
         format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
@@ -626,17 +680,9 @@ pub(in super::super) fn answer(
     };
     for retry in [false, true] {
         let fixed;
-        let (prompt, pattern) = if let Some([a, b]) = &parts {
-            fixed = format!(r#"^{a} [a-zA-Z'’ -]{{4,86}}[.] {b} [a-zA-Z'’ -]{{4,86}}[.!]$"#);
-            (
-                if retry {
-                    format!("Write two short sentences. {a} has a problem. What does {b} do? Describe the action.")
-                } else {
-                    prompt.clone()
-                },
-                fixed.as_str(),
-            )
-        } else if let Some([a, b]) = continuing_cast.as_ref().filter(|_| !giving_voice) {
+        let (prompt, pattern) = if let Some([a, b]) =
+            continuing_cast.as_ref().filter(|_| !giving_voice)
+        {
             // Keep the subject in the performance even on retry. A generic
             // punchline prompt can otherwise lose both the direction and cast.
             fixed = format!(r#"^({a}|{b}) [a-zA-Z,'’ -]{{6,100}}[.!?]$"#);
@@ -686,42 +732,12 @@ pub(in super::super) fn answer(
             role: Role::Narrator,
             prompt,
             schema: Some(schema),
-            max_tokens: if parts.is_some() { 104 } else { 75 },
+            max_tokens: 75,
         })
         .ok();
         let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene)) else {
             continue;
         };
-        if let Some([first, second]) = &parts {
-            let Some((one, two)) = line.split_once(". ") else {
-                continue;
-            };
-            let (Some(action), Some(response)) =
-                (one.strip_prefix(first), two.strip_prefix(second))
-            else {
-                continue;
-            };
-            // A forced stop can cut a word in half. If the model has
-            // already started the second actor's reaction, let the full
-            // second sentence do that work.
-            let lead = [" while ", " and ", " as "]
-                .into_iter()
-                .find_map(|join| {
-                    one.split_once(&format!("{join}{} ", second.to_lowercase()))
-                        .map(|(s, _)| s)
-                })
-                .unwrap_or(one);
-            if response.trim().chars().count() >= 87
-                || (lead == one && action.trim().chars().count() >= 86)
-            {
-                continue;
-            }
-            let joined = format!("{lead}. {two}");
-            if joined.len() <= 200 && !scene.assigns_self_as_other(&joined) {
-                return wire(draft, &format!("{OFFER}{joined}”"));
-            }
-            continue;
-        }
         if !explicit
             && (scene.assigns_self_as_other(&line)
                 || line.to_ascii_lowercase().contains("speak as ")

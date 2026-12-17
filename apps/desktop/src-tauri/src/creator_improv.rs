@@ -7,6 +7,49 @@ pub(in super::super) mod duet;
 
 const OFFER: &str = "How about this line? “";
 
+// Attribute a line to the participant who actually said it here. Never
+// infer global authorship from a later repetition or from an opening fact.
+pub(in super::super) fn credit(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let topic = ["whose idea was it to ", "whose idea was ", "who came up with ",
+        "who suggested ", "who proposed ", "who first mentioned ", "who thought of "]
+        .into_iter().find_map(|q| question.strip_prefix(q))?;
+    let terms = |s: &str| {
+        s.split(|c: char| !c.is_alphabetic())
+            .filter(|w| w.chars().count() > 2 && !matches!(*w,
+                "the"|"and"|"for"|"our"|"with"|"about"|"was"|"that"|"this"|"from"|"idea"|"into"|"who"))
+            .map(|w| {
+                let stem = w.strip_suffix("ing").filter(|s|s.len()>=4).unwrap_or(w);
+                let mut chars = stem.chars().rev();
+                if stem != w && chars.next()==chars.next() {
+                    &stem[..stem.char_indices().last().unwrap().0]
+                } else { stem }
+            }).map(str::to_owned).collect::<std::collections::BTreeSet<_>>()
+    };
+    let anchors = terms(topic);
+    if anchors.len()<2 || topic.contains([',',';']) {return None;}
+    // The host supplies at most five shared prompt/performance pairs,
+    // newest first. A player's setup precedes the character's invention.
+    let (player,quote) = scene.shared_improv.iter().rev().find_map(|(input,line)| {
+        let suggestion = line.strip_prefix(OFFER)?.strip_suffix('”')?;
+        [(true,input.as_str()),(false,suggestion)].into_iter().find(|(_,s)|
+            anchors.is_subset(&terms(&s.to_lowercase())))
+    })?;
+    if quote.len()>260 || quote.contains(['“','”','"']) {return None;}
+    let evidence = if player {"You brought it up"} else {"I suggested it"};
+    let quote = quote.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ask = super::super::free_voice::follow(&scene.speaker,&scene.disposition,&quote,
+        "This is a line from a story you are making up together. Ask the other storyteller how they want the story to continue. No need to say who wrote it.",&mut generate)?;
+    if scene.unsupported_object(&quote,&ask).is_some() || ask.to_lowercase().contains("idea was") {
+        return None;
+    }
+    wire(draft,&format!("{evidence}: “{quote}” {ask}"))
+}
+
 // Direction can refer to the character that spoke a line, even when
 // that line only addresses the other character. Use the shared prompt,
 // never the whole transcript, to resolve the imaginary speaker.

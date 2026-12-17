@@ -683,6 +683,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if !scene.shared_improv.is_empty()
+                && original.as_ref().is_none_or(|p|!p.earns_ending && !p.runs_trial && !p.practical
+                    && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind==locallore::engine::CreatorGameplayKind::Lead))
+            {
+                if let Some(text)=open_scene::improv::credit(&scene,&draft,|r|attempt.generate(r)) {
+                    let label="Recall a shared line";
+                    let interpretation=locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
+                    ).as_deref()==Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             // Visibility questions can resemble a request for testimony.
             // The initial keyword preview can even read a hypothetical as
             // declining an offer. Only a validated physical condition plus

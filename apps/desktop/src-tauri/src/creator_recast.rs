@@ -49,6 +49,7 @@ fn swap(
             (part.split_whitespace().count() >= 3 && clean(scene, part)).then_some(part)
         })
         .unwrap_or_else(|| picture.trim_end_matches('.'));
+    let picture = picture.to_lowercase();
     let options = [
         format!("I'll {pickup}. {other}, would you {cue} while {picture}?"),
         format!("I'll {pickup}. {other}, could you {cue} while {picture}? It's your call."),
@@ -84,6 +85,7 @@ fn new_picture<'a>(scene: &WayfindingScene, text: &'a str) -> Option<&'a str> {
         .find_map(|prefix| {
             let (_, tail) = text.split_once(prefix)?;
             let part = tail.split(['.', ',', '?', '!']).next()?.trim();
+            let part = part.strip_suffix(" instead").unwrap_or(part);
             (part.split_whitespace().count() >= 3 && clean(scene, part)).then_some(part)
         })
 }
@@ -103,86 +105,139 @@ pub(in super::super::super::super) fn revise(
     ]) {
         return None;
     }
-    if has(&["swap", "switch", "trade", "exchange", "reverse", "opposite"])
-        && !has(&["not", "ticketed", "seat", "seats", "items", "jobs"])
-    {
+    let trade = words.iter().enumerate().any(|(i, w)| {
+        ["swap", "switch", "trade", "exchange", "reverse"].contains(&w.as_str())
+            && (words.get(i + 1).is_none_or(|s| {
+                ["parts", "jobs", "lines", "roles", "places", "cues", "now"].contains(&s.as_str())
+            }) || has(&["parts", "roles", "cues"])
+                || text.contains(&format!("{w}.")))
+    });
+    if trade && !has(&["not", "seat", "seats", "items"]) {
         return swap(scene, draft, old, picture, generate);
-    }
-    if !has(&[
-        "instead",
-        "rather",
-        "replace",
-        "change",
-        "keep",
-        "try",
-        "switch",
-        "different",
-        "actually",
-        "how",
-        "about",
-        "what",
-        "make",
-    ]) {
-        return None;
-    }
-    // Extract alternatives from the player's own words. Qwen chooses the
-    // delivery, but cannot supply a replacement for an unmentioned part.
-    let first = old.split_whitespace().next()?;
-    let sounds = [
-        "whistle", "hum", "sing", "clap", "tap", "drum", "snap", "chant", "whisper", "click",
-        "hiss", "sigh", "laugh", "chime", "stomp", "dance", "mime", "speak", "narrate", "count",
-    ];
-    let parts: Vec<_> = words
-        .iter()
-        .enumerate()
-        .filter_map(|(i, w)| {
-            let verb = sounds.iter().find(|s| w == **s)?;
-            if *verb == first
-                || (i > 0 && ["keep", "not", "no", "of"].contains(&words[i - 1].as_str()))
-            {
-                return None;
-            }
-            let mut cue = verb.to_string();
-            if let Some(n) = words
-                .get(i + 1)
-                .filter(|w| ["twice", "once", "softly", "quietly"].contains(&w.as_str()))
-            {
-                cue.push(' ');
-                cue.push_str(n);
-            }
-            Some(cue)
-        })
-        .collect();
-    if parts.len() > 1
-        || scene.present_helpers.iter().any(|n| {
-            n.split_whitespace()
-                .next()
-                .is_some_and(|x| words.contains(&x.to_lowercase()))
-        })
-    {
-        return None;
     }
     if text.starts_with("keep ") && revision(scene, draft).is_some() {
         return None;
     }
-    let new_image = new_picture(scene, &text)
-        .filter(|_| has(&["instead", "keep", "change", "replace", "rather"]));
-    if new_image.is_none() && parts.is_empty() {
-        return None;
-    }
     if !has(&[
-        "instead", "rather", "replace", "change", "keep", "switch", "actually",
-    ]) && !text.contains("what if")
-        && !text.contains("how about")
+        "instead", "rather", "replace", "change", "keep", "switch", "actually", "swap",
+    ]) && !["what if", "how about", "make it "]
+        .iter()
+        .any(|s| text.contains(s))
     {
         return None;
     }
-    let changed = new_image.map(|part| format!("Watch {part}."));
-    ask_again(
-        scene,
-        draft,
-        parts.first().map_or(prior, String::as_str),
-        changed.as_deref().unwrap_or(picture),
-        generate,
-    )
+    // Do not take an instruction to someone else as our own revision.
+    if scene.present_helpers.iter().any(|n| {
+        n.split_whitespace()
+            .next()
+            .is_some_and(|x| words.contains(&x.to_lowercase()))
+    }) {
+        return None;
+    }
+    let image = new_picture(scene, &text).map(|s| format!("Watch {s}."));
+    let part = alternative(scene, &text, old);
+    if part.is_none() && image.is_none() {
+        return None;
+    }
+    let cue = part.as_deref().unwrap_or(prior);
+    let picture = image.as_deref().unwrap_or(picture);
+    let raw=generate(Generation {
+        role:Role::Director,
+        prompt:format!("You are {} rehearsing a pretend scene. Original part: {}. Player says {}. Is the player revising this performance? Choose edit if you should now {} in this scene: {}. Choose other for real jobs, questions about facts, negations of the new part or a different subject.",scene.speaker,json!(prior),json!(draft),json!(cue),json!(picture)),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["edit","other"]}},"required":["kind"]})),max_tokens:16
+    }).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["kind"] != "edit" {
+        return None;
+    }
+    ask_again(scene, draft, cue, picture, generate)
+}
+
+// Keep the requested phrase (including its object, tempo and modifiers)
+// intact. The old cue following "instead of" is not the new direction.
+fn alternative(scene: &WayfindingScene, text: &str, old: &str) -> Option<String> {
+    let phrase = text.split(['.', '!', '?', ',']).find_map(|clause| {
+        let clause = clause.trim();
+        let (start, tail) = [
+            "switch to ",
+            "change to ",
+            "make it ",
+            "how about ",
+            "could you ",
+            "can you ",
+            "would you ",
+            "will you ",
+            "what if you ",
+            "try ",
+            "please ",
+            "let's ",
+        ]
+        .into_iter()
+        .find_map(|lead| {
+            clause
+                .strip_prefix(lead)
+                .or_else(|| clause.split_once(&format!(" {lead}")).map(|(_, s)| s))
+                .map(|s| (lead, s))
+        })
+        .or_else(|| clause.ends_with(" instead").then_some(("", clause)))?;
+        let end = [
+            " instead",
+            " rather than ",
+            " in place of ",
+            " while ",
+            " and keep ",
+            " but ",
+        ]
+        .iter()
+        .filter_map(|s| tail.find(s))
+        .min()
+        .unwrap_or(tail.len());
+        let part = tail[..end].trim();
+        if part.is_empty()
+            || part.starts_with("let ")
+            || part.starts_with("have ")
+            || part.starts_with("keep ")
+            || part.starts_with("instead ")
+            || part.starts_with("not ")
+        {
+            return None;
+        }
+        Some((start, part))
+    })?;
+    let (start, part) = phrase;
+    if part.len() > 65 || !clean(scene, &part.replace("your ", "the ")) {
+        return None;
+    }
+    let mut words = part.split_whitespace();
+    let first = words.next()?;
+    let noun = start == "make it " || start == "how about ";
+    let verb = match first {
+        "snapping" => "snap",
+        "clapping" => "clap",
+        "tapping" => "tap",
+        "humming" => "hum",
+        "whistling" => "whistle",
+        "knocking" => "knock",
+        "singing" => "sing",
+        "clicking" => "click",
+        "drumming" => "drum",
+        other if other.ends_with("ing") => "try",
+        _ if noun => "try",
+        other => other,
+    };
+    if [
+        "go", "move", "ask", "invite", "look", "perform", "counting", "tell", "do", "leave",
+        "check", "inspect", "use", "start", "wait", "be", "get", "bring", "return", "open",
+        "close",
+    ]
+    .contains(&verb)
+    {
+        return None;
+    }
+    let mut cue = if verb == "try" {
+        format!("try {part}")
+    } else {
+        format!("{verb}{}", &part[first.len()..])
+    };
+    cue = cue.replace("your ", "my ");
+    (cue != old).then_some(cue)
 }

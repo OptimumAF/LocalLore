@@ -369,13 +369,15 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => answer(reason),
             };
         }
-        if context.decision.is_some() || context.trial_setup.is_some() || context.learned_skill.is_some() || context.course_answer.is_some() {
+        if context.set_aside || context.decision.is_some() || context.trial_setup.is_some() || context.learned_skill.is_some() || context.course_answer.is_some() {
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
             let generated = if let Some(decision) = &context.decision {
                 decision_voice::speak(&context, decision, |request| attempt.generate(request))
             } else if let Some((yes, invitation)) = &context.course_answer {
                 trial_voice::acknowledge(&context, *yes, invitation, |request| attempt.generate(request))
+            } else if context.set_aside {
+                trial_voice::set_aside(&context, |request| attempt.generate(request))
             } else if let Some(plan) = &context.trial_setup {
                 trial_voice::speak(&context, plan, |request| attempt.generate(request))
             } else if let Some(skill) = &context.learned_skill {

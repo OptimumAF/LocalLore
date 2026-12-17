@@ -16,7 +16,7 @@ pub(super) fn choose_method<'a>(
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect();
-    if choices.len() != 2
+    if !(2..=3).contains(&choices.len())
         || words.is_empty()
         || words.len() > 15
         || draft.contains(['?', ';', '\n', '“', '"'])
@@ -39,16 +39,20 @@ pub(super) fn choose_method<'a>(
         .collect();
     match order.as_slice() {
         ["first" | "former"] => return Some((&choices[0], false)),
-        ["second" | "latter"] => return Some((&choices[1], false)),
+        ["second"] => return Some((&choices[1], false)),
+        ["latter"] if choices.len() == 2 => return Some((&choices[1], false)),
+        ["third"] if choices.len() == 3 => return Some((&choices[2], false)),
         _ => {}
     }
     if words.len() < 2 {
         return None;
     }
+    let mut allowed = choices.to_vec();
+    allowed.push("unrelated".to_string());
     let raw=generate(Generation{
         role:Role::Director,max_tokens:40,
-        prompt:format!("The visitor was just asked to choose between two actions. Interpret their answer by intended effect, even in different words. Return the matching action verbatim. Use unrelated for a new idea, question, disagreement, or no clear match. Actions: {}. Reply: {}.", json!(choices),json!(draft)),
-        schema:Some(json!({"type":"object","properties":{"choice":{"type":"string","enum":[choices[0],choices[1],"unrelated"]}},"required":["choice"],"additionalProperties":false}))
+        prompt:format!("The visitor was just asked to choose a method. Interpret their answer by intended effect, even in different words. Return the matching action verbatim. Use unrelated for a new idea, question, disagreement, or no clear match. Actions: {}. Reply: {}.", json!(choices),json!(draft)),
+        schema:Some(json!({"type":"object","properties":{"choice":{"type":"string","enum":allowed}},"required":["choice"],"additionalProperties":false}))
     }).ok()?;
     let result: Value = serde_json::from_str(&raw).ok()?;
     let pick = result["choice"].as_str()?;
@@ -128,7 +132,7 @@ fn ask_method(
         if first.contains(&tool)
             && first.contains(site)
             && (question.contains(view) || first.contains(&format!("you at the {view}")))
-            && options.iter().take(2).all(|s| question.contains(s))
+            && options.iter().all(|s| question.contains(s))
             && ![
                 "you saw",
                 "i saw",
@@ -146,6 +150,58 @@ fn ask_method(
             && !context.addresses_self(line)
         {
             return Ok(line.to_owned());
+        }
+    }
+    Err(Fallback::WordingRejected)
+}
+
+/// Stopping this check authorizes no replacement action. Let the player
+/// decide who takes the next step, even when they proposed an alternative.
+pub(super) fn set_aside(
+    context: &CreatorVoiceContext,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let prompt = format!("You're {}. {} They said {}. The joint check is off. You didn't run it or pass anything to anyone. Respect that. Ask a practical question about their new direction in your own voice. No results or new commitments.",context.speaker(),context.example_voice_direction(""),json!(context.player_words()));
+    for start in [
+        r"(How|What|Who|Where|Would you|Should we)",
+        r"(How would you like|What would you like|Who should we ask|Where would you like)",
+    ] {
+        let pattern = format!(
+            r"^(All right|Understood|Okay|Fair enough|Of course)[.] {start} [^.!?\n]{{5,89}}[?]$"
+        );
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 76,
+            prompt: prompt.clone(),
+            schema: Some(
+                json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false}),
+            ),
+        })?;
+        let line: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+        let text = line["text"].as_str().unwrap_or("").trim();
+        let lower = text.to_lowercase();
+        if text.ends_with('?')
+            && !text.contains(['*', '[', ']', '<', '>', ':'])
+            && !text.chars().any(char::is_control)
+            && !context.addresses_self(text)
+            && !super::spoken_question::echoes_player(context.player_words(), text)
+            && ![
+                "you saw",
+                "you found",
+                "we saw",
+                "we found",
+                "the result",
+                "i'll",
+                "i will",
+                "i did",
+                "our test",
+                "signal me",
+                "the trial",
+            ]
+            .iter()
+            .any(|v| lower.contains(v))
+        {
+            return Ok(text.into());
         }
     }
     Err(Fallback::WordingRejected)

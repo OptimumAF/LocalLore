@@ -340,6 +340,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub trial_setup: Option<TrialVoice>,
     #[serde(skip)]
+    pub set_aside: bool,
+    #[serde(skip)]
     pub decision: Option<DecisionVoice>,
     #[serde(skip)]
     pub view_report: Option<(Option<u64>, String)>,
@@ -2422,6 +2424,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut witnessed_signal = None;
     let mut decision = None;
     let mut trial_setup = None;
+    let mut set_aside = false;
     let mut learned_skill = None;
     let mut course_answer = None;
     let mut reports_view = false;
@@ -2532,6 +2535,16 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 })
             });
             if let [action] = effects.gameplay.as_slice() {
+                if action.detail == reply.text && action.source == event.sequence() {
+                    if action.title == "Observer recalls position" {
+                        observer_account_source = action.conduct.as_ref().map(|c| Some(c.basis));
+                    }
+                    set_aside |= action.title == "Trial set aside"
+                        && action.kind == CreatorGameplayKind::Declined
+                        && effects.stats.is_empty()
+                        && effects.notes.is_empty()
+                        && effects.scenes.is_empty();
+                }
                 reports_view |= action.title == "Player reports their view"
                     && action.detail == reply.text
                     && !text.contains('?');
@@ -2864,6 +2877,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         witnessed_motion,
         witnessed_signal,
         trial_setup,
+        set_aside,
         decision,
         view_report: if reports_view {
             Some((None, bounded(text, 320)))

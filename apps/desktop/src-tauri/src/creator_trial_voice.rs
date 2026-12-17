@@ -36,7 +36,7 @@ pub(super) fn speak(
     let question = match (plan.performed,site) {
         (true,_) => "(What (did|could|can) you|How (did|was|does)|Did you|Could you)",
         (false,None) => "(Where|Which spot|Which position)",
-        _ => "(When (should I|can I|will you|do you)|Are you ready|Can you signal|Will you signal|Could you signal|Shall I wait|Can you give me a cue|What signal)",
+        _ => "(When (should I|can I|will you|do you)|Are you ready|Can you signal|Will you signal|Could you signal|Shall I wait|Can you give me a cue|How will you signal)",
     };
     // Bound the anchors to literal author data. Keep schema syntax out of it.
     let literal = |s: &str| {
@@ -54,17 +54,17 @@ pub(super) fn speak(
     };
     let question = if let Some(skill) = plan.training.as_deref().filter(|s| literal(s)) {
         format!(
-            r"(Would you|Are you|Shall we|When would you|Do you)[^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
+            r"(Would you|Are you|Shall we|When would you|Do you) [^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
         )
     } else if let Some(view) = observer.filter(|s| literal(s)) {
         let start = if plan.performed {
-            "(what (did|can|could) you|how (did|does)|did you notice|could you make out)"
+            "(what (did|can|could) you|how (did|does)|did you notice)"
         } else {
             "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you signal)"
         };
-        format!(r"From the {view}, {start}[^.!?\n]{{2,60}}")
+        format!(r"From the {view}, {start} [^.!?\n]{{2,60}}")
     } else {
-        format!(r"{question}[^.!?\n]{{2,68}}")
+        format!(r"{question} [^.!?\n]{{2,68}}")
     };
     // Describe the purpose of a completed setup without adding a second
     // action or presenting the intended observation as a measured result.

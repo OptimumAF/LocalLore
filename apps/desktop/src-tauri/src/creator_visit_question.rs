@@ -38,9 +38,16 @@ pub(super) fn target<'a>(
         return None;
     }
     let words = named_parties::tokens(request);
-    let words = words
-        .strip_prefix(&["please".to_string()])
-        .unwrap_or(&words);
+    let words = match words.as_slice() {
+        [go, ahead, and, tail @ ..] if go == "go" && ahead == "ahead" && and == "and" => tail,
+        [modal, you, tail @ ..]
+            if matches!(modal.as_str(), "can" | "will" | "could" | "would") && you == "you" =>
+        {
+            tail
+        }
+        other => other,
+    };
+    let words = words.strip_prefix(&["please".to_string()]).unwrap_or(words);
     let (verb, rest) = words.split_first()?;
     if verb != "ask"
         || rest.iter().any(|s| {
@@ -87,6 +94,42 @@ pub(super) fn target<'a>(
     candidates.next().is_none().then_some(result)
 }
 
+// The fronted noun belongs to the listener's choice. Keep it (and
+// the purpose after it) when turning a reported question into direct speech.
+fn preference(topic: &str) -> Option<String> {
+    let words: Vec<_> = topic.split_whitespace().collect();
+    if !matches!(
+        words.first()?,
+        &"which" | &"where" | &"what" | &"how" | &"who"
+    ) {
+        return None;
+    }
+    let index = words
+        .iter()
+        .position(|w| matches!(*w, "she" | "he" | "they"))?;
+    let (subject, tail) = words.split_at(index);
+    if subject.len() > 5 || subject.contains(&"you") {
+        return None;
+    }
+    let (modal, verb, rest) = match tail {
+        [_, "wants" | "want", rest @ ..] => ("do", "want", rest),
+        [_, "prefers" | "prefer", rest @ ..] => ("do", "prefer", rest),
+        [_, "would" | "d", "like", rest @ ..] => ("would", "like", rest),
+        [_, "would" | "d", "rather", rest @ ..] => ("would", "rather", rest),
+        _ => return None,
+    };
+    let mut question = format!("{} {modal} you {verb}", subject.join(" "));
+    for &word in rest {
+        question.push(' ');
+        question.push_str(match word {
+            "her" | "his" | "their" => "your",
+            "i" | "my" | "she" | "he" | "they" | "you" | "me" | "him" | "them" => return None,
+            other => other,
+        });
+    }
+    Some(question)
+}
+
 pub(super) fn speak(
     scene: &WayfindingScene,
     draft: &str,
@@ -128,9 +171,16 @@ pub(super) fn speak(
     {
         direct.swap(i, i + 1);
     }
-    let subject = direct.join(" ");
+    let offered = preference(&topic);
+    let subject = offered.clone().unwrap_or_else(|| direct.join(" "));
     let collective = direct.contains(&"we");
-    let schema = json!({"type":"object","properties":{"question":{"type":"string","maxLength":160}},
+    let question_schema = if let Some(ask) = &offered {
+        // The companion can leave room for the listener to decline.
+        json!({"enum":[format!("{ask}?"), format!("{ask}, if you feel like choosing?")]})
+    } else {
+        json!({"type":"string","maxLength":160})
+    };
+    let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});
     for instruction in [
         "Ask them in your own words.",
@@ -196,24 +246,25 @@ pub(super) fn speak(
                     && (!direct.contains(&"should")
                         || words.iter().any(|w| w == "should" || w == "could"))))
             || (!collective && !words.iter().any(|s| s == "you" || s == "your"))
-            || !words.iter().any(|w| {
-                w.len() >= 4
-                    && !matches!(
-                        w.as_str(),
-                        "what"
-                            | "about"
-                            | "that"
-                            | "your"
-                            | "they"
-                            | "where"
-                            | "which"
-                            | "whether"
-                            | "with"
-                            | "think"
-                            | "want"
-                    )
-                    && topic.split_whitespace().any(|s| s == w)
-            })
+            || offered.is_none()
+                && !words.iter().any(|w| {
+                    w.len() >= 4
+                        && !matches!(
+                            w.as_str(),
+                            "what"
+                                | "about"
+                                | "that"
+                                | "your"
+                                | "they"
+                                | "where"
+                                | "which"
+                                | "whether"
+                                | "with"
+                                | "think"
+                                | "want"
+                        )
+                        && topic.split_whitespace().any(|s| s == w)
+                })
         {
             continue;
         }
@@ -248,52 +299,66 @@ pub(super) fn respond(
         })
         .unwrap_or(prompt);
     let terms = named_parties::tokens(body);
+    let subject = named_parties::tokens(question);
+    // A speaker may repeat the actual question after an aside. Don't
+    // discard the question or interpret the aside as a fiction prompt.
+    let tail = body
+        .trim_end_matches('?')
+        .rsplit(['.', '!', '\n'])
+        .next()?
+        .trim();
+    let repeated = named_parties::tokens(tail);
+    let echoed = repeated.len() >= 4
+        && subject.starts_with(&repeated)
+        && !tail.contains('?')
+        && !body.contains(['“', '"'])
+        && locallore::engine::Engine::visible_player_action(draft).is_none();
     if !body.ends_with('?')
         || terms.is_empty()
-        || terms.len() > 9
-        || !terms.iter().all(|w| {
-            matches!(
-                w.as_str(),
-                "and"
-                    | "so"
-                    | "well"
-                    | "your"
-                    | "you"
-                    | "yours"
-                    | "do"
-                    | "would"
-                    | "what"
-                    | "which"
-                    | "of"
-                    | "that"
-                    | "this"
-                    | "about"
-                    | "for"
-                    | "us"
-                    | "then"
-                    | "it"
-                    | "make"
-                    | "think"
-                    | "say"
-                    | "choose"
-                    | "prefer"
-                    | "answer"
-                    | "thoughts"
-                    | "take"
-                    | "opinion"
-                    | "how"
-                    | "feel"
-                    | "decide"
-                    | "me"
-                    | "agree"
-                    | "pick"
-                    | "one"
-            )
-        })
+        || !echoed
+            && (terms.len() > 9
+                || !terms.iter().all(|w| {
+                    matches!(
+                        w.as_str(),
+                        "and"
+                            | "so"
+                            | "well"
+                            | "your"
+                            | "you"
+                            | "yours"
+                            | "do"
+                            | "would"
+                            | "what"
+                            | "which"
+                            | "of"
+                            | "that"
+                            | "this"
+                            | "about"
+                            | "for"
+                            | "us"
+                            | "then"
+                            | "it"
+                            | "make"
+                            | "think"
+                            | "say"
+                            | "choose"
+                            | "prefer"
+                            | "answer"
+                            | "thoughts"
+                            | "take"
+                            | "opinion"
+                            | "how"
+                            | "feel"
+                            | "decide"
+                            | "me"
+                            | "agree"
+                            | "pick"
+                            | "one"
+                    )
+                }))
     {
         return None;
     }
-    let subject = named_parties::tokens(question);
     let anchor = |w: &str| {
         w.len() >= 4
             && ![

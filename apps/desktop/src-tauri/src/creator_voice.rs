@@ -666,7 +666,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            if !scene.audience_options.is_empty() && original.as_ref().is_none_or(|p|!p.earns_ending && !p.runs_trial && !p.practical) {
+            // Plain keyword preview may repeat a stat ending earned on a
+            // prior assignment. Preview the specific stage action instead.
+            if !scene.audience_options.is_empty() && original.as_ref().is_none_or(|p|!p.runs_trial && !p.practical) {
                 let label="Play the audience response";
                 if let Some(text)=audience_voice::respond(&scene.speaker,&scene.disposition,&scene.audience_options,&draft,|r|attempt.generate(r)) {
                     let interpretation=locallore::contracts::DialogueInterpretation {

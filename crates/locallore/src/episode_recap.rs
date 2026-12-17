@@ -585,6 +585,7 @@ pub fn project_with_suggestion(
     let mut witness_requests = BTreeMap::new();
     let mut witness_decision = None;
     let mut witnessed_change = None;
+    let mut audience_change = None;
     let mut withdrawn_goal = false;
     let mut latest_division = None;
     let mut player_parts = BTreeMap::new();
@@ -951,6 +952,12 @@ pub fn project_with_suggestion(
                             }
                         }
                         history.remember(id, &actor.name, effect);
+                        if observed.contains(&effect.source)
+                            && event.witnesses().contains(player)
+                            && matches!(effect.title.as_str(), "Audience choice" | "Played the next turn")
+                        {
+                            audience_change = Some((effect.source, effect.detail.clone()));
+                        }
                         if observed.contains(&effect.source)
                             && matches!(
                                 effect.title.as_str(),
@@ -1908,6 +1915,16 @@ pub fn project_with_suggestion(
             lead = None;
             lead_speaker = None;
         }
+    }
+    // An invitation can remain unanswered while the player tries out a
+    // staging idea. Keep its terms separate from what just happened.
+    if let Some((_, change)) = audience_change.filter(|(at, _)| {
+        direction.is_some_and(|d| d.source == *at)
+            && witnessed_change.as_ref().is_none_or(|(s,_)| s <= at)
+            && creator.advancement.as_ref().and_then(|a| a.last_source).is_none_or(|s| s <= *at)
+            && latest_division.is_none_or(|(work, _)| work.source <= *at)
+    }) {
+        last_change = Some(change);
     }
     remaining.sort_by_key(|(source, _)| std::cmp::Reverse(*source));
     // Only the invitation itself can have created this implicit goal.

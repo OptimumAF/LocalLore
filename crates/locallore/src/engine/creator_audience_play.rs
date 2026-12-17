@@ -26,11 +26,14 @@ fn any(input: &[String], terms: &[&str]) -> bool {
 // A real first-person action must precede the invitation. A suggested line,
 // conditional rehearsal or invitation by itself doesn't move a prop.
 fn invitation(draft: &str, scene: &[String]) -> Option<(String, String, String)> {
-    let sentence = draft
-        .trim_end_matches(['.', '!', '?'])
-        .rsplit(['.', '!', '?'])
-        .next()?
-        .trim();
+    // Keep a direct address after the movement in the same beat, including
+    // "I spread ... . Children, which way ...?".
+    let lower = draft.to_ascii_lowercase();
+    let offset = lower
+        .rmatch_indices(". i ")
+        .next()
+        .map_or(0, |(i, _)| i + 2);
+    let sentence = draft[offset..].trim();
     let tokens = parts(sentence);
     let input = tokens.as_slice();
     if !matches!(input, [i,verb,..] if i=="i" && ["pull","spread","part","separate","fan","stretch","slide","hold","lay","open","move","draw"].contains(&verb.as_str()))
@@ -48,7 +51,18 @@ fn invitation(draft: &str, scene: &[String]) -> Option<(String, String, String)>
     let ask = input.iter().position(|s| {
         matches!(
             s.as_str(),
-            "ask" | "invite" | "let" | "offer" | "have" | "give"
+            "ask"
+                | "invite"
+                | "let"
+                | "offer"
+                | "have"
+                | "give"
+                | "children"
+                | "kids"
+                | "audience"
+                | "crowd"
+                | "spectators"
+                | "visitors"
         )
     })?;
     let (action, question) = input.split_at(ask);
@@ -275,22 +289,33 @@ impl Engine {
                     // person, inventory item or the player between locations.
                     let figure = words.iter().find(|s| {
                         prior.contains(s)
-                            && room.contains(s)
-                            && matches!(
-                                s.as_str(),
-                                "puppet"
-                                    | "otter"
-                                    | "fox"
-                                    | "fish"
-                                    | "boat"
-                                    | "ship"
-                                    | "kite"
-                                    | "dragon"
-                                    | "bird"
-                                    | "shadow"
-                                    | "doll"
-                                    | "rabbit"
-                            )
+                            && room.windows(2).any(|pair| {
+                                pair[1] == **s
+                                    && matches!(
+                                        pair[0].as_str(),
+                                        "paper"
+                                            | "puppet"
+                                            | "painted"
+                                            | "toy"
+                                            | "wooden"
+                                            | "felt"
+                                            | "cardboard"
+                                            | "cloth"
+                                            | "shadow"
+                                            | "model"
+                                            | "stuffed"
+                                    )
+                            })
+                            && !self
+                                .state
+                                .actors
+                                .values()
+                                .any(|a| parts(&a.name).contains(s))
+                            && !origin.creator_rules.as_ref().is_some_and(|r| {
+                                r.practical_objects
+                                    .iter()
+                                    .any(|p| parts(&p.name).contains(s))
+                            })
                     })?;
                     let other = any(&words, &["other", "opposite", "instead"]);
                     let target = if other {

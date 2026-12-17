@@ -564,6 +564,11 @@ pub(in super::super) fn answer(
             .iter()
             .any(|s| last_clause.starts_with(s));
     let setup = prior.map(|(setup, _)| setup);
+    let continuing_cast = if continues_piece(draft) {
+        cast_from_history(&scene.shared_improv, false)
+    } else {
+        None
+    };
     let prompt = if let Some([a, b]) = &parts {
         format!("Previous line: {}. Director: {}. Continue in two complete sentences. First show {a} doing one thing. Then show {b} reacting. Use one concrete action per sentence. Keep each under nine words.",json!(seed),json!(draft))
     } else if giving_voice {
@@ -576,12 +581,7 @@ pub(in super::super) fn answer(
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Answer the direction in dialogue with one concrete, unexpected image. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
     } else {
-        let roles = if continues_piece(draft) {
-            cast_from_history(&scene.shared_improv, false)
-        } else {
-            None
-        };
-        format!("Continue a piece of fiction. Established cast: {}. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(roles),json!(seed.unwrap_or(draft)),json!(direction))
+        format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
     for retry in [false, true] {
         let fixed;
@@ -595,6 +595,19 @@ pub(in super::super) fn answer(
                 },
                 fixed.as_str(),
             )
+        } else if let Some([a, b]) = continuing_cast.as_ref().filter(|_| !giving_voice) {
+            // Keep the subject in the performance even on retry. A generic
+            // punchline prompt can otherwise lose both the direction and cast.
+            fixed = format!(r#"^({a}|{b}) [a-zA-Z,'’ -]{{6,100}}[.!?]$"#);
+            let next = if retry {
+                format!(
+                    "After {}, have {b} make a surprising move. One short sentence.",
+                    json!(seed)
+                )
+            } else {
+                format!("A story about {a} and {b}. Last line: {}. {} Describe one NEW action in ten words.",json!(seed),json!(direction))
+            };
+            (next, fixed.as_str())
         } else if !retry && giving_voice {
             (
                 prompt.clone(),

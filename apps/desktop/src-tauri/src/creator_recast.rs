@@ -24,6 +24,10 @@ pub(in super::super::super::super) fn confirm(
         && has(&["still", "up", "feel", "want", "like", "are", "interested"]);
     if words.len() > 15
         || has(&[
+            "leave", "visit", "walk", "bring", "meet", "travel", "ask", "tell", "go", "help",
+            "talk", "speak", "sign", "lend", "inspect", "check",
+        ])
+        || has(&[
             "not", "never", "don", "instead", "where", "when", "why", "who", "what", "how",
         ])
         || !(implicit || has(&["join", "ready", "game", "willing", "along"]))

@@ -1716,14 +1716,25 @@ fn opening_request<'a>(
     // turn the retelling into an assertion that the action took place.
     let who = question.strip_prefix("who ")?;
     let who = who.strip_prefix("was it that ").unwrap_or(who);
-    let task = [
+    // "Another look before closing" and "to look again before
+    // closing" can report the same request. In the noun form require
+    // support for the action and its anchors in the request itself.
+    let repeated = ["wanted ", "asked for ", "requested "]
+        .into_iter()
+        .find_map(|prefix| who.strip_prefix(prefix))
+        .and_then(|rest| {
+            ["another ", "one more ", "a second ", "one last "]
+                .into_iter()
+                .find_map(|prefix| rest.strip_prefix(prefix))
+        });
+    let task = repeated.or_else(|| [
         "asked to ",
         "wanted to ",
         "asked if they could ",
         "asked for permission to ",
     ]
     .into_iter()
-    .find_map(|p| who.strip_prefix(p))?;
+    .find_map(|p| who.strip_prefix(p)))?;
     let task = task.replace("once more", "again");
     let mut words = tokens(&task).filter(|w| !connective(w));
     let verb = words.next()?;
@@ -1747,8 +1758,16 @@ fn opening_request<'a>(
         let lower = quote.to_lowercase();
         let request = quote.split(['.', '?', '!']).map(str::trim).find(|line| {
             let line = line.to_lowercase();
-            line.strip_prefix("let me ")
-                .is_some_and(|action| tokens(action).next() == Some(verb))
+            let Some(action) = line.strip_prefix("let me ") else { return false };
+            if tokens(action).next() != Some(verb) { return false; }
+            if repeated.is_none() { return true; }
+            let mut words = tokens(action);
+            if !tokens(action).any(|w| matches!(w, "once" | "again" | "another" | "more")) {
+                return false;
+            }
+            // Keep the order of timing and object qualifiers. Words in
+            // another sentence cannot supply missing evidence.
+            anchors.iter().all(|anchor| words.any(|word| word == *anchor))
         });
         let Some(request) = request else {
             previous = following;

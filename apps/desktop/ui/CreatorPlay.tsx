@@ -2734,6 +2734,7 @@ function CreatorConversation({
                     )}
                     {sheet === "timeline" && (
                         <ReaderTimeline
+                            scope={{ story: title.scope.story, branch }}
                             history={history}
                             onOpen={openExchange}
                         />
@@ -2749,6 +2750,7 @@ function CreatorConversation({
                     )}
                     {sheet === "record" && (
                         <AuthoredStoryRecord
+                            scope={{ story: title.scope.story, branch }}
                             title={title}
                             history={history}
                             onOpenExchange={openExchange}

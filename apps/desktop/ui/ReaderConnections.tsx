@@ -1,4 +1,11 @@
 import { useState } from "react";
+import {
+    historyWords,
+    creatorTurnVoiceKey,
+    parseSavedCreatorTurnVoice,
+} from "./creator-play";
+import { getPlayerPreferenceEdit } from "./desktop-preferences";
+import type { Scope } from "./model";
 import type { CreatorActor, CreatorHistory } from "./creator-play";
 import { CreatorSource } from "./AuthoredStoryRecord";
 
@@ -208,17 +215,33 @@ export function ReaderRelationships({
     );
 }
 
-export function ReaderTimeline({ history, onOpen }: Props) {
+export function ReaderTimeline({
+    history,
+    onOpen,
+    scope,
+}: Props & { scope: Scope }) {
     const [query, setQuery] = useState("");
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const player = history?.playerId ?? "";
     const entries = (history?.exchanges ?? [])
         .slice()
         .reverse()
-        .filter((turn) => {
+        .map((turn) => ({ turn, words: historyWords(scope, player, turn) }))
+        .filter(({ turn, words }) => {
+            if (!terms.length) return true;
+            const saved = parseSavedCreatorTurnVoice(
+                getPlayerPreferenceEdit(
+                    creatorTurnVoiceKey(scope, player, turn),
+                ).value,
+            );
             const text = [
                 turn.actor.name,
                 turn.actor.place,
-                turn.input,
+                words,
+                turn.interpretation?.label,
+                ...(turn.witnesses ?? []),
+                turn.witnessedAnswer,
+                saved?.text,
                 turn.response,
                 ...(turn.creator?.gameplay ?? []).map(
                     (effect) => effect.title + " " + effect.detail,
@@ -226,7 +249,11 @@ export function ReaderTimeline({ history, onOpen }: Props) {
             ]
                 .join(" ")
                 .toLowerCase();
-            return terms.every((term) => text.includes(term));
+            return terms.every((term) =>
+                /^#\d+$/.test(term)
+                    ? turn.eventIds.includes(Number(term.slice(1)))
+                    : text.includes(term),
+            );
         });
     return (
         <section className="sheet-section">
@@ -235,7 +262,7 @@ export function ReaderTimeline({ history, onOpen }: Props) {
                 <input
                     type="search"
                     value={query}
-                    placeholder="Speaker, place or remembered words"
+                    placeholder="Words, name, place or #event"
                     onChange={(event) => setQuery(event.currentTarget.value)}
                 />
             </label>
@@ -247,7 +274,7 @@ export function ReaderTimeline({ history, onOpen }: Props) {
             )}
             {entries.length ? (
                 <ol className="sheet-records reader-timeline-list">
-                    {entries.map((turn) => (
+                    {entries.map(({ turn, words }) => (
                         <li key={turn.id}>
                             <button
                                 className="timeline-exchange"
@@ -261,8 +288,17 @@ export function ReaderTimeline({ history, onOpen }: Props) {
                                 <span>
                                     {turn.arrival
                                         ? "Arrived at " + turn.actor.place
-                                        : turn.input}
+                                        : words}
                                 </span>
+                                <small>
+                                    {turn.eventIds
+                                        .map((id) => "#" + id)
+                                        .join(" · ")}
+                                    {turn.witnesses?.length
+                                        ? " · Also heard by " +
+                                          turn.witnesses.join(", ")
+                                        : null}
+                                </small>
                                 {turn.creator?.gameplay?.[0] && (
                                     <small>
                                         {turn.creator?.gameplay?.[0]?.title}

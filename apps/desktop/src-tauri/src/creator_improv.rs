@@ -80,12 +80,20 @@ pub(in super::super) fn credit(
         "I suggested"
     };
     let quote = quote.split_whitespace().collect::<Vec<_>>().join(" ");
-    let ask = super::super::free_voice::follow(&scene.speaker,&scene.disposition,&quote,
-        "Continue the make-believe with your partner. Ask them to choose a fresh twist for the next scene. Don't repeat this line or say who wrote it.",&mut generate)?;
-    if scene.unsupported_object(&quote, &ask).is_some() || ask.to_lowercase().contains("idea was") {
-        return None;
+    // A weak follow-up must never send a resolved credit question back
+    // to generic opening recall. Retry with the storyteller in focus.
+    for task in [
+        "This is a line from a story you are making up together. Ask the other storyteller how they want the story to continue. No need to say who wrote it.",
+        "Ask your partner whether they want to keep that part of the story. Keep the decision open.",
+    ] {
+        let Some(ask) = super::super::free_voice::follow(
+            &scene.speaker, &scene.disposition, &quote, task, &mut generate,
+        ) else { continue; };
+        if scene.unsupported_object(&quote, &ask).is_none() && !ask.to_lowercase().contains("idea was") {
+            return wire(draft, &format!("{evidence}, “{quote}” {ask}"));
+        }
     }
-    wire(draft, &format!("{evidence}, “{quote}” {ask}"))
+    None
 }
 
 // Direction can refer to the character that spoke a line, even when

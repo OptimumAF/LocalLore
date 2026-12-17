@@ -692,6 +692,25 @@ impl OpeningAnswer<'_> {
                 .skip(2)
                 .collect::<Vec<_>>()
                 .join(" ");
+            let task = format!(
+                "You can see this: {}. Tell the visitor what you see in your own words. Then ask them to demonstrate their idea {}. Keep their specific cue. No one has tested it yet.",
+                json!(self.fact), json!(anchor)
+            );
+            if let Some(reply) = super::free_voice::draft(speaker, "", draft, &task, &mut generate) {
+                let lower = reply.to_lowercase();
+                let fact = self.fact.to_lowercase();
+                if let Some((seen, ask)) = lower.rsplit_once(['.', '!']) {
+                    let keeps = |part: &str, original: &str| tokens(original)
+                        .filter(|w| !connective(w) && !matches!(*w, "use"|"try"|"a"|"the"|"with"|"under"))
+                        .all(|w| tokens(part).any(|word| word == w));
+                    if super::free_voice::question(ask.trim()) && keeps(seen,&fact) && keeps(ask,&anchor)
+                        && !["not ", "n't ", "never ", "already", "heard", "you did", "it worked", "we saw"]
+                            .iter().any(|term|lower.contains(term))
+                    {
+                        return Ok(reply);
+                    }
+                }
+            }
             let pattern = if !anchor.is_empty()
                 && anchor.len() <= 54
                 && anchor

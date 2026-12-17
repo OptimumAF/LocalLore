@@ -48,6 +48,8 @@ mod task_scope;
 mod two_part_question;
 #[path = "creator_decision_voice.rs"]
 mod decision_voice;
+#[path = "creator_free_voice.rs"]
+mod free_voice;
 #[path = "creator_trial_voice.rs"]
 mod trial_voice;
 #[path = "creator_visit_voice.rs"]
@@ -320,6 +322,23 @@ pub(crate) async fn creator_turn_voice_for_player(
                 };
                 return CreatorVoice::LocalModel {text,model_profile:profile,
                     presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
+            }
+            // Only a firsthand account with an unresolved interpretation
+            // is replaceable. Preserve attributed and negotiated accounts.
+            if let Some(motion) = evidence.strip_prefix("I saw that ")
+                .and_then(|s| s.strip_suffix(". I can tell you what it looked like. Only you know what you meant."))
+                .filter(|s|s.starts_with("you ") && !s.contains(['.', '!', '?']))
+            {
+                if let Some(text) = free_voice::gesture(context.speaker(), &context.example_voice_direction(""),
+                    context.player_words(), motion, true, &mut |r|attempt.generate(r))
+                    .filter(|t|context.ungrounded_prop(t).is_none() && !context.addresses_self(t))
+                {
+                    if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                        return fallback(Fallback::Stale);
+                    }
+                    return CreatorVoice::LocalModel {text,model_profile:profile,
+                        presentation:None,suggested_lead:None,witnessed_event:Some(*source)};
+                }
             }
             // Give the speaker room to ask in their own voice. Only constrain a
             // retry if the first question strays from the witnessed exchange.

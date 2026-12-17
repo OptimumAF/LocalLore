@@ -541,6 +541,11 @@
     gap: 0.45rem;
     margin-bottom: 0.8rem;
 }
+.timeline-find select {
+    min-width: 0;
+    color-scheme: dark;
+}
+.timeline-find select,
 .timeline-find input {
     width: 100%;
     padding: 0.65rem;

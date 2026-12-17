@@ -66,9 +66,15 @@ pub(super) fn speak(
     } else {
         format!(r"{question}[^.!?\n]{{2,68}}")
     };
-    let pattern = format!(
-        r"^{opening}{anchor}( (to|for|while|and|until|with) [^.!?\n]{{2,45}})?[.] {question}[?]$"
-    );
+    // Describe the purpose of a completed setup without adding a second
+    // action or presenting the intended observation as a measured result.
+    let connector = if plan.performed {
+        "to|for"
+    } else {
+        "to|for|while|and|until|with"
+    };
+    let pattern =
+        format!(r"^{opening}{anchor}( ({connector}) [^.!?\n]{{2,45}})?[.] {question}[?]$");
     for _ in 0..2 {
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -113,6 +119,9 @@ fn grounded(text: &str, plan: &TrialVoice) -> bool {
             "i signed",
             "i gave",
             "i handed",
+            "i found",
+            "i measured",
+            "i learned",
             "we proved",
             "confirmed",
             "it worked",

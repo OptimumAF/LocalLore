@@ -919,7 +919,11 @@ pub fn project_with_suggestion(
                                             if let Some(other) = plan.observer {
                                                 summary.push_str(&format!(", you at the {other}"));
                                             }
-                                            summary.push_str(". Waiting for your cue.");
+                                            summary.push_str(if stage == "paused" {
+                                                ". Waiting for a fresh cue."
+                                            } else {
+                                                ". Waiting for your cue."
+                                            });
                                         } else {
                                             summary.push_str(". Choose where to try it.");
                                         }

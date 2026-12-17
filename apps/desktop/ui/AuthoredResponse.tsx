@@ -14,6 +14,7 @@ import type { CreatorTitle } from "./creator-library";
 import {
     creatorTurnVoiceKey,
     parseSavedCreatorTurnVoice,
+    voicesDecision,
     readCreatorTurnVoice,
     type CreatorSession,
     type CreatorTurnVoice,
@@ -413,7 +414,7 @@ export function AuthoredResponse({
     if (outcome) directions.push("consequences");
     const variant =
         selected && directions.includes(selected.direction) ? selected : null;
-    const localVoice = exchange.witnessedAnswer
+    const localVoice = exchange.witnessedAnswer && !voicesDecision(originalVoice, exchange)
         ? undefined
         : (variant?.voice ?? originalVoice);
     const preferredDirection =

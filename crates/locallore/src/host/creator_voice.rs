@@ -123,6 +123,7 @@ pub enum DecisionVoice {
     },
     Private,
     Recall {
+        source: u64,
         answer: Option<bool>,
         invitation: String,
     },
@@ -130,6 +131,55 @@ pub enum DecisionVoice {
         evidence: String,
         repeated: bool,
     },
+}
+
+// "What did I tell you about …?" can select a player's own quote
+// instead of an Invitation record. Only paraphrase the exact decision the
+// instructor heard, on this branch. Preserve unrelated quotes verbatim.
+fn quoted_invitation(engine: &Engine, request: &Request) -> Option<DecisionVoice> {
+    let (question, listener, audience) = request.intent.addressed_dialogue()?;
+    if audience.len() != 1
+        || words(question).any(|s| matches!(s.as_str(), "verbatim" | "quote" | "exactly"))
+    {
+        return None;
+    }
+    let record = engine.state().creator.as_ref()?.advancement.as_ref()?;
+    let source = record.invitation_source?;
+    let (prior, event) = engine.receipts().iter().rev().find_map(|receipt| {
+        receipt
+            .events()
+            .iter()
+            .find(|event| event.sequence() == source)
+            .map(|event| (receipt, event))
+    })?;
+    let (said, instructor, heard) = prior.request().intent.addressed_dialogue()?;
+    if listener != instructor
+        || !audience.is_subset(heard)
+        || !audience.is_subset(event.witnesses())
+        || !event.witnesses().contains(&engine.seed().player)
+        || said.chars().count() > 240
+        || engine.witnessed_answer(request)? != format!("Yes. You said, “{said}”")
+    {
+        return None;
+    }
+    let Effect::CreatorDialogue(effect) = event.outcome() else {
+        return None;
+    };
+    let [answer] = effect.gameplay.as_slice() else {
+        return None;
+    };
+    if answer.title != "Invitation answered" || answer.source != source {
+        return None;
+    }
+    Some(DecisionVoice::Recall {
+        source,
+        answer: Some(match answer.kind {
+            CreatorGameplayKind::Agreed => true,
+            CreatorGameplayKind::Declined => false,
+            _ => return None,
+        }),
+        invitation: record.invitation.clone(),
+    })
 }
 
 fn decision_voice(
@@ -210,6 +260,7 @@ fn decision_voice(
                 _ => return None,
             };
             Some(DecisionVoice::Recall {
+                source,
                 answer,
                 invitation: record.invitation.clone(),
             })
@@ -2767,6 +2818,12 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 || character.shared_facts.contains(text)
         })
         .cloned();
+    if decision.is_none() && !protected && accepted_outcomes.is_empty() {
+        decision = quoted_invitation(engine, receipt.request());
+    }
+    if let Some(DecisionVoice::Recall { source, .. }) = &decision {
+        observer_account_source = Some(Some(*source));
+    }
     let trial_words = learned_skill.is_some() || trial_setup.is_some();
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),

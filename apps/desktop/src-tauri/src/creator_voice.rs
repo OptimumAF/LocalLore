@@ -81,6 +81,7 @@ pub enum CreatorVoice {
 #[serde(rename_all = "snake_case")]
 pub enum VoicePresentation {
     Reaction,
+    DecisionRecall,
 }
 
 #[derive(Serialize)]
@@ -386,7 +387,9 @@ pub(crate) async fn creator_turn_voice_for_player(
                 return fallback(Fallback::Stale, None);
             }
             return match generated {
-                Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile, presentation:None,
+                Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile,
+                    presentation:matches!(&context.decision, Some(locallore::host::creator_voice::DecisionVoice::Recall { .. }))
+                        .then_some(VoicePresentation::DecisionRecall),
                     suggested_lead:None, witnessed_event:context.remembered_event() },
                 Err(reason) => fallback(reason, None),
             };

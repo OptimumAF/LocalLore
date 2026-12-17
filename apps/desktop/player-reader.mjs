@@ -230,7 +230,7 @@ function savedVoice(profile, row, play, end, presentation, shown) {
         };
         const history = lookup("authored", presentation.scope);
         voice = history?.variants?.[history.selected]?.voice ??
-            lookup("authored-model-v2", shown.original_scope);
+            lookup("authored-model-v2", shown.original_scope) ?? null;
     } finally {
         prefs.close();
     }

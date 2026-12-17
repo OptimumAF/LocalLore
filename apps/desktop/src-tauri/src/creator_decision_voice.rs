@@ -22,11 +22,11 @@ pub(super) fn speak(
             "(I signed|I've signed|My name is on|I put my name on)",
         ),
         Private => (
-            json!({"decision":"restricted to the original witnesses"}),
+            json!({"decision":"no one else is to hear about the test"}),
             "Respect their privacy. Finish with a personal thought on trust. No further action or disclosure.",
             "(I('ll| will) keep|We('ll| will) keep|Let('s| us) keep|We can keep)",
         ),
-        Recall{answer,invitation}=>{
+        Recall{answer,invitation,..}=>{
             let (instruction,start)=match answer {
                 Some(true)=>(
                     "Recall the visitor's YES. Name the event they accepted. The work is still to come.",
@@ -69,7 +69,7 @@ pub(super) fn speak(
         }
         Offer{..}=>r"[^.!?\n]{6,115}[?]".into(),
         Private=>r"(the|this|that|our|my) (check|report|account|test|record|finding|observation|notes) (private|between us|to ourselves|confidential|to myself)[.][ ](I (respect|value|trust|appreciate|know|think|understand)|That|It|Your|We|No) [^.!?\n]{5,85}[.!]".into(),
-        Recall{answer,invitation}=>{
+        Recall{answer,invitation,..}=>{
             // An ordinal distinguishes one event from another. Bind the
             // named event, not just whichever noun the model repeats.
             if let Some(event)=numbered_event(invitation).filter(|s|literal(s)) {
@@ -103,13 +103,24 @@ pub(super) fn speak(
         "Speak as {} directly to the visitor. {} {} {}{} Evidence: {}. Say only what you know. No stage directions, new promises or scores.",
         context.speaker(), context.example_voice_direction(""), instruction, style, motivation, facts
     );
-    for _ in 0..2 {
+    // Give the actor a free first take. Use the narrower grammar only
+    // for a repair if that take misses a required fact or changes the deal.
+    for take in 0..2 {
+        let grammar = if take == 0 {
+            match decision {
+                Offer { .. } => r"^[^.!?\n]{8,120}[?]$",
+                Private | Signed { .. } => r"^[^.!?\n]{6,80}[.][ ][^.!?\n]{6,85}[.!]$",
+                _ => r"^[^.!?\n]{7,132}[.!]$",
+            }
+        } else {
+            pattern.as_str()
+        };
         let raw = generate(Generation {
             role: Role::Narrator,
             max_tokens: 90,
             prompt: prompt.clone(),
             schema: Some(
-                json!({"type":"object","properties":{"line":{"type":"string","pattern":pattern}},"required":["line"],"additionalProperties":false}),
+                json!({"type":"object","properties":{"line":{"type":"string","pattern":grammar}},"required":["line"],"additionalProperties":false}),
             ),
         })?;
         let item: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
@@ -162,11 +173,21 @@ fn numbered_event(text: &str) -> Option<String> {
 }
 
 fn final_image(evidence: &str) -> &str {
-    evidence
+    let image = evidence
         .rsplit(['.', '!', '?', ',', ';'])
         .map(str::trim)
         .find(|s| s.split_whitespace().count() >= 4)
-        .unwrap_or(evidence)
+        .unwrap_or(evidence);
+    // A leading time phrase can dominate a small model's response.
+    // Keep the object and its motion together.
+    if image.to_ascii_lowercase().starts_with("for ") {
+        if let Some((_, subject)) = image.rsplit_once(" the ") {
+            if subject.split_whitespace().count() >= 4 {
+                return &image[image.len() - subject.len() - 4..];
+            }
+        }
+    }
+    image
 }
 
 fn overlaps(text: &str, fact: &str) -> bool {
@@ -259,68 +280,100 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
     }
     match decision {
         Offer { tool, site } | Signed { tool, site } => {
-            text.ends_with('?') == matches!(decision, Offer { .. })
-                && !has(&[
-                    "didn't",
-                    "haven't",
-                    "unsigned",
-                    "every seat",
-                    "all seats",
-                    "sent it",
-                    "you signed",
-                    "you've signed",
-                ])
-                && (overlaps(&lower, tool) || overlaps(&lower, site))
+            (if matches!(decision, Offer { .. }) {
+                text.ends_with('?')
+                    && has(&[
+                        "may i sign",
+                        "can i sign",
+                        "shall i sign",
+                        "should i sign",
+                        "me to sign",
+                        "i put my name on",
+                        "me to put my name on",
+                    ])
+            } else {
+                !text.ends_with('?')
+                    && has(&[
+                        "i signed",
+                        "i've signed",
+                        "my name is on",
+                        "i put my name on",
+                    ])
+            }) && !has(&[
+                "didn't",
+                "haven't",
+                "unsigned",
+                "every seat",
+                "all seats",
+                "sent it",
+                "you signed",
+                "you've signed",
+            ]) && overlaps(&lower, site)
+                && (overlaps(&lower, tool)
+                    || has(&["report", "record", "account", "test", "statement", "note"]))
         }
         Private => {
-            has(&[
-                "private",
-                "between us",
-                "to ourselves",
-                "just for us",
-                "confidential",
-                "quiet",
-                "to myself",
-            ]) && !has(&[
-                "i signed",
-                "i've signed",
-                "i will sign",
-                "i'll sign",
-                "public",
-                "unless",
-                "except",
-                "share it",
-                "pass it",
-                "print",
-                "publish",
-                "let me",
-                "give them",
-                "tell them",
-                "circulate",
-                "everyone",
-            ])
-        }
-        Recall { answer, invitation } => {
-            overlaps(&lower, invitation)
-                && !has(&[
-                    "changed your",
-                    "i'll",
-                    "i will",
-                    "you accepted to",
-                    "whether i",
-                    "i should",
-                    "i agree",
-                    "we will",
-                    "finished",
-                    "completed",
-                    "you'll have to",
-                    "you will have to",
-                    "will you take",
-                    "you said yes to take",
-                    "you said no to take",
+            has(&["keep", "stay", "remain"])
+                && has(&[
+                    "private",
+                    "between us",
+                    "to ourselves",
+                    "just for us",
+                    "confidential",
+                    "quiet",
+                    "to myself",
                 ])
-                && match answer {
-                    Some(true) => !has(&[
+                && !has(&[
+                    "i signed",
+                    "i've signed",
+                    "i will sign",
+                    "i'll sign",
+                    "public",
+                    "unless",
+                    "except",
+                    "share it",
+                    "pass it",
+                    "print",
+                    "publish",
+                    "let me",
+                    "give them",
+                    "tell them",
+                    "circulate",
+                    "everyone",
+                ])
+        }
+        Recall {
+            answer, invitation, ..
+        } => {
+            numbered_event(invitation).map_or_else(
+                || overlaps(&lower, invitation),
+                |event| lower.contains(&event),
+            ) && !has(&[
+                "changed your",
+                "i'll",
+                "i will",
+                "you accepted to",
+                "whether i",
+                "i should",
+                "i agree",
+                "we will",
+                "finished",
+                "completed",
+                "you'll have to",
+                "you will have to",
+                "will you take",
+                "you said yes to take",
+                "you said no to take",
+            ]) && match answer {
+                Some(true) => {
+                    has(&[
+                        "you said yes",
+                        "you agreed",
+                        "you accepted",
+                        "you accepting",
+                        "you saying yes",
+                        "you agreeing",
+                    ]) && !has(&[
                         "declin",
                         "said no",
                         "not to",
@@ -330,8 +383,17 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                         "didn't",
                         "cancel",
                         "wouldn't",
-                    ]),
-                    Some(false) => !has(&[
+                    ])
+                }
+                Some(false) => {
+                    has(&[
+                        "you said no",
+                        "you declined",
+                        "you turned down",
+                        "you chose not",
+                        "you saying no",
+                        "you declining",
+                    ]) && !has(&[
                         "said yes",
                         "accept",
                         "agreed",
@@ -340,12 +402,33 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                         "changed my",
                         "welcome",
                         "join us anyway",
-                    ]),
-                    None => !has(&["accepted", "declin", "agreed", "said yes", "said no"]),
+                    ])
                 }
+                None => {
+                    has(&[
+                        "still waiting",
+                        "still up to you",
+                        "haven't answered",
+                        "haven't decided",
+                        "haven't heard",
+                    ]) && !has(&["accepted", "declin", "agreed", "said yes", "said no"])
+                }
+            }
         }
-        Result { evidence, .. } => {
-            overlaps(&lower, final_image(evidence))
+        Result { evidence, repeated } => {
+            let image = final_image(evidence);
+            let detail = image
+                .split_whitespace()
+                .filter(|s| s.len() >= 4 && overlaps(&lower, s))
+                .count();
+            (!*repeated || has(&["remember", "still see", "i saw", "earlier", "already"]))
+                && detail
+                    >= image
+                        .split_whitespace()
+                        .filter(|s| s.len() >= 4)
+                        .count()
+                        .min(2)
+                && overlaps(&lower, image)
                 && !has(&[
                     "failed",
                     "can't",

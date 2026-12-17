@@ -639,7 +639,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 // A checked two-person plan has a place in the world already.
                 // Do not turn it into a fictional duet or a social aside.
                 let observers = p.last_effect.as_ref().is_some_and(|(e,_)| matches!(e.title.as_str(),
-                    "Observers agree on positions" | "Observers agree on a method" | "Observer changes position" | "Choose what to observe" | "Trial held" | "Trial set aside" | "Listening check pending" | "Observer recalls position" | "Observer ready"));
+                    "Observers agree on positions" | "Observers agree on a method" | "Observer changes position" | "Choose what to observe" | "Trial held" | "Trial set aside" | "Contact alternative declined" | "Contact alternative" | "Listening check pending" | "Observer recalls position" | "Observer ready"));
                 if pending || observers || p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
                     return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
                 }
@@ -691,6 +691,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if let Some(tool) = scene.undecided_instrument.as_deref().filter(|_| original.as_ref()
                 .is_some_and(|p| !p.practical && !p.witnessed_reply && !p.earns_ending && p.last_effect.is_none()))
             {
+                if let Some(text)=trial_voice::sound_request(tool,&draft,|r|attempt.generate(r)) {
+                    let label="Suggest a listening check";
+                    let interpreted=locallore::contracts::DialogueInterpretation{
+                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())
+                    };
+                    let proposed=host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,&text,Some(interpreted));
+                    if proposed.is_some_and(|p|!p.runs_trial && !p.earns_ending && !p.witnessed_reply &&
+                        p.last_effect.is_some_and(|(e,checked)|!checked && matches!(
+                            (e.kind,e.title.as_str()),
+                            (locallore::engine::CreatorGameplayKind::Proposed,"Contact alternative") |
+                            (locallore::engine::CreatorGameplayKind::Agreed,"Observers agree on a method")))) {
+                        if !current(){return fallback(Fallback::Stale);}
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile
+                        };
+                    }
+                }
                 if let Some((action, generated)) = scene.props.iter().find(|(name,_)|name==tool)
                     .and_then(|(_,uses)|trial_voice::choose_method(uses,&draft,|r|attempt.generate(r)))
                 {

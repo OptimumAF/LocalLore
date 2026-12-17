@@ -447,6 +447,65 @@ fn offered_positions(
     Some((agreed, reply))
 }
 
+fn fixture(word: &str) -> bool {
+    matches!(
+        word,
+        "rail"
+            | "wall"
+            | "floor"
+            | "door"
+            | "frame"
+            | "counter"
+            | "desk"
+            | "table"
+            | "workbench"
+            | "bench"
+            | "screen"
+            | "sill"
+            | "post"
+            | "board"
+            | "window"
+            | "pane"
+            | "step"
+            | "plank"
+            | "ledge"
+            | "gate"
+            | "bar"
+    )
+}
+
+// Prefer an established surface next to the instrument, then the operator's
+// current fixture. A new name supplied by the player is not room evidence.
+fn alternative(here: &str, plan: &Plan, tool: &Tool) -> Option<String> {
+    let room = tokens(here);
+    let view = &plan.observer.as_ref()?.position;
+    let mut candidates = Vec::new();
+    for sentence in here.split(['.', '?', '!']) {
+        let words = tokens(sentence);
+        for word in words.iter().filter(|w| fixture(w)) {
+            if contains(&tokens(view), word) || contains(&tokens(&tool.name), word) {
+                continue;
+            }
+            let name = if contains(&tokens(&plan.subject), word) && contains(&room, &plan.subject) {
+                plan.subject.clone()
+            } else {
+                word.clone()
+            };
+            candidates.push((tool_named(&words, tool), name == plan.subject, name));
+        }
+    }
+    candidates
+        .into_iter()
+        .max_by_key(|(by_tool, current, _)| (*by_tool, *current))
+        .map(|(_, _, name)| name)
+}
+
+struct ContactRequest {
+    site: String,
+    motion: String,
+    missing: Option<String>,
+}
+
 // A reversible contact check needs both the instrument's operator and
 // a fixture from this opening. Never infer a reading from the request.
 fn contact_setup(
@@ -454,7 +513,7 @@ fn contact_setup(
     w: &[String],
     tool: &Tool,
     p: &Plan,
-) -> Option<(String, String)> {
+) -> Option<ContactRequest> {
     if !any(w, "sound noise ear hear listen audible listening echo")
         || any(
             w,
@@ -514,50 +573,68 @@ fn contact_setup(
     for word in w[prep + 1..]
         .iter()
         .skip_while(|s| matches!(s.as_str(), "a" | "the" | "an"))
-        .take(4)
     {
         if !word.chars().all(char::is_alphabetic) {
             return None;
         }
+        if n.recipe.contact_offers()
+            && matches!(
+                word.as_str(),
+                "so" | "while" | "to" | "and" | "until" | "for" | "please" | "then" | "once"
+            )
+        {
+            break;
+        }
+        if surface.len() == 4 {
+            return None;
+        }
         surface.push(word.as_str());
-        if matches!(
-            word.as_str(),
-            "rail"
-                | "wall"
-                | "floor"
-                | "door"
-                | "frame"
-                | "counter"
-                | "desk"
-                | "table"
-                | "workbench"
-                | "bench"
-                | "screen"
-                | "sill"
-                | "post"
-                | "board"
-                | "window"
-                | "pane"
-                | "step"
-                | "plank"
-                | "ledge"
-                | "gate"
-                | "bar"
-        ) {
-            let site = surface.join(" ");
-            let here = n.social.engine.current_fixture_scene(n.listener)?;
-            if !contains(&tokens(here), &site) || site == p.observer.as_ref()?.position {
-                return None;
-            }
-            let motion = if contains(w, "edge") {
-                format!("{verb} its edge lightly")
-            } else {
-                format!("{verb} lightly")
-            };
-            return Some((site, motion));
+        if fixture(word) {
+            break;
         }
     }
-    None
+    let recognized = fixture(surface.last()?);
+    let requested = surface.join(" ");
+    if requested.len() > 50 || requested == p.observer.as_ref()?.position {
+        return None;
+    }
+    let here = n.social.engine.current_fixture_scene(n.listener)?;
+    let (site, missing) = if recognized && contains(&tokens(here), &requested) {
+        (requested, None)
+    } else if n.recipe.contact_offers() && !contains(&tokens(here), &requested) {
+        (alternative(here, p, tool)?, Some(requested))
+    } else {
+        return None;
+    };
+    let motion = if contains(w, "edge") {
+        format!("{verb} its edge lightly")
+    } else {
+        format!("{verb} lightly")
+    };
+    Some(ContactRequest {
+        site,
+        motion,
+        missing,
+    })
+}
+
+fn choice_of_surface(w: &[String], offer: &ContactOffer) -> bool {
+    let last = offer.site.split_whitespace().last().unwrap_or("");
+    let affirmative = contains(w, last)
+        || any(w, "yes okay ok sure fine agreed")
+        || [
+            "that works",
+            "try it",
+            "go ahead",
+            "sounds good",
+            "let s do it",
+        ]
+        .iter()
+        .any(|s| contains(w, s));
+    // Only a short standalone decision. A fresh instruction or qualification
+    // must not be discarded because it contains a word of assent.
+    affirmative && w.iter().all(|word|contains(&tokens(&offer.site),word) ||
+        "the on it that yes please okay ok sure fine works agreed try is use go ahead instead then let s do there with now sounds good will and i m ready".split_whitespace().any(|part|part==word))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -576,6 +653,46 @@ pub(in super::super) fn observer_trial(
         return true;
     }
     let w = tokens(text);
+    if n.recipe.contact_offers() && !text.contains(['“', '"']) {
+        if let Some((p, o)) = state
+            .practical
+            .pending
+            .as_ref()
+            .zip(state.practical.offer.as_ref())
+            .filter(|(p, o)| p.source == o.source && p_is_known(p, n))
+        {
+            let site = &o.site;
+            if text.trim_end().ends_with('?')
+                && any(&w, "sound hear noise audible carry echo")
+                && any(&w, "what will would could can do might")
+                && !any(&w, "against along instead")
+            {
+                let view = &p.observer.as_ref().expect("contact offer").position;
+                note(turn,K::Lead,"Listening check pending",format!("I can't know whether it will carry from the {site} to the {view}. Do you want to try it?"),source);
+                return true;
+            }
+            let decline = starts(&w, &["no"])
+                || contains(&w, "leave it alone")
+                || (contains(&w, site) && (negated(&w, n.recipe) || contains(&w, "alone")));
+            if decline
+                && !text.contains('?')
+                && !any(
+                    &w,
+                    "if unless instead later yet wait until before while after",
+                )
+            {
+                state.practical.offer = None;
+                note(
+                    turn,
+                    K::Lead,
+                    "Contact alternative declined",
+                    "I'll leave that surface alone. What else would you like to try?".into(),
+                    source,
+                );
+                return true;
+            }
+        }
+    }
     if n.recipe.shared_setup()
         && !text.contains('?')
         && !text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
@@ -637,6 +754,53 @@ pub(in super::super) fn observer_trial(
         || any(&w, "pretend imagine rehearse promise cancel abandon")
     {
         return false;
+    }
+    // A listener can propose a second pass from a different vantage.
+    // A report belongs to its original trial, never to the repeat.
+    if n.recipe.contact_offers()
+        && state.practical.pending.is_none()
+        && any(&w, "again another repeat retry instead different")
+        && !any(&w, "if unless might would pretend or")
+    {
+        let listener = clauses(text)
+            .map(tokens)
+            .find(|part| any(part, "i") && any(part, "listen") && !any(part, "you"));
+        if let (Some(new_place), Some(past)) = (
+            listener.as_deref().and_then(position),
+            state.practical.finished.last(),
+        ) {
+            let prior = &past.plan;
+            if p_is_known(prior, n)
+                && prior.destination.is_some()
+                && prior
+                    .observer
+                    .as_ref()
+                    .is_some_and(|v| v.position != new_place)
+                && past
+                    .player_account
+                    .as_ref()
+                    .is_some_and(|a| n.social.audience.is_subset(&a.listeners))
+                && new_place != prior.subject
+                && !other_scene(origin, n, &new_place)
+                && n.social
+                    .engine
+                    .current_fixture_scene(n.listener)
+                    .is_some_and(|scene| contains(&tokens(scene), &new_place))
+                && available.iter().any(|tool| {
+                    tool.name == prior.tool && operator_has_tool(state, origin, n, tool)
+                })
+            {
+                let mut next = prior.clone();
+                next.audience = n.social.audience.clone();
+                next.source = source;
+                let view = next.observer.as_mut().expect("listener above");
+                view.position = new_place;
+                let reply = agreement(&next, next.observer.as_ref().unwrap());
+                state.practical.pending = Some(next);
+                note(turn, K::Agreed, "Observer changes position", reply, source);
+                return true;
+            }
+        }
     }
     // Answering the keeper's menu can introduce a second observer. The
     // selected method and both positions form a proposal, never the result.
@@ -817,15 +981,79 @@ pub(in super::super) fn observer_trial(
         let view = p.observer.as_ref().expect("filtered observer plan");
         let question = text.trim_end().ends_with('?');
         if n.recipe.contact_trials() {
-            if let Some((site, motion)) = contact_setup(n, &w, tool, p) {
+            let offer = state
+                .practical
+                .offer
+                .as_ref()
+                .filter(|o| o.source == p.source);
+            let pausing = !question
+                && offer.is_some()
+                && [
+                    "give me a second",
+                    "give me a moment",
+                    "give me a minute",
+                    "one moment",
+                    "just a moment",
+                ]
+                .iter()
+                .any(|s| contains(&w, s));
+            let accepting = offer.filter(|o| {
+                !question
+                    && (choice_of_surface(&w, o)
+                        || pausing && (contains(&w, "i like") || any(&w, "yes okay sure")))
+            });
+            if let Some(ContactRequest {
+                site,
+                motion,
+                missing,
+            }) = contact_setup(n, &w, tool, p).or_else(|| {
+                accepting.map(|o| ContactRequest {
+                    site: o.site.clone(),
+                    motion: o.motion.clone(),
+                    missing: None,
+                })
+            }) {
                 if !operator_has_tool(state, origin, n, tool) {
                     return false;
                 }
                 let mut plan = p.clone();
+                if n.recipe.contact_offers() {
+                    plan.audience = n.social.audience.clone();
+                }
+                if let Some(missing) = missing {
+                    let reply=format!("I can't place the {missing} here. Could I {motion} with the {} at the {site} instead?",tool.name);
+                    plan.source = source;
+                    plan.declared = None;
+                    plan.destination = None;
+                    state.practical.offer = Some(ContactOffer {
+                        source,
+                        missing,
+                        site,
+                        motion,
+                    });
+                    state.practical.pending = Some(plan);
+                    note(turn, K::Proposed, "Contact alternative", reply, source);
+                    return true;
+                }
                 plan.destination = Some(site.clone());
                 plan.subject = site;
                 plan.declared = Some(motion);
                 plan.source = source;
+                if accepting.is_some() && pausing {
+                    state.practical.pending = Some(plan);
+                    note(
+                        turn,
+                        K::Lead,
+                        "Trial held",
+                        "I'll wait for you to signal.".into(),
+                        source,
+                    );
+                    return true;
+                }
+                if accepting.is_some() && (contains(&w, "go ahead") || any(&w, "now")) {
+                    finish(state, n, sources, tool, plan, source, turn);
+                    return true;
+                }
                 let reply = agreement(&plan, view);
                 state.practical.pending = Some(plan);
                 note(
@@ -833,6 +1061,16 @@ pub(in super::super) fn observer_trial(
                     K::Agreed,
                     "Observers agree on a method",
                     reply,
+                    source,
+                );
+                return true;
+            }
+            if pausing {
+                note(
+                    turn,
+                    K::Lead,
+                    "Trial held",
+                    "I'll wait for you to decide.".into(),
                     source,
                 );
                 return true;
@@ -891,6 +1129,14 @@ pub(in super::super) fn observer_trial(
                 .filter(|c| observing(c))
                 .and_then(position)
                 .filter(|site| {
+                    if n.recipe.contact_offers()
+                        && any(
+                            &tokens(site),
+                            "listen watch hear see check think try wait start decide",
+                        )
+                    {
+                        return false;
+                    }
                     !n.recipe.contact_trials()
                         || !matches!(
                             site.as_str(),

@@ -304,6 +304,7 @@ pub struct TrialVoice {
     pub held: bool,
     pub recalling: bool,
     pub listening: bool,
+    pub unavailable: Option<String>,
     pub limits: bool,
     pub training: Option<String>,
 }
@@ -2534,6 +2535,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     held: action.title == "Trial held",
                     recalling: action.title == "Observer recalls position",
                     listening: plan.listening,
+                    unavailable: plan.unavailable.map(str::to_owned),
                     limits: action.title == "Listening check pending",
                     training,
                 })

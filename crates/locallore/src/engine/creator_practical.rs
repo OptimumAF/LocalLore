@@ -791,8 +791,20 @@ struct Completed {
     kept_private: bool,
     signed: Option<u64>,
 }
+// A counteroffer is scoped to the current witnessed setup. It never
+// changes the place or method that a subsequent performance would use
+// until the player accepts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ContactOffer {
+    source: u64,
+    missing: String,
+    site: String,
+    motion: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in super::super) struct Notebook {
+    offer: Option<ContactOffer>,
     pending: Option<Plan>,
     finished: Vec<Completed>,
 }
@@ -1981,6 +1993,7 @@ pub(crate) struct TrialSetup<'a> {
     pub observer: Option<&'a str>,
     pub performed: bool,
     pub listening: bool,
+    pub unavailable: Option<&'a str>,
 }
 
 impl CreatorState {
@@ -2020,13 +2033,14 @@ impl CreatorState {
                 | "Observers agree on a method"
                 | "Observer changes position",
             )
-            | (K::Proposed, "Supervised trial offered")
+            | (K::Proposed, "Supervised trial offered" | "Contact alternative")
             | (
                 K::Lead,
                 "Awaiting the cue"
                 | "Observer ready"
                 | "Trial held"
                 | "Choose what to observe"
+                | "Contact alternative declined"
                 | "Listening check pending",
             ) => self.practical.pending.as_ref()?,
             _ => return None,
@@ -2041,10 +2055,23 @@ impl CreatorState {
         {
             return None;
         }
+        let offer = self.practical.offer.as_ref().filter(|o| {
+            matches!(
+                effect.title.as_str(),
+                "Contact alternative" | "Listening check pending" | "Trial held"
+            ) && o.source == plan.source
+        });
         Some(TrialSetup {
             tool: &plan.tool,
-            operation: plan.declared.as_deref(),
-            site: plan.revised.then_some(&plan.subject),
+            unavailable: offer
+                .filter(|_| effect.title == "Contact alternative")
+                .map(|o| o.missing.as_str()),
+            operation: offer
+                .map(|o| o.motion.as_str())
+                .or(plan.declared.as_deref()),
+            site: offer
+                .map(|o| o.site.as_str())
+                .or(plan.revised.then_some(&plan.subject)),
             observer: plan.observer.as_ref().map(|v| v.position.as_str()),
             performed,
             listening: plan.observer.is_some() && plan.destination.is_some(),
@@ -2062,7 +2089,12 @@ impl CreatorState {
         audience: &BTreeSet<String>,
     ) -> Option<&str> {
         let plan = self.practical.pending.as_ref()?;
-        (plan.operator == speaker
+        (self
+            .practical
+            .offer
+            .as_ref()
+            .is_none_or(|o| o.source != plan.source)
+            && plan.operator == speaker
             && plan.location == here
             && plan.approved
             && plan.observer.is_some()

@@ -11,12 +11,13 @@ fn speak(
 ) -> Option<String> {
     let raw=generate(Generation{
         role: Role::Narrator,prompt,max_tokens:84,
-        schema:Some(json!({"type":"object","properties":{(field):{"type":"string","pattern":r"^[^?\n]{7,128}[.!]$"}},"required":[field],"additionalProperties":false})),
+        schema:Some(json!({"type":"object","properties":{(field):{"type":"string","pattern":r"^[^?!.\n]{7,162}[.!]$"}},"required":[field],"additionalProperties":false})),
     }).ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
     let line = data[field].as_str()?.trim();
     let lower = line.to_lowercase().replace('’', "'");
-    if line.chars().any(char::is_control)
+    if line.chars().count() > 138
+        || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"', ':', '?'])
         || [
             "i saw you",
@@ -76,13 +77,16 @@ pub(super) fn respond(
             return Some(respond(&format!("I said, “{prior}” {after}")));
         }
         CueReply::Improvise(previous) => {
-            let prompt=format!("Write one original lyric about {image} for a duet. You are {speaker}. {style} Your partner says: {}. Earlier: {}. Perform now with a vivid short rhyme about {image}. Only the lyric.",json!(draft),json!(previous));
+            let prompt = format!(
+                "Your partner says {}. Sing a line about {image}. Just the lyrics, eight words.",
+                json!(draft)
+            );
             return speak("lyric", prompt, &mut generate)
                 .filter(|l| !previous.contains(l) && !l.starts_with("I will"))
                 .or_else(|| {
                     speak(
                         "verse",
-                        format!("Write a short poem about {image} as {speaker}. One line."),
+                        format!("Give me an eight word verse about {image}."),
                         &mut generate,
                     )
                 })
@@ -90,7 +94,7 @@ pub(super) fn respond(
         }
         CueReply::Remember => {
             let observation = format!("I saw you {}. It reminded me of {image}.", cue.motion);
-            let prompt=format!("You're {speaker}. {style} Your partner made you think of {image}. Tell them how that image makes you feel. A brief, personal reaction only.");
+            let prompt=format!("You're {speaker}. {style} Your partner made you think of {image}. Name one feeling that gives you in six words. Start with I.");
             if let Some(feeling) = speak("feeling", prompt, &mut generate) {
                 return Some(respond(&format!("{observation} {feeling}")));
             }
@@ -107,10 +111,16 @@ pub(super) fn respond(
             let task = if draft.contains('?') {
                 "Answer their question with your opinion and a reason. Speak to them directly."
             } else {
-                "Suggest one imaginative addition to the performance in your own voice."
+                "Offer to add one specific sound of your own."
             };
-            let prompt=format!("You are {speaker}. {style} {stage} Your partner performs this gesture: {}. It evokes {image}. They say: {}. {task} One short sentence.",cue.motion,json!(draft));
-            speak("reply",prompt,&mut generate).or_else(||speak("suggestion",format!("You are {speaker}. What could we add to a performance about {image}? Suggest a concrete next step."),&mut generate))?
+            let prompt=format!("You are {speaker}. {style} {stage} Your partner performs this gesture: {}. It evokes {image}. They say: {}. {task} Reply in ten words, as dialogue.",cue.motion,json!(draft));
+            speak("reply", prompt, &mut generate).or_else(|| {
+                speak(
+                    "suggestion",
+                    format!("Suggest a sound to go with {image}. Ten words or less."),
+                    &mut generate,
+                )
+            })?
         }
     };
     Some(respond(format!("{stage} {part}").trim()))

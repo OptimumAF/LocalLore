@@ -10,41 +10,64 @@ pub(super) fn speak(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
     use DecisionVoice::*;
-    let (facts,direction,opening)=match decision {
-        Offer{tool,site}=>(json!({"tool":tool,"place":site}),"Ask if I want you to sign this account of our check. Mention the tool or position. No decision yet.",
-        "(Shall I|May I|Can I|Would you like me to|Do you want me to|Should I) (sign|put my name on)"),
-        Signed{tool,site}=>(json!({"tool":tool,"place":site}),"You signed the account of this specific check. Name the position or tool. You only know your own view. Let others decide for themselves.",
-        "(I signed|I've signed|My name is on|I put my name on)"),
-        Private=>(json!({}),"Respect my decision. Keep our check private. Nobody is going to sign or pass it on. Tell me what stays between us without naming anyone else.",
-        "(I('ll| will) keep|We('ll| will) keep|Let('s| us) keep|We can keep)"),
+    let (facts, instruction, start) = match decision {
+        Offer {tool,site} => (
+            json!({"tool":tool,"position":site}),
+            "Ask permission to sign a report of the test. Include its position. You have not signed.",
+            "(Shall I|May I|Can I|Would you like me to|Do you want me to|Should I) (sign|put my name on)",
+        ),
+        Signed {tool,site} => (
+            json!({"tool":tool,"position":site}),
+            "Tell the visitor you signed your report of this test. Make clear it covers only the position you checked.",
+            "(I signed|I've signed|My name is on|I put my name on)",
+        ),
+        Private => (
+            json!({"decision":"restricted to the original witnesses"}),
+            "Reassure the visitor that the account stays private. Leave their options open. Don't describe any new action.",
+            "(I('ll| will) keep|We('ll| will) keep|Let('s| us) keep|We can keep)",
+        ),
         Recall{answer,invitation}=>{
             let (instruction,start)=match answer {
-                Some(true)=>("Recall my YES to your invitation. Name what I agreed to. Don't imply I already did the job.",
-                    "(You (said yes|accepted|agreed|told me you would)|I remember you (saying yes|agreeing|accepting))"),
-                Some(false)=>("Recall my NO to your invitation. Name what I declined. Respect my choice without pressure.",
-                    "(You (said no|declined|turned down|chose not to)|I remember you (saying no|declining))"),
-                None=>("I have not answered your invitation yet. Tell me what is still open. Don't assume an answer.",
-                    "(I'm still waiting|I haven't heard|You haven't (answered|decided)|It's still up to you)"),
+                Some(true)=>(
+                    "Recall the visitor's YES. Name the event they accepted. The work is still to come.",
+                    "(You (said yes to|accepted|agreed to)|I remember you (saying yes to|agreeing to|accepting))",
+                ),
+                Some(false)=>(
+                    "Recall the visitor's NO. Name what they declined. Respect their choice.",
+                    "(You (said no to|declined|turned down|chose not to)|I remember you (saying no to|declining))",
+                ),
+                None=>(
+                    "The visitor has not answered. Say which invitation is still open. Don't take their place.",
+                    "(I'm still waiting for your|I haven't heard your|You haven't (answered|decided about)|It's still up to you whether)",
+                ),
             };
-            (json!({"invitation":invitation}),instruction,start)
+            (json!({"original invitation":invitation}),instruction,start)
         }
         Result{evidence,repeated}=>{
-            if *repeated {
-                (json!({"result":evidence}),"Remind me I already did this. Recall one detail of the result. This is not a second performance.",
-                "(You already|We already|You('ve| have) already|I remember you|I remember how you)")
+            let (instruction, start) = if *repeated {
+                ("Remind the visitor how their earlier effort turned out. This is a memory. Nothing happened twice.",
+                "(You already|You('ve| have) already|I remember seeing|I remember when you|I still remember)")
             } else {
-                (json!({"result":evidence}),"React to the visible result as it happens. Speak to me about the change I just made. Use a specific image from the final action. Don't narrate instructions or scores.",
+                ("Celebrate the visible change the visitor made using their own skill. Bring the last image to life in your own voice.",
                 "(Look|You|We|There|I (can see|saw|knew|love)|That|It|Now|The|Watch)")
-            }
+            };
+            (json!({"witnessed outcome":evidence}),instruction,start)
         }
     };
-    let punctuation = if matches!(decision, Offer { .. }) {
-        "[?]"
-    } else {
-        "[.!]"
+    // Only simple names may enter a grammar. Leave the performance to
+    // the model but keep the scope of a signature in the sentence.
+    let tail = match decision {
+        Signed{site,..}|Offer{site,..} if site.len()<=55 && !site.is_empty()
+            && site.chars().all(|c|c.is_ascii_alphanumeric()||matches!(c,' '|'-'|'\'')) => {
+            let mark=if matches!(decision,Offer{..}){"[?]"}else{"[.!]"};
+            format!(r"(the|my|our|this) (report|record|account|statement|note)[^.!?\n]{{0,48}} (at|from|by|near|on) the {}[^.!?\n]{{0,45}}{mark}",site.to_lowercase())
+        }
+        Offer{..}=>r"[^.!?\n]{6,115}[?]".into(),
+        Private=>r"(the|this|that|our|my) (check|report|account|test|record|finding|observation|notes) (private|between us|to ourselves|confidential|to myself)[^.!?\n]{0,68}[.!]".into(),
+        _=>r"[^.!?\n]{5,125}[.!]".into(),
     };
-    let pattern = format!(r"^{opening} [^.!?\n]{{5,136}}{punctuation}$");
-    let mut prompt=format!("Speak as {} to me, in one vivid, natural sentence. {} Facts for this exchange: {}. My words: {}. {} No stage directions, extra promises, invented results or role reversal. Give only your spoken line.", context.speaker(), context.example_voice_direction(""),facts,json!(context.player_words()),direction);
+    let pattern = format!(r"^{start} {tail}$");
+    let mut prompt=format!("Speak as {} directly to the visitor in one short sentence. {} {} Evidence: {}. Say only what you know. No stage directions or new promises. No scores.", context.speaker(), context.example_voice_direction(""),instruction,facts);
     for _ in 0..2 {
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -138,6 +161,16 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
             "we proved",
             "guarantee",
             "you decided to",
+            "you felt",
+            "how you feel",
+            "with my",
+            "you thought",
+            "i will take",
+            "i'll take",
+            "i accepted",
+            "i declined",
+            "you can't",
+            "you cannot",
         ])
     {
         return false;
@@ -174,6 +207,13 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
             overlaps(&lower, invitation)
                 && !has(&[
                     "changed your",
+                    "i'll",
+                    "i will",
+                    "you accepted to",
+                    "whether i",
+                    "i should",
+                    "i agree",
+                    "we will",
                     "finished",
                     "completed",
                     "you'll have to",
@@ -219,6 +259,12 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                     "it cost",
                     "spent ",
                     "you earned",
+                    "my skill",
+                    "you feel",
+                    "your feelings",
+                    "i used",
+                    "i turned",
+                    "i guided",
                     "you learned",
                     "you gained",
                 ])

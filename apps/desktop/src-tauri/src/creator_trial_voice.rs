@@ -213,7 +213,9 @@ pub(super) fn directs_start(speaker: &str, draft: &str) -> bool {
     let line = draft
         .trim()
         .trim_end_matches(['.', '!'])
-        .trim()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
         .to_lowercase();
     if line.contains(|c: char| !(c.is_alphabetic() || c == ' ' || c == ',' || c == '-')) {
         return false;
@@ -416,4 +418,67 @@ pub(super) fn respond_to_report(
     } else {
         Ok(question.into())
     }
+}
+
+// A short practical proposal may also look like a request to improvise
+// dialogue. The caller requires a checked offer, never an attempted use.
+pub(super) fn offers_setup(draft: &str) -> bool {
+    let Some(q) = draft.trim().strip_suffix('?') else {
+        return false;
+    };
+    if q.contains(['?', '.', '!', ';', '"', '“', '”']) {
+        return false;
+    }
+    let words = super::named_parties::tokens(q);
+    let mut words = words.iter().map(String::as_str);
+    if !matches!(
+        (words.next(), words.next()),
+        (
+            Some("could" | "would" | "can" | "shall" | "may"),
+            Some("we" | "you")
+        )
+    ) {
+        return false;
+    }
+    if !matches!(
+        words.next(),
+        Some(
+            "try"
+                | "test"
+                | "check"
+                | "keep"
+                | "hold"
+                | "set"
+                | "put"
+                | "move"
+                | "use"
+                | "place"
+                | "run"
+        )
+    ) {
+        return false;
+    }
+    !words.any(|w| {
+        matches!(
+            w,
+            "not"
+                | "if"
+                | "whether"
+                | "unless"
+                | "instead"
+                | "without"
+                | "imagine"
+                | "pretend"
+                | "while"
+                | "or"
+                | "and"
+                | "then"
+                | "separately"
+                | "tell"
+                | "say"
+                | "explain"
+                | "i"
+                | "my"
+        )
+    })
 }

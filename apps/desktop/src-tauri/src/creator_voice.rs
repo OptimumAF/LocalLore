@@ -603,7 +603,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // A trial signal or direct acceptance can look like recruiting
             // a companion or rehearsing a role. Check the full effect first.
             if let Some(p) = &original {
-                if p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
+                let pending = p.last_effect.as_ref().is_some_and(|(effect,_)|
+                    effect.title == "Supervised trial offered" && effect.kind == locallore::engine::CreatorGameplayKind::Proposed)
+                    && !p.earns_ending && !p.witnessed_reply && scene.surface_comparison.is_none()
+                    && scene.inquiry.is_none() && trial_voice::offers_setup(&draft);
+                if pending || p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
                     return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
                 }
                 if !p.earns_ending && !p.witnessed_reply && p.last_effect.as_ref().is_none_or(|(e,_)|

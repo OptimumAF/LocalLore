@@ -56,6 +56,71 @@ fn body(w: &str) -> bool {
     )
 }
 
+impl ExpressiveCue {
+    /// A player can invite the listener to contribute in the same breath.
+    /// Authorize a spoken contribution only, never a physical task or loan.
+    pub fn invitation<'a>(&self, draft: &'a str) -> Option<&'a str> {
+        if self.reply != CueReply::React {
+            return None;
+        }
+        let (_, rest) = draft.rsplit_once(self.image.as_str())?;
+        let request =
+            rest.trim_start_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+        let lower = request.to_lowercase().replace('’', "'");
+        let any = |terms: &[&str]| tokens(&lower).any(|w| terms.contains(&w));
+        if any(&[
+            "not", "don", "never", "won", "shouldn", "wouldn", "couldn", "without", "instead",
+            "unless", "if", "later", "wait", "before", "after", "firstly", "tomorrow", "why",
+            "where", "whose", "did", "was", "would've", "borrow", "hand", "buy", "give", "pass",
+            "sign", "let", "hear", "see",
+        ]) {
+            return None;
+        }
+        let music = any(&[
+            "sing",
+            "hum",
+            "whistle",
+            "chant",
+            "improvise",
+            "rhyme",
+            "echo",
+        ]);
+        let contribution = music
+            || (any(&[
+                "add",
+                "answer",
+                "try",
+                "make",
+                "play",
+                "take",
+                "invent",
+                "supply",
+                "join",
+                "lend",
+                "contribute",
+            ]) && any(&[
+                "sound", "noise", "note", "verse", "line", "rhythm", "beat", "song", "refrain",
+                "voice", "melody", "harmony", "tune", "chorus", "part",
+            ]));
+        (contribution
+            && (any(&["you", "your", "please"])
+                || tokens(&lower).next().is_some_and(|w| {
+                    matches!(
+                        w,
+                        "sing"
+                            | "hum"
+                            | "whistle"
+                            | "chant"
+                            | "improvise"
+                            | "echo"
+                            | "add"
+                            | "join"
+                    )
+                })))
+        .then_some(request)
+    }
+}
+
 fn performance(draft: &str) -> Option<(&str, ExpressiveCue)> {
     let text = draft.trim();
     let lower = text.to_ascii_lowercase();
@@ -100,7 +165,10 @@ fn performance(draft: &str) -> Option<(&str, ExpressiveCue)> {
         .or_else(|| prefix.strip_suffix(" while"))
         .unwrap_or(prefix)
         .trim_end_matches(',');
-    let image = text[at + join.len()..]
+    let image_text = &text[at + join.len()..];
+    let image = image_text
+        .split(" and ask you ")
+        .next()?
         .split(['.', '!', '?', ',', ';', '\n'])
         .next()?
         .trim();
@@ -231,6 +299,11 @@ impl Engine {
                 "sing",
                 "improvise",
                 "sounded",
+                "sound",
+                "noise",
+                "note",
+                "hummed",
+                "added",
             ])
             && !has(&[
                 "could", "would", "might", "if", "should", "will", "not", "didn", "my",
@@ -312,12 +385,16 @@ impl Engine {
             let Effect::CreatorDialogue(fx) = event.outcome() else {
                 return None;
             };
-            let effect = fx.gameplay.iter().find(|g| {
-                matches!(
-                    g.title.as_str(),
-                    CUE | "Recalled gesture" | RESPONSE | DISCUSSION
-                )
-            })?;
+            let effect = fx
+                .gameplay
+                .iter()
+                .filter(|g| {
+                    matches!(
+                        g.title.as_str(),
+                        CUE | "Recalled gesture" | RESPONSE | DISCUSSION
+                    )
+                })
+                .max_by_key(|g| (asks_for_words || offers_floor) && g.title == RESPONSE)?;
             if effect.title == DISCUSSION {
                 if !checks_performance {
                     return None;
@@ -344,7 +421,7 @@ impl Engine {
             }
             if asks_for_words && effect.title == RESPONSE {
                 return Some(ExpressiveCue {
-                    reply: CueReply::Quote(beat.line.clone()),
+                    reply: CueReply::Quote(effect.detail.clone()),
                     motion: String::new(),
                     image: String::new(),
                     stage: None,
@@ -444,6 +521,8 @@ impl Engine {
 struct Wire {
     act: Act,
     expressive_cue: String,
+    #[serde(default)]
+    duet: bool,
     original: String,
     line: String,
 }
@@ -465,6 +544,7 @@ pub(super) fn accept(
     let line = p.line.trim();
     if p.act != Act::Respond
         || cue.motion != p.expressive_cue
+        || (p.duet && cue.invitation(&p.original).is_none())
         || (cue.reply == CueReply::Remember
             && !line.starts_with(&format!("I saw you {}.", cue.motion)))
         || (cue.reply == CueReply::RecalledDiscussion
@@ -504,10 +584,9 @@ pub(super) fn accept(
         let dir = state.direction.get_or_insert_with(Default::default);
         dir.source = source;
         dir.next = line.into();
+        let mut response = line;
         if let Some((result, basis)) = cue.stage {
-            if !line.starts_with(&result) {
-                return Err(Error::Rule);
-            }
+            response = line.strip_prefix(&result).ok_or(Error::Rule)?.trim_start();
             turn.record(
                 CreatorGameplayKind::Performed,
                 "Played the next turn",
@@ -518,6 +597,23 @@ pub(super) fn accept(
             dir.decision = format!("{result} {detail}");
         } else {
             dir.decision = detail
+        }
+        if p.duet {
+            if !(3..=138).contains(&response.chars().count()) || response.contains('?') {
+                return Err(Error::Rule);
+            }
+            turn.record(
+                CreatorGameplayKind::Shared,
+                RESPONSE,
+                response,
+                source,
+                None,
+            );
+            dir.decision.push_str(&format!(
+                " {} answered: “{response}”",
+                engine.state.actors[speaker].name
+            ));
+            dir.next.clear();
         }
     }
     if state.open_scenes.len() >= 32 {

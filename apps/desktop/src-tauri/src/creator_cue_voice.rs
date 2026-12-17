@@ -74,6 +74,28 @@ pub(super) fn respond(
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
+    if let Some(invitation) = cue.invitation(draft) {
+        let prompt=format!("Your duet partner just suggested {image} with a gesture and asks: {}. As {speaker}, perform your contribution now in your own voice. Write ONLY what we hear: a playful sound in syllables or a sung line. No explanation. Eight words at most.",json!(invitation));
+        let contribution = speak("performance", prompt, &mut generate)
+            .filter(|s| !s.contains(speaker) && !s.to_lowercase().starts_with("i can"))
+            .or_else(|| {
+                speak(
+                    "verse",
+                    format!(
+                        "Sing a line in reply to {} about {image}. Use sound words. Just one line.",
+                        json!(invitation)
+                    ),
+                    &mut generate,
+                )
+            });
+        if let Some(words) = contribution {
+            let line = format!("{stage} {words}").trim().to_owned();
+            return Some(format!(
+                "Open scene: {}",
+                json!({"act":"respond","duet":true,"expressive_cue":cue.motion,"original":draft,"line":line})
+            ));
+        }
+    }
     let part = match &cue.reply {
         CueReply::Quote(prior) => {
             let after = free_voice::follow(

@@ -56,6 +56,8 @@ struct PersonalWords {
 struct Proposed {
     act: Act,
     expressive_cue: Option<String>,
+    #[serde(default)]
+    duet: bool,
     audience_play: Option<String>,
     performed_clause: Option<String>,
     division: Option<work_division::Reading>,
@@ -922,7 +924,7 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
-    if p.expressive_cue.is_some() {
+    if p.expressive_cue.is_some() || p.duet {
         return expression::accept(engine, state, speaker, audience, text, source, recipe);
     }
     if p.audience_play.is_some() {

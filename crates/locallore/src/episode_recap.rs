@@ -962,7 +962,12 @@ pub fn project_with_suggestion(
                                     .find(|other| other.source == effect.source && other.title == "Expressive gesture")
                                     .map(|gesture| format!("{} {}", effect.detail, gesture.detail))
                                     .unwrap_or_else(|| effect.detail.clone()),
-                                "Answered the cue" => format!("{} answered: “{}”", actor.name, effect.detail),
+                                "Answered the cue" => {
+                                    let answer = format!("{} answered: “{}”", actor.name, effect.detail);
+                                    audience_change.as_ref().filter(|(source, _)| *source == effect.source)
+                                        .map(|(_, earlier)| format!("{earlier} {answer}"))
+                                        .unwrap_or(answer)
+                                }
                                 _ => effect.detail.clone(),
                             };
                             audience_change = Some((effect.source, detail));

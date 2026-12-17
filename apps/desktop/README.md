@@ -506,6 +506,12 @@ Play/Lab presentation selection does not mutate that native construction grant.
 Run these developer checks from the repository root; the qualification record
 identifies the executed source, target directories and results:
 
+Both frontend verification modes omit `LOCALLORE_FEATURED_TITLE` and
+`LOCALLORE_SHELF_TITLES` from check processes, including mixed-case Windows
+spellings. Build an intended edition separately and verify its actual roster.
+The evidence check pins the reviewed bytes of `build.mjs`. Review changes
+against the prior pinned revision before replacing that digest.
+
 The opt-in `node verify-frontend.mjs --bounded` mode (desktop cwd) adds prospective
 evidence admission, per-step accounting and finite child/output limits to the
 fixed frontend checks. It requires existing ordinary physical-D output/_tmp

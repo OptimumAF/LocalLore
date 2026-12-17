@@ -18,19 +18,22 @@ pub(in super::super::super::super) fn confirm(
         return None;
     }
     let words = named_parties::tokens(draft);
-    if !words.iter().any(|s| {
-        matches!(
-            s.as_str(),
-            "join" | "ready" | "game" | "in" | "willing" | "along"
-        )
-    }) || words.len() > 15
+    let has = |v: &[&str]| words.iter().any(|s| v.contains(&s.as_str()));
+    let implicit = has(&["you", "your"])
+        && has(&["it", "that", "this", "in", "part", "role"])
+        && has(&["still", "up", "feel", "want", "like", "are", "interested"]);
+    if words.len() > 15
+        || has(&[
+            "not", "never", "don", "instead", "where", "when", "why", "who", "what", "how",
+        ])
+        || !(implicit || has(&["join", "ready", "game", "willing", "along"]))
     {
         return None;
     }
     let cue = plain_cue(part);
     let raw = generate(Generation {
         role:Role::Director,
-        prompt:format!("You are {actor}. {}. You already offered {} in a make-believe rehearsal. Player now says {}. Choose ready or timing ONLY if they ask whether you still want to join this act. Choose other for a different activity, new directions, negation or unrelated questions.",scene.disposition,json!(last),json!(draft)),
+        prompt:format!("You are {actor}. {}. You already offered {} in a make-believe rehearsal. Player now says {}. A short question about your willingness or interest refers to the proposed part. For that, choose ready or timing. Choose other for a different activity, new directions, negation or unrelated questions.",scene.disposition,json!(last),json!(draft)),
         schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"choice":{"enum":["ready","timing","other"]}},"required":["choice"]})),max_tokens:18,
     }).ok()?;
     let reply = match serde_json::from_str::<Value>(&raw).ok()?["choice"].as_str()? {

@@ -889,9 +889,10 @@ pub fn project_with_suggestion(
                             }
                         }
                         let stage = match (&effect.kind, effect.title.as_str()) {
-                            (CreatorGameplayKind::Proposed, "Supervised trial offered") => {
-                                Some("offered")
-                            }
+                            (
+                                CreatorGameplayKind::Proposed,
+                                "Supervised trial offered" | "Contact alternative",
+                            ) => Some("offered"),
                             (
                                 CreatorGameplayKind::Agreed,
                                 "Trial agreed"
@@ -916,6 +917,9 @@ pub fn project_with_suggestion(
                                 trial_summary = creator
                                     .trial_setup(effect, location, id, player, listeners)
                                     .map(|plan| {
+                                        if let (Some(missing),Some(site),Some(view)) = (plan.unavailable,plan.site,plan.observer) {
+                                            return format!("{} · {} instead of the {missing}. You listen from the {view}. Decide whether to try the {site}.",plan.tool,plan.operation.unwrap_or("check"));
+                                        }
                                         let mut summary = format!(
                                             "{} · {}",
                                             plan.tool,

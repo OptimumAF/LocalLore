@@ -211,11 +211,99 @@ pub(super) fn set_aside(
     Err(Fallback::WordingRejected)
 }
 
+// The model gets the original request and the engine's counteroffer, not
+// permission to conjure the missing prop, start the trial or answer for us.
+fn counteroffer(
+    context: &CreatorVoiceContext,
+    plan: &TrialVoice,
+    missing: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let site = plan
+        .speaker_position
+        .as_deref()
+        .ok_or(Fallback::UnsupportedTurn)?;
+    let verb = plan
+        .operation
+        .split_whitespace()
+        .next()
+        .ok_or(Fallback::UnsupportedTurn)?;
+    let tool = plan.tool.to_lowercase();
+    if [missing, site, verb, &tool].iter().any(|s| {
+        s.is_empty()
+            || s.len() > 64
+            || !s
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '\'' | '-'))
+    }) {
+        return Err(Fallback::UnsupportedTurn);
+    }
+    let prompt=format!("Speak as {}. {} The player asks {}. You cannot see the {} here. Offer to {} the {} against the {} instead, asking for permission. Keep the motion, change just the surface. You have not done it. No prediction of sound. One statement and one question.",context.speaker(),context.example_voice_direction(""),json!(context.player_words()),missing,verb,tool,site);
+    let edge = if plan.operation.contains("its edge") {
+        "the edge of "
+    } else {
+        ""
+    };
+    let repair = format!(
+        r"^I (can't see|can't find|don't see|can't spot|can't make out) (a |an |the ){missing}( here| from here|)[.] (Could I|Should I|Can I|Shall I|Would you like me to) {verb} {edge}the {tool} (against|on|along) the {site} instead[?]$"
+    );
+    for pattern in [
+        r"^I (can't see|can't find|don't see|can't spot) [^.!?\n]{3,74}[.] (Could I|Can I|Shall I|Would you like me to|Should I) [^.!?\n]{5,110}[?]$",
+        repair.as_str(),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 108,
+            prompt: prompt.clone(),
+            schema: Some(
+                json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false}),
+            ),
+        })?;
+        let Ok(item) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let text = item["text"].as_str().unwrap_or("").trim();
+        let line = text.to_lowercase();
+        let Some((limit, q)) = line.split_once(". ") else {
+            continue;
+        };
+        if limit.contains(missing)
+            && !q.contains(missing)
+            && q.contains(site)
+            && q.contains(&tool)
+            && q.split_whitespace().any(|w| w == verb)
+            && !context.addresses_self(text)
+            && !line.contains(['*', '[', ']', '<', '>', ':'])
+            && !line.chars().any(char::is_control)
+            && ![
+                "you heard",
+                "you saw",
+                "i tried",
+                "i already",
+                "i did",
+                "i will",
+                "i'll",
+                "break ",
+                "give ",
+                "take ",
+            ]
+            .iter()
+            .any(|s| line.contains(s))
+        {
+            return Ok(text.to_owned());
+        }
+    }
+    Err(Fallback::WordingRejected)
+}
+
 pub(super) fn speak(
     context: &CreatorVoiceContext,
     plan: &TrialVoice,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
+    if let Some(missing) = plan.unavailable.as_deref() {
+        return counteroffer(context, plan, missing, generate);
+    }
     if !plan.choices.is_empty() {
         return ask_method(context, plan, generate);
     }

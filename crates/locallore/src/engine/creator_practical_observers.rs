@@ -447,6 +447,65 @@ fn offered_positions(
     Some((agreed, reply))
 }
 
+fn fixture(word: &str) -> bool {
+    matches!(
+        word,
+        "rail"
+            | "wall"
+            | "floor"
+            | "door"
+            | "frame"
+            | "counter"
+            | "desk"
+            | "table"
+            | "workbench"
+            | "bench"
+            | "screen"
+            | "sill"
+            | "post"
+            | "board"
+            | "window"
+            | "pane"
+            | "step"
+            | "plank"
+            | "ledge"
+            | "gate"
+            | "bar"
+    )
+}
+
+// Prefer an established surface next to the instrument, then the operator's
+// current fixture. A new name supplied by the player is not room evidence.
+fn alternative(here: &str, plan: &Plan, tool: &Tool) -> Option<String> {
+    let room = tokens(here);
+    let view = &plan.observer.as_ref()?.position;
+    let mut candidates = Vec::new();
+    for sentence in here.split(['.', '?', '!']) {
+        let words = tokens(sentence);
+        for word in words.iter().filter(|w| fixture(w)) {
+            if contains(&tokens(view), word) || contains(&tokens(&tool.name), word) {
+                continue;
+            }
+            let name = if contains(&tokens(&plan.subject), word) && contains(&room, &plan.subject) {
+                plan.subject.clone()
+            } else {
+                word.clone()
+            };
+            candidates.push((tool_named(&words, tool), name == plan.subject, name));
+        }
+    }
+    candidates
+        .into_iter()
+        .max_by_key(|(by_tool, current, _)| (*by_tool, *current))
+        .map(|(_, _, name)| name)
+}
+
+struct ContactRequest {
+    site: String,
+    motion: String,
+    missing: Option<String>,
+}
+
 // A reversible contact check needs both the instrument's operator and
 // a fixture from this opening. Never infer a reading from the request.
 fn contact_setup(
@@ -454,7 +513,7 @@ fn contact_setup(
     w: &[String],
     tool: &Tool,
     p: &Plan,
-) -> Option<(String, String)> {
+) -> Option<ContactRequest> {
     if !any(w, "sound noise ear hear listen audible listening echo")
         || any(
             w,
@@ -514,50 +573,93 @@ fn contact_setup(
     for word in w[prep + 1..]
         .iter()
         .skip_while(|s| matches!(s.as_str(), "a" | "the" | "an"))
-        .take(4)
     {
-        if !word.chars().all(char::is_alphabetic) {
+        if !word.chars().all(char::is_alphabetic)
+            || matches!(
+                word.as_str(),
+                "so" | "while" | "to" | "and" | "until" | "for" | "please" | "then" | "once"
+            )
+        {
+            break;
+        }
+        if surface.len() == 4 {
             return None;
         }
         surface.push(word.as_str());
-        if matches!(
-            word.as_str(),
-            "rail"
-                | "wall"
-                | "floor"
-                | "door"
-                | "frame"
-                | "counter"
-                | "desk"
-                | "table"
-                | "workbench"
-                | "bench"
-                | "screen"
-                | "sill"
-                | "post"
-                | "board"
-                | "window"
-                | "pane"
-                | "step"
-                | "plank"
-                | "ledge"
-                | "gate"
-                | "bar"
-        ) {
-            let site = surface.join(" ");
-            let here = n.social.engine.current_fixture_scene(n.listener)?;
-            if !contains(&tokens(here), &site) || site == p.observer.as_ref()?.position {
-                return None;
-            }
-            let motion = if contains(w, "edge") {
-                format!("{verb} its edge lightly")
-            } else {
-                format!("{verb} lightly")
-            };
-            return Some((site, motion));
+        if fixture(word) {
+            break;
         }
     }
-    None
+    let recognized = fixture(surface.last()?);
+    let requested = surface.join(" ");
+    if requested.len() > 50 || requested == p.observer.as_ref()?.position {
+        return None;
+    }
+    let here = n.social.engine.current_fixture_scene(n.listener)?;
+    let (site, missing) = if recognized && contains(&tokens(here), &requested) {
+        (requested, None)
+    } else if n.recipe.contact_offers() && !contains(&tokens(here), &requested) {
+        (alternative(here, p, tool)?, Some(requested))
+    } else {
+        return None;
+    };
+    let motion = if contains(w, "edge") {
+        format!("{verb} its edge lightly")
+    } else {
+        format!("{verb} lightly")
+    };
+    Some(ContactRequest {
+        site,
+        motion,
+        missing,
+    })
+}
+
+fn choice_of_surface(w: &[String], offer: &ContactOffer) -> bool {
+    let last = offer.site.split_whitespace().last().unwrap_or("");
+    (contains(w, last)
+        || any(w, "yes okay ok sure fine agreed")
+        || contains(w, "that works")
+        || contains(w, "try it")
+        || contains(w, "go ahead"))
+        && w.iter().all(|word| {
+            contains(&tokens(&offer.site), word)
+                || matches!(
+                    word.as_str(),
+                    "the"
+                        | "on"
+                        | "it"
+                        | "that"
+                        | "yes"
+                        | "please"
+                        | "okay"
+                        | "ok"
+                        | "sure"
+                        | "fine"
+                        | "works"
+                        | "agreed"
+                        | "try"
+                        | "is"
+                        | "use"
+                        | "go"
+                        | "ahead"
+                        | "instead"
+                        | "then"
+                        | "let"
+                        | "s"
+                        | "do"
+                        | "there"
+                        | "with"
+                        | "now"
+                        | "sounds"
+                        | "good"
+                        | "will"
+                        | "and"
+                        | "i"
+                        | "m"
+                        | "ready"
+                )
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -817,15 +919,53 @@ pub(in super::super) fn observer_trial(
         let view = p.observer.as_ref().expect("filtered observer plan");
         let question = text.trim_end().ends_with('?');
         if n.recipe.contact_trials() {
-            if let Some((site, motion)) = contact_setup(n, &w, tool, p) {
+            let offer = state
+                .practical
+                .offer
+                .as_ref()
+                .filter(|o| o.source == p.source);
+            let accepting = offer.filter(|o| !question && choice_of_surface(&w, o));
+            if let Some(ContactRequest {
+                site,
+                motion,
+                missing,
+            }) = contact_setup(n, &w, tool, p).or_else(|| {
+                accepting.map(|o| ContactRequest {
+                    site: o.site.clone(),
+                    motion: o.motion.clone(),
+                    missing: None,
+                })
+            }) {
                 if !operator_has_tool(state, origin, n, tool) {
                     return false;
                 }
                 let mut plan = p.clone();
+                if n.recipe.contact_offers() {
+                    plan.audience = n.social.audience.clone();
+                }
+                if let Some(missing) = missing {
+                    let reply=format!("I can't place the {missing} here. Could I {motion} with the {} at the {site} instead?",tool.name);
+                    plan.source = source;
+                    plan.declared = None;
+                    plan.destination = None;
+                    state.practical.offer = Some(ContactOffer {
+                        source,
+                        missing,
+                        site,
+                        motion,
+                    });
+                    state.practical.pending = Some(plan);
+                    note(turn, K::Proposed, "Contact alternative", reply, source);
+                    return true;
+                }
                 plan.destination = Some(site.clone());
                 plan.subject = site;
                 plan.declared = Some(motion);
                 plan.source = source;
+                if accepting.is_some() && (contains(&w, "go ahead") || any(&w, "now")) {
+                    finish(state, n, sources, tool, plan, source, turn);
+                    return true;
+                }
                 let reply = agreement(&plan, view);
                 state.practical.pending = Some(plan);
                 note(

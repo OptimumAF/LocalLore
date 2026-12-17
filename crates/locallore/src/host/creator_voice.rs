@@ -2257,7 +2257,20 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 if !effects.notes.is_empty() || !effects.scenes.is_empty() {
                     return None;
                 }
-                let (action, training) = match effects.gameplay.as_slice() {
+                // A single visible signal can accompany a checked trial.
+                // Keep the gesture in history without losing the work it started.
+                let actions = match effects.gameplay.as_slice() {
+                    [signal, work, ..]
+                        if signal.title == "Visible demonstration"
+                            && signal.demonstration.is_some()
+                            && work.practical.is_some()
+                            && signal.source == event.sequence() =>
+                    {
+                        &effects.gameplay[1..]
+                    }
+                    actions => actions,
+                };
+                let (action, training) = match actions {
                     [a] if a.detail == reply.text && effects.stats.is_empty() => (a, None),
                     [a, mark]
                         if a.practical.is_some()

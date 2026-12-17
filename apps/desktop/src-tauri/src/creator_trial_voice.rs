@@ -58,7 +58,7 @@ pub(super) fn speak(
         )
     } else if let Some(view) = observer.filter(|s| literal(s)) {
         let start = if plan.performed {
-            "(what (did|can|could) you|how (did|does)|did you see|did you notice|could you see)"
+            "(what (did|can|could) you|how (did|does)|did you notice|could you make out)"
         } else {
             "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you signal)"
         };
@@ -124,6 +124,7 @@ fn grounded(text: &str, plan: &TrialVoice) -> bool {
             "i learned",
             "what i saw",
             "what i heard",
+            "my observation",
             "where we need to go",
             "we proved",
             "confirmed",
@@ -328,7 +329,7 @@ pub(super) fn teach(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
     let mut prompt = format!(
-        "You are {}. {} The student says {}. You taught them {}. In one short sentence coach them on what to notice on their next attempt. Talk to them as you. No new objects, claims or scores.",
+        "You are {}. {} The student says {}. You taught them {}. Respect the conditions the student chose. In one short sentence coach them on what to notice on their next attempt. Talk to them as you. No new objects, claims or scores.",
         context.speaker(), context.example_voice_direction(""), json!(context.player_words()), json!(skill)
     );
     for _ in 0..2 {

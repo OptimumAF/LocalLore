@@ -1920,8 +1920,12 @@ pub fn project_with_suggestion(
     // staging idea. Keep its terms separate from what just happened.
     if let Some((_, change)) = audience_change.filter(|(at, _)| {
         direction.is_some_and(|d| d.source == *at)
-            && witnessed_change.as_ref().is_none_or(|(s,_)| s <= at)
-            && creator.advancement.as_ref().and_then(|a| a.last_source).is_none_or(|s| s <= *at)
+            && witnessed_change.as_ref().is_none_or(|(s, _)| s <= at)
+            && creator
+                .advancement
+                .as_ref()
+                .and_then(|a| a.last_source)
+                .is_none_or(|s| s <= *at)
             && latest_division.is_none_or(|(work, _)| work.source <= *at)
     }) {
         last_change = Some(change);

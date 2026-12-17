@@ -244,6 +244,7 @@ impl Engine {
                 ],
             );
         let play = matches!(words.as_slice(),[i,v,..] if i=="i" && ["guide","move","steer","lead","send","take","follow","play","turn","float"].contains(&v.as_str()))
+            && draft.trim_start().to_ascii_lowercase().starts_with("i ")
             && !draft.trim_end().ends_with('?')
             && !any(
                 &words,
@@ -255,7 +256,7 @@ impl Engine {
                 &words,
                 &[
                     "chosen", "picked", "chose", "their", "other", "opposite", "instead",
-                    "pointed", "voted",
+                    "pointed", "voted", "left", "right", "selected",
                 ],
             );
         if !recall && !play {
@@ -355,17 +356,17 @@ impl Engine {
                                     .any(|p| parts(&p.name).contains(s))
                             })
                     })?;
-                    let other = any(&words, &["other", "opposite", "instead"]);
-                    let target = if other {
-                        if side == "left" {
-                            "right"
-                        } else {
-                            "left"
-                        }
-                    } else {
-                        &side
-                    };
-                    if any(&words, &[if target == "left" { "right" } else { "left" }]) {
+                    let opposite = if side == "left" { "right" } else { "left" };
+                    let named = any(&words, &["left", "right"]);
+                    let other = any(&words, &["other", "opposite"])
+                        || (named && any(&words, &[opposite]))
+                        || (!named && any(&words, &["instead"]));
+                    let target = if other { opposite } else { &side };
+                    if any(&words, &[if other { side.as_str() } else { opposite }])
+                        || (other
+                            && any(&words, &["chosen", "picked", "voted"])
+                            && !any(&words, &["instead", "opposite", "other"]))
+                    {
                         return None;
                     }
                     return Some(vec![Beat {

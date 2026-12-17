@@ -170,6 +170,28 @@ fn ask_method(
             && s.chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\''))
     };
+    // Keep both positions. The authored choices are examples, not a
+    // requirement to list or choose one in order to propose a method.
+    let role = if plan.listening || context.player_words().to_lowercase().contains("listen") {
+        "listen"
+    } else {
+        "watch"
+    };
+    let setup = format!("I'll hold the {tool} at the {site} while you {role} from the {view}.");
+    if let Some(ask) = super::free_voice::follow(
+        context.speaker(),
+        &context.speaking_style(),
+        &setup,
+        "You are waiting for directions. Ask the person in front of you what they would like you to try with it. Let them invent the method.",
+        &mut generate,
+    ) {
+        let lower = ask.to_lowercase();
+        if lower.split_whitespace().any(|w|matches!(w,"i"|"me"|"we"|"us"))
+            && !["did ", "already", "give you", "hand you", "shall we start","start now"].iter().any(|s|lower.contains(s))
+            && context.ungrounded_prop(&ask).is_none() && !context.addresses_self(&ask) {
+            return Ok(format!("{setup} {ask}"));
+        }
+    }
     let repair = if safe(&tool)
         && safe(site)
         && safe(view)
@@ -312,6 +334,38 @@ fn counteroffer(
         return Err(Fallback::UnsupportedTurn);
     }
     let prompt=format!("Speak as {}. {} The player asks {}. You cannot see the {} here. Offer to {} the {} against the {} instead, asking for permission. Keep the motion, change just the surface. You have not done it. No prediction of sound. One statement and one question.",context.speaker(),context.example_voice_direction(""),json!(context.player_words()),missing,verb,tool,site);
+    let task = format!("Your hand holds the {tool}. The {missing} isn't in view. Ask the visitor whether YOU may {verb} the {tool} against the {site} instead. Make it a question about your own action. No sound has been made.");
+    if let Some(ask) = super::free_voice::follow(
+        context.speaker(),
+        &context.speaking_style(),
+        &format!("I have the {tool}. I can reach the {site}."),
+        &task,
+        &mut generate,
+    ) {
+        let lower = ask.to_lowercase().replace('’', "'");
+        if lower.contains(site)
+            && lower.contains(&tool)
+            && !lower.contains(missing)
+            && lower.split_whitespace().any(|w| w == verb)
+            && [" i ", " me to ", " my "].iter().any(|s| lower.contains(s))
+            && (!plan.operation.contains("its edge") || lower.contains("edge"))
+            && ![
+                "you hear",
+                "you see",
+                "you tried",
+                "already",
+                "break ",
+                "give ",
+                "take ",
+            ]
+            .iter()
+            .any(|w| lower.contains(w))
+            && !context.addresses_self(&ask)
+            && context.ungrounded_prop(&ask).is_none()
+        {
+            return Ok(format!("I can't see the {missing}. {ask}"));
+        }
+    }
     let edge = if plan.operation.contains("its edge") {
         "the edge of "
     } else {
@@ -367,6 +421,18 @@ fn counteroffer(
         }
     }
     Err(Fallback::WordingRejected)
+}
+
+fn contact_verb(method: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match method.split_whitespace().next() {
+        Some("rub") => ("rub", "rubbed", "along"),
+        Some("slide") => ("slide", "slid", "along"),
+        Some("brush") => ("brush", "brushed", "against"),
+        Some("tap") => ("tap", "tapped", "against"),
+        Some("knock") => ("knock", "knocked", "against"),
+        Some("drum") => ("drum", "drummed", "against"),
+        _ => return None,
+    })
 }
 
 pub(super) fn speak(
@@ -433,6 +499,45 @@ pub(super) fn speak(
     }
     if plan.listening && plan.performed && plan.training.is_none() {
         prompt.push_str(" The visitor is listening. Ask if they heard anything. You only know you made the attempt.");
+    }
+    // The action and the two observers are fixed. Its phrasing isn't.
+    if plan.listening && !waiting && !plan.recalling && !plan.limits && plan.training.is_none() {
+        if let (Some(at), Some(view), Some((verb, past, _))) =
+            (site, observer, contact_verb(&plan.operation))
+        {
+            let task = if plan.performed {
+                format!("You just {past} the {tool} against the {at}. Tell me what you did, then ask what I could hear from the {view}. You cannot hear for me.")
+            } else {
+                format!("You are willing to {verb} the {tool} against the {at}. I am listening from the {view}. You have not begun. Ask me when to start.")
+            };
+            if let Some(text) = super::free_voice::draft(
+                context.speaker(),
+                &context.example_voice_direction(""),
+                context.player_words(),
+                &task,
+                &mut generate,
+            ) {
+                let lower = text.to_lowercase();
+                let action = if plan.performed { past } else { verb };
+                if grounded(&text, plan, false)
+                    && lower.split_once(". ").is_some_and(|(done, ask)| {
+                        done.split_whitespace().any(|w| w == action)
+                            && (!plan.performed || ask.contains("hear") || ask.contains("sound"))
+                            && (!plan.operation.contains("its edge") || done.contains("edge"))
+                            && ![
+                                "didn't", "not ", "never", "couldn't", "wouldn't", "heard",
+                                "sound", "nothing", "we ",
+                            ]
+                            .iter()
+                            .any(|s| done.contains(s))
+                    })
+                    && !context.addresses_self(&text)
+                    && context.ungrounded_prop(&text).is_none()
+                {
+                    return Ok(text);
+                }
+            }
+        }
     }
     let opening = if plan.performed {
         "I (used|held|tried|kept|placed|set|put|worked with)"
@@ -522,15 +627,7 @@ pub(super) fn speak(
             r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for your|for you to|until you|out for your) [^.!?\n]{{2,66}}[.]$"
         )
     } else if plan.listening && !anchor.is_empty() && site.is_some() {
-        let (verb, past, prep) = match method.split_whitespace().next() {
-            Some("rub") => ("rub", "rubbed", "along"),
-            Some("slide") => ("slide", "slid", "along"),
-            Some("brush") => ("brush", "brushed", "against"),
-            Some("tap") => ("tap", "tapped", "against"),
-            Some("knock") => ("knock", "knocked", "against"),
-            Some("drum") => ("drum", "drummed", "against"),
-            _ => return Err(Fallback::UnsupportedTurn),
-        };
+        let (verb, past, prep) = contact_verb(&method).ok_or(Fallback::UnsupportedTurn)?;
         let start = if plan.performed {
             format!("I {past}")
         } else {
@@ -906,6 +1003,55 @@ pub(super) fn respond_to_report(
             r"^(Could you|Can you|Would you) (tell me|remind me|describe) what you (saw|heard|noticed|told|said) [^.!?\n]{3,55}[?]$",
         )
     };
+    if heard && !recalling {
+        let task = format!("{task} Respond with one practical question in character. Let them choose. No new action or observation.");
+        if let Some(text) = super::free_voice::follow(
+            context.speaker(),
+            &context.speaking_style(),
+            statement,
+            &task,
+            &mut generate,
+        ) {
+            let lower = text.to_lowercase().replace('’', "'");
+            if super::free_voice::question(&text)
+                && text.len() <= 125
+                && ![
+                    "i saw",
+                    "i heard",
+                    "you heard",
+                    "we saw",
+                    "i'll",
+                    "i will",
+                    "you saw",
+                    "we found",
+                    "didn't you",
+                ]
+                .iter()
+                .any(|s| lower.contains(s))
+                && (!silence
+                    || [
+                        "position",
+                        "move",
+                        "stop",
+                        "closer",
+                        "further",
+                        "farther",
+                        "different",
+                        "another",
+                        "again",
+                        "signal",
+                        "elsewhere",
+                        "nearer",
+                    ]
+                    .iter()
+                    .any(|s| lower.contains(s)))
+                && !context.addresses_self(&text)
+                && context.ungrounded_prop(&text).is_none()
+            {
+                return Ok(text);
+            }
+        }
+    }
     let prompt = format!(
         "Speak as {}. {} {} {} Give just your spoken question to the visitor.",
         context.speaker(),

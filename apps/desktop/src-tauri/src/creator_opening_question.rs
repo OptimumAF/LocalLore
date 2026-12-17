@@ -692,6 +692,19 @@ impl OpeningAnswer<'_> {
                 .skip(2)
                 .collect::<Vec<_>>()
                 .join(" ");
+            if let Some(ask) = super::free_voice::follow(
+                speaker, "", &format!("Your partner offers to {anchor}."),
+                &format!("Ask your partner directly to show you how they would {anchor}. Include the details, but use your own words."), &mut generate
+            ) {
+                let lower=ask.to_lowercase();
+                let keeps_constraint=tokens(&anchor)
+                    .filter(|w| !matches!(*w, "use"|"try"|"a"|"the"|"with"|"give"|"make"|"signal"|"cue"))
+                    .all(|w| tokens(&lower).any(|word|word==w));
+                if keeps_constraint && tokens(&lower).any(|w|matches!(w,"hand"|"signal"|"cue"|"gesture"|"wave"))
+                    && !lower.contains("why did") {
+                    return Ok(format!("{} {ask}",self.fact));
+                }
+            }
             let pattern = if !anchor.is_empty()
                 && anchor.len() <= 54
                 && anchor

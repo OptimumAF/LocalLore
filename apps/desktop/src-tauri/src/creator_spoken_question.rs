@@ -2150,6 +2150,13 @@ pub(super) fn respond_to_motion(
         ));
     }
     if !surface_contact && checks_shown_motion(draft) {
+        if let Some(line) = super::free_voice::gesture(&scene.speaker, &scene.disposition,
+            draft, motion, false, &mut generate)
+            .filter(|line|line.split_once(". ").is_some_and(|(_,ask)|scene.unsupported_object(draft,ask).is_none()))
+        {
+            let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
+            return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
+        }
         let prompt = format!(
             "Speak as {}. {} You saw the visitor do this: {}. They ask {}. Ask one short question about its meaning or when to use it, without claiming agreement.",
             scene.speaker, scene.disposition, json!(motion), json!(draft)

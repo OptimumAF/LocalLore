@@ -489,6 +489,13 @@
         max-height: min(calc(4lh + 1.36rem + 2px), 26dvh);
     }
 
+    /* While rereading an earlier turn, keep space for its text and the
+       return control. A longer draft scrolls inside the composer. */
+    .shell:is(.text-150, .text-200) .authored-reader
+        .reader-compose:focus-within:has(.reader-jump:not([hidden])) textarea {
+        max-height: calc(2lh + 1.36rem + 2px);
+    }
+
     /* A linked exchange can share the ready row. Alerts keep their own rows. */
     .shell:is(.text-150, .text-200) .authored-reader:has(.reader-turn-response [data-reader-source])
         .reader-compose:has(> .reader-model-line + .authored-reader-navigation

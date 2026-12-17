@@ -48,6 +48,8 @@ mod task_scope;
 mod two_part_question;
 #[path = "creator_decision_voice.rs"]
 mod decision_voice;
+#[path = "creator_free_voice.rs"]
+mod free_voice;
 #[path = "creator_trial_voice.rs"]
 mod trial_voice;
 #[path = "creator_visit_voice.rs"]
@@ -320,6 +322,20 @@ pub(crate) async fn creator_turn_voice_for_player(
                 };
                 return CreatorVoice::LocalModel {text,model_profile:profile,
                     presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
+            }
+            // Only a firsthand account with an unresolved interpretation
+            // is replaceable. Preserve attributed and negotiated accounts.
+            if let Some(motion) = context.firsthand_motion.as_deref() {
+                if let Some(text) = free_voice::gesture(context.speaker(), &context.speaking_style(),
+                    context.player_words(), motion, true, &mut |r|attempt.generate(r))
+                    .filter(|t|t.split_once(". ").is_some_and(|(_,ask)|context.ungrounded_prop(ask).is_none() && !context.addresses_self(ask)))
+                {
+                    if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                        return fallback(Fallback::Stale);
+                    }
+                    return CreatorVoice::LocalModel {text,model_profile:profile,
+                        presentation:None,suggested_lead:None,witnessed_event:Some(*source)};
+                }
             }
             // Give the speaker room to ask in their own voice. Only constrain a
             // retry if the first question strays from the witnessed exchange.
@@ -631,6 +647,25 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if locallore::engine::Engine::visible_player_action(&draft).is_none()
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial && !p.practical
+                && (!p.witnessed_reply || free_voice::recent_explanation(&scene).is_some())
+                && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind == locallore::engine::CreatorGameplayKind::Lead))
+            {
+                if let Some(text) = free_voice::meaning(&scene, &draft, &mut |r|attempt.generate(r)) {
+                    let label = "Discuss the meaning";
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             // Visibility questions can resemble a request for testimony.
             // The initial keyword preview can even read a hypothetical as
             // declining an offer. Only a validated physical condition plus

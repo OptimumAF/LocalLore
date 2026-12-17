@@ -181,6 +181,16 @@ fn explanation(text: &str) -> Option<&str> {
     .then_some(clause)
 }
 
+pub(super) fn recent_explanation(
+    scene: &locallore::host::creator_voice::WayfindingScene,
+) -> Option<&str> {
+    scene.last_shared_movement.as_ref()?;
+    scene
+        .shared_cue_context
+        .first()
+        .and_then(|s| explanation(s))
+}
+
 /// The explanation belongs to the player. A witness may quote it without
 /// treating the player's interpretation as a fact about a third party.
 pub(super) fn meaning(
@@ -191,6 +201,9 @@ pub(super) fn meaning(
     let has_motion = scene.last_shared_movement.is_some();
     let line = if has_motion && explanation(player).is_some() {
         let (_, part) = player.split_once(['.', '!'])?;
+        if player.matches('?').count() != 1 {
+            return None;
+        }
         let question = super::opening_question::question_for_speaker(&scene.speaker, part.trim())?;
         if !question
             .to_lowercase()
@@ -199,7 +212,7 @@ pub(super) fn meaning(
         {
             return None;
         }
-        let response=draft(&scene.speaker, &scene.disposition, player,
+        let response=draft(&scene.speaker, &scene.own_persona, player,
             "They just explained their gesture and asked you a question. Answer the question directly. Offer your view or a condition in one sentence. Leave the decision to them. No action has happened.", generate)?;
         let lower = response.to_lowercase();
         if scene.unsupported_object(player, &response).is_some()
@@ -238,16 +251,22 @@ pub(super) fn meaning(
         }
         // Stop at a change of audience. A witness of a gesture might
         // have missed the later private explanation.
-        let prior = scene
-            .shared_cue_context
-            .first()
-            .and_then(|s| explanation(s))
-            .filter(|_| has_motion);
+        let prior = recent_explanation(scene);
         let (fact,task)=match prior {
             Some(clause)=>(clause,"Ask them directly how you could help with that next time. Leave other people's wishes open."),
-            None=>("You do not have their explanation here.","Ask them to explain their signal to you. You do not know what it means. Do not guess."),
+            None=>("Your partner used a signal and asks you about its meaning. You are unsure.","Ask your partner what they meant by it. Speak to them as you. No third person."),
         };
-        let ask = follow(&scene.speaker, &scene.disposition, fact, task, generate)?;
+        let ask = follow(
+            &scene.speaker,
+            if prior.is_some() {
+                &scene.disposition
+            } else {
+                ""
+            },
+            fact,
+            task,
+            generate,
+        )?;
         if scene.unsupported_object(fact, &ask).is_some()
             || super::spoken_question::echoes_player(player, &ask)
         {

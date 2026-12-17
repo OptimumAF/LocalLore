@@ -622,7 +622,7 @@ pub(in super::super) fn answer(
             let quality = subject.split_whitespace().nth(1)?;
             for retry in [false, true] {
                 let prompt = if retry {
-                    format!("{subject} is {quality}. Show this through one brief physical action. Write one simple sentence.")
+                    format!("In a fairy tale, what surprising thing does {subject} do to impress a {partner}? Give it a physical action. Start with {subject} and a movement verb.")
                 } else {
                     format!("Tell a story about a {actor} and a {partner}. {cue}What does {subject} do that shows how {quality} it is? Write one vivid action in eight words. Start with {subject}.")
                 };

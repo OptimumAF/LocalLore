@@ -284,6 +284,56 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
     })
 }
 
+fn request_parts<'a>(line: &'a str, first: &str) -> Option<(&'a str, &'a str)> {
+    let request = line.strip_prefix(first)?.strip_prefix(", ")?;
+    let question = request
+        .strip_prefix("would you ")
+        .or_else(|| request.strip_prefix("could you "))?;
+    question.split_once('?')?.0.split_once(" while ")
+}
+
+// Rehearse the pickup without accepting for the invited person. Both sides
+// must have heard the request and the reply. Neither is a physical action.
+fn count_in(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (who, response) = scene.heard_invitation.as_ref()?;
+    let first = who.split_whitespace().next()?;
+    let (cue, picture) = request_parts(&scene.shared_improv.first()?.1, first)?;
+    if !scene.co_listeners.contains(who) || !response.starts_with("I'd rather listen first.") {
+        return None;
+    }
+    let terms = named_parties::tokens(draft);
+    if !terms
+        .iter()
+        .any(|w| ["timing", "beat", "rhythm", "cue", "tempo"].contains(&w.as_str()))
+        || !terms.iter().any(|w| {
+            ["show", "give", "set", "demonstrate", "try", "offer", "play"].contains(&w.as_str())
+        })
+        || terms
+            .iter()
+            .any(|w| ["not", "don", "never", "stop", "instead"].contains(&w.as_str()))
+    {
+        return None;
+    }
+    let options = [
+        format!("One, two, three… {first}, would you {cue} while {picture}?"),
+        format!("Slowly. One… two… {first}, could you {cue} while {picture}?"),
+    ];
+    choose_reply(
+        scene,
+        &format!(
+            "Your partner asked: {}. Choose a tempo and try the pickup.",
+            json!(response)
+        ),
+        draft,
+        &[&options[0], &options[1]],
+        generate,
+    )
+}
+
 fn invited(
     scene: &WayfindingScene,
     draft: &str,
@@ -291,13 +341,11 @@ fn invited(
 ) -> Option<String> {
     let (who, line) = scene.heard_invitation.as_ref()?;
     let first = scene.speaker.split_whitespace().next()?;
-    let request = line.strip_prefix(first)?.strip_prefix(", ")?;
-    let question = request
-        .strip_prefix("would you ")
-        .or_else(|| request.strip_prefix("could you "))?;
-    let (cue, image) = question.split_once('?')?.0.split_once(" while ")?;
-    let text = draft.to_lowercase();
-    let words = named_parties::tokens(&text);
+    let timing = ["One, two, three… ", "Slowly. One… two… "]
+        .iter()
+        .find_map(|p| line.strip_prefix(p));
+    let (cue, image) = request_parts(timing.unwrap_or(line), first)?;
+    let words = named_parties::tokens(draft);
     if !words.iter().any(|w| {
         [
             "part",
@@ -308,7 +356,7 @@ fn invited(
             "sound",
             "cue",
             "try",
-            "in",
+            "timing",
         ]
         .contains(&w.as_str())
             || cue.split_whitespace().any(|s| s == w)
@@ -331,7 +379,11 @@ fn invited(
             "{OFFER}I'll {cue}, quietly at first. {}.”",
             upper_first(&idea)
         ),
-        format!("I'd rather listen first. Can {name} show me the timing before I {cue}?"),
+        if timing.is_some() {
+            format!("I hear the beat now. I'd rather sit this one out. Go on without me, {name}.")
+        } else {
+            format!("I'd rather listen first. Can {name} show me the timing before I {cue}?")
+        },
     ];
     let raw=generate(Generation {
         role:Role::Director,
@@ -347,7 +399,9 @@ pub(in super::super::super) fn play(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    if let Some(reply) = invited(scene, draft, generate) {
+    if let Some(reply) =
+        count_in(scene, draft, generate).or_else(|| invited(scene, draft, generate))
+    {
         return Some(reply);
     }
     let Duet {

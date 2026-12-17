@@ -14,6 +14,7 @@ import type { CreatorTitle } from "./creator-library";
 import {
     creatorTurnVoiceKey,
     parseSavedCreatorTurnVoice,
+    voicesDecision,
     readCreatorTurnVoice,
     type CreatorSession,
     type CreatorTurnVoice,
@@ -329,11 +330,16 @@ export function AuthoredTurnControls({
     );
 }
 
-export function AuthoredEnding({ ending }: { ending: CreatorEndingValue }) {
+export function AuthoredEnding({ ending, voiced = false }: { ending: CreatorEndingValue; voiced?: boolean }) {
     return (
         <section className="reader-ending">
             <h2>{ending.title}</h2>
-            <ReaderVoice speaker="Narrator" text={ending.epilogue} />
+            {voiced ? (
+                <details>
+                    <summary>Read the story epilogue</summary>
+                    <p>{ending.epilogue}</p>
+                </details>
+            ) : <ReaderVoice speaker="Narrator" text={ending.epilogue} />}
         </section>
     );
 }
@@ -348,6 +354,7 @@ export function AuthoredResponse({
     title,
     interpreted,
     ending,
+    termComplete,
     replaceReply,
     disabled,
     onOpenProfile,
@@ -362,6 +369,7 @@ export function AuthoredResponse({
     title: CreatorTitle;
     interpreted: boolean;
     ending?: CreatorEndingValue;
+    termComplete: boolean;
     replaceReply: boolean;
     disabled: boolean;
     onOpenProfile: (opener: HTMLButtonElement) => void;
@@ -406,7 +414,7 @@ export function AuthoredResponse({
     if (outcome) directions.push("consequences");
     const variant =
         selected && directions.includes(selected.direction) ? selected : null;
-    const localVoice = exchange.witnessedAnswer
+    const localVoice = exchange.witnessedAnswer && !voicesDecision(originalVoice, exchange)
         ? undefined
         : (variant?.voice ?? originalVoice);
     const preferredDirection =
@@ -441,8 +449,8 @@ export function AuthoredResponse({
     }
     const original = reply(exchange.response);
     const voiceText =
-        !ending &&
         localVoice &&
+        (!ending || localVoice.provenance === "local_model") &&
         "text" in localVoice &&
         typeof localVoice.text === "string" &&
         !sameWords(exchange.response, localVoice.text)
@@ -490,6 +498,9 @@ export function AuthoredResponse({
     ) ? title.creator_rules?.advancement : undefined;
     const invitation = voiceText && !reaction && effects?.gameplay?.find(e =>
         e.title === "Invitation answered" && (e.kind === "agreed" || e.kind === "declined")
+    );
+    const assignment = voiceText && !reaction && effects?.gameplay?.find(e =>
+        e.title === "Assignment completed" || e.title === "Completed assignment"
     );
     const effort = lesson && title.creator_rules?.stats.find(s => s.id === lesson.effort_stat);
     const quietOutcome = emphasize && !trialMark && outcome && (
@@ -591,6 +602,12 @@ export function AuthoredResponse({
                 {!replyFirst && spoken}
                 {trialMark && <p className="reader-status">{trialMark.detail}</p>}
                 {invitation && <p className="reader-status">Invitation {invitation.kind === "agreed" ? "accepted" : "declined"}</p>}
+                {assignment && <p className="reader-status">
+                    {assignment.kind === "applied"
+                        ? [assignment.title, ...effects!.stats.map(change => change.phrase)].join(" · ")
+                        : "Already completed · No additional cost"}
+                </p>}
+                {termComplete && (invitation || assignment) && <p className="reader-status">Term complete</p>}
                 {lesson && effort && <>
                     <p className="reader-status">{lesson.ability} · Rank 1 · {lesson.assignment_place} · Costs 1 {effort.name} to use</p>
                     <p className="reader-status">Invitation from {speaker} · {lesson.invitation}</p>
@@ -643,7 +660,7 @@ export function AuthoredResponse({
                 {effects?.scenes?.map((scene) => (
                     <AuthoredScene key={scene.id} title={title} scene={scene} />
                 ))}
-                {ending && <AuthoredEnding ending={ending} />}
+                {ending && <AuthoredEnding ending={ending} voiced={!!voiceText && !reaction} />}
             </div>
             <AuthoredTurnControls
                 receiptLabel={

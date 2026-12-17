@@ -3,6 +3,7 @@ import {
     historyWords,
     creatorTurnVoiceKey,
     parseSavedCreatorTurnVoice,
+    voicesDecision,
 } from "./creator-play";
 import { getPlayerPreferenceEdit } from "./desktop-preferences";
 import type { Scope } from "./model";
@@ -234,13 +235,14 @@ export function ReaderTimeline({
             const words = historyWords(scope, player, turn);
             // Search the original reply. Regeneration does not create a witnessed
             // turn. Prefer the accepted line and never substitute a sibling's.
-            const reply = (terms.length || listener || addressed) && turn.reply && !turn.creator?.ending
-                ? turn.witnessedAnswer ?? parseSavedCreatorTurnVoice(
+            const voice = (terms.length || listener || addressed) && turn.reply
+                ? parseSavedCreatorTurnVoice(
                       getPlayerPreferenceEdit(
                           creatorTurnVoiceKey(scope, player, turn),
                       ).value,
-                  )?.text
+                  )
                 : undefined;
+            const reply = voicesDecision(voice, turn) ? voice?.text : turn.witnessedAnswer ?? voice?.text;
             return { turn, words, reply };
         })
         .filter(({ turn, words, reply }) => {

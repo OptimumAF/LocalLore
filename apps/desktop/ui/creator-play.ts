@@ -268,7 +268,7 @@ export type CreatorTurnVoice =
           provenance: "local_model";
           text: string;
           model_profile: string;
-          presentation?: "reaction";
+          presentation?: "reaction" | "decision_recall";
           suggested_lead?: string;
           witnessed_event?: number;
       }
@@ -314,7 +314,7 @@ function creatorTurnVoice(value: unknown): CreatorTurnVoice | undefined {
         typeof reply.model_profile !== "string" ||
         !profileId.test(reply.model_profile) ||
         (reply.suggested_lead !== undefined && !validVoiceText(reply.suggested_lead)) ||
-        (reply.presentation !== undefined && reply.presentation !== "reaction")
+        (reply.presentation !== undefined && reply.presentation !== "reaction" && reply.presentation !== "decision_recall")
     )
         return undefined;
     return {
@@ -566,6 +566,11 @@ export function parseSavedCreatorTurnVoice(value: string | null) {
     } catch {
         return undefined;
     }
+}
+
+export function voicesDecision(voice: CreatorTurnVoice | undefined, turn: CreatorExchange) {
+    return voice?.provenance === "local_model" && voice.presentation === "decision_recall"
+        && voice.witnessed_event !== undefined && voice.witnessed_event <= turn.before;
 }
 
 export function localReplyFailed(voice: CreatorTurnVoice): boolean {

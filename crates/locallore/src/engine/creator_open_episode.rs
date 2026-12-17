@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "creator_audience_play.rs"]
 mod participation;
+#[path = "creator_expressive_cue.rs"]
+pub(in crate::engine) mod expression;
 
 const PREFIX: &str = "Open scene: ";
 pub(in crate::engine) fn is_wire(text: &str) -> bool {
@@ -53,6 +55,7 @@ struct PersonalWords {
 #[serde(deny_unknown_fields)]
 struct Proposed {
     act: Act,
+    expressive_cue: Option<String>,
     audience_play: Option<String>,
     performed_clause: Option<String>,
     division: Option<work_division::Reading>,
@@ -665,7 +668,8 @@ fn parse(text: &str) -> Result<Proposed, Error> {
 
 pub(super) fn has_recorded_motion(wire: &str) -> bool {
     parse(wire).is_ok_and(|proposal| {
-        proposal.observation_comparison.is_some()
+        proposal.expressive_cue.is_some()
+            || proposal.observation_comparison.is_some()
             || proposal
                 .division
                 .is_some_and(|division| division.records_player_motion())
@@ -918,6 +922,9 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
+    if p.expressive_cue.is_some() {
+        return expression::accept(engine, state, speaker, audience, text, source, recipe);
+    }
     if p.audience_play.is_some() {
         return participation::accept(engine, state, speaker, audience, text, source, recipe);
     }

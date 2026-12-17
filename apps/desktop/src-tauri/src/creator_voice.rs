@@ -48,6 +48,8 @@ mod task_scope;
 mod two_part_question;
 #[path = "creator_decision_voice.rs"]
 mod decision_voice;
+#[path = "creator_cue_voice.rs"]
+mod cue_voice;
 #[path = "creator_audience_voice.rs"]
 mod audience_voice;
 #[path = "creator_free_voice.rs"]
@@ -666,6 +668,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if let Some(cue) = scene.expressive_cue.as_ref().filter(|_| original.as_ref()
+                .is_none_or(|p| !p.runs_trial && !p.practical))
+            {
+                let label="Respond to the performance";
+                if let Some(text)=cue_voice::respond(&scene.speaker,&scene.disposition,cue,&draft,|r|attempt.generate(r)) {
+                    let interpretation=locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
+                    ).is_some() {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             // Plain keyword preview may repeat a stat ending earned on a
             // prior assignment. Preview the specific stage action instead.
             if scene.audience_options.first().is_some_and(|(key,_)|

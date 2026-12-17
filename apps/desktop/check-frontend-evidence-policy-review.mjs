@@ -509,6 +509,8 @@ async function driver({
             TMP: PARENT_TEMP,
             LOCALLORE_CHECK_OUTPUT_DIR: OUT,
             LOCALLORE_CHECK_BUDGET_FILE: ADMISSION,
+            LOCALLORE_FEATURED_TITLE: "private-title",
+            LocalLore_Shelf_Titles: "private-shelf",
             ...env,
         },
         exitCode: 0,
@@ -1438,6 +1440,9 @@ function roster(r) {
     for (const call of r.nodeCalls) {
         assert.equal(call.command, process.execPath);
         assert.equal(call.options.shell, false);
+        assert.equal(call.options.windowsHide, true);
+        assert.equal(call.options.env.LOCALLORE_FEATURED_TITLE, undefined);
+        assert.equal(call.options.env.LocalLore_Shelf_Titles, undefined);
     }
 }
 test(
@@ -1908,8 +1913,9 @@ for (const [name, folder, file, start, suffixHash, prefix] of routes) {
 test("source", "build-script-unchanged", () => {
     assert.equal(
         sha(source["build.mjs"]),
-        // The production build also bundles component styles and local WebP artwork.
-        "a6979cb04c53134c87cc4c6eb535dc00494428412fd0920a5c30c2d95831ddc7",
+        // Reviewed through dccfc62f1. The edition loader normalizes title
+        // versions 1–4. Neither check mode inherits edition paths.
+        "c53a6a32ea83b8dd6f5ff1f3a20c3a279db0384bcdc0be34a7a5d7fa816bfb0a",
     );
 });
 test("source", "original-normal-bundle-exclusion-assertions-preserved", () => {

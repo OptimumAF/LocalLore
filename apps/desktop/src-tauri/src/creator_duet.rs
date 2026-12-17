@@ -436,12 +436,19 @@ fn same_picture(picture: &str, setting: &str, speaker: &str) -> bool {
         .eq_ignore_ascii_case(&expected)
 }
 
-fn request_parts<'a>(line: &'a str, first: &str) -> Option<(&'a str, &'a str)> {
+fn request_parts<'a>(line: &'a str, first: &str) -> Option<(&'a str, &'static str, &'a str)> {
     let request = line.strip_prefix(first)?.strip_prefix(", ")?;
     let question = request
         .strip_prefix("would you ")
         .or_else(|| request.strip_prefix("could you "))?;
-    question.split_once('?')?.0.split_once(" while ")
+    let body = question.split_once('?')?.0;
+    [" while ", " when ", " as "]
+        .into_iter()
+        .filter_map(|sep| {
+            body.split_once(sep)
+                .map(|(part, scene)| (part, sep.trim(), scene))
+        })
+        .min_by_key(|(part, _, _)| part.len())
 }
 
 // Rehearse the pickup without accepting for the invited person. Both sides
@@ -464,7 +471,8 @@ fn count_in(
         .find(|(_, (actor, _, _))| actor == &scene.speaker)
         .map(|(idx, (_, line, _))| (idx, line))?;
     let pickup = last.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
-    let (original, picture) = request_parts(pickup.map_or(last.as_str(), |(_, line)| line), first)?;
+    let (original, link, picture) =
+        request_parts(pickup.map_or(last.as_str(), |(_, line)| line), first)?;
     let (cue, accepted) = if let Some((part, image)) = offer_parts(response) {
         // A separate performance of the same sound is not an answer.
         // A revision must follow the listener's answer to this invitation.
@@ -531,13 +539,13 @@ fn count_in(
     } else if let Some((part, _)) = pickup {
         let count = sound(part);
         [
-            format!("{count}… {first}, would you {cue} while {picture}?"),
-            format!("Slowly. {count}… {first}, could you {cue} while {picture}?"),
+            format!("{count}… {first}, would you {cue} {link} {picture}?"),
+            format!("Slowly. {count}… {first}, could you {cue} {link} {picture}?"),
         ]
     } else {
         [
-            format!("One, two, three… {first}, would you {cue} while {picture}?"),
-            format!("Slowly. One… two… {first}, could you {cue} while {picture}?"),
+            format!("One, two, three… {first}, would you {cue} {link} {picture}?"),
+            format!("Slowly. One… two… {first}, could you {cue} {link} {picture}?"),
         ]
     };
     choose_reply(
@@ -565,7 +573,7 @@ fn invited(
         .find_map(|(who, line, _)| {
             let timing = line.rsplit_once("… ").map(|(_, s)| s);
             let proposal = line.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
-            let (cue, image) = request_parts(
+            let (cue, _, image) = request_parts(
                 timing.or_else(|| proposal.map(|(_, s)| s)).unwrap_or(line),
                 first,
             )?;

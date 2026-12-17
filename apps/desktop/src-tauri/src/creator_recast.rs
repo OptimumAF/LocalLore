@@ -36,23 +36,23 @@ fn swap(
             return None;
         }
         let (part, request) = line.strip_prefix("I'll ")?.split_once(". ")?;
-        let (old, image) = request_parts(request, mine)?;
+        let (old, _, image) = request_parts(request, mine)?;
         (old == cue && same_picture(image, picture, who)).then_some((who, part))
     })?;
     let other = stage_name(scene, who)?;
     let text = draft.to_ascii_lowercase();
-    let picture = [" when ", " as ", " while "]
+    let (link, picture) = [" when ", " as ", " while "]
         .iter()
         .find_map(|p| {
             let (_, tail) = text.split_once(p)?;
             let part = tail.split(['.', '?', '!']).next()?.trim();
-            (part.split_whitespace().count() >= 3 && clean(scene, part)).then_some(part)
+            (part.split_whitespace().count() >= 3 && clean(scene, part)).then_some((p.trim(), part))
         })
-        .unwrap_or_else(|| picture.trim_end_matches('.'));
+        .unwrap_or_else(|| ("while", picture.trim_end_matches('.')));
     let picture = picture.to_lowercase();
     let options = [
-        format!("I'll {pickup}. {other}, would you {cue} while {picture}?"),
-        format!("I'll {pickup}. {other}, could you {cue} while {picture}? It's your call."),
+        format!("I'll {pickup}. {other}, would you {cue} {link} {picture}?"),
+        format!("I'll {pickup}. {other}, could you {cue} {link} {picture}? It's your call."),
     ];
     choose_reply(scene,&format!("The player wants to trade parts. Your new cue is {}. Invite the other actor, who gets to decide.",json!(pickup)),draft,&[&options[0],&options[1]],generate)
 }
@@ -225,9 +225,9 @@ fn alternative(scene: &WayfindingScene, text: &str, old: &str) -> Option<String>
         other => other,
     };
     if [
-        "go", "move", "ask", "invite", "look", "perform", "counting", "tell", "do", "leave",
-        "check", "inspect", "use", "start", "wait", "be", "get", "bring", "return", "open",
-        "close",
+        "a", "an", "the", "our", "their", "another", "go", "move", "ask", "invite", "look",
+        "perform", "counting", "tell", "do", "leave", "check", "inspect", "use", "start", "wait",
+        "be", "get", "bring", "return", "open", "close",
     ]
     .contains(&verb)
     {

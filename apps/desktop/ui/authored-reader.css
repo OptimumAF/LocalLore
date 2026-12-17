@@ -551,6 +551,8 @@
 }
 .reader-timeline-list .timeline-exchange {
     display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
     gap: 0.3rem;
     width: 100%;
     text-align: left;

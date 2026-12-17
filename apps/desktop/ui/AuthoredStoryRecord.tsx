@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { playerWords } from "./creator-play";
+import { historyWords, playerWords } from "./creator-play";
 import type { CreatorTitle } from "./creator-library";
 import type {
     CreatorExchange,
@@ -257,7 +257,10 @@ export function AuthoredTurnReceipt({
     acceptedReply?: ReactNode;
 }) {
     const effects = exchange.creator;
-    const structured = exchange.input.startsWith("Open scene: {");
+    const structured =
+        exchange.input.startsWith("Open scene: {") ||
+        (exchange.input.startsWith("Share a firsthand account with ") &&
+            Boolean(exchange.interpretation?.original));
     const modelLabel = voice?.provenance === "local_model" && (
         voice.suggested_lead ? "Local model suggestion"
             : voice.presentation ? "Local model reaction" : "Local model dialogue"
@@ -377,10 +380,12 @@ export function AuthoredTurnReceipt({
 }
 
 export function AuthoredStoryRecord({
+    scope,
     history,
     title,
     onOpenExchange,
 }: {
+    scope: Scope;
     history: CreatorHistory | null;
     title: CreatorTitle;
     onOpenExchange: (boundary: number) => void;
@@ -541,7 +546,9 @@ export function AuthoredStoryRecord({
                             .map((exchange) => (
                                 <li key={exchange.id}>
                                     <div>
-                                        <strong>{exchange.input}</strong>
+                                        <strong>
+                                            {historyWords(scope, history.playerId, exchange)}
+                                        </strong>
                                         <GameplayRows exchange={exchange} />
                                     </div>
                                     {link(exchange.after)}

@@ -270,6 +270,9 @@ pub(super) fn speak(
         };
         prompt = format!("You are {}. {} I said {}. {} The {} stays at the {}. You haven't started. One spoken sentence in the future tense. No question.",context.speaker(),context.example_voice_direction(""),json!(context.player_words()),instruction,tool,site.unwrap_or_default());
     }
+    if plan.listening && plan.performed && plan.training.is_none() {
+        prompt.push_str(" The visitor is listening. Ask if they heard anything. You only know you made the attempt.");
+    }
     let opening = if plan.performed {
         "I (used|held|tried|kept|placed|set|put|worked with)"
     } else {
@@ -309,7 +312,9 @@ pub(super) fn speak(
             r"(Would you|Are you|Shall we|When would you|Do you) [^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
         )
     } else if let Some(view) = observer.filter(|s| literal(s)) {
-        let start = if plan.performed {
+        let start = if plan.performed && plan.listening {
+            "(what did you hear|could you hear|did you hear|how did it sound)"
+        } else if plan.performed {
             "(what (did|can|could) you|how (did|does)|did you notice)"
         } else {
             "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you signal)"
@@ -326,7 +331,18 @@ pub(super) fn speak(
         "to|for|while|and|until|with"
     };
     let method = plan.operation.to_lowercase();
-    let pattern = if plan.recalling {
+    let pattern = if plan.limits {
+        let view = observer
+            .filter(|s| literal(s))
+            .ok_or(Fallback::UnsupportedTurn)?;
+        if anchor.is_empty() {
+            return Err(Fallback::UnsupportedTurn);
+        }
+        prompt=format!("{} The visitor asks about an unperformed sound check. You cannot predict whether sound carries to the {}. Answer and invite their cue.",context.speaker(),view);
+        format!(
+            r"^I (can't tell|don't know|can't say) (whether|if) (the sound|it) (will carry|will reach|can travel) to the {view}[.] (Should I|Shall I|Can I) (try|use|test){anchor} (when you signal|on your cue|when you're ready)[?]$"
+        )
+    } else if plan.recalling {
         if anchor.is_empty() || method.is_empty() || !literal(&method) {
             return Err(Fallback::UnsupportedTurn);
         }
@@ -337,6 +353,30 @@ pub(super) fn speak(
     } else if waiting {
         format!(
             r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for your|for you to|until you|out for your) [^.!?\n]{{2,66}}[.]$"
+        )
+    } else if plan.listening && !anchor.is_empty() && site.is_some() {
+        let (verb, past, prep) = match method.split_whitespace().next() {
+            Some("rub") => ("rub", "rubbed", "along"),
+            Some("slide") => ("slide", "slid", "along"),
+            Some("brush") => ("brush", "brushed", "against"),
+            Some("tap") => ("tap", "tapped", "against"),
+            Some("knock") => ("knock", "knocked", "against"),
+            Some("drum") => ("drum", "drummed", "against"),
+            _ => return Err(Fallback::UnsupportedTurn),
+        };
+        let start = if plan.performed {
+            format!("I {past}")
+        } else {
+            format!("I('ll| will| can) {verb}")
+        };
+        let edge = if method.contains("its edge") {
+            "the edge of "
+        } else {
+            ""
+        };
+        let site = site.unwrap_or_default();
+        format!(
+            r"^{start} {edge}the {tool} (lightly|gently|softly) {prep} the {site}[.] {question}[?]$"
         )
     } else if observer.is_some() && !anchor.is_empty() && literal(&method) && !method.is_empty() {
         format!(r"^{opening}{anchor} to {method}[.] {question}[?]$")
@@ -414,6 +454,14 @@ fn grounded(text: &str, plan: &TrialVoice, waiting: bool) -> bool {
         ])
     {
         return false;
+    }
+    if plan.limits {
+        return plan
+            .player_position
+            .as_ref()
+            .is_some_and(|view| line.contains(&view.to_lowercase()))
+            && line.ends_with('?')
+            && has(&["can't tell", "don't know", "can't say"]);
     }
     if plan.recalling {
         return line.starts_with("i ")

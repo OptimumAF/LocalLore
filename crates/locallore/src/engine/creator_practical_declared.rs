@@ -606,6 +606,9 @@ fn asks_about_result(w: &[String], plan: &Plan) -> bool {
 pub(super) fn finding(plan: &Plan, n: &Participants<'_>) -> String {
     if let Some(view) = &plan.observer {
         let action = plan.declared.as_deref().unwrap_or_default().to_lowercase();
+        if n.recipe.contact_trials() && plan.destination.is_some() {
+            return format!("I used the {} at the {} to {action}. Did you hear anything from the {}?",plan.tool,plan.subject,view.position);
+        }
         return format!("From the {}, I used the {} to {}. That's the position I can describe. You watched from the {}. What did it look like from there?", plan.subject, plan.tool, action, view.position);
     }
     if let Some(change) = plan.comparison {

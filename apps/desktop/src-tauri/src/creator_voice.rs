@@ -639,7 +639,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 // A checked two-person plan has a place in the world already.
                 // Do not turn it into a fictional duet or a social aside.
                 let observers = p.last_effect.as_ref().is_some_and(|(e,_)| matches!(e.title.as_str(),
-                    "Observers agree on positions" | "Observers agree on a method" | "Observer changes position" | "Choose what to observe" | "Trial held" | "Trial set aside" | "Observer recalls position" | "Observer ready"));
+                    "Observers agree on positions" | "Observers agree on a method" | "Observer changes position" | "Choose what to observe" | "Trial held" | "Trial set aside" | "Listening check pending" | "Observer recalls position" | "Observer ready"));
                 if pending || observers || p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
                     return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
                 }

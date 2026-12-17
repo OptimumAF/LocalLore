@@ -447,6 +447,119 @@ fn offered_positions(
     Some((agreed, reply))
 }
 
+// A reversible contact check needs both the instrument's operator and
+// a fixture from this opening. Never infer a reading from the request.
+fn contact_setup(
+    n: &Participants<'_>,
+    w: &[String],
+    tool: &Tool,
+    p: &Plan,
+) -> Option<(String, String)> {
+    if !any(w, "sound noise ear hear listen audible listening echo")
+        || any(
+            w,
+            "if unless whether maybe or break tear cut burn damage smash hit hard force",
+        )
+        || any(w, "give hand lend return")
+    {
+        return None;
+    }
+    let (index, verb) = w.iter().enumerate().find(|(_, v)| {
+        matches!(
+            v.as_str(),
+            "rub" | "brush" | "tap" | "drum" | "knock" | "slide"
+        )
+    })?;
+    let lead = &w[..index];
+    if ![
+        "could you",
+        "would you",
+        "can you",
+        "will you",
+        "please",
+        "let s",
+    ]
+    .iter()
+    .any(|s| contains(lead, s))
+    {
+        return None;
+    }
+    let prep = w[index + 1..]
+        .iter()
+        .position(|s| matches!(s.as_str(), "on" | "against" | "across" | "along" | "over"))?
+        + index
+        + 1;
+    if !tool_named(&w[index + 1..prep], tool)
+        || !w[index + 1..prep].iter().all(|s| {
+            contains(&tokens(&tool.name), s)
+                || matches!(
+                    s.as_str(),
+                    "the"
+                        | "a"
+                        | "an"
+                        | "edge"
+                        | "of"
+                        | "your"
+                        | "its"
+                        | "gently"
+                        | "lightly"
+                        | "softly"
+                        | "once"
+                )
+        })
+    {
+        return None;
+    }
+    let mut surface = Vec::new();
+    for word in w[prep + 1..]
+        .iter()
+        .skip_while(|s| matches!(s.as_str(), "a" | "the" | "an"))
+        .take(4)
+    {
+        if !word.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        surface.push(word.as_str());
+        if matches!(
+            word.as_str(),
+            "rail"
+                | "wall"
+                | "floor"
+                | "door"
+                | "frame"
+                | "counter"
+                | "desk"
+                | "table"
+                | "workbench"
+                | "bench"
+                | "screen"
+                | "sill"
+                | "post"
+                | "board"
+                | "window"
+                | "pane"
+                | "step"
+                | "plank"
+                | "ledge"
+                | "gate"
+                | "bar"
+        ) {
+            let site = surface.join(" ");
+            let here = n.social.engine.current_fixture_scene(n.listener)?;
+            if !contains(&tokens(here), &site) || site == p.observer.as_ref()?.position {
+                return None;
+            }
+            let motion = if contains(w, "edge") {
+                format!("{verb} its edge lightly")
+            } else {
+                format!("{verb} lightly")
+            };
+            return Some((site, motion));
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn observer_trial(
     state: &mut CreatorState,
@@ -703,6 +816,37 @@ pub(in super::super) fn observer_trial(
         };
         let view = p.observer.as_ref().expect("filtered observer plan");
         let question = text.trim_end().ends_with('?');
+        if n.recipe.contact_trials() {
+            if let Some((site, motion)) = contact_setup(n, &w, tool, p) {
+                if !operator_has_tool(state, origin, n, tool) {
+                    return false;
+                }
+                let mut plan = p.clone();
+                plan.destination = Some(site.clone());
+                plan.subject = site;
+                plan.declared = Some(motion);
+                plan.source = source;
+                let reply = agreement(&plan, view);
+                state.practical.pending = Some(plan);
+                note(
+                    turn,
+                    K::Agreed,
+                    "Observers agree on a method",
+                    reply,
+                    source,
+                );
+                return true;
+            }
+            if p.destination.is_some()
+                && question
+                && any(&w, "hear sound audible noise")
+                && any(&w, "what if would could will")
+            {
+                let limits = format!("I haven't tried it at the {} yet. Only you can tell me whether the sound carries to the {}.",p.subject,view.position);
+                note(turn, K::Lead, "Listening check pending", limits, source);
+                return true;
+            }
+        }
         let selecting = n.recipe.shared_setup()
             && !any(&w, "if unless maybe whether or imagine later")
             && (contains(&w, "could you") || contains(&w, "would you") || contains(&w, "can we"));
@@ -722,6 +866,9 @@ pub(in super::super) fn observer_trial(
             {
                 let mut agreed = p.clone();
                 agreed.declared = Some(action.into());
+                if n.recipe.contact_trials() {
+                    agreed.destination = None;
+                }
                 agreed.source = source;
                 let reply = agreement(&agreed, view);
                 state.practical.pending = Some(agreed);
@@ -740,7 +887,16 @@ pub(in super::super) fn observer_trial(
                 .iter()
                 .position(|s| s == "i" || s == "me")
                 .map(|i| &w[i..]);
-            let changed = player_clause.filter(|c| observing(c)).and_then(position);
+            let changed = player_clause
+                .filter(|c| observing(c))
+                .and_then(position)
+                .filter(|site| {
+                    !n.recipe.contact_trials()
+                        || !matches!(
+                            site.as_str(),
+                            "here" | "there" | "my end" | "this end" | "this spot"
+                        )
+                });
             if let Some(new_place) = changed.filter(|place| place != &view.position) {
                 if other_scene(origin, n, &new_place) {
                     ask_for_relay(turn, source);

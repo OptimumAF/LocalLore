@@ -890,6 +890,75 @@ pub(super) fn directs_start(speaker: &str, draft: &str) -> bool {
         .is_some_and(target)
 }
 
+/// Split an explicit present action from an indirect question about its
+/// purpose. Never strip a condition on whether to act. The caller must
+/// preview the entire action again and require a named assignment receipt.
+pub(super) fn applied_for_information(draft: &str) -> Option<&str> {
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    if line.contains(['?', '.', ';', '\n', '"', '“', '”', ':']) {
+        return None;
+    }
+    let lower = line.to_ascii_lowercase();
+    if ![
+        "i use ",
+        "i apply ",
+        "i invoke ",
+        "i perform ",
+        "i try ",
+        "i test ",
+    ]
+    .iter()
+    .any(|s| lower.starts_with(s))
+    {
+        return None;
+    }
+    let (at, _) = lower.match_indices(" to ").find(|(at, _)| {
+        let rest = &lower[at + 4..];
+        [
+            "see ",
+            "check ",
+            "find ",
+            "tell ",
+            "determine ",
+            "learn ",
+            "discover ",
+            "decide ",
+            "figure out ",
+        ]
+        .iter()
+        .any(|p| rest.starts_with(p))
+    })?;
+    let purpose: Vec<_> = lower[at + 4..]
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if !purpose.iter().any(|w| {
+        matches!(
+            *w,
+            "which" | "what" | "whether" | "where" | "how" | "who" | "when" | "why"
+        )
+    }) || purpose.iter().any(|w| {
+        matches!(
+            *w,
+            "if" | "unless"
+                | "until"
+                | "after"
+                | "provided"
+                | "once"
+                | "later"
+                | "instead"
+                | "but"
+                | "and"
+                | "or"
+                | "before"
+                | "then"
+        )
+    }) {
+        return None;
+    }
+    Some(line[..at].trim_end())
+}
+
 // Trim only an affirmative or a direct address, retaining the entire
 // request including any qualifications for the ordinary engine preview.
 pub(super) fn lesson_request<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {

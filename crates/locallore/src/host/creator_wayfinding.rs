@@ -34,6 +34,10 @@ pub struct WayfindingScene {
     /// Never cross a receipt the whole current audience did not hear.
     #[serde(skip)]
     pub shared_cue_context: Vec<String>,
+    /// Count only speech newer than the most recent demonstration. It
+    /// must also be present in the uninterrupted shared audience window.
+    #[serde(skip)]
+    pub after_demonstration: usize,
     /// A method is still open for this operator and these listeners.
     #[serde(skip)]
     pub undecided_instrument: Option<String>,
@@ -936,6 +940,11 @@ impl Host {
                     Some(heard.then(|| (i.label.clone(), i.original.clone())))
                 })
                 .flatten(),
+            after_demonstration: engine.receipts().iter().rev().take(7)
+                .position(|r| r.events().iter().any(|event| shared(event)
+                    && matches!(event.outcome(), Effect::CreatorDialogue(fx)
+                        if fx.gameplay.iter().any(|g| g.demonstration.is_some()))))
+                .unwrap_or(0),
             shared_cue_context: engine
                 .receipts()
                 .iter()

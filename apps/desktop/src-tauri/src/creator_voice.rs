@@ -726,6 +726,27 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if !p.earns_ending && !p.witnessed_reply && p.last_effect.as_ref().is_none_or(|(e,_)|
                     matches!(e.kind,locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
                 {
+                    // A modal in the purpose of a performed skill can make
+                    // the full preview look like a lesson inquiry. Recheck
+                    // the action itself. The original stays on the receipt.
+                    if p.last_effect.as_ref().is_some_and(|(e,_)|e.title == "Lesson requirements") {
+                        if let Some(text) = trial_voice::applied_for_information(&draft) {
+                            let label = "Use the skill to investigate";
+                            let interpretation = locallore::contracts::DialogueInterpretation {
+                                original:draft.clone(), label:label.into(), model_profile:None
+                            };
+                            if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,text,Some(interpretation))
+                                .is_some_and(|r|r.last_effect.is_some_and(|(e,_)|matches!((e.title.as_str(),e.kind),
+                                    ("Assignment completed",locallore::engine::CreatorGameplayKind::Applied)
+                                    | ("Completed assignment",locallore::engine::CreatorGameplayKind::Lead))))
+                            {
+                                if !current() {return fallback(Fallback::Stale);}
+                                return CreatorInterpretation::Checked {
+                                    candidate: CreatorActionCandidate{text:text.into(),label:label.into()},
+                                };
+                            }
+                        }
+                    }
                     let lesson = trial_voice::lesson_request(&scene.speaker,&draft);
                     let start = trial_voice::directs_start(&scene.speaker,&draft);
                     let hypothetical = draft.trim().strip_suffix('?').is_some_and(|q|

@@ -141,7 +141,8 @@ fn terms(
     speaker: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, String, Option<String>)> {
-    if Engine::asks_about_past_work(draft, speaker)
+    if super::spoken_question::checks_shown_motion(draft)
+        || Engine::asks_about_past_work(draft, speaker)
         || super::spoken_question::asks_player_step(draft, speaker)
     {
         return None;

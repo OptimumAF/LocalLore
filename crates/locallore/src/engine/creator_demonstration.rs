@@ -656,6 +656,25 @@ fn literal_posture(sentence: &str) -> Option<String> {
     paired_relation(sentence, false, true, false)
 }
 
+// Retain visible modifiers without inferring the signal's meaning. Only
+// accept the same bounded body movements as a literal paired posture.
+fn qualified_posture(sentence: &str) -> Option<String> {
+    let parts = action_tokens(sentence)?;
+    let (_, rest) = parts.split_first()?;
+    let (speed, rest) = match rest {
+        [adverb, rest @ ..] if matches!(adverb.as_str(), "slowly" | "quickly" | "gently" | "deliberately") => (format!("{adverb} "), rest),
+        _ => (String::new(), rest),
+    };
+    let (hand, rest) = match rest {
+        [base @ .., on, which, hand]
+            if on == "on" && which == "one" && hand == "hand" && base.iter().any(|s| s=="fingers") => (" on one hand", base),
+        _ => ("", rest),
+    };
+    if hand.is_empty() && speed.is_empty() { return None; }
+    let plain = current_posture(&format!("I {}", rest.join(" ")))?;
+    Some(format!("you {speed}{}{hand}", plain.strip_prefix("you ")?))
+}
+
 fn current_posture(sentence: &str) -> Option<String> {
     paired_relation(sentence, false, true, true)
 }
@@ -1366,6 +1385,9 @@ impl Engine {
         physical_clauses(text, counted_gesture)
     }
     pub fn visible_player_action(text: &str) -> Option<String> {
+        Self::visible_unqualified(text).or_else(|| physical_clauses(text, qualified_posture))
+    }
+    fn visible_unqualified(text: &str) -> Option<String> {
         Self::contact_motion(text).or_else(|| {
             physical_with_speech(
                 text,
@@ -1384,8 +1406,10 @@ impl Engine {
         recipe: CreatorRecipe,
     ) -> Option<String> {
         if recipe.situated_advice() {
-            return if recipe.air_path() {
+            return if recipe.qualified_gestures() {
                 Self::visible_player_action(text)
+            } else if recipe.air_path() {
+                Self::visible_unqualified(text)
             } else if recipe.counted_contact() {
                 Self::contact_motion(text)
             } else if recipe.counted_references() {

@@ -1900,6 +1900,17 @@ pub(super) fn signal_response(
     Ok(format!("I saw that {motion}. {question}"))
 }
 
+pub(super) fn checks_shown_motion(draft: &str) -> bool {
+    let Some((_, question)) = draft.trim_end().strip_suffix('?').and_then(|s|s.rsplit_once(['.', '!', ';', '\n'])) else {
+        return false;
+    };
+    let q = question.trim().to_ascii_lowercase();
+    ["could you see ", "did you see ", "can you see ", "did you notice ", "could you spot "]
+        .iter()
+        .any(|start| q.strip_prefix(start).is_some_and(|s|matches!(s,"this"|"that"|"it"|"my gesture"|"the signal"|"my hand")))
+        && locallore::engine::Engine::visible_player_action(draft).is_some()
+}
+
 pub(super) fn respond_to_motion(
     scene: &WayfindingScene,
     draft: &str,
@@ -2075,6 +2086,22 @@ pub(super) fn respond_to_motion(
             "Discuss the cue",
             "Scene conversation",
         ));
+    }
+    if !surface_contact && checks_shown_motion(draft) {
+        let prompt = format!(
+            "Speak as {}. {} You saw the visitor do this: {}. They ask {}. Ask one short question about its meaning or when to use it, without claiming agreement.",
+            scene.speaker, scene.disposition, json!(motion), json!(draft)
+        );
+        let raw = generate(request(
+            Role::Narrator, prompt,
+            json!({"question":{"type":"string","pattern":r"^(What (does|would|should|do|did)|When (should|would|do)|How (should|do)) [^.!?\n]{3,60}[?]$"}}),
+            &["question"],
+        )).ok()?;
+        let answer:Value = serde_json::from_str(&raw).ok()?;
+        let question = answer["question"].as_str()?;
+        let line = format!("I saw that {motion}. {question}");
+        let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
+        return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
     }
     let mut prompt = if speech.contains('?') {
         format!(

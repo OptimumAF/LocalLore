@@ -680,13 +680,25 @@ impl OpeningAnswer<'_> {
                 "Speak as {speaker}. The visitor asks {}. Your observation is {}. Follow it with one practical question inviting them to try their proposed cue. Respect their constraints. Do not claim it works or say anyone saw it.",
                 json!(draft), json!(self.fact)
             );
+            // Anchor the proposed action, including any modifier such as
+            // a hand count. Only narrow the form for a short literal phrase.
+            let proposal = draft.split_once('?').and_then(|(_, p)| question_for_speaker(speaker,p))
+                .unwrap_or_default().to_lowercase();
+            let anchor = proposal.split_whitespace().skip(2).collect::<Vec<_>>().join(" ");
+            let pattern = if !anchor.is_empty() && anchor.len() <= 54
+                && anchor.chars().all(|c|c.is_ascii_alphabetic() || c==' ' || c=='-')
+            {
+                format!(r"^(Could you|Can you|Would you|Shall we|Could we|Can we) {anchor}( first| for me| now| once| so I can check| so I can see it|)[?]$")
+            } else {
+                r"^(Could you|Can you|Would you|Shall we|Could we|Can we) (try|show|test|give|use|demonstrate|practice) [^.!?\n]{3,82}[?]$".into()
+            };
             let raw = generate(Generation {
                 role: Role::Narrator,
                 prompt,
                 max_tokens: 76,
                 schema: Some(json!({
                     "type":"object","properties":{"question":{"type":"string",
-                        "pattern":r"^(Could you|Can you|Would you|Shall we|Could we|Can we) (try|show|test|give|use|demonstrate|practice) [^.!?\n]{3,82}[?]$"}},
+                        "pattern":pattern}},
                     "required":["question"],"additionalProperties":false
                 })),
             })?;

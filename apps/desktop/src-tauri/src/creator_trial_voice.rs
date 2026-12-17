@@ -1354,7 +1354,43 @@ pub(super) fn acknowledge(
             ),
         })?;
         let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
-        let line = reply["line"].as_str().unwrap_or("").trim();
+        let generated = reply["line"].as_str().unwrap_or("").trim();
+        // A complete thank-you can be followed by an unsolicited plan.
+        // Only keep it if it acknowledges candour, never attendance.
+        // Run the same attribution and fact checks on the spoken clause.
+        let thanks = (!accepted)
+            .then(|| generated.split_once(", but "))
+            .flatten()
+            .map(|(first, _)| first.trim())
+            .filter(|first| {
+                let words = first.to_lowercase();
+                ["thanks for ", "thank you for "]
+                    .iter()
+                    .any(|p| words.starts_with(p))
+                    && words.split_whitespace().any(|w| {
+                        matches!(
+                            w,
+                            "honest"
+                                | "honesty"
+                                | "candor"
+                                | "candour"
+                                | "direct"
+                                | "frank"
+                                | "straightforward"
+                                | "clear"
+                                | "openness"
+                        )
+                    })
+                    && !words.contains([',', ';'])
+                    && !words.split_whitespace().any(|w| {
+                        matches!(
+                            w,
+                            "coming" | "accepting" | "attending" | "agreeing" | "not" | "helping"
+                        )
+                    })
+            })
+            .map(|first| format!("{first}."));
+        let line = thanks.as_deref().unwrap_or(generated);
         let lower = line.to_lowercase().replace('’', "'");
         let has = |parts: &[&str]| parts.iter().any(|s| lower.contains(s));
         let contrary = if accepted {

@@ -252,9 +252,14 @@ pub(super) fn respond(
                 && has(&["sound", "sing", "add", "noise", "join", "hum"]))
                 || (has(&["stay", "keep", "remain"]) && has(&["quiet", "silent"]))
             {
-                let answer=speak("acknowledgment",format!("You are {speaker}. Your partner asks you to stay silent. Reply in first person, starting with I. Tell them you are happy to wait and watch."),&mut generate)
-                    .filter(|s|s.starts_with("I ")||s.starts_with("I’")||s.starts_with("I\'"))
-                    .or_else(||free_voice::follow(speaker,style,tail,"Ask when it will be your turn to join in.",&mut generate))?;
+                let answer = speak("reply", format!(
+                    "Your partner says {}. In your own words, agree to watch quietly without joining in. Start with I. One short line.",
+                    json!(tail)), &mut generate)
+                    .filter(|s| {
+                        let lower=s.to_lowercase();
+                        lower.starts_with('i') && ["quiet","watch","listen","turn","silent","wait","hold","stay","out","alone"].iter().any(|w|lower.contains(w))
+                    })
+                    .or_else(|| free_voice::follow(speaker,style,tail,"Ask when it will be your turn to join in.",&mut generate))?;
                 return Some(respond(format!("{stage} {answer}").trim()));
             }
             let task = if draft.contains('?') {

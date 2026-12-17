@@ -376,6 +376,51 @@ pub(in super::super) fn rethinking(draft: &str) -> bool {
     )
 }
 
+// Audition a prop from the shared opening or a character from the last
+// performance. The director still decides whether this is make-believe.
+fn staged_action<'a>(scene: &WayfindingScene, question: &'a str) -> Option<(&'a str, &'a str)> {
+    let action = ["what if we ", "how about we ", "what if i ", "could we "]
+        .iter()
+        .find_map(|p| question.strip_prefix(p))
+        .and_then(|idea| {
+            idea.strip_prefix("let ")
+                .or_else(|| idea.rsplit_once(" let ").map(|(_, a)| a))
+        });
+    // After hearing an invented line the player can revise it directly,
+    // without introducing the same character or performance again.
+    let prior = scene.shared_improv.first().map(|(_, line)| line.as_str());
+    let introduced = action.is_some();
+    let action = action.or_else(|| {
+        prior?;
+        question
+            .strip_prefix("what if ")
+            .or_else(|| question.strip_prefix("suppose "))
+    })?;
+    let mut words = action.split_whitespace();
+    let head = words.next()?;
+    let subject = match head {
+        "the" | "our" | "a" | "an" => words.next()?,
+        _ => head,
+    };
+    words.next()?;
+    if !(3..=30).contains(&subject.len())
+        || !subject.chars().all(char::is_alphabetic)
+        || matches!(
+            subject,
+            "you" | "she" | "him" | "her" | "they" | "them" | "someone" | "everyone"
+        )
+    {
+        return None;
+    }
+    let mentioned = |s: &str| named_parties::tokens(s).iter().any(|w| w == subject);
+    let known = prior.is_some_and(mentioned)
+        || (introduced && scene.opening_evidence.as_deref().is_some_and(mentioned));
+    let present = std::iter::once(&scene.speaker)
+        .chain(scene.present_helpers.iter())
+        .any(|who| mentioned(who));
+    (known && !present).then_some((subject, action))
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -451,38 +496,11 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
-    // A proposal can give a performer an unscripted action without any
-    // explicit request to "tell a story". Only audition it here if the
-    // subject is already in the shared scene and isn't a real companion.
-    let suggestion = if !draft.trim_end().ends_with('?') {
-        None
-    } else {
-        ["what if we ", "how about we ", "what if i ", "could we "]
-            .iter()
-            .find_map(|p| last_clause.strip_prefix(p))
-            .and_then(|idea| {
-                idea.strip_prefix("let ")
-                    .or_else(|| idea.rsplit_once(" let ").map(|(_, a)| a))
-            })
-            .and_then(|action| {
-                let mut words = action.split_whitespace();
-                let head = words.next()?;
-                let subject = match head {
-                    "the" | "our" | "a" | "an" => words.next()?,
-                    _ => head,
-                };
-                words.next()?;
-                let evidence = scene.opening_evidence.as_deref()?;
-                (subject.len() > 2
-                    && subject.len() <= 30
-                    && subject.chars().all(char::is_alphabetic)
-                    && named_parties::tokens(evidence).iter().any(|w| w == subject)
-                    && !std::iter::once(&scene.speaker)
-                        .chain(scene.present_helpers.iter())
-                        .any(|who| named_parties::tokens(who).iter().any(|w| w == subject)))
-                .then_some((subject, action))
-            })
-    };
+    let suggestion = draft
+        .trim_end()
+        .ends_with('?')
+        .then(|| staged_action(scene, last_clause))
+        .flatten();
     let parts = assigned_parts(&scene.shared_improv, draft, &mut generate);
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
@@ -575,7 +593,7 @@ pub(in super::super) fn answer(
         for direction in ["Make it vivid.", "Make it funny."] {
             let raw = generate(Generation {
                 role: Role::Narrator,
-                prompt: format!("A new scene proposed by the player: {}. Play it out. Let {action}. {direction} Write one short sentence showing the next movement.",json!(draft)),
+                prompt: format!("A new scene proposed by the player: {}. Play it out. Direction: {action}. {direction} Write one short sentence showing the next movement.",json!(draft)),
                 schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":format!(r#"^The {subject} [a-zA-Z,'’ -]{{6,144}}[.]$"#)}},"required":["reply"]})),
                 max_tokens: 95,
             }).ok()?;

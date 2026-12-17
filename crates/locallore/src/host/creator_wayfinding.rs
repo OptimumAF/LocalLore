@@ -93,6 +93,9 @@ pub struct WayfindingScene {
     pub present_helpers: Vec<String>,
     #[serde(skip)]
     pub visit_listeners: Vec<String>,
+    /// Names of the other current listeners. Presence alone does not grant a hearing.
+    #[serde(skip)]
+    pub co_listeners: Vec<String>,
     #[serde(skip)]
     pub question_for_me: Option<String>,
     pub props: Vec<(String, Vec<String>)>,
@@ -965,6 +968,10 @@ impl Host {
             exits,
             present_helpers,
             question_for_me,
+            co_listeners: listeners
+                .iter()
+                .filter_map(|id| engine.state().actors.get(id).map(|a| a.name.clone()))
+                .collect(),
             visit_listeners: if engine.visiting_companion(speaker) {
                 listeners
                     .iter()

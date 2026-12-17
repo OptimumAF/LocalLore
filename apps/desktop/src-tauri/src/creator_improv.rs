@@ -2,6 +2,9 @@
 //! anyone performed a task, heard a private aside or accepted another role.
 use super::*;
 
+#[path = "creator_duet.rs"]
+mod duet;
+
 const OFFER: &str = "How about this line? “";
 
 // Direction can refer to the character that spoke a line, even when
@@ -470,6 +473,9 @@ pub(in super::super) fn answer(
     }
     if chooses_time_passage(draft) || opening_question::after_topic_change(draft).is_some() {
         return None;
+    }
+    if let Some(take) = duet::play(scene, draft, &mut generate) {
+        return Some(take);
     }
     // A player can start a scene by putting words in a prop's mouth or
     // playing a part. Don't require a named literary form or a command.

@@ -76,6 +76,8 @@ fn voice_effect(
     };
     let prompt = if hum {
         format!("Hum a little wordless tune for {image}. Spell the melody in short and long humming sounds with pauses.")
+    } else if invitation.to_lowercase().contains("of your own") {
+        format!("Write a little rhythmic pattern in sound words for {image}. Spell out at least two beats. Just the sounds, no explanation.")
     } else {
         format!("For a live performance about {image}, your partner asks {}. Perform ONE sound effect out loud. Spell out the noises with rhythmic syllables. No description, just the sounds.",json!(invitation))
     };
@@ -250,8 +252,9 @@ pub(super) fn respond(
                 && has(&["sound", "sing", "add", "noise", "join", "hum"]))
                 || (has(&["stay", "keep", "remain"]) && has(&["quiet", "silent"]))
             {
-                let answer=speak("acknowledgment",format!("You are {speaker}. Your partner wants to perform alone this time. In one very short sentence, agree to wait quietly until invited."),&mut generate)
-                    .or_else(||free_voice::follow(speaker,style,tail,"Ask when you should come in.",&mut generate))?;
+                let answer=speak("acknowledgment",format!("You are {speaker}. Your partner asks you to stay silent. Reply in first person, starting with I. Tell them you are happy to wait and watch."),&mut generate)
+                    .filter(|s|s.starts_with("I ")||s.starts_with("I’")||s.starts_with("I\'"))
+                    .or_else(||free_voice::follow(speaker,style,tail,"Ask when it will be your turn to join in.",&mut generate))?;
                 return Some(respond(format!("{stage} {answer}").trim()));
             }
             let task = if draft.contains('?') {

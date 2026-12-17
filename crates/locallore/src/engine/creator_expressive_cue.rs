@@ -75,6 +75,13 @@ impl ExpressiveCue {
         ]) {
             return None;
         }
+        if any(&["i", "we", "they"])
+            && !lower.starts_with("and ask you ")
+            && !lower.contains("could you")
+            && !lower.contains("will you")
+        {
+            return None;
+        }
         let music = any(&[
             "sing",
             "hum",

@@ -109,15 +109,51 @@ fn recast_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]>
 // A role assignment survives an intervening line of prose. Walk only
 // performances the speaker and this audience actually shared, stopping
 // where the player started a different piece.
-fn assigned_parts(history: &[(String, String)], draft: &str) -> Option<[String; 2]> {
+fn assigned_parts(
+    history: &[(String, String)],
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<[String; 2]> {
     let (setup, line) = history.first()?;
     if let Some(parts) = recast_parts(setup, line, draft) {
         return Some(parts);
     }
-    if !swap_request(draft) {
+    let reversed = cast_from_history(history, true)?;
+    if swap_request(draft) {
+        return Some(reversed);
+    }
+    if !casting_question(draft) {
         return None;
     }
-    cast_from_history(history, true)
+    // Only let the director choose between the two witnessed fictional
+    // parts. A real delegation or a question about the cast can't do work.
+    let roles = cast_from_history(history, false)?;
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt: format!("In our made-up scene the two parts are {}. The player says {}. Do they want to try the characters in each other's parts? Choose swap if they suggest reversing these fictional roles. Choose other if they ask who played which role, change the subject, refuse a switch or assign real jobs.", json!(roles),json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"intent":{"enum":["swap","other"]}},"required":["intent"],"additionalProperties":false})),
+        max_tokens: 18,
+    }).ok()?;
+    let intent: Value = serde_json::from_str(&raw).ok()?;
+    (intent["intent"] == "swap").then_some(reversed)
+}
+
+fn casting_question(draft: &str) -> bool {
+    let words = named_parties::tokens(draft);
+    let has = |terms: &[&str]| words.iter().any(|s| terms.contains(&s.as_str()));
+    has(&[
+        "role",
+        "roles",
+        "part",
+        "parts",
+        "characters",
+        "cast",
+        "places",
+    ]) && has(&[
+        "other", "opposite", "switch", "trade", "reverse", "swap", "exchange", "each",
+    ]) && !has(&[
+        "not", "never", "don", "did", "who", "job", "jobs", "shift", "duty",
+    ])
 }
 
 fn cast_from_history(history: &[(String, String)], reverse: bool) -> Option<[String; 2]> {
@@ -194,7 +230,12 @@ fn read_cast(setup: &str, previous: &str, reverse: bool) -> Option<[String; 2]> 
     let (y, b) = part(second)?;
     // Ordinary prose also starts with "The". Only lift qualities the
     // player explicitly assigned, or repeat a prior swap.
-    if a == b || x == y || !(casting.contains(&x) && casting.contains(&y) || swap_request(setup)) {
+    if a == b
+        || x == y
+        || !(casting.contains(&x) && casting.contains(&y)
+            || swap_request(setup)
+            || casting_question(setup))
+    {
         return None;
     }
     let (x, y) = if reverse { (y, x) } else { (x, y) };
@@ -410,7 +451,7 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
-    let parts = assigned_parts(&scene.shared_improv, draft);
+    let parts = assigned_parts(&scene.shared_improv, draft, &mut generate);
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
             let story = named_parties::tokens(&format!("{setup} {line}"));

@@ -106,25 +106,73 @@ fn recast_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]>
     Some([format!("The {x} {a}"), format!("The {y} {b}")])
 }
 
-// Only exchange the parts of a witnessed two-sentence performance.
-// A request to trade real jobs has to go through the agreement path.
-fn swapped_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]> {
+// A role assignment survives an intervening line of prose. Walk only
+// performances the speaker and this audience actually shared, stopping
+// where the player started a different piece.
+fn assigned_parts(history: &[(String, String)], draft: &str) -> Option<[String; 2]> {
+    let (setup, line) = history.first()?;
+    if let Some(parts) = recast_parts(setup, line, draft) {
+        return Some(parts);
+    }
+    if !swap_request(draft) {
+        return None;
+    }
+    cast_from_history(history, true)
+}
+
+fn cast_from_history(history: &[(String, String)], reverse: bool) -> Option<[String; 2]> {
+    for (direction, spoken) in history {
+        if let Some(parts) = read_cast(direction, spoken, reverse) {
+            return Some(parts);
+        }
+        if !continues_piece(direction) {
+            break;
+        }
+    }
+    None
+}
+
+fn continues_piece(direction: &str) -> bool {
+    let words = named_parties::tokens(direction);
+    !words
+        .iter()
+        .any(|w| matches!(w.as_str(), "start" | "begin" | "restart"))
+        && !words.windows(2).any(|p| {
+            matches!(p[0].as_str(), "new" | "different" | "another")
+                && matches!(
+                    p[1].as_str(),
+                    "piece" | "scene" | "story" | "song" | "poem" | "tale"
+                )
+        })
+        && !direction.contains(['“', '"'])
+        && (creative_cue(direction, true) || direction.to_lowercase().starts_with("continue"))
+}
+
+fn swap_request(draft: &str) -> bool {
     let words = named_parties::tokens(draft);
     let cue = words.iter().map(String::as_str).collect::<Vec<_>>();
     let cue = match cue.as_slice() {
         ["can" | "could" | "would", "we" | "you", rest @ ..] | ["let", "s", rest @ ..] => rest,
         rest => rest,
     };
-    if !matches!(
+    let cue = cue.strip_prefix(&["please"]).unwrap_or(cue);
+    let cue = cue.strip_suffix(&["please"]).unwrap_or(cue);
+    matches!(
         cue,
         [
-            "switch" | "swap" | "reverse" | "trade",
+            "switch" | "swap" | "reverse" | "trade" | "exchange",
             "their" | "the",
             "roles" | "parts"
+        ] | [
+            "have" | "let",
+            "them",
+            "swap" | "switch" | "trade" | "exchange",
+            "roles" | "parts"
         ]
-    ) {
-        return None;
-    }
+    )
+}
+
+fn read_cast(setup: &str, previous: &str, reverse: bool) -> Option<[String; 2]> {
     let casting = named_parties::tokens(setup);
     let (first, second) = previous
         .strip_prefix(OFFER)?
@@ -146,16 +194,11 @@ fn swapped_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]
     let (y, b) = part(second)?;
     // Ordinary prose also starts with "The". Only lift qualities the
     // player explicitly assigned, or repeat a prior swap.
-    if a == b
-        || x == y
-        || !(casting.contains(&x) && casting.contains(&y)
-            || casting
-                .iter()
-                .any(|word| matches!(word.as_str(), "roles" | "parts")))
-    {
+    if a == b || x == y || !(casting.contains(&x) && casting.contains(&y) || swap_request(setup)) {
         return None;
     }
-    Some([format!("The {y} {a}"), format!("The {x} {b}")])
+    let (x, y) = if reverse { (y, x) } else { (x, y) };
+    Some([format!("The {x} {a}"), format!("The {y} {b}")])
 }
 
 fn creative_cue(draft: &str, ongoing: bool) -> bool {
@@ -297,7 +340,7 @@ pub(in super::super) fn answer(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prior = scene.shared_improv.as_ref();
+    let prior = scene.shared_improv.first();
     if needs_cue(scene, draft) {
         let request = draft.to_lowercase();
         if let Some((_, last)) = prior.filter(|_| {
@@ -367,9 +410,7 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
-    let parts = prior.and_then(|(setup, line)| {
-        recast_parts(setup, line, draft).or_else(|| swapped_parts(setup, line, draft))
-    });
+    let parts = assigned_parts(&scene.shared_improv, draft);
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
             let story = named_parties::tokens(&format!("{setup} {line}"));
@@ -524,7 +565,7 @@ pub(in super::super) fn answer(
             .any(|s| last_clause.starts_with(s));
     let setup = prior.map(|(setup, _)| setup);
     let prompt = if let Some([a, b]) = &parts {
-        format!("Write a tiny scene in two sentences. Original setup: {}. Direction: {}. First show {a} doing something. Then show {b} reacting. Start each sentence with the given subject. Use just one physical action per sentence, seven words each. No explanation.",json!(setup),json!(draft))
+        format!("Previous line: {}. Director: {}. Continue in two complete sentences. First show {a} doing one thing. Then show {b} reacting. Use one concrete action per sentence. Keep each under nine words.",json!(seed),json!(draft))
     } else if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
@@ -535,7 +576,12 @@ pub(in super::super) fn answer(
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Answer the direction in dialogue with one concrete, unexpected image. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
     } else {
-        format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
+        let roles = if continues_piece(draft) {
+            cast_from_history(&scene.shared_improv, false)
+        } else {
+            None
+        };
+        format!("Continue a piece of fiction. Established cast: {}. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(roles),json!(seed.unwrap_or(draft)),json!(direction))
     };
     for retry in [false, true] {
         let fixed;

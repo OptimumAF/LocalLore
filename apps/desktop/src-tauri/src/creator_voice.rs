@@ -1306,7 +1306,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && scene.division.is_none() && current_record.as_ref().is_none_or(|effect|
                     matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
             {
-                if let Some(text) = wayfinding::local_rehearsal(&scene,&draft,|r| attempt.generate(r)) {
+                if let Some(text) = wayfinding::joint_plan(&scene,&draft,|r| attempt.generate(r))
+                    .or_else(|| wayfinding::local_rehearsal(&scene,&draft,|r| attempt.generate(r))) {
                     let label = "Discuss a rehearsal here";
                     if current() && checked_answer(&text,label).is_some_and(|effect| effect.title == "Scene conversation") {
                         return CreatorInterpretation::LocalModel {

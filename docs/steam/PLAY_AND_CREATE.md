@@ -6,6 +6,8 @@ Extract your Windows candidate to a writable folder and open **LocalLore Desktop
 
 **Direct a scene.** Give a prop a voice, tell your scene partner who should play each part, or ask for a different version. Let the scene run for another line, swap the parts, or ask for the last line after a break. You can suggest a move for a prop and then give it a different action in your own words. You can pair a sound with an imagined action, change the image while keeping the sound, or invite another listener to play a part. Your speaker can take the opening beat and ask a listener to join in while the imaginary action unfolds. Ask them how they would do it. They can ask to hear the timing first. If you change your mind, suggest a different sound, keep the cue and replace the imaginary prop, or ask to trade parts. Give the other performer a chance to answer before you start. A performance is something the listeners heard. It does not move an object or finish a job.
 
+**Try another method.** You can ask about trying a method and set a condition in the same message. Discussing how to do it leaves the actual work open.
+
 **Invite someone along.** Ask whether they want to come. Once they agree, tell the reader where you’re going and who’s coming. A name or a short place name can work when it identifies one destination. If you include what you want to do there, check the arrival draft. Getting there leaves the next step up to you.
 
 Invite someone to walk with you by addressing them directly. Other listeners can hear their decision. Only the person you ask can accept the visit. You still decide when and where to go.

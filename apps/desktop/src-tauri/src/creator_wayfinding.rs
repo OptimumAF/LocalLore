@@ -340,6 +340,148 @@ pub(super) fn discuss_limits(
     )
 }
 
+// Consider the actual question even when the last sentence is a condition.
+pub(super) fn joint_question(question: &str) -> bool {
+    tokens(question).windows(2).any(|w| {
+        ["can", "could", "should", "shall", "may", "might"].contains(&w[0].as_str()) && w[1] == "we"
+    })
+}
+
+pub(super) fn joint_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lower = draft.to_lowercase().replace('’', "'");
+    let (before, after) = lower.trim().split_once('?')?;
+    let (question, constraint) = if after.trim().is_empty() {
+        let (first, last) = before.rsplit_once(['.', '!', '\n'])?;
+        (last.trim(), first.trim())
+    } else {
+        (before.trim(), after.trim().trim_end_matches('.'))
+    };
+    if !joint_question(question)
+        || constraint.contains(['?', '!', ';', '.', '\n', '"', '“', '”'])
+        || constraint.len() > 106
+    {
+        return None;
+    }
+    let request = tokens(question);
+    let has = |list: &[&str]| request.iter().any(|w| list.contains(&w.as_str()));
+    if !has(&[
+        "try", "test", "start", "attempt", "practice", "rehearse", "begin", "way", "idea", "plan",
+        "method", "approach",
+    ]) || has(&[
+        "imagine",
+        "pretend",
+        "invent",
+        "fictional",
+        "imaginary",
+        "not",
+        "never",
+        "instead",
+        "travel",
+        "visit",
+        "go",
+        "invite",
+    ]) {
+        return None;
+    }
+    let limit = [
+        "we can ",
+        "we could ",
+        "we should ",
+        "let's ",
+        "i'd like us to ",
+    ]
+    .iter()
+    .find_map(|p| constraint.strip_prefix(p))?;
+    let terms = tokens(limit);
+    if terms.len() < 2
+        || terms.iter().any(|s| {
+            [
+                "my", "your", "you", "me", "i", "instead", "then", "promise", "give", "take",
+                "ask", "sign", "not", "never", "don't",
+            ]
+            .contains(&s.as_str())
+        })
+    {
+        return None;
+    }
+    let mut anchors = tokens(&format!(
+        "{} {} {} {}",
+        draft,
+        scene.here,
+        scene.recent.join(" "),
+        scene.opening_evidence.as_deref().unwrap_or_default()
+    ));
+    anchors.retain(|w| {
+        w.len() > 3
+            && ![
+                "this", "first", "could", "would", "your", "want", "then", "what", "with", "that",
+                "from", "like", "here", "them", "when", "should", "have", "there", "before",
+                "both", "some", "will", "about", "into", "time", "make", "keep", "leave",
+            ]
+            .contains(&w.as_str())
+    });
+    let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{"reply":{"type":"string","pattern":r"^(I'd |We could |Let's |Could we |Can we |What if we |Would you |I'd rather )[A-Za-z][^.!?\n]{8,107}[.?]$"}}});
+    for steer in [
+        "Suggest one specific first step.",
+        "Ask for the detail you need to try it.",
+    ] {
+        let raw=generate(Generation {
+            role:Role::Narrator, max_tokens:75, schema:Some(schema.clone()),
+            prompt:format!("You are {}. {}. Shared scene {}. Recent talk {}. The player asks {}. You propose to {}. {} Use a concrete thing already in the scene. Speak as yourself. Do not repeat the condition, decide for anyone or imply anything is done.",scene.speaker,scene.disposition,json!(scene.opening_evidence),json!(scene.recent),json!(question),json!(limit),steer)
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let line = parsed["reply"].as_str()?.trim();
+        let words = tokens(line);
+        if !words.iter().any(|w| anchors.contains(w))
+            || words.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "already"
+                        | "promised"
+                        | "agreed"
+                        | "did"
+                        | "saw"
+                        | "gave"
+                        | "heard"
+                        | "decided"
+                        | "signed"
+                        | "remember"
+                )
+            })
+            || scene.present_helpers.iter().any(|person| {
+                person
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| words.contains(&first.to_lowercase()))
+            })
+            || line.to_lowercase().contains(limit)
+            || scene.assigns_self_as_other(line)
+            || line.contains(['*', '"', ':', '“', '”'])
+        {
+            continue;
+        }
+        let line = format!("Let's {limit}. {line}");
+        return Some(format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        ));
+    }
+    choose_response(
+        scene,
+        draft,
+        &[
+            format!("We could {limit}. How will we know when to stop?"),
+            format!("Let's {limit}. Can I show you the first step before we commit?"),
+        ],
+        "Discuss a shared method under this condition.",
+        generate,
+    )
+}
+
 /// A request to rehearse with a local tool is not permission to recruit
 /// a traveling companion, spend anything or perform the trial.
 pub(super) fn local_rehearsal(

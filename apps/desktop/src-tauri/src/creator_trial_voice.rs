@@ -58,9 +58,9 @@ pub(super) fn speak(
         )
     } else if let Some(view) = observer.filter(|s| literal(s)) {
         let start = if plan.performed {
-            "(what (did|can|could) you|how (did|does)|did you|could you)"
+            "(what (did|can|could) you|how (did|does)|did you see|did you notice|could you see)"
         } else {
-            "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you)"
+            "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you signal)"
         };
         format!(r"From the {view}, {start}[^.!?\n]{{2,60}}")
     } else {
@@ -122,6 +122,9 @@ fn grounded(text: &str, plan: &TrialVoice) -> bool {
             "i found",
             "i measured",
             "i learned",
+            "what i saw",
+            "what i heard",
+            "where we need to go",
             "we proved",
             "confirmed",
             "it worked",
@@ -324,23 +327,32 @@ pub(super) fn teach(
     skill: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
-    let raw = generate(Generation {
-        role:Role::Narrator,max_tokens:75,
-        prompt:format!("You are {}. {} You have just taught {}. The student asked: {}. Give one practical tip for their next try, addressing what they want to practice. Just speak to them. No new facts, promises, scores or results.",context.speaker(),context.example_voice_direction(""),json!(skill),json!(context.player_words())),
-        schema:Some(json!({"type":"object","properties":{"tip":{"type":"string","pattern":r"^(Try |Keep |Let |Remember |When you |Next time|Start |Look |Feel |Take |Use |If you |Watch |Listen |Practice |Go |Focus |Give |Trust |Hold )[^.!?\n]{8,116}[.!]$"}},"required":["tip"],"additionalProperties":false})),
-    })?;
-    let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
-    reply["tip"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| {
-            s.ends_with(['.', '!'])
-                && s.len() <= 180
-                && !s.chars().any(|c| c.is_control() || c.is_numeric())
-                && !s.contains(['*', '[', ']', '<', '>'])
-                && !super::spoken_question::echoes_player(context.player_words(), s)
-                && context.ungrounded_prop(s).is_none()
-        })
-        .map(str::to_owned)
-        .ok_or(Fallback::WordingRejected)
+    let mut prompt = format!(
+        "You are {}. {} The student says {}. You taught them {}. In one short sentence coach them on what to notice on their next attempt. Talk to them as you. No new objects, claims or scores.",
+        context.speaker(), context.example_voice_direction(""), json!(context.player_words()), json!(skill)
+    );
+    for _ in 0..2 {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 75,
+            prompt: prompt.clone(),
+            schema: Some(
+                json!({"type":"object","properties":{"tip":{"type":"string","pattern":r"^(Try |Keep |Let |Remember |When you |Next time|Start |Look |Feel |Take |Use |If you |Watch |Listen |Practice |Go |Focus |Give |Trust |Hold )[^.!?\n]{8,106}[.!]$"}},"required":["tip"],"additionalProperties":false}),
+            ),
+        })?;
+        let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+        let tip = reply["tip"].as_str().unwrap_or("").trim();
+        if tip.ends_with(['.', '!'])
+            && tip.len() <= 180
+            && !tip.chars().any(|c| c.is_control() || c.is_numeric())
+            && !tip.contains(['*', '[', ']', '<', '>'])
+            && !tip.to_lowercase().contains(" i ")
+            && context.ungrounded_prop(tip).is_none()
+            && !super::spoken_question::echoes_player(context.player_words(), tip)
+        {
+            return Ok(tip.into());
+        }
+        prompt = format!("Give a beginner one piece of advice about practicing {}. Tell them how to make the same movement a second time. Use one very short sentence.",json!(skill));
+    }
+    Err(Fallback::WordingRejected)
 }

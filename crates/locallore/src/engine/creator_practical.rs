@@ -1867,7 +1867,69 @@ fn p_is_known(plan: &Plan, n: &Participants<'_>) -> bool {
         && n.social.audience.is_subset(&plan.audience)
 }
 
+/// A description for presentation only. Unlike PracticalUse, this also
+/// represents plans that have not been run and is never written to history.
+pub(crate) struct TrialSetup<'a> {
+    pub tool: &'a str,
+    pub operation: &'a str,
+    pub site: Option<&'a str>,
+    pub observer: Option<&'a str>,
+    pub performed: bool,
+}
+
 impl CreatorState {
+    pub(crate) fn trial_setup(
+        &self,
+        effect: &CreatorGameplayEffect,
+        location: &str,
+        speaker: &str,
+        player: &str,
+        audience: &BTreeSet<String>,
+    ) -> Option<TrialSetup<'_>> {
+        use CreatorGameplayKind as K;
+        let performed = effect.kind == K::Performed;
+        let plan = match (effect.kind, effect.title.as_str()) {
+            (K::Performed, _) if effect.practical.is_some() => {
+                let work = self.practical.finished.last()?;
+                if work.source != effect.source {
+                    return None;
+                }
+                &work.plan
+            }
+            // A revision retains the original proposal's source. The current
+            // witnessed effect establishes that it was amended on THIS turn.
+            (
+                K::Agreed,
+                "Trial agreed"
+                | "Observers agree on positions"
+                | "Observers agree on a method"
+                | "Observer changes position",
+            )
+            | (K::Proposed, "Supervised trial offered")
+            | (K::Lead, "Awaiting the cue" | "Observer ready" | "Trial held") => {
+                self.practical.pending.as_ref()?
+            }
+            _ => return None,
+        };
+        if plan.method != Method::Declared
+            || !plan.approved
+            || plan.operator != speaker
+            || plan.location != location
+            || !audience.is_subset(&plan.audience)
+            || plan.comparison.is_some()
+            || plan.observer.as_ref().is_some_and(|v| v.actor != player)
+        {
+            return None;
+        }
+        Some(TrialSetup {
+            tool: &plan.tool,
+            operation: plan.declared.as_deref()?,
+            site: plan.revised.then_some(&plan.subject),
+            observer: plan.observer.as_ref().map(|v| v.position.as_str()),
+            performed,
+        })
+    }
+
     pub(super) fn set_aside_practical_work(&mut self) {
         self.practical.pending = None;
     }

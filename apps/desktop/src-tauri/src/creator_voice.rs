@@ -46,6 +46,8 @@ mod spoken_question;
 mod task_scope;
 #[path = "creator_two_part_question.rs"]
 mod two_part_question;
+#[path = "creator_trial_voice.rs"]
+mod trial_voice;
 #[path = "creator_visit_voice.rs"]
 mod visit_voice;
 #[path = "creator_wayfinding.rs"]
@@ -345,6 +347,19 @@ pub(crate) async fn creator_turn_voice_for_player(
         }
         if context.sourced_account || context.has_course_outcome() {
             return CreatorVoice::AuthoredFallback {reason:Fallback::RuleResponse,text:None,witnessed_event:context.remembered_event()};
+        }
+        if let Some(plan) = &context.trial_setup {
+            let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
+            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+            let generated = trial_voice::speak(&context, plan, |request| attempt.generate(request));
+            if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            return match generated {
+                Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile, presentation:None,
+                    suggested_lead:None, witnessed_event:context.remembered_event() },
+                Err(reason) => fallback(reason, None),
+            };
         }
         if let Some(evidence) = &context.checked_trial {
             // The accepted physical outcome is already visible. Let the model

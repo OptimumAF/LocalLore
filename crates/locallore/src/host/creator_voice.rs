@@ -111,6 +111,15 @@ fn allows_opening_voice(receipt: &Receipt) -> bool {
 }
 
 #[derive(Serialize)]
+pub struct TrialVoice {
+    pub tool: String,
+    pub operation: String,
+    pub speaker_position: Option<String>,
+    pub player_position: Option<String>,
+    pub performed: bool,
+}
+
+#[derive(Serialize)]
 pub struct CreatorVoiceContext {
     #[serde(skip)]
     opening_voice_eligible: bool,
@@ -141,6 +150,8 @@ pub struct CreatorVoiceContext {
     pub witnessed_motion: Option<(u64, String)>,
     #[serde(skip)]
     pub witnessed_signal: Option<String>,
+    #[serde(skip)]
+    pub trial_setup: Option<TrialVoice>,
     #[serde(skip)]
     pub checked_trial: Option<String>,
     #[serde(flatten)]
@@ -2214,6 +2225,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut sourced_account = false;
     let mut witnessed_motion = None;
     let mut witnessed_signal = None;
+    let mut trial_setup = None;
     let mut checked_trial = None;
     let mut protected = false;
     let mut authored_response = false;
@@ -2238,6 +2250,25 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             // Voice-only recovery can use this turn's one visible action. Never
             // derive a witnessed fact from uncommitted words or another audience.
             if let [action] = effects.gameplay.as_slice() {
+                if action.source == event.sequence()
+                    && action.detail == reply.text
+                    && effects.notes.is_empty()
+                    && effects.scenes.is_empty()
+                    && effects.stats.is_empty()
+                {
+                    trial_setup = engine.state().creator.as_ref().and_then(|creator| {
+                        let location = &engine.state().actors.get(speaker)?.location;
+                        let plan =
+                            creator.trial_setup(action, location, speaker, player, audience)?;
+                        Some(TrialVoice {
+                            tool: plan.tool.into(),
+                            operation: plan.operation.into(),
+                            speaker_position: plan.site.map(str::to_owned),
+                            player_position: plan.observer.map(str::to_owned),
+                            performed: plan.performed,
+                        })
+                    });
+                }
                 if action.title == "Visible demonstration" && !text.contains('?') {
                     witnessed_signal = Engine::counted_player_signal(text)
                         .filter(|motion| action.demonstration.as_ref() == Some(motion));
@@ -2520,6 +2551,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         sourced_account,
         witnessed_motion,
         witnessed_signal,
+        trial_setup,
         checked_trial,
         comparison_exchange,
         observer_account_source,

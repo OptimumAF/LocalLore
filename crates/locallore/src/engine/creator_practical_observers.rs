@@ -617,49 +617,21 @@ fn contact_setup(
 
 fn choice_of_surface(w: &[String], offer: &ContactOffer) -> bool {
     let last = offer.site.split_whitespace().last().unwrap_or("");
-    (contains(w, last)
+    let affirmative = contains(w, last)
         || any(w, "yes okay ok sure fine agreed")
-        || contains(w, "that works")
-        || contains(w, "try it")
-        || contains(w, "go ahead"))
-        && w.iter().all(|word| {
-            contains(&tokens(&offer.site), word)
-                || matches!(
-                    word.as_str(),
-                    "the"
-                        | "on"
-                        | "it"
-                        | "that"
-                        | "yes"
-                        | "please"
-                        | "okay"
-                        | "ok"
-                        | "sure"
-                        | "fine"
-                        | "works"
-                        | "agreed"
-                        | "try"
-                        | "is"
-                        | "use"
-                        | "go"
-                        | "ahead"
-                        | "instead"
-                        | "then"
-                        | "let"
-                        | "s"
-                        | "do"
-                        | "there"
-                        | "with"
-                        | "now"
-                        | "sounds"
-                        | "good"
-                        | "will"
-                        | "and"
-                        | "i"
-                        | "m"
-                        | "ready"
-                )
-        })
+        || [
+            "that works",
+            "try it",
+            "go ahead",
+            "sounds good",
+            "let s do it",
+        ]
+        .iter()
+        .any(|s| contains(w, s));
+    // Only a short standalone decision. A fresh instruction or qualification
+    // must not be discarded because it contains a word of assent.
+    affirmative && w.iter().all(|word|contains(&tokens(&offer.site),word) ||
+        "the on it that yes please okay ok sure fine works agreed try is use go ahead instead then let s do there with now sounds good will and i m ready".split_whitespace().any(|part|part==word))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -678,6 +650,46 @@ pub(in super::super) fn observer_trial(
         return true;
     }
     let w = tokens(text);
+    if n.recipe.contact_offers() && !text.contains(['“', '"']) {
+        if let Some((p, o)) = state
+            .practical
+            .pending
+            .as_ref()
+            .zip(state.practical.offer.as_ref())
+            .filter(|(p, o)| p.source == o.source && p_is_known(p, n))
+        {
+            let site = &o.site;
+            if text.trim_end().ends_with('?')
+                && any(&w, "sound hear noise audible carry echo")
+                && any(&w, "what will would could can do might")
+                && !any(&w, "against along instead")
+            {
+                let view = &p.observer.as_ref().expect("contact offer").position;
+                note(turn,K::Lead,"Listening check pending",format!("I can't know whether it will carry from the {site} to the {view}. Do you want to try it?"),source);
+                return true;
+            }
+            let decline = starts(&w, &["no"])
+                || contains(&w, "leave it alone")
+                || (contains(&w, site) && (negated(&w, n.recipe) || contains(&w, "alone")));
+            if decline
+                && !text.contains('?')
+                && !any(
+                    &w,
+                    "if unless instead later yet wait until before while after",
+                )
+            {
+                state.practical.offer = None;
+                note(
+                    turn,
+                    K::Lead,
+                    "Contact alternative declined",
+                    "I'll leave that surface alone. What else would you like to try?".into(),
+                    source,
+                );
+                return true;
+            }
+        }
+    }
     if n.recipe.shared_setup()
         && !text.contains('?')
         && !text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
@@ -924,7 +936,22 @@ pub(in super::super) fn observer_trial(
                 .offer
                 .as_ref()
                 .filter(|o| o.source == p.source);
-            let accepting = offer.filter(|o| !question && choice_of_surface(&w, o));
+            let pausing = !question
+                && offer.is_some()
+                && [
+                    "give me a second",
+                    "give me a moment",
+                    "give me a minute",
+                    "one moment",
+                    "just a moment",
+                ]
+                .iter()
+                .any(|s| contains(&w, s));
+            let accepting = offer.filter(|o| {
+                !question
+                    && (choice_of_surface(&w, o)
+                        || pausing && (contains(&w, "i like") || any(&w, "yes okay sure")))
+            });
             if let Some(ContactRequest {
                 site,
                 motion,
@@ -962,6 +989,17 @@ pub(in super::super) fn observer_trial(
                 plan.subject = site;
                 plan.declared = Some(motion);
                 plan.source = source;
+                if accepting.is_some() && pausing {
+                    state.practical.pending = Some(plan);
+                    note(
+                        turn,
+                        K::Lead,
+                        "Trial held",
+                        "I'll wait for you to signal.".into(),
+                        source,
+                    );
+                    return true;
+                }
                 if accepting.is_some() && (contains(&w, "go ahead") || any(&w, "now")) {
                     finish(state, n, sources, tool, plan, source, turn);
                     return true;
@@ -973,6 +1011,16 @@ pub(in super::super) fn observer_trial(
                     K::Agreed,
                     "Observers agree on a method",
                     reply,
+                    source,
+                );
+                return true;
+            }
+            if pausing {
+                note(
+                    turn,
+                    K::Lead,
+                    "Trial held",
+                    "I'll wait for you to decide.".into(),
                     source,
                 );
                 return true;
@@ -1031,6 +1079,14 @@ pub(in super::super) fn observer_trial(
                 .filter(|c| observing(c))
                 .and_then(position)
                 .filter(|site| {
+                    if n.recipe.contact_offers()
+                        && any(
+                            &tokens(site),
+                            "listen watch hear see check think try wait start decide",
+                        )
+                    {
+                        return false;
+                    }
                     !n.recipe.contact_trials()
                         || !matches!(
                             site.as_str(),

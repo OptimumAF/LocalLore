@@ -2040,6 +2040,7 @@ impl CreatorState {
                 | "Observer ready"
                 | "Trial held"
                 | "Choose what to observe"
+                | "Contact alternative declined"
                 | "Listening check pending",
             ) => self.practical.pending.as_ref()?,
             _ => return None,
@@ -2055,13 +2056,16 @@ impl CreatorState {
             return None;
         }
         let offer = self.practical.offer.as_ref().filter(|o| {
-            effect.title == "Contact alternative"
-                && o.source == plan.source
-                && effect.source == o.source
+            matches!(
+                effect.title.as_str(),
+                "Contact alternative" | "Listening check pending" | "Trial held"
+            ) && o.source == plan.source
         });
         Some(TrialSetup {
             tool: &plan.tool,
-            unavailable: offer.map(|o| o.missing.as_str()),
+            unavailable: offer
+                .filter(|_| effect.title == "Contact alternative")
+                .map(|o| o.missing.as_str()),
             operation: offer
                 .map(|o| o.motion.as_str())
                 .or(plan.declared.as_deref()),

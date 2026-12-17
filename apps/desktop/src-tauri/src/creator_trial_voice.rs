@@ -4,6 +4,75 @@ use super::{CreatorVoiceContext, Fallback, Generation, Role};
 use locallore::host::creator_voice::TrialVoice;
 use serde_json::{json, Value};
 
+/// A novel description can suggest a reversible movement, never a result.
+/// Only the movement is inferred. Keep the object and contact point anchored
+/// in the request, and let the host preview decide what can be offered.
+pub(super) fn sound_request(
+    tool: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    if draft.contains(['“', '"', ';']) || draft.len() > 320 {
+        return None;
+    }
+    let lower = draft.to_lowercase();
+    let words = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    let has = |list: &str| list.split_whitespace().any(|s| words.contains(&s));
+    if !has("hear ear sound listen listening noise echo scrape audible ring rattling")
+        || has("if unless not no never don won wouldn can’t can't stop cancel pause wait later why remember heard imagine pretend already promise give transfer return break smash tear damage") {return None;}
+    let name = tool.split_whitespace().last()?.to_lowercase();
+    let object = words.iter().position(|w| *w == name)?;
+    if object == 0 || !has("you we about please let try") {
+        return None;
+    }
+    let (_, rest) = words.split_at(object + 1);
+    let at = rest.iter().position(|w| {
+        matches!(
+            *w,
+            "over" | "along" | "on" | "against" | "across" | "off" | "onto" | "down"
+        )
+    })?;
+    let target = rest[at + 1..]
+        .iter()
+        .copied()
+        .skip_while(|w| matches!(*w, "a" | "the" | "an"))
+        .take_while(|w| {
+            !matches!(
+                *w,
+                "so" | "while"
+                    | "to"
+                    | "for"
+                    | "and"
+                    | "i"
+                    | "we"
+                    | "then"
+                    | "please"
+                    | "instead"
+                    | "once"
+            )
+        })
+        .collect::<Vec<_>>();
+    if !(1..=4).contains(&target.len())
+        || !target.iter().all(|t| t.chars().all(char::is_alphabetic))
+    {
+        return None;
+    }
+    let surface = target.join(" ");
+    let prompt=format!("You are interpreting a visitor's request about a {}. Which gentle motion best matches their intended sound experiment against the {}? Sliding or glancing contact means brush or slide. A brief impact means tap. A question about a past event, dangerous action or unrelated dialogue means other. Request: {}",tool,surface,json!(draft));
+    let raw=generate(Generation{role:Role::Director,prompt,max_tokens:24,schema:Some(json!({"type":"object","properties":{"motion":{"type":"string","enum":["brush","slide","tap","rub","knock","drum","other"]}},"additionalProperties":false,"required":["motion"]}))}).ok()?;
+    let item: Value = serde_json::from_str(&raw).ok()?;
+    let verb = item["motion"].as_str()?;
+    if !matches!(verb, "brush" | "slide" | "tap" | "rub" | "knock" | "drum") {
+        return None;
+    }
+    Some(format!(
+        "Could you {verb} the {tool} against the {surface} so I can hear it?"
+    ))
+}
+
 /// Interpret a short answer to this operator's open method question. The
 /// caller still has to preview a non-performing agreement on this exact turn.
 pub(super) fn choose_method<'a>(
@@ -804,7 +873,21 @@ pub(super) fn respond_to_report(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
     let heard = !statement.is_empty();
-    let (task, pattern) = if heard {
+    let report = statement.to_lowercase().replace('’', "'");
+    let silence = [
+        "heard nothing",
+        "couldn't hear",
+        "didn't hear",
+        "could not hear",
+        "did not hear",
+        "no sound",
+    ]
+    .iter()
+    .any(|s| report.contains(s));
+    let (task, pattern) = if silence {
+        ("The visitor reports no audible result. Ask if they would like to try another position, a different signal, or stop. No action yet. Do not turn silence into proof.",
+        r"^(Would you like|Do you want|Should we|Shall we|Could we) (to |)(try|check|listen|move|use|change|stop|leave) [^.!?\n]{4,70}[?]$")
+    } else if heard {
         ("This is the visitor's own report from another position. Ask what they want to do with it. Keep its meaning and further disclosure up to them.",
         r"^(What (would you|should we|do you)|Would you like|How (do you|should we|would you)|Should we) [^.!?\n]{4,80}[?]$")
     } else {

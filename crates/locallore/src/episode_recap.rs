@@ -900,6 +900,9 @@ pub fn project_with_suggestion(
                                 | "Observers agree on a method"
                                 | "Observer changes position",
                             ) => Some("agreed"),
+                            (CreatorGameplayKind::Lead, "Contact alternative declined") => {
+                                Some("open")
+                            }
                             (CreatorGameplayKind::Lead, "Trial held") => Some("paused"),
                             _ => None,
                         };
@@ -918,7 +921,7 @@ pub fn project_with_suggestion(
                                     .trial_setup(effect, location, id, player, listeners)
                                     .map(|plan| {
                                         if let (Some(missing),Some(site),Some(view)) = (plan.unavailable,plan.site,plan.observer) {
-                                            return format!("{} · {} instead of the {missing}. You listen from the {view}. Decide whether to try the {site}.",plan.tool,plan.operation.unwrap_or("check"));
+                                            return format!("{} · {}. The {missing} isn’t in sight. Try the {site} instead? You listen from the {view}.",plan.tool,plan.operation.unwrap_or("check"));
                                         }
                                         let mut summary = format!(
                                             "{} · {}",

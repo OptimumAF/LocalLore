@@ -26,7 +26,7 @@ pub(super) fn speak(
             "Respect their privacy. Finish with a personal thought on trust. No further action or disclosure.",
             "(I('ll| will) keep|We('ll| will) keep|Let('s| us) keep|We can keep)",
         ),
-        Recall{answer,invitation,..}=>{
+        Recall { answer, invitation, .. } => {
             let (instruction,start)=match answer {
                 Some(true)=>(
                     "Recall the visitor's YES. Name the event they accepted. The work is still to come.",
@@ -43,7 +43,7 @@ pub(super) fn speak(
             };
             (json!({"original invitation":invitation}),instruction,start)
         }
-        Result{evidence,repeated}=>{
+        Result { evidence, repeated } => {
             let (instruction, start) = if *repeated {
                 ("Recall the witnessed outcome as a memory. Describe the image itself. Don't say what the visitor did.",
                 "(I remember|I still remember|I can still see|I saw)")
@@ -81,6 +81,16 @@ pub(super) fn speak(
                 format!(r"^{prefix} {event}[^.!?\n]{{0,65}}[.!]$")
             } else {r"[^.!?\n]{5,125}[.!]".into()}
         }
+        Result {evidence,repeated} => {
+            let image=final_image(evidence);
+            let words=image.split_whitespace().take(2).collect::<Vec<_>>();
+            if let [article,noun] = words.as_slice() {
+                if matches!(article.to_ascii_lowercase().as_str(),"the"|"a"|"an") && literal(noun) {
+                    let opening=if *repeated {"(I remember|I still remember|I can still see|I saw) (how |seeing |when )?the"} else {"(The|Look, the|There, the|I (see|saw|love how|can see) the)"};
+                    format!(r"^{opening} {} [^.!?\n]{{5,88}}[.!]$", noun)
+                } else {r"[^.!?\n]{5,125}[.!]".into()}
+            } else {r"[^.!?\n]{5,125}[.!]".into()}
+        }
         _=>r"[^.!?\n]{5,125}[.!]".into(),
     };
     let pattern = if tail.starts_with('^') {
@@ -99,7 +109,7 @@ pub(super) fn speak(
     } else {
         String::new()
     };
-    let mut prompt = format!(
+    let prompt = format!(
         "Speak as {} directly to the visitor. {} {} {}{} Evidence: {}. Say only what you know. No stage directions, new promises or scores.",
         context.speaker(), context.example_voice_direction(""), instruction, style, motivation, facts
     );
@@ -123,7 +133,9 @@ pub(super) fn speak(
                 json!({"type":"object","properties":{"line":{"type":"string","pattern":grammar}},"required":["line"],"additionalProperties":false}),
             ),
         })?;
-        let item: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+        let Ok(item) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
         let text = item["line"].as_str().unwrap_or("").trim();
         // The opening names the required decision. A request to keep the
         // account between us will naturally overlap that confirmation. Check
@@ -133,15 +145,15 @@ pub(super) fn speak(
         } else {
             text
         };
-        if grounded(text, decision)
+        if !text
+            .to_lowercase()
+            .starts_with(&context.speaker().to_lowercase())
+            && grounded(text, decision)
             && !context.addresses_self(text)
             && !super::spoken_question::echoes_player(context.player_words(), response)
         {
             return Ok(text.to_owned());
         }
-        prompt.push_str(
-            " Stay close to the exact decision and use one concrete detail from the facts.",
-        );
     }
     Err(Fallback::WordingRejected)
 }
@@ -181,9 +193,10 @@ fn final_image(evidence: &str) -> &str {
     // A leading time phrase can dominate a small model's response.
     // Keep the object and its motion together.
     if image.to_ascii_lowercase().starts_with("for ") {
-        if let Some((_, subject)) = image.rsplit_once(" the ") {
-            if subject.split_whitespace().count() >= 4 {
-                return &image[image.len() - subject.len() - 4..];
+        for (offset, _) in image.rmatch_indices(" the ") {
+            let subject = &image[offset + 1..];
+            if subject.split_whitespace().count() >= 5 {
+                return subject;
             }
         }
     }
@@ -339,7 +352,13 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                     "give them",
                     "tell them",
                     "circulate",
-                    "everyone",
+                    "tell everyone",
+                    "everyone will",
+                    "everyone can",
+                    "everyone should",
+                    "sign it",
+                    "show it",
+                    "send it",
                 ])
         }
         Recall {

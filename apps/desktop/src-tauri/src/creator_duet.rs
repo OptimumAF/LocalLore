@@ -49,6 +49,7 @@ pub(in super::super::super) fn performance(scene: &WayfindingScene, draft: &str)
     {
         return None;
     }
+    let quiet = cue.ends_with(", quietly at first");
     let cue = cue.strip_suffix(", quietly at first").unwrap_or(cue);
     let start = if let Some(number) = cue.strip_prefix("count down from ") {
         let names = [
@@ -70,7 +71,14 @@ pub(in super::super::super) fn performance(scene: &WayfindingScene, draft: &str)
                 )
             })
     } else if cue.starts_with("hum ") || cue == "hum" {
-        Some("Mmm, mmm".to_owned())
+        Some(
+            if quiet {
+                "Mmm… softly, mmm"
+            } else {
+                "Mmm, mmm"
+            }
+            .to_owned(),
+        )
     } else {
         None
     };
@@ -284,6 +292,66 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
     })
 }
 
+// A pause retires the current cue for this audience. It is not evidence
+// of an observation or withdrawal from a different, practical job.
+fn pause(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (cue, _) = offered(scene)?;
+    let normalized = draft.trim().to_lowercase().replace('’', "'");
+    let start = normalized.split(['.', '!']).next()?.trim();
+    let action = [
+        "don't ",
+        "do not ",
+        "let's not ",
+        "please don't ",
+        "hold off on ",
+        "wait before ",
+    ]
+    .iter()
+    .find_map(|p| start.strip_prefix(p))?;
+    if ![
+        "perform",
+        "perform it",
+        "performing",
+        "performing it",
+        "say the line",
+        "start the scene",
+        "do the line",
+        "try that line",
+        "sing it",
+        "perform that",
+        "play it",
+        "start yet",
+        cue,
+    ]
+    .contains(&action)
+        || normalized.contains('?')
+        || normalized.contains(" instead")
+        || normalized.contains(" but ")
+    {
+        return None;
+    }
+    let next = normalized
+        .get(start.len()..)?
+        .trim_matches(['.', '!', ' ', '\n']);
+    if !next.is_empty() && !(next.ends_with(" for later") || next.ends_with(" can wait")) {
+        return None;
+    }
+    choose_reply(
+        scene,
+        "The player paused your part. Leave the choice of what to do next open.",
+        draft,
+        &[
+            "I'll hold off. You can bring the scene back whenever you like.",
+            "All right. I'll leave that line for later.",
+        ],
+        generate,
+    )
+}
+
 fn request_parts<'a>(line: &'a str, first: &str) -> Option<(&'a str, &'a str)> {
     let request = line.strip_prefix(first)?.strip_prefix(", ")?;
     let question = request
@@ -399,8 +467,9 @@ pub(in super::super::super) fn play(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    if let Some(reply) =
-        count_in(scene, draft, generate).or_else(|| invited(scene, draft, generate))
+    if let Some(reply) = pause(scene, draft, generate)
+        .or_else(|| count_in(scene, draft, generate))
+        .or_else(|| invited(scene, draft, generate))
     {
         return Some(reply);
     }

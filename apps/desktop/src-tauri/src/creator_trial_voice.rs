@@ -42,7 +42,6 @@ pub(super) fn speak(
             || [
                 "wait for ",
                 "wait until ",
-                "on my ",
                 "when i ",
                 "until i ",
                 "as soon as i ",
@@ -55,9 +54,9 @@ pub(super) fn speak(
             .any(|part| words.contains(part)));
     if waiting {
         let instruction = if plan.held {
-            "Acknowledge the pause. Wait for fresh permission."
+            "Acknowledge the pause. Let me decide when to resume. Wait for my go-ahead."
         } else {
-            "Acknowledge my arrangement. Describe the cue you will wait for in my words."
+            "Acknowledge the cue. I give it, you wait for it. Address me as you."
         };
         prompt = format!("You are {}. {} I said {}. {} The {} stays at the {}. You haven't started. One spoken sentence in the future tense. No question.",context.speaker(),context.example_voice_direction(""),json!(context.player_words()),instruction,tool,site.unwrap_or_default());
     }
@@ -108,7 +107,7 @@ pub(super) fn speak(
     };
     let pattern = if waiting {
         format!(
-            r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for|until|out for) [^.!?\n]{{2,66}}[.]$"
+            r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for your|for you to|until you|out for your) [^.!?\n]{{2,66}}[.]$"
         )
     } else {
         format!(r"^{opening}{anchor}( ({connector}) [^.!?\n]{{2,45}})?[.] {question}[?]$")
@@ -124,9 +123,17 @@ pub(super) fn speak(
         })?;
         let value: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
         let text = value["text"].as_str().unwrap_or("").trim();
+        // Tool and site are required verbatim by the grammar. Compare the
+        // free part of this acknowledgement for echoes without those anchors.
+        let voice = if waiting && !anchor.is_empty() {
+            text.replacen(&tool, "", 1)
+                .replacen(site.unwrap_or_default(), "", 1)
+        } else {
+            text.to_owned()
+        };
         if grounded(text, plan, waiting)
             && !context.addresses_self(text)
-            && !super::spoken_question::echoes_player(context.player_words(), text)
+            && !super::spoken_question::echoes_player(context.player_words(), &voice)
         {
             return Ok(text.into());
         }

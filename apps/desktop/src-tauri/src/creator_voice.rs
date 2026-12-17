@@ -48,6 +48,8 @@ mod task_scope;
 mod two_part_question;
 #[path = "creator_decision_voice.rs"]
 mod decision_voice;
+#[path = "creator_audience_voice.rs"]
+mod audience_voice;
 #[path = "creator_free_voice.rs"]
 mod free_voice;
 #[path = "creator_trial_voice.rs"]
@@ -664,6 +666,25 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // Plain keyword preview may repeat a stat ending earned on a
+            // prior assignment. Preview the specific stage action instead.
+            if scene.audience_options.first().is_some_and(|(key,_)|
+                key=="consider" || original.as_ref().is_none_or(|p|!p.runs_trial && !p.practical))
+            {
+                let label="Play the audience response";
+                if let Some(text)=audience_voice::respond(&scene.speaker,&scene.disposition,&scene.audience_options,&draft,|r|attempt.generate(r)) {
+                    let interpretation=locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
+                    ).is_some() {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
+                        };
+                    }
+                }
+            }
             if locallore::engine::Engine::visible_player_action(&draft).is_none()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial && !p.practical
                 && (!p.witnessed_reply || free_voice::recent_explanation(&scene).is_some())

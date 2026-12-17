@@ -2,6 +2,9 @@
 //! can designate a place, a speaker and the people who were actually there.
 use super::*;
 
+#[path = "creator_audience_play.rs"]
+mod participation;
+
 const PREFIX: &str = "Open scene: ";
 pub(in crate::engine) fn is_wire(text: &str) -> bool {
     text.starts_with("Open scene: {")
@@ -50,6 +53,7 @@ struct PersonalWords {
 #[serde(deny_unknown_fields)]
 struct Proposed {
     act: Act,
+    audience_play: Option<String>,
     performed_clause: Option<String>,
     division: Option<work_division::Reading>,
     personal_words: Option<PersonalWords>,
@@ -914,6 +918,9 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
+    if p.audience_play.is_some() {
+        return participation::accept(engine, state, speaker, audience, text, source, recipe);
+    }
     if let Some(original_source) = p.own_suggestion {
         if !recipe.own_suggestion_recall()
             || !audience.contains(speaker)

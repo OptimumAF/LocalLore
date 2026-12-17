@@ -574,8 +574,11 @@ fn contact_setup(
         .iter()
         .skip_while(|s| matches!(s.as_str(), "a" | "the" | "an"))
     {
-        if !word.chars().all(char::is_alphabetic)
-            || matches!(
+        if !word.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        if n.recipe.contact_offers()
+            && matches!(
                 word.as_str(),
                 "so" | "while" | "to" | "and" | "until" | "for" | "please" | "then" | "once"
             )
@@ -751,6 +754,53 @@ pub(in super::super) fn observer_trial(
         || any(&w, "pretend imagine rehearse promise cancel abandon")
     {
         return false;
+    }
+    // A listener can propose a second pass from a different vantage.
+    // A report belongs to its original trial, never to the repeat.
+    if n.recipe.contact_offers()
+        && state.practical.pending.is_none()
+        && any(&w, "again another repeat retry instead different")
+        && !any(&w, "if unless might would pretend or")
+    {
+        let listener = clauses(text)
+            .map(tokens)
+            .find(|part| any(part, "i") && any(part, "listen") && !any(part, "you"));
+        if let (Some(new_place), Some(past)) = (
+            listener.as_deref().and_then(position),
+            state.practical.finished.last(),
+        ) {
+            let prior = &past.plan;
+            if p_is_known(prior, n)
+                && prior.destination.is_some()
+                && prior
+                    .observer
+                    .as_ref()
+                    .is_some_and(|v| v.position != new_place)
+                && past
+                    .player_account
+                    .as_ref()
+                    .is_some_and(|a| n.social.audience.is_subset(&a.listeners))
+                && new_place != prior.subject
+                && !other_scene(origin, n, &new_place)
+                && n.social
+                    .engine
+                    .current_fixture_scene(n.listener)
+                    .is_some_and(|scene| contains(&tokens(scene), &new_place))
+                && available.iter().any(|tool| {
+                    tool.name == prior.tool && operator_has_tool(state, origin, n, tool)
+                })
+            {
+                let mut next = prior.clone();
+                next.audience = n.social.audience.clone();
+                next.source = source;
+                let view = next.observer.as_mut().expect("listener above");
+                view.position = new_place;
+                let reply = agreement(&next, next.observer.as_ref().unwrap());
+                state.practical.pending = Some(next);
+                note(turn, K::Agreed, "Observer changes position", reply, source);
+                return true;
+            }
+        }
     }
     // Answering the keeper's menu can introduce a second observer. The
     // selected method and both positions form a proposal, never the result.

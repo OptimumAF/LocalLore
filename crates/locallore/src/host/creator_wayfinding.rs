@@ -33,6 +33,9 @@ pub struct WayfindingScene {
     /// Never cross a receipt the whole current audience did not hear.
     #[serde(skip)]
     pub shared_cue_context: Vec<String>,
+    /// Latest accepted cue direction for this speaker heard by this audience.
+    #[serde(skip)]
+    pub signal_direction: Option<(String, String)>,
     #[serde(skip)]
     pub shared_demonstrations: Vec<(u64, String)>,
     #[serde(skip)]
@@ -859,6 +862,40 @@ impl Host {
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,
+            // A change made privately supersedes the old cue. Select the most
+            // recent direction to this person before testing the wider audience,
+            // so a newer private revision cannot resurrect an obsolete word.
+            signal_direction: engine
+                .receipts()
+                .iter()
+                .rev()
+                .find_map(|receipt| {
+                    let i = match &receipt.request().intent {
+                        Intent::Dialogue {
+                            interpretation: Some(i),
+                            audience,
+                            ..
+                        } if audience.contains(speaker) => i,
+                        Intent::GroupDialogue {
+                            interpretation: Some(i),
+                            speaker: who,
+                            ..
+                        } if who == speaker => i,
+                        _ => return None,
+                    };
+                    if !matches!(
+                        i.label.as_str(),
+                        "Discuss a future cue" | "Replace the cue" | "Retire the cue"
+                    ) {
+                        return None;
+                    }
+                    let heard = receipt.events().iter().any(|e| {
+                        shared(e)
+                            && matches!(e.outcome(), Effect::Said(line) if line.speaker == speaker)
+                    });
+                    Some(heard.then(|| (i.label.clone(), i.original.clone())))
+                })
+                .flatten(),
             shared_cue_context: engine
                 .receipts()
                 .iter()

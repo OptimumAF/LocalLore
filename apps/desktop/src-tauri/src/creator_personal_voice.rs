@@ -409,20 +409,24 @@ fn cue_next_question(
 
 // A future spoken signal can be discussed without performing it. Keep
 // quoted words as player data; the model chooses the listener's response.
-fn proposed_signal(text: &str) -> Option<&str> {
+// Quoted wording belongs to the player. Keep it separate from a direction
+// to use it later and from a line actually spoken on this turn.
+fn quoted_signal(text: &str) -> Option<(&str, &str, &str)> {
     let (head, tail) = text.split_once(['“', '"'])?;
     let (word, rest) = tail.split_once(['”', '"'])?;
     let word = word.trim().trim_end_matches(['.', ',', '!']);
-    if word.is_empty()
-        || word.len() > 38
-        || word.split_whitespace().count() > 5
-        || !word
+    (!word.is_empty()
+        && word.len() <= 38
+        && word.split_whitespace().count() <= 5
+        && word
             .chars()
             .all(|c| c.is_alphabetic() || c == ' ' || c == '-')
-        || rest.contains(['“', '"', '”'])
-    {
-        return None;
-    }
+        && !rest.contains(['“', '"', '”']))
+    .then_some((head, word, rest))
+}
+
+fn proposed_signal(text: &str) -> Option<&str> {
+    let (head, word, _) = quoted_signal(text)?;
     let clause = head
         .trim_end_matches([' ', ','])
         .rsplit(['.', '!', ';', '?', '\n'])
@@ -487,7 +491,64 @@ pub(super) fn signal_answer(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    let (label, options) = if let Some(cue) = proposed_signal(draft) {
+    let prior = scene.signal_direction.as_ref();
+    let retired = prior.is_some_and(|(label, _)| label == "Retire the cue");
+    let previous = prior
+        .filter(|_| !retired)
+        .and_then(|(_, text)| quoted_signal(text))
+        .map(|(_, word, _)| word);
+    let words = super::named_parties::tokens(draft);
+    let has = |w: &str| words.iter().any(|part| part == w);
+    let signal = has("cue") || has("signal") || has("word");
+    let tentative =
+        has("if") || has("might") || has("should") || has("maybe") || has("would") || has("what");
+    let change = previous
+        .and_then(|_| quoted_signal(draft))
+        .filter(|(head, _, tail)| {
+            let before = head.to_lowercase();
+            !tentative
+                && !has("not")
+                && !has("don")
+                && !has("never")
+                && !draft.trim_end().ends_with('?')
+                && (before.ends_with("use ")
+                    || before.ends_with("make it ")
+                    || before.ends_with("switch to ")
+                    || before.ends_with("change it to ")
+                    || before.ends_with("listen for "))
+                && (signal
+                    || tail.to_lowercase().contains("instead")
+                    || has("switch")
+                    || has("change"))
+        });
+    let (label, options) = if previous.is_some()
+        && signal
+        && !tentative
+        && !draft.trim_end().ends_with('?')
+        && !has("not")
+        && !has("don")
+        && !has("never")
+        && ["drop", "forget", "cancel", "scrap", "ditch", "skip"]
+            .iter()
+            .any(|v| has(v))
+        && !draft.contains(['“', '"'])
+    {
+        (
+            "Retire the cue",
+            [
+                "All right. I won't wait for a special word. How do you want to do this?".into(),
+                "I'll let that signal go. Would you rather take the lead yourself?".into(),
+            ],
+        )
+    } else if let Some((_, cue, _)) = change {
+        (
+            "Replace the cue",
+            [
+                format!("All right, “{cue}” instead. I'll listen for that."),
+                format!("“{cue}” it is. I'll let the old one go."),
+            ],
+        )
+    } else if let Some(cue) = proposed_signal(draft) {
         (
             "Discuss a future cue",
             [
@@ -515,11 +576,15 @@ pub(super) fn signal_answer(
         {
             return None;
         }
-        if let Some(cue) = scene
-            .shared_cue_context
-            .first()
-            .and_then(|s| proposed_signal(s))
-        {
+        if retired {
+            (
+                "Recall a retired cue",
+                [
+                    "We dropped the signal. I'm not waiting for a word now.".into(),
+                    "You called that off. Do you want to pick a new cue?".into(),
+                ],
+            )
+        } else if let Some(cue) = previous {
             (
                 "Recall a proposed cue",
                 [

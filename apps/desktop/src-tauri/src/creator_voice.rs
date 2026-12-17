@@ -632,9 +632,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
             // Visibility questions can resemble a request for testimony.
-            // Keep the conditional as the source of a speech-only response.
+            // The initial keyword preview can even read a hypothetical as
+            // declining an offer. Only a validated physical condition plus
+            // a visibility question can supersede that tentative preview.
             if original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial
-                && p.last_effect.as_ref().is_none_or(|(e,_)| e.kind==locallore::engine::CreatorGameplayKind::Lead)) {
+                && p.last_effect.as_ref().is_none_or(|(e,_)|
+                    e.kind == locallore::engine::CreatorGameplayKind::Lead || e.title == "Offer declined")) {
                 if let Some(line) = spoken_question::possible_gesture(&scene.speaker,&draft,|r| attempt.generate(r)) {
                     let label = "Discuss visibility";
                     let wire = json!({"act":"respond","original":draft,"line":line});

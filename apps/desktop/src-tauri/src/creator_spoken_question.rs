@@ -1653,8 +1653,6 @@ pub(super) fn answer_contact_followup(
     )
 }
 
-/// An explicit hypothetical is a question about a possible outcome. It
-/// cannot supply a role, consent, or a performed clause.
 // A player can ask about visibility before showing anything. Parse only
 // the condition for context. The conditional supplies no new evidence.
 pub(super) fn possible_gesture(
@@ -1680,6 +1678,13 @@ pub(super) fn possible_gesture(
     }) {
         return None;
     }
+    if gesture.contains([';', '\n', '!', '.', '?'])
+        || gesture
+            .split_whitespace()
+            .any(|w| matches!(w, "deny" | "decline" | "refuse" | "cancel" | "and" | "but"))
+    {
+        return None;
+    }
     let motion = locallore::engine::Engine::visible_player_action(gesture)?;
     let prompt = format!(
         "Speak as {}. The visitor asks {}. The movement {} is only hypothetical. Explain that you would need to test its visibility, then invite them to show you. No agreement or test yet.",
@@ -1695,6 +1700,7 @@ pub(super) fn possible_gesture(
     Some(line.to_owned())
 }
 
+/// An explicit hypothetical cannot supply a role, consent, or a performed clause.
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
     text.ends_with('?')

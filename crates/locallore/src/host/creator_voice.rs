@@ -302,6 +302,7 @@ pub struct TrialVoice {
     pub player_position: Option<String>,
     pub performed: bool,
     pub held: bool,
+    pub recalling: bool,
     pub training: Option<String>,
 }
 
@@ -2526,6 +2527,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     player_position: plan.observer.map(str::to_owned),
                     performed: plan.performed,
                     held: action.title == "Trial held",
+                    recalling: action.title == "Observer recalls position",
                     training,
                 })
             });

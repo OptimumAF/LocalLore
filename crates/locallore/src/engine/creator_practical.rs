@@ -1992,8 +1992,17 @@ impl CreatorState {
         audience: &BTreeSet<String>,
     ) -> Option<TrialSetup<'_>> {
         use CreatorGameplayKind as K;
-        let performed = effect.kind == K::Performed;
+        let performed = effect.kind == K::Performed || effect.title == "Observer recalls position";
         let plan = match (effect.kind, effect.title.as_str()) {
+            (K::Lead, "Observer recalls position") => {
+                let basis = effect.conduct.as_ref()?.basis;
+                &self
+                    .practical
+                    .finished
+                    .iter()
+                    .find(|w| w.source == basis)?
+                    .plan
+            }
             (K::Performed, _) if effect.practical.is_some() => {
                 let work = self.practical.finished.last()?;
                 if work.source != effect.source {

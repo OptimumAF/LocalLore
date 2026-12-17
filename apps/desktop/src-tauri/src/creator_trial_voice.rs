@@ -20,42 +20,10 @@ pub(super) fn choose_method<'a>(
         || words.is_empty()
         || words.len() > 15
         || draft.contains(['?', ';', '\n', '“', '"'])
+        || draft.trim_end_matches(['.', '!']).contains('.')
         || words.iter().any(|w| {
-            matches!(
-                *w,
-                "not"
-                    | "never"
-                    | "no"
-                    | "don"
-                    | "won"
-                    | "instead"
-                    | "or"
-                    | "if"
-                    | "stop"
-                    | "wait"
-                    | "pause"
-                    | "hold"
-                    | "cancel"
-                    | "later"
-                    | "both"
-                    | "other"
-                    | "leave"
-                    | "forget"
-                    | "rather"
-                    | "why"
-                    | "who"
-                    | "what"
-                    | "where"
-                    | "when"
-                    | "tell"
-                    | "then"
-                    | "promise"
-                    | "imagine"
-                    | "said"
-                    | "ask"
-                    | "before"
-                    | "after"
-            )
+            "not never no don won instead or if stop wait pause hold cancel later both other leave forget rather why who what where when tell then promise imagine said ask before after aside drop abandon different"
+                .split_whitespace().any(|skip|skip==*w)
         })
     {
         return None;
@@ -64,25 +32,9 @@ pub(super) fn choose_method<'a>(
         .iter()
         .copied()
         .filter(|w| {
-            !matches!(
-                *w,
-                "the"
-                    | "one"
-                    | "option"
-                    | "please"
-                    | "let"
-                    | "s"
-                    | "try"
-                    | "go"
-                    | "with"
-                    | "do"
-                    | "choice"
-                    | "for"
-                    | "me"
-                    | "i"
-                    | "pick"
-                    | "choose"
-            )
+            !"the one option please let s try go with do choice for me i pick choose"
+                .split_whitespace()
+                .any(|v| v == *w)
         })
         .collect();
     match order.as_slice() {
@@ -282,7 +234,17 @@ pub(super) fn speak(
     } else {
         String::new()
     };
-    let question = if let Some(skill) = plan.training.as_deref().filter(|s| literal(s)) {
+    let question = if let (Some(skill), Some(view)) = (
+        plan.training.as_deref().filter(|s| literal(s)),
+        observer.filter(|s| literal(s)),
+    ) {
+        prompt.push_str(&format!(
+            " The visitor is at the {view}. Address them there."
+        ));
+        format!(
+            r"From the {view}, (would you|are you|shall we|do you) [^.!?\n]{{2,46}} {skill}[^.!?\n]{{0,15}}"
+        )
+    } else if let Some(skill) = plan.training.as_deref().filter(|s| literal(s)) {
         format!(
             r"(Would you|Are you|Shall we|When would you|Do you) [^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
         )
@@ -304,7 +266,15 @@ pub(super) fn speak(
         "to|for|while|and|until|with"
     };
     let method = plan.operation.to_lowercase();
-    let pattern = if waiting {
+    let pattern = if plan.recalling {
+        if anchor.is_empty() || method.is_empty() || !literal(&method) {
+            return Err(Fallback::UnsupportedTurn);
+        }
+        prompt=format!("You are {}. {} Recall only what you did at your position. You used the {} to {}. No verified measurement. Keep the other person's view separate.",context.speaker(),context.example_voice_direction(""),tool,method);
+        format!(
+            r"^{opening}{anchor} to {method}[.] (I (can only|can just) (answer for|speak for|vouch for)|I only saw) (that (side|end|position)|my (side|end)|my own (side|end|position))[.]$"
+        )
+    } else if waiting {
         format!(
             r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for your|for you to|until you|out for your) [^.!?\n]{{2,66}}[.]$"
         )
@@ -326,9 +296,11 @@ pub(super) fn speak(
         let text = value["text"].as_str().unwrap_or("").trim();
         // Tool and site are required verbatim by the grammar. Compare the
         // free part of this acknowledgement for echoes without those anchors.
-        let voice = if waiting && !anchor.is_empty() {
+        let voice = if (waiting || observer.is_some()) && !anchor.is_empty() {
             text.replacen(&tool, "", 1)
                 .replacen(site.unwrap_or_default(), "", 1)
+                .replacen(observer.unwrap_or_default(), "", 1)
+                .replacen(&method, "", 1)
         } else {
             text.to_owned()
         };
@@ -382,6 +354,15 @@ fn grounded(text: &str, plan: &TrialVoice, waiting: bool) -> bool {
         ])
     {
         return false;
+    }
+    if plan.recalling {
+        return line.starts_with("i ")
+            && line.ends_with('.')
+            && line.contains(&plan.operation.to_lowercase())
+            && plan
+                .speaker_position
+                .as_ref()
+                .is_some_and(|s| line.contains(&s.to_lowercase()));
     }
     if waiting {
         return line.ends_with('.')

@@ -465,6 +465,40 @@ pub(in super::super) fn observer_trial(
     let w = tokens(text);
     if n.recipe.shared_setup()
         && !text.contains('?')
+        && !text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
+        && !negated(&w, n.recipe)
+        && !any(&w, "if would could should unless until when")
+        && any(&w, "put set leave")
+        && [
+            "it aside",
+            "this aside",
+            "that aside",
+            "experiment aside",
+            "trial aside",
+            "test aside",
+            "plan aside",
+        ]
+        .iter()
+        .any(|part| contains(&w, part))
+        && state
+            .practical
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.observer.is_some() && p_is_known(p, n))
+    {
+        state.set_aside_practical_work();
+        note(
+            turn,
+            K::Declined,
+            "Trial set aside",
+            "We haven't run that check. I'll leave it there.".into(),
+            source,
+        );
+        return true;
+    }
+    if n.recipe.shared_setup()
+        && !text.contains('?')
+        && !text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
         && (contains(&w, "hold on")
             || contains(&w, "not yet")
             || starts(&w, &["wait"])
@@ -674,9 +708,18 @@ pub(in super::super) fn observer_trial(
             && (contains(&w, "could you") || contains(&w, "would you") || contains(&w, "can we"));
         let discuss =
             n.recipe.shared_setup() && any(&w, "if unless whether imagine suppose maybe later");
-        if p.declared.is_none() && n.recipe.observer_setup() && (!question || selecting) && !discuss
+        let revising = n.recipe.shared_setup()
+            && (selecting
+                || any(&w, "instead rather actually change switch")
+                || contains(&w, "let s"));
+        if (p.declared.is_none() || revising)
+            && n.recipe.observer_setup()
+            && (!question || selecting)
+            && !discuss
         {
-            if let Some(action) = operation(&w, tool) {
+            if let Some(action) =
+                operation(&w, tool).filter(|action| Some(*action) != p.declared.as_deref())
+            {
                 let mut agreed = p.clone();
                 agreed.declared = Some(action.into());
                 agreed.source = source;
@@ -776,13 +819,33 @@ pub(in super::super) fn observer_trial(
         return false;
     };
     let view = past.plan.observer.as_ref().expect("filtered observer plan");
-    if report_about_work(&w)
+    // Resolve a deictic question against this operator's latest witnessed
+    // setup. A question about the player's end is not a new observation.
+    let own_end = n.recipe.shared_setup()
+        && text.contains('?')
+        && any(&w, "see saw hear heard observe observed notice noticed")
+        && !any(&w, "if unless would might")
+        && ["your end", "your side", "your position", "your spot"]
+            .iter()
+            .any(|part| contains(&w, part));
+    if own_end
+        || report_about_work(&w)
         || text.contains('?')
             && any(&w, "see saw hear heard observe observed")
             && (contains(&w, &past.plan.subject) || contains(&w, &view.position))
     {
         if let Some(reply) = account(past, n) {
-            note(turn, K::Lead, "Firsthand trial account", reply, source);
+            note(
+                turn,
+                K::Lead,
+                if own_end {
+                    "Observer recalls position"
+                } else {
+                    "Firsthand trial account"
+                },
+                reply,
+                source,
+            );
             turn.effects.last_mut().unwrap().conduct = Some(conduct::Conduct {
                 kind: conduct::ConductKind::AccountRecalled,
                 observer: n.listener.into(),

@@ -11,12 +11,12 @@ pub(super) fn speak(
 ) -> Result<String, Fallback> {
     use DecisionVoice::*;
     let (facts, instruction, start) = match decision {
-        Offer {tool,site} => (
+        Offer { tool, site } => (
             json!({"tool":tool,"position":site}),
             "Ask permission to sign a report of the test. Include its position. You have not signed.",
             "(Shall I|May I|Can I|Would you like me to|Do you want me to|Should I) (sign|put my name on)",
         ),
-        Signed {tool,site} => (
+        Signed { tool, site } => (
             json!({"tool":tool,"position":site}),
             "Tell the visitor you signed your report of this test. Make clear it covers only the position you checked.",
             "(I signed|I've signed|My name is on|I put my name on)",
@@ -48,8 +48,8 @@ pub(super) fn speak(
                 ("Remind the visitor how their earlier effort turned out. This is a memory. Nothing happened twice.",
                 "(You already|You('ve| have) already|I remember seeing|I remember when you|I still remember)")
             } else {
-                ("Celebrate the visible change the visitor made using their own skill. Bring the last image to life in your own voice.",
-                "(Look|You|We|There|I (can see|saw|knew|love)|That|It|Now|The|Watch)")
+                ("React with delight to the change you see right now. Keep the subject and action of the witnessed outcome.",
+                "(Look|There|I (can see|saw|knew|love)|That|It|Now|The|Watch)")
             };
             (json!({"witnessed outcome":final_image(evidence)}),instruction,start)
         }
@@ -94,7 +94,19 @@ pub(super) fn speak(
     } else {
         "One short sentence."
     };
-    let mut prompt=format!("Speak as {} directly to the visitor. {} {} {} Evidence: {}. Say only what you know. No stage directions, new promises or scores.", context.speaker(), context.example_voice_direction(""),instruction,style,facts);
+    let motivation = if close {
+        format!(
+            " Your motivation, not an event: {}. The visitor said {}.",
+            json!(context.speaker_motive()),
+            json!(context.player_words())
+        )
+    } else {
+        String::new()
+    };
+    let mut prompt = format!(
+        "Speak as {} directly to the visitor. {} {} {}{} Evidence: {}. Say only what you know. No stage directions, new promises or scores.",
+        context.speaker(), context.example_voice_direction(""), instruction, style, motivation, facts
+    );
     for _ in 0..2 {
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -106,9 +118,17 @@ pub(super) fn speak(
         })?;
         let item: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
         let text = item["line"].as_str().unwrap_or("").trim();
+        // The opening names the required decision. A request to keep the
+        // account between us will naturally overlap that confirmation. Check
+        // the freely spoken closing beat for parroting the player.
+        let response = if close {
+            text.split_once(". ").map_or(text, |(_, last)| last)
+        } else {
+            text
+        };
         if grounded(text, decision)
             && !context.addresses_self(text)
-            && !super::spoken_question::echoes_player(context.player_words(), text)
+            && !super::spoken_question::echoes_player(context.player_words(), response)
         {
             return Ok(text.to_owned());
         }
@@ -224,8 +244,9 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
             "you decided to",
             "i can help",
             "happy to help",
-            "signed the card",
-            "signed the rail",
+            "sign it for you",
+            "i spoke to",
+            "i told them",
             "you felt",
             "how you feel",
             "with my",
@@ -265,7 +286,17 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                 "quiet",
                 "to myself",
             ]) && !has(&[
-                "signed", "public", "everyone", "unless", "except", " but ", "share it", "pass it",
+                "i signed",
+                "i've signed",
+                "i will sign",
+                "i'll sign",
+                "public",
+                "unless",
+                "except",
+                "share it",
+                "pass it",
+                "i'll print",
+                "i will print",
             ])
         }
         Recall { answer, invitation } => {
@@ -328,6 +359,9 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                     "spent ",
                     "you earned",
                     "my skill",
+                    "you took",
+                    "i took",
+                    "i won",
                     "i did",
                     "you still need",
                     "i already",

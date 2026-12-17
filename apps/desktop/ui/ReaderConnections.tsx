@@ -234,7 +234,7 @@ export function ReaderTimeline({
             const words = historyWords(scope, player, turn);
             // Search the original reply. Regeneration does not create a witnessed
             // turn. Prefer the accepted line and never substitute a sibling's.
-            const reply = (terms.length || listener || addressed) && turn.reply && !turn.creator?.ending
+            const reply = (terms.length || listener || addressed) && turn.reply
                 ? turn.witnessedAnswer ?? parseSavedCreatorTurnVoice(
                       getPlayerPreferenceEdit(
                           creatorTurnVoiceKey(scope, player, turn),

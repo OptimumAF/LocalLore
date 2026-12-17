@@ -386,6 +386,10 @@ fn example_style(lines: &[String]) -> Option<String> {
 }
 
 impl CreatorVoiceContext {
+    pub fn speaker_motive(&self) -> Option<&str> {
+        self.want.as_deref()
+    }
+
     pub fn opening_belongs_to_speaker(&self) -> bool {
         self.character.opening_belongs_to_speaker
     }

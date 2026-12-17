@@ -373,12 +373,15 @@ pub(crate) async fn creator_turn_voice_for_player(
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
             let generated = if let Some(decision) = &context.decision {
                 decision_voice::speak(&context, decision, |request| attempt.generate(request))
-            } else { match (&context.trial_setup, &context.learned_skill, &context.course_answer) {
-                (_, _, Some((yes, invitation))) => trial_voice::acknowledge(&context, *yes, invitation, |request| attempt.generate(request)),
-                (Some(plan), _, _) => trial_voice::speak(&context, plan, |request| attempt.generate(request)),
-                (_, Some(skill), _) => trial_voice::teach(&context, skill, |request| attempt.generate(request)),
-                _ => unreachable!(),
-            }};
+            } else if let Some((yes, invitation)) = &context.course_answer {
+                trial_voice::acknowledge(&context, *yes, invitation, |request| attempt.generate(request))
+            } else if let Some(plan) = &context.trial_setup {
+                trial_voice::speak(&context, plan, |request| attempt.generate(request))
+            } else if let Some(skill) = &context.learned_skill {
+                trial_voice::teach(&context, skill, |request| attempt.generate(request))
+            } else {
+                return fallback(Fallback::UnsupportedTurn, None);
+            };
             if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
                 return fallback(Fallback::Stale, None);
             }

@@ -728,9 +728,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
-            // Give a proposed line of fiction a speech-only preview before
-            // the general planner can mistake a noun for a physical prop.
-            if scene.inquiry.is_none() && scene.position_question.is_none()
+            // Give fiction a speech-only preview, but let the companion
+            // answer an actual invitation even during a rehearsal.
+            if !recruit && scene.inquiry.is_none() && scene.position_question.is_none()
                 && scene.report_reply.is_none() && scene.surface_contact.is_none()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()

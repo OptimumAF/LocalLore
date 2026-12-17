@@ -122,9 +122,9 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub own_scene_statements: Vec<String>,
     pub recent: Vec<String>,
-    /// A recent story seed and line from this speaker witnessed by everyone listening.
+    /// Recent story seeds and lines from this speaker witnessed by everyone listening, newest first.
     #[serde(skip)]
-    pub shared_improv: Option<(String, String)>,
+    pub shared_improv: Vec<(String, String)>,
     pub open_threads: Vec<String>,
     /// An earlier acknowledgment by this speaker, shared with this audience.
     #[serde(skip)]
@@ -814,8 +814,13 @@ impl Host {
             mentioned_tasks,
             needs_recipient_in_audience,
             open_offer: engine.current_role_offer(speaker, &audience),
-            shared_improv: engine.state().creator.as_ref().and_then(|state| {
-                state.open_scenes.iter().rev().take(5).find_map(|beat| {
+            shared_improv: engine
+                .state()
+                .creator
+                .iter()
+                .flat_map(|state| state.open_scenes.iter().rev())
+                .take(12)
+                .filter_map(|beat| {
                     if beat.speaker != speaker || !audience.is_subset(&beat.audience) {
                         return None;
                     }
@@ -840,7 +845,8 @@ impl Host {
                         _ => None,
                     }
                 })
-            }),
+                .take(5)
+                .collect(),
             open_threads: engine
                 .state()
                 .creator

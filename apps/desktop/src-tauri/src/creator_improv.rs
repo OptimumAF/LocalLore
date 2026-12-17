@@ -106,25 +106,109 @@ fn recast_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]>
     Some([format!("The {x} {a}"), format!("The {y} {b}")])
 }
 
-// Only exchange the parts of a witnessed two-sentence performance.
-// A request to trade real jobs has to go through the agreement path.
-fn swapped_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]> {
+// A role assignment survives an intervening line of prose. Walk only
+// performances the speaker and this audience actually shared, stopping
+// where the player started a different piece.
+fn assigned_parts(
+    history: &[(String, String)],
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<[String; 2]> {
+    let (setup, line) = history.first()?;
+    if let Some(parts) = recast_parts(setup, line, draft) {
+        return Some(parts);
+    }
+    let reversed = cast_from_history(history, true)?;
+    if swap_request(draft) {
+        return Some(reversed);
+    }
+    if !casting_question(draft) {
+        return None;
+    }
+    // Only let the director choose between the two witnessed fictional
+    // parts. A real delegation or a question about the cast can't do work.
+    let roles = cast_from_history(history, false)?;
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt: format!("In our made-up scene the two parts are {}. The player says {}. Do they want to try the characters in each other's parts? Choose swap if they suggest reversing these fictional roles. Choose other if they ask who played which role, change the subject, refuse a switch or assign real jobs.", json!(roles),json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"intent":{"enum":["swap","other"]}},"required":["intent"],"additionalProperties":false})),
+        max_tokens: 18,
+    }).ok()?;
+    let intent: Value = serde_json::from_str(&raw).ok()?;
+    (intent["intent"] == "swap").then_some(reversed)
+}
+
+fn casting_question(draft: &str) -> bool {
+    let words = named_parties::tokens(draft);
+    let has = |terms: &[&str]| words.iter().any(|s| terms.contains(&s.as_str()));
+    has(&[
+        "role",
+        "roles",
+        "part",
+        "parts",
+        "characters",
+        "cast",
+        "places",
+    ]) && has(&[
+        "other", "opposite", "switch", "trade", "reverse", "swap", "exchange", "each",
+    ]) && !has(&[
+        "not", "never", "don", "did", "who", "job", "jobs", "shift", "duty",
+    ])
+}
+
+fn cast_from_history(history: &[(String, String)], reverse: bool) -> Option<[String; 2]> {
+    for (direction, spoken) in history {
+        if let Some(parts) = read_cast(direction, spoken, reverse) {
+            return Some(parts);
+        }
+        if !continues_piece(direction) {
+            break;
+        }
+    }
+    None
+}
+
+fn continues_piece(direction: &str) -> bool {
+    let words = named_parties::tokens(direction);
+    !words
+        .iter()
+        .any(|w| matches!(w.as_str(), "start" | "begin" | "restart"))
+        && !words.windows(2).any(|p| {
+            matches!(p[0].as_str(), "new" | "different" | "another")
+                && matches!(
+                    p[1].as_str(),
+                    "piece" | "scene" | "story" | "song" | "poem" | "tale"
+                )
+        })
+        && !direction.contains(['“', '"'])
+        && (creative_cue(direction, true) || direction.to_lowercase().starts_with("continue"))
+}
+
+fn swap_request(draft: &str) -> bool {
     let words = named_parties::tokens(draft);
     let cue = words.iter().map(String::as_str).collect::<Vec<_>>();
     let cue = match cue.as_slice() {
         ["can" | "could" | "would", "we" | "you", rest @ ..] | ["let", "s", rest @ ..] => rest,
         rest => rest,
     };
-    if !matches!(
+    let cue = cue.strip_prefix(&["please"]).unwrap_or(cue);
+    let cue = cue.strip_suffix(&["please"]).unwrap_or(cue);
+    matches!(
         cue,
         [
-            "switch" | "swap" | "reverse" | "trade",
+            "switch" | "swap" | "reverse" | "trade" | "exchange",
             "their" | "the",
             "roles" | "parts"
+        ] | [
+            "have" | "let",
+            "them",
+            "swap" | "switch" | "trade" | "exchange",
+            "roles" | "parts"
         ]
-    ) {
-        return None;
-    }
+    )
+}
+
+fn read_cast(setup: &str, previous: &str, reverse: bool) -> Option<[String; 2]> {
     let casting = named_parties::tokens(setup);
     let (first, second) = previous
         .strip_prefix(OFFER)?
@@ -149,13 +233,13 @@ fn swapped_parts(setup: &str, previous: &str, draft: &str) -> Option<[String; 2]
     if a == b
         || x == y
         || !(casting.contains(&x) && casting.contains(&y)
-            || casting
-                .iter()
-                .any(|word| matches!(word.as_str(), "roles" | "parts")))
+            || swap_request(setup)
+            || casting_question(setup))
     {
         return None;
     }
-    Some([format!("The {y} {a}"), format!("The {x} {b}")])
+    let (x, y) = if reverse { (y, x) } else { (x, y) };
+    Some([format!("The {x} {a}"), format!("The {y} {b}")])
 }
 
 fn creative_cue(draft: &str, ongoing: bool) -> bool {
@@ -297,7 +381,7 @@ pub(in super::super) fn answer(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prior = scene.shared_improv.as_ref();
+    let prior = scene.shared_improv.first();
     if needs_cue(scene, draft) {
         let request = draft.to_lowercase();
         if let Some((_, last)) = prior.filter(|_| {
@@ -367,9 +451,7 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
-    let parts = prior.and_then(|(setup, line)| {
-        recast_parts(setup, line, draft).or_else(|| swapped_parts(setup, line, draft))
-    });
+    let parts = assigned_parts(&scene.shared_improv, draft, &mut generate);
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
             let story = named_parties::tokens(&format!("{setup} {line}"));
@@ -523,9 +605,74 @@ pub(in super::super) fn answer(
             .iter()
             .any(|s| last_clause.starts_with(s));
     let setup = prior.map(|(setup, _)| setup);
-    let prompt = if let Some([a, b]) = &parts {
-        format!("Write a tiny scene in two sentences. Original setup: {}. Direction: {}. First show {a} doing something. Then show {b} reacting. Start each sentence with the given subject. Use just one physical action per sentence, seven words each. No explanation.",json!(setup),json!(draft))
-    } else if giving_voice {
+    let continuing_cast = if continues_piece(draft) {
+        cast_from_history(&scene.shared_improv, false)
+    } else {
+        None
+    };
+    if let Some(actors) = &parts {
+        // Keep retired directions out of the actor's prompt. A small model
+        // can copy the old action even under a corrected subject. Hand the
+        // second performer the new action, without the partner's adjective.
+        let mut lines = Vec::new();
+        let mut cue = String::new();
+        for (index, subject) in actors.iter().enumerate() {
+            let partner = actors[1 - index].split_whitespace().last()?;
+            let actor = subject.split_whitespace().last()?;
+            let quality = subject.split_whitespace().nth(1)?;
+            for attempt in 0..if cue.is_empty() { 2 } else { 3 } {
+                let prompt = if attempt == 2 || (attempt == 1 && cue.is_empty()) {
+                    format!("{subject} is {quality}. Show this through one brief physical action. Write one simple sentence.")
+                } else if attempt == 1 {
+                    format!("In a fairy tale, what surprising thing does {subject} do to impress a {partner}? Give it a physical action. Start with {subject} and a movement verb.")
+                } else {
+                    format!("Tell a story about a {actor} and a {partner}. {cue}What does {subject} do that shows how {quality} it is? Write one vivid action in eight words. Start with {subject}.")
+                };
+                let pattern = format!(r#"^{subject} [a-zA-Z,'’ -]{{5,77}}[.]$"#);
+                let result = generate(Generation {
+                    role: Role::Narrator, prompt,
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]})),
+                    max_tokens: 55,
+                }).ok();
+                let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene))
+                else {
+                    continue;
+                };
+                let Some(action) = line.strip_prefix(subject) else {
+                    continue;
+                };
+                // Retry without the cue if the second actor merely copied it.
+                if action.chars().count() >= 79
+                    || scene.assigns_self_as_other(&line)
+                    || cue.trim_end().ends_with(action)
+                {
+                    continue;
+                }
+                cue = format!("The {actor}{action} ");
+                lines.push(line);
+                break;
+            }
+            if lines.len() <= index {
+                break;
+            }
+        }
+        let joined = lines.join(" ");
+        if lines.len() == 2 && joined.len() <= 200 {
+            return wire(draft, &format!("{OFFER}{joined}”"));
+        }
+        return choose_reply(
+            scene,
+            &context,
+            draft,
+            &[
+                "I know the parts. Where should we set the scene?",
+                "Could you give me a first word for my line?",
+            ],
+            &mut generate,
+        );
+    }
+    let prompt = if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
         format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
@@ -539,16 +686,21 @@ pub(in super::super) fn answer(
     };
     for retry in [false, true] {
         let fixed;
-        let (prompt, pattern) = if let Some([a, b]) = &parts {
-            fixed = format!(r#"^{a} [a-zA-Z'’ -]{{4,86}}[.] {b} [a-zA-Z'’ -]{{4,86}}[.!]$"#);
-            (
-                if retry {
-                    format!("Write two short sentences. {a} has a problem. What does {b} do? Describe the action.")
-                } else {
-                    prompt.clone()
-                },
-                fixed.as_str(),
-            )
+        let (prompt, pattern) = if let Some([a, b]) =
+            continuing_cast.as_ref().filter(|_| !giving_voice)
+        {
+            // Keep the subject in the performance even on retry. A generic
+            // punchline prompt can otherwise lose both the direction and cast.
+            fixed = format!(r#"^({a}|{b}) [a-zA-Z,'’ -]{{6,100}}[.!?]$"#);
+            let next = if retry {
+                format!(
+                    "After {}, have {b} make a surprising move. One short sentence.",
+                    json!(seed)
+                )
+            } else {
+                format!("A story about {a} and {b}. Last line: {}. {} Describe one NEW action in ten words.",json!(seed),json!(direction))
+            };
+            (next, fixed.as_str())
         } else if !retry && giving_voice {
             (
                 prompt.clone(),
@@ -586,42 +738,12 @@ pub(in super::super) fn answer(
             role: Role::Narrator,
             prompt,
             schema: Some(schema),
-            max_tokens: if parts.is_some() { 104 } else { 75 },
+            max_tokens: 75,
         })
         .ok();
         let Some(line) = result.as_deref().and_then(|r| spoken_line(r, draft, scene)) else {
             continue;
         };
-        if let Some([first, second]) = &parts {
-            let Some((one, two)) = line.split_once(". ") else {
-                continue;
-            };
-            let (Some(action), Some(response)) =
-                (one.strip_prefix(first), two.strip_prefix(second))
-            else {
-                continue;
-            };
-            // A forced stop can cut a word in half. If the model has
-            // already started the second actor's reaction, let the full
-            // second sentence do that work.
-            let lead = [" while ", " and ", " as "]
-                .into_iter()
-                .find_map(|join| {
-                    one.split_once(&format!("{join}{} ", second.to_lowercase()))
-                        .map(|(s, _)| s)
-                })
-                .unwrap_or(one);
-            if response.trim().chars().count() >= 87
-                || (lead == one && action.trim().chars().count() >= 86)
-            {
-                continue;
-            }
-            let joined = format!("{lead}. {two}");
-            if joined.len() <= 200 && !scene.assigns_self_as_other(&joined) {
-                return wire(draft, &format!("{OFFER}{joined}”"));
-            }
-            continue;
-        }
         if !explicit
             && (scene.assigns_self_as_other(&line)
                 || line.to_ascii_lowercase().contains("speak as ")

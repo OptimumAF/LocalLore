@@ -770,7 +770,21 @@ pub(super) fn scene_choices<'a>(
 pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
     let (aside, question) = draft.trim().split_once(['.', '!'])?;
     let aside = aside.trim().to_ascii_lowercase();
-    (matches!(aside.as_str(), "enough pretending" | "out of character" | "back to reality" | "seriously" | "new subject" | "in real life")
+    // Opting out of a fictional recast is an aside, not a request to
+    // negotiate real jobs. Keep the full line in the player's receipt.
+    let normalized = aside.replace('’', "'");
+    let declined_cast = ["i don't want ", "i do not want ", "i'd rather not ", "let's not ", "don't "]
+        .iter()
+        .find_map(|prefix| normalized.strip_prefix(prefix))
+        .is_some_and(|tail| {
+            let tail = tail.strip_prefix("them ").unwrap_or(tail);
+            let tail = tail.strip_prefix("to ").unwrap_or(tail);
+            let words = tail.split_whitespace().collect::<Vec<_>>();
+            matches!(words.as_slice(),
+                ["switch" | "swap" | "exchange" | "reverse" | "trade", "roles" | "parts"]
+                | ["switch" | "swap" | "exchange" | "reverse" | "trade", "the" | "their", "roles" | "parts"])
+        });
+    (declined_cast || matches!(aside.as_str(), "enough pretending" | "out of character" | "back to reality" | "seriously" | "new subject" | "in real life")
         || (aside.starts_with("back to ") && aside.split_whitespace().count() <= 6
             && !aside.contains([',', ';', '?', '\n'])))
         .then(|| question.trim()).filter(|q| q.ends_with('?'))

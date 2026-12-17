@@ -11,16 +11,25 @@ fn speak(
 ) -> Option<String> {
     let raw=generate(Generation{
         role: Role::Narrator,prompt,max_tokens:84,
-        schema:Some(json!({"type":"object","properties":{(field):{"type":"string","pattern":r"^[^?!.\n]{7,162}[.!]$"}},"required":[field],"additionalProperties":false})),
+        schema:Some(json!({"type":"object","properties":{(field):{"type":"string","pattern":r"^[^?\n]{7,192}[.!]$"}},"required":[field],"additionalProperties":false})),
     }).ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
-    let line = data[field].as_str()?.trim();
+    let line = data[field]
+        .as_str()?
+        .trim()
+        .split_inclusive(['.', '!'])
+        .next()?
+        .trim();
     let lower = line.to_lowercase().replace('’', "'");
     if line.chars().count() > 138
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"', ':', '?'])
         || [
             "i saw you",
+            "the audience ",
+            "the partner",
+            "her partner",
+            "his partner",
             "i see you",
             "you decided",
             "you must",
@@ -107,20 +116,42 @@ pub(super) fn respond(
             )?;
             return Some(respond(&format!("{observation} {question}")));
         }
+        CueReply::Discuss => {
+            let prompt=format!("You are {speaker}. Your partner says {}. No gesture happened. Respect their choice. Suggest a different way to suggest {image} in ten words.",json!(draft));
+            speak("reply", prompt, &mut generate).or_else(|| {
+                free_voice::follow(
+                    speaker,
+                    style,
+                    draft,
+                    "Ask about an alternative.",
+                    &mut generate,
+                )
+            })?
+        }
         CueReply::React => {
             let task = if draft.contains('?') {
                 "Answer their question with your opinion and a reason. Speak to them directly."
             } else {
                 "Offer to add one specific sound of your own."
             };
-            let prompt=format!("You are {speaker}. {style} {stage} Your partner performs this gesture: {}. It evokes {image}. They say: {}. {task} Reply in ten words, as dialogue.",cue.motion,json!(draft));
-            speak("reply", prompt, &mut generate).or_else(|| {
-                speak(
-                    "suggestion",
-                    format!("Suggest a sound to go with {image}. Ten words or less."),
-                    &mut generate,
-                )
-            })?
+            let prompt=format!("Your partner says {}. You are {speaker}. {task} Give one short spoken line about {image} in eight words.",json!(draft));
+            speak("reply", prompt, &mut generate)
+                .or_else(|| {
+                    speak(
+                        "suggestion",
+                        format!("Suggest a sound to go with {image}. Ten words or less."),
+                        &mut generate,
+                    )
+                })
+                .or_else(|| {
+                    free_voice::follow(
+                        speaker,
+                        style,
+                        image,
+                        "Ask about a new sound to accompany the movement.",
+                        &mut generate,
+                    )
+                })?
         }
     };
     Some(respond(format!("{stage} {part}").trim()))

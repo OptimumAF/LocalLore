@@ -7,6 +7,7 @@ const RESPONSE: &str = "Answered the cue";
 #[derive(Clone, PartialEq, Eq)]
 pub enum CueReply {
     React,
+    Discuss,
     Remember,
     Improvise(String),
     Quote(String),
@@ -191,13 +192,28 @@ impl Engine {
         {
             return None;
         }
+        let lower = draft.trim().to_lowercase().replace('’', "'");
+        for prefix in [
+            "i won't ",
+            "i will not ",
+            "i refuse to ",
+            "i don't ",
+            "what if i ",
+            "should i ",
+            "could i ",
+        ] {
+            if let Some(words) = lower.strip_prefix(prefix) {
+                let (_, mut cue) = performance(&format!("I {words}"))?;
+                cue.reply = CueReply::Discuss;
+                return Some(cue);
+            }
+        }
         if let Some((prefix, mut cue)) = performance(draft) {
             if !prefix.is_empty() {
                 cue.stage = Some(self.stage_followthrough(speaker, audience, prefix)?);
             }
             return Some(cue);
         }
-        let lower = draft.to_lowercase().replace('’', "'");
         let has = |terms: &[&str]| tokens(&lower).any(|w| terms.contains(&w));
         let asks_for_words = lower.trim_end().ends_with('?')
             && has(&["what", "how", "recall", "repeat", "remember"])
@@ -422,9 +438,17 @@ pub(super) fn accept(
             }
             CueReply::Quote(_) => (CreatorGameplayKind::Lead, "Recalled own performance"),
             CueReply::Remember => (CreatorGameplayKind::Lead, "Recalled gesture"),
-            CueReply::React => return Err(Error::Rule),
+            CueReply::React | CueReply::Discuss => return Err(Error::Rule),
         };
         turn.record(kind, title, line, source, Some(prior));
+    } else if cue.reply == CueReply::Discuss {
+        turn.record(
+            CreatorGameplayKind::Lead,
+            "Discussed a gesture",
+            line,
+            source,
+            None,
+        );
     } else {
         turn.input_kind = CreatorInputKind::Mixed;
         let detail = format!("You {} to suggest {}.", cue.motion, cue.image);

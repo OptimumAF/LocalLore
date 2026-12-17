@@ -1031,8 +1031,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
-            if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply
-                && p.last_effect.as_ref().is_none_or(|(e,_)|e.title=="Asked for an account")) {
+            // No direct receipt is common for a hypothetical. A preview of
+            // the reply still has to be pure speech before it can be used.
+            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.witnessed_reply
+                && p.last_effect.as_ref().is_none_or(|(e,checked)| !checked && e.kind==locallore::engine::CreatorGameplayKind::Lead)) {
                 if let Some(text) = spoken_question::possible_gesture(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Discuss visibility";
                     if current() && checked_answer(&text,label).is_some_and(|e| e.title == "Scene conversation") {

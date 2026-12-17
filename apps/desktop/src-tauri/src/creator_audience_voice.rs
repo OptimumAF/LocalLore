@@ -31,7 +31,10 @@ pub(super) fn respond(
         options.iter().find(|o| o.0 == pick)?
     };
     let context = match key.as_str() {
-        "consider" => format!("The visitor suggests this: {draft}"),
+        "consider" => {
+            "We could let the audience decide between two directions. This is still a proposal."
+                .to_owned()
+        }
         "unknown" => format!("The visitor asks: {draft} You have no firsthand answer."),
         _ => format!("We are performing together. This already happened: {observation}"),
     };
@@ -44,29 +47,30 @@ pub(super) fn respond(
     };
     for direction in [
         prompt,
-        "Ask your partner how they would handle a disagreement.",
+        "Ask your partner what they want to do next.",
         "Ask for one small suggestion.",
     ] {
         let Some(question) = free_voice::follow(speaker, style, &context, direction, &mut generate)
         else {
             continue;
         };
-        if question
-            .to_lowercase()
-            .split(|c: char| !c.is_alphabetic())
-            .any(|w| {
-                matches!(
-                    w,
-                    "left"
-                        | "right"
-                        | "promised"
-                        | "signed"
-                        | "agreed"
-                        | "proved"
-                        | "unanimous"
-                        | "everyone"
-                )
-            })
+        if draft.to_lowercase().contains(&question.to_lowercase())
+            || question
+                .to_lowercase()
+                .split(|c: char| !c.is_alphabetic())
+                .any(|w| {
+                    matches!(
+                        w,
+                        "left"
+                            | "right"
+                            | "promised"
+                            | "signed"
+                            | "agreed"
+                            | "proved"
+                            | "unanimous"
+                            | "everyone"
+                    )
+                })
         {
             continue;
         }

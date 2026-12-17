@@ -48,7 +48,7 @@ fn invitation(draft: &str, scene: &[String]) -> Option<(String, String, String)>
             &[
                 "not", "never", "instead", "pretend", "if", "unless", "borrow", "take", "steal",
                 "without", "imagine", "before", "together", "close", "don", "wait", "refuse",
-                "locked", "leave",
+                "locked", "leave", "won", "stop", "force",
             ],
         )
     {
@@ -205,7 +205,11 @@ impl Engine {
         // every element of a real demonstration.
         let words = parts(draft);
         if draft.trim_end().ends_with('?')
-            && matches!(words.as_slice(),[a,b,..] if (a=="what" && b=="if") || (["could","should","can"].contains(&a.as_str()) && (b=="i"||b=="we")))
+            && words.get(..2).is_some_and(|pair| {
+                (pair[0] == "what" && pair[1] == "if")
+                    || (["could", "should", "can"].contains(&pair[0].as_str())
+                        && (pair[1] == "i" || pair[1] == "we"))
+            })
             && any(&words, &["ask", "asked", "invite", "invited", "let"])
             && any(&words, &["choose", "pick", "which", "vote", "decide"])
             && any(
@@ -235,6 +239,13 @@ impl Engine {
             }]);
         }
         let recall = draft.trim_end().ends_with('?')
+            && !any(
+                &words,
+                &[
+                    "let", "invite", "ask", "if", "should", "would", "will", "might", "could",
+                    "try",
+                ],
+            )
             && any(&words, &["which", "where", "what", "who", "remind"])
             && any(
                 &words,
@@ -243,8 +254,13 @@ impl Engine {
                     "voted", "want", "prefer", "decide", "say",
                 ],
             );
-        let play = matches!(words.as_slice(),[i,v,..] if i=="i" && ["guide","move","steer","lead","send","take","follow","play","turn","float"].contains(&v.as_str()))
-            && draft.trim_start().to_ascii_lowercase().starts_with("i ")
+        let play = words.get(1).is_some_and(|verb| {
+            [
+                "guide", "move", "steer", "lead", "send", "take", "follow", "play", "turn",
+                "float", "sail", "carry", "nudge", "swim",
+            ]
+            .contains(&verb.as_str())
+        }) && draft.trim_start().to_ascii_lowercase().starts_with("i ")
             && !draft.trim_end().ends_with('?')
             && !any(
                 &words,
@@ -322,7 +338,7 @@ impl Engine {
                     let original = parse(wire).ok()?;
                     let (_, _, route) = invitation(&original.original, &room)?;
                     let side = original.audience_play?;
-                    let prior = parts(&original.original);
+
                     if recall
                         && (any(
                             &words,
@@ -356,29 +372,29 @@ impl Engine {
                     // This only moves a figure from the same performance, never a
                     // person, inventory item or the player between locations.
                     let figure = words.iter().find(|s| {
-                        prior.contains(s)
-                            && room.windows(2).any(|pair| {
-                                pair[1] == **s
-                                    && matches!(
-                                        pair[0].as_str(),
-                                        "paper"
-                                            | "puppet"
-                                            | "painted"
-                                            | "toy"
-                                            | "wooden"
-                                            | "felt"
-                                            | "cardboard"
-                                            | "cloth"
-                                            | "shadow"
-                                            | "model"
-                                            | "stuffed"
-                                    )
-                            })
-                            && !self
-                                .state
-                                .actors
-                                .values()
-                                .any(|a| parts(&a.name).contains(s))
+                        // The invitation need not name the figure. The next
+                        // turn can introduce an existing stage figure by name.
+                        room.windows(2).any(|pair| {
+                            pair[1] == **s
+                                && matches!(
+                                    pair[0].as_str(),
+                                    "paper"
+                                        | "puppet"
+                                        | "painted"
+                                        | "toy"
+                                        | "wooden"
+                                        | "felt"
+                                        | "cardboard"
+                                        | "cloth"
+                                        | "shadow"
+                                        | "model"
+                                        | "stuffed"
+                                )
+                        }) && !self
+                            .state
+                            .actors
+                            .values()
+                            .any(|a| parts(&a.name).contains(s))
                             && !origin.creator_rules.as_ref().is_some_and(|r| {
                                 r.practical_objects
                                     .iter()

@@ -2,6 +2,45 @@
 //! requested delta. A swapped part always goes back to its new owner.
 use super::*;
 
+// A renewed invitation can follow an accepted offer, even after a
+// partner has given the count. Leave the actual offer available to play.
+pub(in super::super::super::super) fn confirm(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (part, picture) = offered(scene)?;
+    let (actor, last, _) = scene
+        .rehearsal
+        .iter()
+        .find(|(who, _, _)| who == &scene.speaker)?;
+    if offer_parts(last)? != (part, picture) {
+        return None;
+    }
+    let words = named_parties::tokens(draft);
+    if !words.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "join" | "ready" | "game" | "in" | "willing" | "along"
+        )
+    }) || words.len() > 15
+    {
+        return None;
+    }
+    let cue = plain_cue(part);
+    let raw = generate(Generation {
+        role:Role::Director,
+        prompt:format!("You are {actor}. {}. You already offered {} in a make-believe rehearsal. Player now says {}. Choose ready or timing ONLY if they ask whether you still want to join this act. Choose other for a different activity, new directions, negation or unrelated questions.",scene.disposition,json!(last),json!(draft)),
+        schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"choice":{"enum":["ready","timing","other"]}},"required":["choice"]})),max_tokens:18,
+    }).ok()?;
+    let reply = match serde_json::from_str::<Value>(&raw).ok()?["choice"].as_str()? {
+        "ready" => format!("I'm in. Give me the cue and I'll {cue}."),
+        "timing" => format!("Yes, I'll {cue}. Do you want me to come in now?"),
+        _ => return None,
+    };
+    wire(draft, &reply)
+}
+
 fn ask_again(
     scene: &WayfindingScene,
     draft: &str,

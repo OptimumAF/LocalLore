@@ -4,7 +4,7 @@ use super::*;
 
 #[path = "creator_recast.rs"]
 mod recast;
-pub(in super::super::super) use recast::revise;
+pub(in super::super::super) use recast::{confirm, revise};
 
 struct Duet<'a> {
     cue: &'a str,

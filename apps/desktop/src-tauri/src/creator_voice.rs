@@ -585,11 +585,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let performance = open_scene::improv::duet::performance(&scene, &draft);
             let safe_to_direct = original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)
                 && locallore::engine::Engine::visible_player_action(&draft).is_none();
-            let redirection = if safe_to_direct && performance.is_none() {
+            let confirmation = if safe_to_direct && performance.is_none() {
+                open_scene::improv::duet::confirm(&scene, &draft, &mut |r| attempt.generate(r))
+            } else {None};
+            let redirection = if confirmation.is_none() && safe_to_direct && performance.is_none() {
                 open_scene::improv::duet::revise(&scene, &draft, &mut |r| attempt.generate(r))
             } else {None};
-            let label = if redirection.is_some() { "Revise the rehearsal" } else { "Improvise together" };
-            let staged = if redirection.is_some() {redirection} else if let Some(line) = &performance {
+            // Confirming availability doesn't replace a proposed or performed line.
+            let label = if confirmation.is_some() { "Confirm the rehearsal" }
+                else if redirection.is_some() { "Revise the rehearsal" }
+                else { "Improvise together" };
+            let staged = if confirmation.is_some() {confirmation}
+            else if redirection.is_some() {redirection} else if let Some(line) = &performance {
                 open_scene::improv::perform(&scene, &draft, line, |r| attempt.generate(r))
             } else if safe_to_direct {
                 open_scene::improv::duet::play(&scene, &draft, &mut |r| attempt.generate(r))

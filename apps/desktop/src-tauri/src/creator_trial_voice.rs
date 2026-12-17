@@ -1327,13 +1327,16 @@ pub(super) fn acknowledge(
          "(I (understand|respect|appreciate)|I('m| am) grateful|Thank you|Thanks|That('s| is) (fine|okay|all right))")
     };
     let mut prompt = format!("You are {}. {} You asked {}. The student's reply was {}. {} Give just your personal reaction, one short spoken sentence. No instructions, new terms, scores, promises or narration.",context.speaker(),context.example_voice_direction(""),json!(invitation),json!(context.player_words()),direction);
-    for _ in 0..2 {
+    // The decision is already committed. Ask for the reaction without
+    // choosing its words, then narrow only a failed attempt.
+    let repair = format!(r"^{start} [^.!?\n]{{5,96}}[.!]$");
+    for pattern in [r"^[^.!?\n]{8,118}[.!]$", &repair, &repair] {
         let raw = generate(Generation {
             role: Role::Narrator,
             max_tokens: 72,
             prompt: prompt.clone(),
             schema: Some(
-                json!({"type":"object","properties":{"line":{"type":"string","pattern":format!(r"^{start} [^.!?\n]{{5,96}}[.!]$")}},"required":["line"],"additionalProperties":false}),
+                json!({"type":"object","properties":{"line":{"type":"string","pattern":pattern}},"required":["line"],"additionalProperties":false}),
             ),
         })?;
         let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
@@ -1367,9 +1370,15 @@ pub(super) fn acknowledge(
                 "look forward",
                 "your help",
                 "having you",
+                "glad you accepted",
+                "wait for you",
+                "you agreed",
+                "you said yes",
             ])
         };
         if !contrary
+            && !line.contains(['"', '“', '”'])
+            && context.ungrounded_prop(line).is_none()
             && line.ends_with(['.', '!'])
             && !line.chars().any(|c| c.is_numeric() || c.is_control())
             && !has(&[
@@ -1397,7 +1406,11 @@ pub(super) fn acknowledge(
         {
             return Ok(line.into());
         }
-        prompt.push_str(" React to the answer without adding an action.");
+        prompt = if accepted {
+            format!("You are {}. Your student accepted your invitation. Respond warmly in one short sentence. No instructions.",context.speaker())
+        } else {
+            format!("You are {}. Your student declined an invitation. Be gracious. Thank them for being honest about their decision in one short sentence. No future plans.",context.speaker())
+        };
     }
     Err(Fallback::WordingRejected)
 }

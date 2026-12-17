@@ -1031,6 +1031,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
+            if original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.witnessed_reply
+                && p.last_effect.as_ref().is_none_or(|(e,_)|e.title=="Asked for an account")) {
+                if let Some(text) = spoken_question::possible_gesture(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Discuss visibility";
+                    if current() && checked_answer(&text,label).is_some_and(|e| e.title == "Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                        };
+                    }
+                }
+            }
             // Consider possibilities before work recall or division can
             // mistake the conditional for a cue or a request for a report.
             if spoken_question::hypothetical_question(&draft) {

@@ -1655,6 +1655,48 @@ pub(super) fn answer_contact_followup(
 
 /// An explicit hypothetical is a question about a possible outcome. It
 /// cannot supply a role, consent, or a performed clause.
+// A player can ask about visibility before showing anything. Parse only
+// the condition for context. The actual wire keeps the conditional intact
+// and includes neither evidence nor an action.
+pub(super) fn possible_gesture(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lower = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let (gesture, query) = lower.strip_prefix("if ")?.split_once(',')?;
+    if ![
+        "could you see",
+        "would you see",
+        "can you see",
+        "would you notice",
+        "could you spot",
+    ]
+    .iter()
+    .any(|prefix| {
+        query
+            .trim()
+            .strip_prefix(prefix)
+            .is_some_and(|tail| matches!(tail, " it" | " that" | " the signal" | " my hand"))
+    }) {
+        return None;
+    }
+    let motion = locallore::engine::Engine::visible_player_action(gesture)?;
+    let prompt = format!(
+        "Speak as {}. {} The visitor asks {}. The movement {} is only hypothetical. Explain that you would need to test its visibility, then invite them to show you. No agreement or test yet.",
+        scene.speaker, scene.disposition, json!(draft), json!(motion)
+    );
+    let raw = generate(request(
+        Role::Narrator, prompt,
+        json!({"text":{"type":"string","pattern":r"^I('d| would) (need|want) to (check|test|try) (that|it|the signal|the movement)( from here| first|)[.] (Can|Would|Could) you (show me|try it|do it)( once| from there| so I can watch|)[?]$"}}),
+        &["text"],
+    )).ok()?;
+    let answer: Value = serde_json::from_str(&raw).ok()?;
+    let line = answer["text"].as_str()?;
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some(format!("Open scene: {wire}"))
+}
+
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
     text.ends_with('?')

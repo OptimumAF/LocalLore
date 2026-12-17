@@ -571,6 +571,43 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // A trial signal or direct acceptance can look like recruiting
+            // a companion or rehearsing a role. Check the full effect first.
+            if let Some(p) = &original {
+                if p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
+                    return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
+                }
+                if !p.earns_ending && !p.witnessed_reply && p.last_effect.as_ref().is_none_or(|(e,_)|
+                    matches!(e.kind,locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
+                {
+                    let lesson = trial_voice::lesson_request(&scene.speaker,&draft);
+                    let start = trial_voice::directs_start(&scene.speaker,&draft);
+                    if start || lesson.is_some() {
+                        let text = lesson.unwrap_or("I give the cue to begin the trial now.");
+                        let label = if start {"Signal the agreed trial"} else {"Take the lesson"};
+                        let interpretation = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())
+                        };
+                        if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,text,Some(interpretation))
+                            .is_some_and(|r| if start {r.runs_trial} else {
+                                r.last_effect.is_some_and(|(e,_)|e.kind==locallore::engine::CreatorGameplayKind::Learned)
+                            })
+                        {
+                            let raw=attempt.generate(Generation {
+                                role:Role::Director, max_tokens:24,
+                                prompt:format!("In this scene {} is waiting. Is the player explicitly asking to {} right now, or only discussing it? Classify this message: {}",scene.speaker,label,json!(draft)),
+                                schema:Some(json!({"type":"object","properties":{"intent":{"enum":["act_now","discuss"]}},"required":["intent"],"additionalProperties":false})),
+                            });
+                            if !current() {return fallback(Fallback::Stale);}
+                            if raw.ok().and_then(|s|serde_json::from_str::<Value>(&s).ok()).is_some_and(|v|v["intent"]=="act_now") {
+                                return CreatorInterpretation::LocalModel {
+                                    candidate:CreatorActionCandidate{text:text.into(),label:label.into()},model_profile:profile,
+                                };
+                            }
+                        }
+                    }
+                }
+            }
             // Rehearsing a fictional scene does not perform pending practical work.
             let performance = open_scene::improv::duet::performance(&scene, &draft);
             let safe_to_direct = original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)

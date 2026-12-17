@@ -202,3 +202,117 @@ pub(super) fn follow_up(
         .map(str::to_owned)
         .ok_or(Fallback::WordingRejected)
 }
+
+// Only an explicit, present start direction can authorize the checked trial.
+// A gesture alone, someone else's cue, or a conditional stays ordinary speech.
+pub(super) fn directs_start(speaker: &str, draft: &str) -> bool {
+    let line = draft
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_lowercase();
+    if line.contains(|c: char| !(c.is_alphabetic() || c == ' ' || c == ',' || c == '-')) {
+        return false;
+    }
+    let Some(action) = line.strip_prefix("i ") else {
+        return false;
+    };
+    let Some((signal, task)) = action.rsplit_once(" to ") else {
+        return false;
+    };
+    let mut task = task.split_whitespace();
+    if !matches!(
+        task.next(),
+        Some("start" | "begin" | "proceed" | "go" | "run")
+    ) {
+        return false;
+    }
+    let tail = task.collect::<Vec<_>>();
+    if !matches!(
+        tail.as_slice(),
+        [] | ["now"]
+            | ["ahead"]
+            | ["ahead", "now"]
+            | ["the" | "our", "check" | "trial" | "test" | "experiment"]
+            | [
+                "the" | "our",
+                "check" | "trial" | "test" | "experiment",
+                "now"
+            ]
+    ) {
+        return false;
+    }
+    let name = speaker.to_lowercase();
+    let first = name.split_whitespace().next().unwrap_or("");
+    let target = |s: &str| s == "you" || s == name || s == first;
+    let directed = [" to ", " at ", " for "]
+        .iter()
+        .find_map(|sep| signal.split_once(sep));
+    let gesture = match directed {
+        Some((gesture, to)) if target(to) => gesture,
+        Some(_) => return false,
+        None => signal,
+    };
+    matches!(
+        gesture,
+        "nod"
+            | "wave"
+            | "point"
+            | "raise my hand"
+            | "raise my palm"
+            | "lift my hand"
+            | "lift my palm"
+            | "give a nod"
+            | "give the signal"
+            | "give the cue"
+            | "give a thumbs-up"
+            | "give a thumbs up"
+    ) || gesture
+        .strip_prefix("give ")
+        .and_then(|s| s.strip_suffix(" a nod"))
+        .is_some_and(target)
+}
+
+// Trim only an affirmative or a direct address, retaining the entire
+// request including any qualifications for the ordinary engine preview.
+pub(super) fn lesson_request<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
+    let name = speaker.split_whitespace().next()?;
+    let mut rest = draft.trim();
+    for _ in 0..2 {
+        let Some((prefix, tail)) = rest.split_once([',', '.', '!']) else {
+            break;
+        };
+        if ![
+            name,
+            speaker,
+            "yes",
+            "okay",
+            "ok",
+            "sure",
+            "all right",
+            "please",
+        ]
+        .iter()
+        .any(|w| prefix.trim().eq_ignore_ascii_case(w))
+        {
+            break;
+        }
+        rest = tail.trim_start();
+    }
+    if rest == draft.trim() || rest.contains(['?', '“', '"']) {
+        return None;
+    }
+    let lower = rest.to_lowercase();
+    [
+        "teach me ",
+        "train me ",
+        "coach me ",
+        "let's learn ",
+        "let’s learn ",
+        "i want to learn ",
+        "show me how to ",
+    ]
+    .iter()
+    .any(|s| lower.starts_with(s))
+    .then_some(rest)
+}

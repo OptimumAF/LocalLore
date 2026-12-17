@@ -323,7 +323,7 @@ pub(crate) async fn creator_turn_voice_for_player(
             }
             let request = Generation {
                 role:Role::Narrator, max_tokens:65,
-                schema:Some(json!({"type":"object","properties":{"question":{"type":"string","maxLength":125}},"required":["question"],"additionalProperties":false})),
+                schema:Some(json!({"type":"object","properties":{"question":{"type":"string","pattern":r"^(What (would you like|do you want) me to do|How (would you like|do you want) me to respond|What should I do) (when|if|the next time) I (see|notice|spot) (that|it|the signal|that gesture)( again|)[?]$"}},"required":["question"],"additionalProperties":false})),
                 prompt:format!("You are {}. Your grounded answer is already spoken: {}. {} You have described what happened. Ask the player what they want you to DO next time you notice the movement. Address them as you. Give them the choice. Leave the answer open. Do not introduce things, people or commitments. Output JSON with question.", context.speaker(),json!(evidence),context.example_voice_direction("")),
             };
             let raw = match attempt.generate(request) {Ok(raw)=>raw,Err(reason)=>return fallback(reason)};

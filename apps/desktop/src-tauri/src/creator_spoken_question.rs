@@ -2094,7 +2094,7 @@ pub(super) fn respond_to_motion(
         );
         let raw = generate(request(
             Role::Narrator, prompt,
-            json!({"question":{"type":"string","pattern":r"^(What (does|would|should|do|did)|When (should|would|do)|How (should|do)) [^.!?\n]{3,60}[?]$"}}),
+            json!({"question":{"type":"string","pattern":r"^(What (does|should|would) (that|this|that gesture|this motion) (mean|tell me|mean to you)|When (should|would) I (watch|look) for (it|that|that movement)|How should I (respond|react) (if|when) I see (it|that)( again|))[?]$"}}),
             &["question"],
         )).ok()?;
         let answer:Value = serde_json::from_str(&raw).ok()?;

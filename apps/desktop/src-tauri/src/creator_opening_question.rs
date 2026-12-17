@@ -688,7 +688,7 @@ impl OpeningAnswer<'_> {
             let pattern = if !anchor.is_empty() && anchor.len() <= 54
                 && anchor.chars().all(|c|c.is_ascii_alphabetic() || c==' ' || c=='-')
             {
-                format!(r"^(Could you|Can you|Would you|Shall we|Could we|Can we) {anchor}( first| for me| now| once| so I can check| so I can see it|)[?]$")
+                format!(r"^(Could you|Can you|Would you|Shall we|Could we|Can we) {anchor}( first| now| once| so I can check| so I can see it|)[?]$")
             } else {
                 r"^(Could you|Can you|Would you|Shall we|Could we|Can we) (try|show|test|give|use|demonstrate|practice) [^.!?\n]{3,82}[?]$".into()
             };

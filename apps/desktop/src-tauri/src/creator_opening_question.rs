@@ -1716,21 +1716,34 @@ fn opening_request<'a>(
     // turn the retelling into an assertion that the action took place.
     let who = question.strip_prefix("who ")?;
     let who = who.strip_prefix("was it that ").unwrap_or(who);
-    let task = [
-        "asked to ",
-        "wanted to ",
-        "asked if they could ",
-        "asked for permission to ",
-    ]
-    .into_iter()
-    .find_map(|p| who.strip_prefix(p))?;
+    // "Another look before closing" and "to look again before
+    // closing" can report the same request. In the noun form require
+    // support for the action and its anchors in the request itself.
+    let repeated = ["wanted ", "asked for ", "requested "]
+        .into_iter()
+        .find_map(|prefix| who.strip_prefix(prefix))
+        .and_then(|rest| {
+            ["another ", "one more ", "a second ", "one last "]
+                .into_iter()
+                .find_map(|prefix| rest.strip_prefix(prefix))
+        });
+    let task = repeated.or_else(|| {
+        [
+            "asked to ",
+            "wanted to ",
+            "asked if they could ",
+            "asked for permission to ",
+        ]
+        .into_iter()
+        .find_map(|p| who.strip_prefix(p))
+    })?;
     let task = task.replace("once more", "again");
     let mut words = tokens(&task).filter(|w| !connective(w));
     let verb = words.next()?;
     let anchors = words
         .filter(|w| !matches!(*w, "we" | "you" | "they" | "again" | "please"))
         .collect::<Vec<_>>();
-    if anchors.is_empty()
+    if (anchors.is_empty() && repeated.is_none())
         || anchors.len() > 10
         || matches!(verb, "not" | "never")
         || anchors
@@ -1747,8 +1760,25 @@ fn opening_request<'a>(
         let lower = quote.to_lowercase();
         let request = quote.split(['.', '?', '!']).map(str::trim).find(|line| {
             let line = line.to_lowercase();
-            line.strip_prefix("let me ")
-                .is_some_and(|action| tokens(action).next() == Some(verb))
+            let Some(action) = line.strip_prefix("let me ") else {
+                return false;
+            };
+            let same_action = tokens(action).next() == Some(verb);
+            if repeated.is_none() {
+                return same_action;
+            }
+            // A short "one more go" can omit the action. Only a single
+            // unambiguous request for a repeat may answer that question.
+            if (!same_action && !matches!(verb, "go" | "try" | "attempt" | "chance"))
+                || !tokens(action).any(|w| matches!(w, "once" | "again" | "another" | "more"))
+                || tokens(action).any(|w| matches!(w, "not" | "never" | "without"))
+            {
+                return false;
+            }
+            let mut words = tokens(action);
+            // Keep the order of timing and object qualifiers. Words in
+            // another sentence cannot supply missing evidence.
+            anchors.iter().all(|anchor| words.any(|word| word == *anchor))
         });
         let Some(request) = request else {
             previous = following;

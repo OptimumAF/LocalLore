@@ -200,8 +200,15 @@ pub(crate) async fn creator_turn_voice_for_player(
                 suggested_lead:None, witnessed_event:context.remembered_event() };
         }
         if let Some((source, statement)) = &context.view_report {
-            let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
-            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+            // If the follow-up question fails, the verified quote still
+            // answers the player. Never label the quote alone as generated.
+            let quote = |reason| CreatorVoice::AuthoredFallback {
+                reason, witnessed_event:*source,
+                text: source.filter(|_| statement.len() < 480 && statement.chars().count() < 256
+                    && !statement.chars().any(char::is_control)).map(|_| format!("You said, “{statement}”")),
+            };
+            let Some(profile) = attempt.profile() else { return quote(Fallback::ModelUnavailable); };
+            let Ok(_permit) = permits.try_acquire() else { return quote(Fallback::Busy); };
             let generated = trial_voice::respond_to_report(&context, statement, source.is_some(), |request| attempt.generate(request));
             if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
                 return fallback(Fallback::Stale, None);
@@ -209,7 +216,7 @@ pub(crate) async fn creator_turn_voice_for_player(
             return match generated {
                 Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile, presentation:None,
                     suggested_lead:None, witnessed_event:*source },
-                Err(reason) => fallback(reason, None),
+                Err(reason) => quote(reason),
             };
         }
         if let Some((comes_along, brief)) = context.checked_visit() {

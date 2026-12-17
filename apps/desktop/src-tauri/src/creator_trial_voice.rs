@@ -367,9 +367,7 @@ pub(super) fn respond_to_report(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
     let heard = !statement.is_empty();
-    let (task, pattern) = if recalling {
-        ("The visitor wants their exact words back. Their own account will appear before your question. Ask which part they want checked, using a specific detail they mentioned.", r"^(Which|What|Would you|Do you|Should we|How) [^.!?\n]{5,84}[?]$")
-    } else if heard {
+    let (task, pattern) = if heard {
         ("This is the visitor's own report from another position. Ask what they want to do with it. Keep its meaning and further disclosure up to them.",
         r"^(What (would you|should we|do you)|Would you like|How (do you|should we|would you)|Should we) [^.!?\n]{4,80}[?]$")
     } else {

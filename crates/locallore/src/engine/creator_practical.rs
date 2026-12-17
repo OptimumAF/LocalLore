@@ -2040,6 +2040,22 @@ impl CreatorState {
         self.practical.pending = None;
     }
 
+    pub(crate) fn undecided_instrument(
+        &self,
+        speaker: &str,
+        here: &str,
+        audience: &BTreeSet<String>,
+    ) -> Option<&str> {
+        let plan = self.practical.pending.as_ref()?;
+        (plan.operator == speaker
+            && plan.location == here
+            && plan.approved
+            && plan.observer.is_some()
+            && plan.declared.is_none()
+            && audience.is_subset(&plan.audience))
+        .then_some(plan.tool.as_str())
+    }
+
     pub(crate) fn pending_trial_origin(&self) -> Option<(u64, &str)> {
         self.practical
             .pending

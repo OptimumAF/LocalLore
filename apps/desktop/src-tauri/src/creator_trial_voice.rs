@@ -4,6 +4,108 @@ use super::{CreatorVoiceContext, Fallback, Generation, Role};
 use locallore::host::creator_voice::TrialVoice;
 use serde_json::{json, Value};
 
+/// Interpret a short answer to this operator's open method question. The
+/// caller still has to preview a non-performing agreement on this exact turn.
+pub(super) fn choose_method<'a>(
+    choices: &'a [String],
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(&'a str, bool)> {
+    let lower = draft.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if choices.len() != 2
+        || words.is_empty()
+        || words.len() > 15
+        || draft.contains(['?', ';', '\n', '“', '"'])
+        || words.iter().any(|w| {
+            matches!(
+                *w,
+                "not"
+                    | "never"
+                    | "no"
+                    | "don"
+                    | "won"
+                    | "instead"
+                    | "or"
+                    | "if"
+                    | "stop"
+                    | "wait"
+                    | "pause"
+                    | "hold"
+                    | "cancel"
+                    | "later"
+                    | "both"
+                    | "other"
+                    | "leave"
+                    | "forget"
+                    | "rather"
+                    | "why"
+                    | "who"
+                    | "what"
+                    | "where"
+                    | "when"
+                    | "tell"
+                    | "then"
+                    | "promise"
+                    | "imagine"
+                    | "said"
+                    | "ask"
+                    | "before"
+                    | "after"
+            )
+        })
+    {
+        return None;
+    }
+    let order: Vec<_> = words
+        .iter()
+        .copied()
+        .filter(|w| {
+            !matches!(
+                *w,
+                "the"
+                    | "one"
+                    | "option"
+                    | "please"
+                    | "let"
+                    | "s"
+                    | "try"
+                    | "go"
+                    | "with"
+                    | "do"
+                    | "choice"
+                    | "for"
+                    | "me"
+                    | "i"
+                    | "pick"
+                    | "choose"
+            )
+        })
+        .collect();
+    match order.as_slice() {
+        ["first" | "former"] => return Some((&choices[0], false)),
+        ["second" | "latter"] => return Some((&choices[1], false)),
+        _ => {}
+    }
+    if words.len() < 2 {
+        return None;
+    }
+    let raw=generate(Generation{
+        role:Role::Director,max_tokens:40,
+        prompt:format!("The visitor was just asked to choose between two actions. Interpret their answer by intended effect, even in different words. Return the matching action verbatim. Use unrelated for a new idea, question, disagreement, or no clear match. Actions: {}. Reply: {}.", json!(choices),json!(draft)),
+        schema:Some(json!({"type":"object","properties":{"choice":{"type":"string","enum":[choices[0],choices[1],"unrelated"]}},"required":["choice"],"additionalProperties":false}))
+    }).ok()?;
+    let result: Value = serde_json::from_str(&raw).ok()?;
+    let pick = result["choice"].as_str()?;
+    choices
+        .iter()
+        .find(|s| s.as_str() == pick && pick != "unrelated")
+        .map(|s| (s.as_str(), true))
+}
+
 // Positioning and selecting a method are separate decisions. Ask about
 // the gap without reporting a result or speaking for the second observer.
 fn ask_method(
@@ -201,10 +303,13 @@ pub(super) fn speak(
     } else {
         "to|for|while|and|until|with"
     };
+    let method = plan.operation.to_lowercase();
     let pattern = if waiting {
         format!(
             r"^I('ll| will| can) (keep|hold|leave){anchor} and (wait|watch|listen|look) (for your|for you to|until you|out for your) [^.!?\n]{{2,66}}[.]$"
         )
+    } else if observer.is_some() && !anchor.is_empty() && literal(&method) && !method.is_empty() {
+        format!(r"^{opening}{anchor} to {method}[.] {question}[?]$")
     } else {
         format!(r"^{opening}{anchor}( ({connector}) [^.!?\n]{{2,45}})?[.] {question}[?]$")
     };

@@ -463,6 +463,28 @@ pub(in super::super) fn observer_trial(
         return true;
     }
     let w = tokens(text);
+    if n.recipe.shared_setup()
+        && !text.contains('?')
+        && (contains(&w, "hold on")
+            || contains(&w, "not yet")
+            || starts(&w, &["wait"])
+            || starts(&w, &["pause"]))
+        && !any(&w, "if could would cancel instead abandon")
+        && state
+            .practical
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.observer.is_some() && p_is_known(p, n))
+    {
+        note(
+            turn,
+            K::Lead,
+            "Trial held",
+            "I'll wait for a fresh cue.".into(),
+            source,
+        );
+        return true;
+    }
     if text.trim_start().starts_with(['“', '"', '‘', '\'', '('])
         || negated(&w, n.recipe)
         || any(&w, "pretend imagine rehearse promise cancel abandon")
@@ -542,7 +564,7 @@ pub(in super::super) fn observer_trial(
             );
             return true;
         }
-        let destination = carrying
+        let destination = (carrying || staging)
             .then(|| position(request))
             .flatten()
             .filter(|place| sources.iter().any(|s| contains(&tokens(s), place)));
@@ -650,7 +672,10 @@ pub(in super::super) fn observer_trial(
         let selecting = n.recipe.shared_setup()
             && !any(&w, "if unless maybe whether or imagine later")
             && (contains(&w, "could you") || contains(&w, "would you") || contains(&w, "can we"));
-        if p.declared.is_none() && n.recipe.observer_setup() && (!question || selecting) {
+        let discuss =
+            n.recipe.shared_setup() && any(&w, "if unless whether imagine suppose maybe later");
+        if p.declared.is_none() && n.recipe.observer_setup() && (!question || selecting) && !discuss
+        {
             if let Some(action) = operation(&w, tool) {
                 let mut agreed = p.clone();
                 agreed.declared = Some(action.into());
@@ -695,17 +720,22 @@ pub(in super::super) fn observer_trial(
             let in_position = contains(&w, "in position")
                 || contains(&w, "in place")
                 || contains(&w, &view.position) && any(&w, "take settle watch ready reach");
-            let ready = n.recipe.shared_setup()
-                && !any(&w, "wait stop pause later unless if or")
-                && (contains(&w, "go ahead") || contains(&w, "i m ready"));
-            if present_cue(text, p, tool, n)
-                || ready
-                || !future_or_conditional(&w)
-                    && !states_intention(&w)
-                    && (any(&w, "ready") && any(&w, "i we")
-                        || in_position && any(&w, "i we")
-                        || contains(&w, "let s do it")
-                        || contains(&w, "let s try it"))
+            let ready = n.recipe.shared_setup() && contains(&w, "go ahead");
+            let blocked = n.recipe.shared_setup()
+                && (future_or_conditional(&w)
+                    || any(
+                        &w,
+                        "wait stop pause later when until after before or unless",
+                    ));
+            if !blocked
+                && (present_cue(text, p, tool, n)
+                    || !future_or_conditional(&w)
+                        && !states_intention(&w)
+                        && (ready
+                            || any(&w, "ready") && any(&w, "i we")
+                            || in_position && any(&w, "i we")
+                            || contains(&w, "let s do it")
+                            || contains(&w, "let s try it")))
             {
                 if p.declared.is_none() && n.recipe.observer_setup() {
                     note(

@@ -22,7 +22,11 @@ pub(super) fn sound_request(
         .collect::<Vec<_>>();
     let has = |list: &str| list.split_whitespace().any(|s| words.contains(&s));
     if !has("hear ear sound listen listening noise echo scrape audible ring rattling")
-        || has("if unless not no never don won wouldn can’t can't stop cancel pause wait later why remember heard imagine pretend already promise give transfer return break smash tear damage") {return None;}
+        || lower.replace('’', "'").contains("n't")
+        || has("if unless not no never cannot stop cancel pause wait later why remember heard imagine pretend already promise give transfer return break smash tear damage")
+    {
+        return None;
+    }
     let name = tool.split_whitespace().last()?.to_lowercase();
     let object = words.iter().position(|w| *w == name)?;
     if object == 0 || !has("you we about please let try") {
@@ -469,14 +473,20 @@ pub(super) fn speak(
             r"(Would you|Are you|Shall we|When would you|Do you) [^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
         )
     } else if let Some(view) = observer.filter(|s| literal(s)) {
-        let start = if plan.performed && plan.listening {
-            "(what did you hear|could you hear|did you hear|how did it sound)"
-        } else if plan.performed {
-            "(what (did|can|could) you|how (did|does)|did you notice)"
+        if plan.performed && plan.listening {
+            // The question can stand on its own. A compulsory suffix used to
+            // invite a fictional second action after a completed sound test.
+            format!(
+                r"From the {view}, (what (did|could) you hear|could you hear (it|anything|the sound)|did you hear (anything|it)|how did it sound)"
+            )
         } else {
-            "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you signal)"
-        };
-        format!(r"From the {view}, {start} [^.!?\n]{{2,60}}")
+            let start = if plan.performed {
+                "(what (did|can|could) you|how (did|does)|did you notice)"
+            } else {
+                "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you signal)"
+            };
+            format!(r"From the {view}, {start} [^.!?\n]{{2,60}}")
+        }
     } else {
         format!(r"{question} [^.!?\n]{{2,68}}")
     };

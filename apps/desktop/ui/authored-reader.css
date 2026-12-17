@@ -430,7 +430,9 @@
 
 @media (max-width: 650px) {
     .shell:is(.text-150, .text-200) .authored-reader .reader-header {
-        max-height: 42dvh;
+        /* Keep the audience and transcript in reach. Long titles and open
+           audience controls can still scroll within the banner. */
+        max-height: 34dvh;
         overflow-y: auto;
     }
 
@@ -442,6 +444,15 @@
 
     .shell:is(.text-150, .text-200) .authored-reader .reader-header-inner {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .authored-location h1 {
+        font-size: 1em;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .authored-header-actions button {
+        font-size: 0.8em;
+        padding: 0.25rem 0.6rem;
     }
 
     .shell:is(.text-150, .text-200) .authored-reader .authored-header-actions {

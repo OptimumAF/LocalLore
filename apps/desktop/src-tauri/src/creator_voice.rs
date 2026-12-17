@@ -581,6 +581,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // A question about who made a quoted request can sound like a
+            // request for a new witness account ("asked if they could ...").
+            // Resolve a unique speaker before a general planner recasts it.
+            if revision == 0 && original.as_ref().is_some_and(|p| p.opening_voice_eligible)
+                && opening_question::scene_choices(&scene, &draft).is_some()
+            {
+                return fallback(Fallback::Grounded);
+            }
             // A recorded witness answering a recall question already has a
             // source. Let the voice pass address any second question without
             // replacing this fact with an unrelated conversational proposal.

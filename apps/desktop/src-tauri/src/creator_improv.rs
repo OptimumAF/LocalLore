@@ -451,6 +451,38 @@ pub(in super::super) fn answer(
         .rsplit(['.', '!', ';', '\n'])
         .next()?
         .trim();
+    // A proposal can give a performer an unscripted action without any
+    // explicit request to "tell a story". Only audition it here if the
+    // subject is already in the shared scene and isn't a real companion.
+    let suggestion = if !draft.trim_end().ends_with('?') {
+        None
+    } else {
+        ["what if we ", "how about we ", "what if i ", "could we "]
+            .iter()
+            .find_map(|p| last_clause.strip_prefix(p))
+            .and_then(|idea| {
+                idea.strip_prefix("let ")
+                    .or_else(|| idea.rsplit_once(" let ").map(|(_, a)| a))
+            })
+            .and_then(|action| {
+                let mut words = action.split_whitespace();
+                let head = words.next()?;
+                let subject = match head {
+                    "the" | "our" | "a" | "an" => words.next()?,
+                    _ => head,
+                };
+                words.next()?;
+                let evidence = scene.opening_evidence.as_deref()?;
+                (subject.len() > 2
+                    && subject.len() <= 30
+                    && subject.chars().all(char::is_alphabetic)
+                    && named_parties::tokens(evidence).iter().any(|w| w == subject)
+                    && !std::iter::once(&scene.speaker)
+                        .chain(scene.present_helpers.iter())
+                        .any(|who| named_parties::tokens(who).iter().any(|w| w == subject)))
+                .then_some((subject, action))
+            })
+    };
     let parts = assigned_parts(&scene.shared_improv, draft, &mut generate);
     let revision = parts.is_some()
         || prior.is_some_and(|(setup, line)| {
@@ -496,7 +528,7 @@ pub(in super::super) fn answer(
     {
         return None;
     }
-    if !explicit && !playful && !revision && (!mixed || real_question) {
+    if !explicit && !playful && !revision && suggestion.is_none() && (!mixed || real_question) {
         return None;
     }
     let excerpt = quoted_line(draft);
@@ -529,6 +561,32 @@ pub(in super::super) fn answer(
     ]
     .iter()
     .any(|p| lower.contains(p));
+    if let Some((subject, action)) = suggestion.filter(|_| parts.is_none() && !mixed) {
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt: format!("Scene: {}. Proposal: {}. Does this give a fictional character, prop or puppet a new action for a performance? Choose play for imaginative staging. Choose other for practical work, real people, delegation, a check, a promise, equipment use or custody.", json!(scene.opening_evidence), json!(draft)),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["play","other"]}},"required":["kind"]})),
+            max_tokens: 18,
+        }).ok()?;
+        let intent: Value = serde_json::from_str(&raw).ok()?;
+        if intent["kind"] != "play" {
+            return None;
+        }
+        for direction in ["Make it vivid.", "Make it funny."] {
+            let raw = generate(Generation {
+                role: Role::Narrator,
+                prompt: format!("A new scene proposed by the player: {}. Play it out. Let {action}. {direction} Write one short sentence showing the next movement.",json!(draft)),
+                schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":format!(r#"^The {subject} [a-zA-Z,'’ -]{{6,90}}[.]$"#)}},"required":["reply"]})),
+                max_tokens: 65,
+            }).ok()?;
+            if let Some(line) = spoken_line(&raw, draft, scene).filter(|s| {
+                s.chars().count() < subject.len() + 96 && !scene.assigns_self_as_other(s)
+            }) {
+                return wire(draft, &format!("{OFFER}{line}”"));
+            }
+        }
+        return None;
+    }
     let open = if parts.is_some() || (revision && !draft.contains('?') && !yielding) {
         false
     } else if explicit && yielding && excerpt.is_some() {

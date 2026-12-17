@@ -222,28 +222,36 @@ export function ReaderTimeline({
 }: Props & { scope: Scope }) {
     const [query, setQuery] = useState("");
     const [listener, setListener] = useState("");
+    const [addressed, setAddressed] = useState("");
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const player = history?.playerId ?? "";
     const entries = (history?.exchanges ?? [])
         .slice()
         .reverse()
         .filter(turn => !listener || turn.listenerIds?.includes(listener))
-        .map((turn) => ({ turn, words: historyWords(scope, player, turn) }))
-        .filter(({ turn, words }) => {
+        .filter(turn => !addressed || (turn.listenerIds && turn.actor.id === addressed))
+        .map((turn) => {
+            const words = historyWords(scope, player, turn);
+            // Search the original reply. Regeneration does not create a witnessed
+            // turn. Prefer the accepted line and never substitute a sibling's.
+            const reply = (terms.length || listener || addressed) && turn.reply && !turn.creator?.ending
+                ? turn.witnessedAnswer ?? parseSavedCreatorTurnVoice(
+                      getPlayerPreferenceEdit(
+                          creatorTurnVoiceKey(scope, player, turn),
+                      ).value,
+                  )?.text
+                : undefined;
+            return { turn, words, reply };
+        })
+        .filter(({ turn, words, reply }) => {
             if (!terms.length) return true;
-            const saved = parseSavedCreatorTurnVoice(
-                getPlayerPreferenceEdit(
-                    creatorTurnVoiceKey(scope, player, turn),
-                ).value,
-            );
             const text = [
                 turn.actor.name,
                 turn.exchangePlace,
                 words,
                 turn.interpretation?.label,
                 ...(turn.witnesses ?? []),
-                turn.witnessedAnswer,
-                saved?.text,
+                reply,
                 turn.response,
                 ...(turn.creator?.gameplay ?? []).map(
                     (effect) => effect.title + " " + effect.detail,
@@ -269,21 +277,28 @@ export function ReaderTimeline({
                 />
             </label>
             {(history?.participants?.length ?? 0) > 1 && (
-                <label className="timeline-find">
-                    Heard by
-                    <select
-                        aria-label="Heard by"
-                        value={listener}
-                        onChange={event => setListener(event.currentTarget.value)}
-                    >
-                        <option value="">All exchanges</option>
-                        {history?.participants?.map(person => (
-                            <option key={person.id} value={person.id}>
-                                {person.name}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                <div className="timeline-people">
+                    {[
+                        { label: "Addressed to", value: addressed, set: setAddressed },
+                        { label: "Heard by", value: listener, set: setListener },
+                    ].map(({ label, value, set }) => (
+                        <label key={label} className="timeline-find">
+                            {label}
+                            <select
+                                aria-label={label}
+                                value={value}
+                                onChange={event => set(event.currentTarget.value)}
+                            >
+                                <option value="">Anyone</option>
+                                {history?.participants?.map(person => (
+                                    <option key={person.id} value={person.id}>
+                                        {person.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    ))}
+                </div>
             )}
             {Boolean(history?.earlier) && (
                 <p className="sheet-dim">
@@ -293,10 +308,11 @@ export function ReaderTimeline({
             )}
             {entries.length ? (
                 <ol className="sheet-records reader-timeline-list">
-                    {entries.map(({ turn, words }) => (
+                    {entries.map(({ turn, words, reply }) => (
                         <li key={turn.id}>
                             <button
                                 className="timeline-exchange"
+                                aria-describedby={reply ? "recorded-" + turn.id : undefined}
                                 type="button"
                                 onClick={() => onOpen(turn.after)}
                             >
@@ -324,6 +340,11 @@ export function ReaderTimeline({
                                     </small>
                                 )}
                             </button>
+                            {reply && (
+                                <p className="timeline-reply" id={"recorded-" + turn.id}>
+                                    <strong>Saved reply</strong> {reply}
+                                </p>
+                            )}
                         </li>
                     ))}
                 </ol>
@@ -331,6 +352,8 @@ export function ReaderTimeline({
                 <p className="sheet-dim">
                     {listener
                         ? "No matching conversations with this listener."
+                        : addressed
+                        ? "No matching conversations addressed to this person."
                         : query
                         ? "No exchanges match this search."
                         : "Your exchanges will appear here."}

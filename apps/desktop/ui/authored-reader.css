@@ -536,6 +536,27 @@
     border-color: var(--reader-line);
 }
 
+.timeline-people {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+    gap: 0 0.6rem;
+}
+.timeline-people .timeline-find {
+    min-width: 0;
+}
+.reader-timeline-list .timeline-reply {
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0 0 0.35rem;
+    padding-inline-start: 0.75rem;
+    border-inline-start: 2px solid var(--sheet-border);
+    overflow-wrap: anywhere;
+}
+.timeline-reply strong {
+    display: block;
+    font-size: 0.85em;
+    color: var(--muted, #b4abb8);
+}
 .timeline-find {
     display: grid;
     gap: 0.45rem;

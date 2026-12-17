@@ -1326,11 +1326,25 @@ pub(super) fn acknowledge(
         ("They said no. Respect their choice without pressure or plans for them. Their training stands.",
          "(I (understand|respect|appreciate)|I('m| am) grateful|Thank you|Thanks|That('s| is) (fine|okay|all right))")
     };
-    let mut prompt = format!("You are {}. {} You asked {}. The student's reply was {}. {} Give just your personal reaction, one short spoken sentence. No instructions, new terms, scores, promises or narration.",context.speaker(),context.example_voice_direction(""),json!(invitation),json!(context.player_words()),direction);
+    let repair_prompt = format!("You are {}. {} You asked {}. The student's reply was {}. {} Give just your personal reaction, one short spoken sentence. No instructions, new terms, scores, promises or narration.",context.speaker(),context.example_voice_direction(""),json!(invitation),json!(context.player_words()),direction);
+    // Describe the roles without replaying a first-person refusal as
+    // the start of the teacher's own line.
+    let prompt = format!("You are the host, {}. {} {} Reply warmly to your student in one short sentence. Do not narrate.",context.speaker(),context.speaking_style(),
+        if accepted {"You invited them. They said yes! Welcome them to your group."}
+        else {"You invited them and they said no. Thank them for being honest. Let them go without pressure."});
+    let retry = if accepted {
+        format!("You are {}. Your student accepted your invitation. Respond warmly in one short sentence. No instructions.",context.speaker())
+    } else {
+        format!("You are {}. Your student said no to an invitation from you. Thank them for being direct, in one short sentence. No future plans.",context.speaker())
+    };
     // The decision is already committed. Ask for the reaction without
     // choosing its words, then narrow only a failed attempt.
     let repair = format!(r"^{start} [^.!?\n]{{5,96}}[.!]$");
-    for pattern in [r"^[^.!?\n]{8,118}[.!]$", &repair, &repair] {
+    for (pattern, prompt) in [
+        (r"^[^.!?\n]{8,118}[.!]$", &prompt),
+        (repair.as_str(), &repair_prompt),
+        (repair.as_str(), &retry),
+    ] {
         let raw = generate(Generation {
             role: Role::Narrator,
             max_tokens: 72,
@@ -1377,6 +1391,21 @@ pub(super) fn acknowledge(
             ])
         };
         if !contrary
+            && !has(&[
+                "i accept",
+                "i decline",
+                "my decision",
+                "to accept",
+                "i refuse",
+                "your invitation",
+                "i don't have time",
+                "invite me",
+                "inviting me",
+            ])
+            && (accepted
+                || lower.contains("you")
+                || lower.contains("thanks")
+                || lower.contains("understand"))
             && !line.contains(['"', '“', '”'])
             && context.ungrounded_prop(line).is_none()
             && line.ends_with(['.', '!'])
@@ -1406,11 +1435,6 @@ pub(super) fn acknowledge(
         {
             return Ok(line.into());
         }
-        prompt = if accepted {
-            format!("You are {}. Your student accepted your invitation. Respond warmly in one short sentence. No instructions.",context.speaker())
-        } else {
-            format!("You are {}. Your student declined an invitation. Be gracious. Thank them for being honest about their decision in one short sentence. No future plans.",context.speaker())
-        };
     }
     Err(Fallback::WordingRejected)
 }

@@ -386,10 +386,6 @@ fn example_style(lines: &[String]) -> Option<String> {
 }
 
 impl CreatorVoiceContext {
-    pub fn speaker_motive(&self) -> Option<&str> {
-        self.want.as_deref()
-    }
-
     pub fn opening_belongs_to_speaker(&self) -> bool {
         self.character.opening_belongs_to_speaker
     }
@@ -2465,8 +2461,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     && !text.contains('?');
                 // Companion visits have the same title. Only the instructor's
                 // signed course decision on this event may use this voice.
-                // Do not restate private terms to additional listeners, or
-                // replace a completion notice when the answer ends the term.
+                // Do not restate private terms to additional listeners.
                 if action.title == "Invitation answered"
                     && action.source == event.sequence()
                     && action.detail == reply.text
@@ -2478,10 +2473,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                         .creator
                         .as_ref()
                         .and_then(|state| state.advancement.as_ref())
-                        .filter(|record| {
-                            record.invitation_source == Some(action.source)
-                                && record.performance_source.is_none()
-                        })
+                        .filter(|record| record.invitation_source == Some(action.source))
                         .and_then(|record| {
                             let yes = match (record.invitation_answer.as_deref(), action.kind) {
                                 (Some("accepted"), CreatorGameplayKind::Agreed) => true,

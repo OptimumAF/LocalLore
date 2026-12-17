@@ -353,6 +353,7 @@ export function AuthoredResponse({
     title,
     interpreted,
     ending,
+    termComplete,
     replaceReply,
     disabled,
     onOpenProfile,
@@ -367,6 +368,7 @@ export function AuthoredResponse({
     title: CreatorTitle;
     interpreted: boolean;
     ending?: CreatorEndingValue;
+    termComplete: boolean;
     replaceReply: boolean;
     disabled: boolean;
     onOpenProfile: (opener: HTMLButtonElement) => void;
@@ -604,6 +606,7 @@ export function AuthoredResponse({
                         ? [assignment.title, ...effects!.stats.map(change => change.phrase)].join(" · ")
                         : "Already completed · No additional cost"}
                 </p>}
+                {termComplete && (invitation || assignment) && <p className="reader-status">Term complete</p>}
                 {lesson && effort && <>
                     <p className="reader-status">{lesson.ability} · Rank 1 · {lesson.assignment_place} · Costs 1 {effort.name} to use</p>
                     <p className="reader-status">Invitation from {speaker} · {lesson.invitation}</p>

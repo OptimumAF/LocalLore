@@ -398,6 +398,7 @@ function AuthoredTurn({
     title,
     session,
     ending,
+    termComplete,
     disabled,
     onOpenProfile,
     onAnswerArrival,
@@ -411,6 +412,7 @@ function AuthoredTurn({
     title: CreatorTitle;
     session: CreatorSession | null;
     ending?: CreatorEndingValue;
+    termComplete: boolean;
     disabled: boolean;
     onOpenProfile: (opener: HTMLButtonElement, person?: CreatorActor) => void;
     onAnswerArrival?: () => void;
@@ -523,6 +525,7 @@ function AuthoredTurn({
                     (original !== undefined && original !== exchange.input)
                 }
                 ending={ending}
+                termComplete={termComplete}
                 replaceReply={Boolean(
                     ending &&
                     exchange.reply &&
@@ -911,6 +914,10 @@ function CreatorConversation({
     const persona = useAuthoredPersona({ story: title.scope.story, branch });
     const playerName = persona.name || history?.playerName || "You";
     const invalid = utf8.encode(draft).length > byteLimit;
+    const course = history?.creator?.advancement;
+    const completedAt = course?.invitation_source && course.performance_source
+        ? Math.max(course.invitation_source, course.performance_source)
+        : undefined;
     const ending = history?.creator?.ending;
     const endingExchange =
         ending &&
@@ -2616,6 +2623,7 @@ function CreatorConversation({
                                     scope={{ story: title.scope.story, branch }}
                                     title={title}
                                     session={session}
+                                    termComplete={completedAt !== undefined && exchange.eventIds.includes(completedAt)}
                                     ending={
                                         exchange === endingExchange
                                             ? ending

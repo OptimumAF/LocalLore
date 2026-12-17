@@ -23,7 +23,7 @@ pub(super) fn speak(
         ),
         Private => (
             json!({"decision":"restricted to the original witnesses"}),
-            "Reassure the visitor that the account stays private. Leave their options open. Don't describe any new action.",
+            "Respect their privacy. Finish with a personal thought on trust. No further action or disclosure.",
             "(I('ll| will) keep|We('ll| will) keep|Let('s| us) keep|We can keep)",
         ),
         Recall{answer,invitation}=>{
@@ -45,10 +45,10 @@ pub(super) fn speak(
         }
         Result{evidence,repeated}=>{
             let (instruction, start) = if *repeated {
-                ("Remind the visitor how their earlier effort turned out. This is a memory. Nothing happened twice.",
-                "(You already|You('ve| have) already|I remember seeing|I remember when you|I still remember)")
+                ("Recall the witnessed outcome as a memory. Describe the image itself. Don't say what the visitor did.",
+                "(I remember|I still remember|I can still see|I saw)")
             } else {
-                ("React with delight to the change you see right now. Keep the subject and action of the witnessed outcome.",
+                ("React to the change you see right now. Use your own voice. Keep the subject and action of the witnessed outcome.",
                 "(Look|There|I (can see|saw|knew|love)|That|It|Now|The|Watch)")
             };
             (json!({"witnessed outcome":final_image(evidence)}),instruction,start)
@@ -68,7 +68,7 @@ pub(super) fn speak(
             format!(r"(the|my|our|this) (report|record|account|statement|note)( (of|for|on|about) (our|my|the|that) (view|check|test|trial|observation|reading))? (at|from|by|near|on) the {}{finish}",site.to_lowercase())
         }
         Offer{..}=>r"[^.!?\n]{6,115}[?]".into(),
-        Private=>r"(the|this|that|our|my) (check|report|account|test|record|finding|observation|notes) (private|between us|to ourselves|confidential|to myself)[.][ ](I|We|That|This|Let|It|My|No|Only|Just|Now|Nobody|One) [^.!?\n]{5,85}[.!]".into(),
+        Private=>r"(the|this|that|our|my) (check|report|account|test|record|finding|observation|notes) (private|between us|to ourselves|confidential|to myself)[.][ ](I (respect|value|trust|appreciate|know|think|understand)|That|It|Your|We|No) [^.!?\n]{5,85}[.!]".into(),
         Recall{answer,invitation}=>{
             // An ordinal distinguishes one event from another. Bind the
             // named event, not just whichever noun the model repeats.
@@ -95,11 +95,7 @@ pub(super) fn speak(
         "One short sentence."
     };
     let motivation = if close {
-        format!(
-            " Your motivation, not an event: {}. The visitor said {}.",
-            json!(context.speaker_motive()),
-            json!(context.player_words())
-        )
+        format!(" The visitor said {}.", json!(context.player_words()))
     } else {
         String::new()
     };
@@ -295,8 +291,13 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
                 "except",
                 "share it",
                 "pass it",
-                "i'll print",
-                "i will print",
+                "print",
+                "publish",
+                "let me",
+                "give them",
+                "tell them",
+                "circulate",
+                "everyone",
             ])
         }
         Recall { answer, invitation } => {

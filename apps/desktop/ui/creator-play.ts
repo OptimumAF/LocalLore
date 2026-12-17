@@ -341,6 +341,7 @@ const interpretationFallbackReasons = [
     "uncertain",
 ] as const;
 export type CreatorInterpretation =
+    | { kind: "checked"; candidate: CreatorCandidate }
     | { kind: "local_model"; candidate: CreatorCandidate; modelProfile: string }
     | CreatorClarification
     | {
@@ -478,6 +479,10 @@ export async function readCreatorInterpretation(
         typeof profile === "string" && profileId.test(profile)
             ? profile
             : undefined;
+    if (reply?.provenance === "checked" && profile === undefined) {
+        const candidate = candidateOf(reply.candidate, draft);
+        if (candidate) return { kind: "checked", candidate };
+    }
     if (reply?.provenance === "local_model") {
         const candidate = candidateOf(reply.candidate, draft);
         if (candidate && modelProfile)

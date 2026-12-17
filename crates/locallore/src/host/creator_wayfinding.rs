@@ -9,6 +9,7 @@ pub struct CreatorDialoguePreview {
     pub earns_ending: bool,
     pub witnessed_reply: bool,
     pub practical: bool,
+    pub runs_trial: bool,
     pub opening_voice_eligible: bool,
 }
 
@@ -1204,7 +1205,13 @@ impl Host {
             .last();
         let witnessed_reply = engine.witnessed_answer(&request).is_some();
         let practical = creator_effects(&receipt).any(|effect| effect.practical);
+        let runs_trial = creator_effects(&receipt).any(|fx| {
+            fx.gameplay.iter().any(|e| {
+                e.kind == crate::engine::CreatorGameplayKind::Performed && e.practical.is_some()
+            })
+        });
         Some(CreatorDialoguePreview {
+            runs_trial,
             last_effect,
             earns_ending,
             witnessed_reply,

@@ -36,7 +36,7 @@ pub(super) fn speak(
     let question = match (plan.performed,site) {
         (true,_) => "(What (did|could|can) you|How (did|was|does)|Did you|Could you)",
         (false,None) => "(Where|Which spot|Which position)",
-        _ => "(When (should I|can I|will you|do you)|Are you ready|Can you signal|Will you signal|Could you signal|Shall I wait|Can you give me a cue|What signal)",
+        _ => "(When (should I|can I|will you|do you)|Are you ready|Can you signal|Will you signal|Could you signal|Shall I wait|Can you give me a cue|How will you signal)",
     };
     // Bound the anchors to literal author data. Keep schema syntax out of it.
     let literal = |s: &str| {
@@ -54,17 +54,17 @@ pub(super) fn speak(
     };
     let question = if let Some(skill) = plan.training.as_deref().filter(|s| literal(s)) {
         format!(
-            r"(Would you|Are you|Shall we|When would you|Do you)[^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
+            r"(Would you|Are you|Shall we|When would you|Do you) [^.!?\n]{{2,53}} {skill}[^.!?\n]{{0,19}}"
         )
     } else if let Some(view) = observer.filter(|s| literal(s)) {
         let start = if plan.performed {
-            "(what (did|can|could) you|how (did|does)|did you|could you)"
+            "(what (did|can|could) you|how (did|does)|did you notice)"
         } else {
-            "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you)"
+            "(when (should I|can you|will you)|are you ready|can you signal|could you signal|what signal|how will you signal)"
         };
-        format!(r"From the {view}, {start}[^.!?\n]{{2,60}}")
+        format!(r"From the {view}, {start} [^.!?\n]{{2,60}}")
     } else {
-        format!(r"{question}[^.!?\n]{{2,68}}")
+        format!(r"{question} [^.!?\n]{{2,68}}")
     };
     // Describe the purpose of a completed setup without adding a second
     // action or presenting the intended observation as a measured result.
@@ -122,6 +122,10 @@ fn grounded(text: &str, plan: &TrialVoice) -> bool {
             "i found",
             "i measured",
             "i learned",
+            "what i saw",
+            "what i heard",
+            "my observation",
+            "where we need to go",
             "we proved",
             "confirmed",
             "it worked",
@@ -201,4 +205,155 @@ pub(super) fn follow_up(
         })
         .map(str::to_owned)
         .ok_or(Fallback::WordingRejected)
+}
+
+// Only an explicit, present start direction can authorize the checked trial.
+// A gesture alone, someone else's cue, or a conditional stays ordinary speech.
+pub(super) fn directs_start(speaker: &str, draft: &str) -> bool {
+    let line = draft
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_lowercase();
+    if line.contains(|c: char| !(c.is_alphabetic() || c == ' ' || c == ',' || c == '-')) {
+        return false;
+    }
+    let Some(action) = line.strip_prefix("i ") else {
+        return false;
+    };
+    let Some((signal, task)) = action.rsplit_once(" to ") else {
+        return false;
+    };
+    let mut task = task.split_whitespace();
+    if !matches!(
+        task.next(),
+        Some("start" | "begin" | "proceed" | "go" | "run")
+    ) {
+        return false;
+    }
+    let tail = task.collect::<Vec<_>>();
+    if !matches!(
+        tail.as_slice(),
+        [] | ["now"]
+            | ["ahead"]
+            | ["ahead", "now"]
+            | ["the" | "our", "check" | "trial" | "test" | "experiment"]
+            | [
+                "the" | "our",
+                "check" | "trial" | "test" | "experiment",
+                "now"
+            ]
+    ) {
+        return false;
+    }
+    let name = speaker.to_lowercase();
+    let first = name.split_whitespace().next().unwrap_or("");
+    let target = |s: &str| s == "you" || s == name || s == first;
+    let directed = [" to ", " at ", " for "]
+        .iter()
+        .find_map(|sep| signal.split_once(sep));
+    let gesture = match directed {
+        Some((gesture, to)) if target(to) => gesture,
+        Some(_) => return false,
+        None => signal,
+    };
+    matches!(
+        gesture,
+        "nod"
+            | "wave"
+            | "point"
+            | "raise my hand"
+            | "raise my palm"
+            | "lift my hand"
+            | "lift my palm"
+            | "give a nod"
+            | "give the signal"
+            | "give the cue"
+            | "give a thumbs-up"
+            | "give a thumbs up"
+    ) || gesture
+        .strip_prefix("give ")
+        .and_then(|s| s.strip_suffix(" a nod"))
+        .is_some_and(target)
+}
+
+// Trim only an affirmative or a direct address, retaining the entire
+// request including any qualifications for the ordinary engine preview.
+pub(super) fn lesson_request<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
+    let name = speaker.split_whitespace().next()?;
+    let mut rest = draft.trim();
+    for _ in 0..2 {
+        let Some((prefix, tail)) = rest.split_once([',', '.', '!']) else {
+            break;
+        };
+        if ![
+            name,
+            speaker,
+            "yes",
+            "okay",
+            "ok",
+            "sure",
+            "all right",
+            "please",
+        ]
+        .iter()
+        .any(|w| prefix.trim().eq_ignore_ascii_case(w))
+        {
+            break;
+        }
+        rest = tail.trim_start();
+    }
+    if rest == draft.trim() || rest.contains(['?', '“', '"']) {
+        return None;
+    }
+    let lower = rest.to_lowercase();
+    [
+        "teach me ",
+        "train me ",
+        "coach me ",
+        "let's learn ",
+        "let’s learn ",
+        "i want to learn ",
+        "show me how to ",
+    ]
+    .iter()
+    .any(|s| lower.starts_with(s))
+    .then_some(rest)
+}
+
+// Keep the lesson mechanics and the creator's invitation in the record.
+// The teacher supplies an in-scene tip rather than reciting the stat change.
+pub(super) fn teach(
+    context: &CreatorVoiceContext,
+    skill: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let mut prompt = format!(
+        "You are {}. {} The student says {}. You taught them {}. Respect the conditions the student chose. In one short sentence coach them on what to notice on their next attempt. Talk to them as you. No new objects, claims or scores.",
+        context.speaker(), context.example_voice_direction(""), json!(context.player_words()), json!(skill)
+    );
+    for _ in 0..2 {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 75,
+            prompt: prompt.clone(),
+            schema: Some(
+                json!({"type":"object","properties":{"tip":{"type":"string","pattern":r"^(Try |Keep |Let |Remember |When you |Next time|Start |Look |Feel |Take |Use |If you |Watch |Listen |Practice |Go |Focus |Give |Trust |Hold )[^.!?\n]{8,106}[.!]$"}},"required":["tip"],"additionalProperties":false}),
+            ),
+        })?;
+        let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+        let tip = reply["tip"].as_str().unwrap_or("").trim();
+        if tip.ends_with(['.', '!'])
+            && tip.len() <= 180
+            && !tip.chars().any(|c| c.is_control() || c.is_numeric())
+            && !tip.contains(['*', '[', ']', '<', '>'])
+            && !tip.to_lowercase().contains(" i ")
+            && context.ungrounded_prop(tip).is_none()
+            && !super::spoken_question::echoes_player(context.player_words(), tip)
+        {
+            return Ok(tip.into());
+        }
+        prompt = format!("Give a beginner one piece of advice about practicing {}. Tell them how to make the same movement a second time. Use one very short sentence.",json!(skill));
+    }
+    Err(Fallback::WordingRejected)
 }

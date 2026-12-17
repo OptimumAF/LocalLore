@@ -485,6 +485,10 @@ export function AuthoredResponse({
     const trialMark = voiceText && !reaction && effects?.gameplay?.some(e => e.practical)
         ? effects.gameplay.find(e => e.kind === "fulfilled" && effects.stats.some(s => s.phrase === e.detail))
         : undefined;
+    const lesson = voiceText && !reaction && effects?.gameplay?.some(e =>
+        e.kind === "learned" && e.title === "Lesson completed" && e.detail.endsWith(title.creator_rules?.advancement?.invitation ?? "")
+    ) ? title.creator_rules?.advancement : undefined;
+    const effort = lesson && title.creator_rules?.stats.find(s => s.id === lesson.effort_stat);
     const quietOutcome = emphasize && !trialMark && outcome && (
         <p className="authored-prose">{outcome}</p>
     );
@@ -583,6 +587,10 @@ export function AuthoredResponse({
                 {deed}
                 {!replyFirst && spoken}
                 {trialMark && <p className="reader-status">{trialMark.detail}</p>}
+                {lesson && effort && <>
+                    <p className="reader-status">{lesson.ability} · Rank 1 · {lesson.assignment_place} · Costs 1 {effort.name} to use</p>
+                    <p className="reader-status">Invitation from {speaker} · {lesson.invitation}</p>
+                </>}
                 {!emphasize && quietOutcome}
                 {effects?.gameplay?.map((effect) =>
                     effect.kind === "proposed" && effect.title === "Terms still open" ? (

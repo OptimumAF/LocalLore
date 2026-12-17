@@ -84,6 +84,7 @@ pub enum VoicePresentation {
 #[derive(Serialize)]
 #[serde(tag = "provenance", rename_all = "snake_case")]
 pub enum CreatorInterpretation {
+    Checked { candidate: CreatorActionCandidate },
     LocalModel {
         candidate: CreatorActionCandidate,
         model_profile: String,
@@ -345,10 +346,14 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => answer(reason),
             };
         }
-        if let Some(plan) = &context.trial_setup {
+        if context.trial_setup.is_some() || context.learned_skill.is_some() {
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
-            let generated = trial_voice::speak(&context, plan, |request| attempt.generate(request));
+            let generated = match (&context.trial_setup, &context.learned_skill) {
+                (Some(plan), _) => trial_voice::speak(&context, plan, |request| attempt.generate(request)),
+                (_, Some(skill)) => trial_voice::teach(&context, skill, |request| attempt.generate(request)),
+                _ => unreachable!(),
+            };
             if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
                 return fallback(Fallback::Stale, None);
             }
@@ -571,6 +576,54 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // A trial signal or direct acceptance can look like recruiting
+            // a companion or rehearsing a role. Check the full effect first.
+            if let Some(p) = &original {
+                if p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
+                    return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
+                }
+                if !p.earns_ending && !p.witnessed_reply && p.last_effect.as_ref().is_none_or(|(e,_)|
+                    matches!(e.kind,locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
+                {
+                    let lesson = trial_voice::lesson_request(&scene.speaker,&draft);
+                    let start = trial_voice::directs_start(&scene.speaker,&draft);
+                    let hypothetical = draft.trim().strip_suffix('?').is_some_and(|q|
+                        q.get(..8).is_some_and(|s|s.eq_ignore_ascii_case("what if ")) && trial_voice::directs_start(&scene.speaker,&q[8..]));
+                    if hypothetical {
+                        let label = "Discuss the cue without starting";
+                        let text = "Would you start the trial if I gave the cue?";
+                        let interpretation = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(),label:label.into(),model_profile:None
+                        };
+                        if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,text,Some(interpretation))
+                            .is_some_and(|r| !r.runs_trial && !r.earns_ending && r.last_effect.is_some_and(|(e,_)|
+                                matches!(e.title.as_str(), "Observer ready" | "Awaiting the cue")))
+                        {
+                            if !current() {return fallback(Fallback::Stale);}
+                            return CreatorInterpretation::Checked {
+                                candidate:CreatorActionCandidate{text:text.into(),label:label.into()},
+                            };
+                        }
+                    }
+                    if start || lesson.is_some() {
+                        let text = lesson.unwrap_or("I give the cue to begin the trial now.");
+                        let label = if start {"Signal the agreed trial"} else {"Take the lesson"};
+                        let interpretation = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(),label:label.into(),model_profile:None
+                        };
+                        if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,text,Some(interpretation))
+                            .is_some_and(|r| if start {r.runs_trial} else {
+                                r.last_effect.is_some_and(|(e,_)|e.kind==locallore::engine::CreatorGameplayKind::Learned)
+                            })
+                        {
+                            if !current() {return fallback(Fallback::Stale);}
+                            return CreatorInterpretation::Checked {
+                                candidate:CreatorActionCandidate{text:text.into(),label:label.into()},
+                            };
+                        }
+                    }
+                }
+            }
             // Rehearsing a fictional scene does not perform pending practical work.
             let performance = open_scene::improv::duet::performance(&scene, &draft);
             let safe_to_direct = original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)

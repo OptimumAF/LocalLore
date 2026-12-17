@@ -482,3 +482,50 @@ pub(super) fn offers_setup(draft: &str) -> bool {
         )
     })
 }
+
+// Normalize a location only in an offer with a named tool. Preserve the
+// original request and require another proposal-only preview. This keeps
+// old receipts replayable without changing the historical place grammar.
+pub(super) fn beside(
+    scene: &locallore::host::creator_voice::WayfindingScene,
+    draft: &str,
+) -> Option<String> {
+    let body = draft.trim().strip_suffix('?')?;
+    let at = body.to_ascii_lowercase().rfind(" by the ")?;
+    let site = &body[at + 8..];
+    let terms = super::named_parties::tokens(site);
+    if !(1..=4).contains(&terms.len())
+        || terms.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "time"
+                    | "end"
+                    | "start"
+                    | "morning"
+                    | "evening"
+                    | "night"
+                    | "afternoon"
+                    | "deadline"
+            )
+        })
+    {
+        return None;
+    }
+    let nearby = |text: &str| {
+        super::named_parties::tokens(text)
+            .windows(terms.len())
+            .any(|span| span == terms)
+    };
+    if !scene.opening_evidence.as_deref().is_some_and(nearby)
+        && !scene.current_place.as_deref().is_some_and(nearby)
+        && !scene.evidence.iter().any(|s| nearby(s))
+    {
+        return None;
+    }
+    let before = &body[..at];
+    scene
+        .props
+        .iter()
+        .any(|(tool, _)| before.to_lowercase().contains(&tool.to_lowercase()))
+        .then(|| format!("{before} beside the {site}?"))
+}

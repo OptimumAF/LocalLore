@@ -607,6 +607,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     effect.title == "Supervised trial offered" && effect.kind == locallore::engine::CreatorGameplayKind::Proposed)
                     && !p.earns_ending && !p.witnessed_reply && scene.surface_comparison.is_none()
                     && scene.inquiry.is_none() && trial_voice::offers_setup(&draft);
+                if let Some(text) = pending.then(||trial_voice::beside(&scene,&draft)).flatten() {
+                    let label = "Keep the proposed location";
+                    let interpreted = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(),label:label.into(),model_profile:None
+                    };
+                    if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,&text,Some(interpreted))
+                        .is_some_and(|r| !r.runs_trial && !r.earns_ending && r.last_effect.is_some_and(|(e,_)|
+                            e.title=="Supervised trial offered" && e.kind==locallore::engine::CreatorGameplayKind::Proposed
+                            && p.last_effect.as_ref().is_some_and(|(prior,_)|e.detail!=prior.detail)))
+                    {
+                        if !current() {return fallback(Fallback::Stale);}
+                        return CreatorInterpretation::Checked {
+                            candidate:CreatorActionCandidate{text,label:label.into()},
+                        };
+                    }
+                }
                 if pending || p.runs_trial || p.last_effect.as_ref().is_some_and(|(e,_)| e.kind == locallore::engine::CreatorGameplayKind::Learned) {
                     return fallback(if current() {Fallback::Grounded} else {Fallback::Stale});
                 }

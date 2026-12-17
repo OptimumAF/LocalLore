@@ -410,7 +410,8 @@ pub(crate) async fn creator_turn_voice_for_player(
         if let Some((skill,place,cost)) = &context.skill_inquiry {
             let words=context.player_words().to_lowercase().replace('’',"'");
             let refused = ["i won't ", "i will not ", "i refuse ", "i don't want to "].iter().any(|p|words.starts_with(p));
-            let possible = words.starts_with("what if ") || words.starts_with("what would happen ");
+            let possible = words.starts_with("what if ") || words.starts_with("what would happen ")
+                || (words.starts_with("i ") && words.contains(" if "));
             if (refused || possible) && words.contains(&skill.to_lowercase()) {
                 let Some(profile) = attempt.profile() else {return fallback(Fallback::ModelUnavailable,None);};
                 let Ok(_permit) = permits.try_acquire() else {return fallback(Fallback::Busy,None);};
@@ -766,6 +767,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         // inquiry. A hypothetical needs no confirmation.
                         if draft.trim_end().ends_with('?') {
                             return fallback(if current(){Fallback::Grounded}else{Fallback::Stale});
+                        }
+                    }
+                    let lower = draft.trim().to_lowercase();
+                    if lower.ends_with('?') && lower.matches('?').count()==1
+                        && (lower.starts_with("what if i ") || lower.starts_with("what would happen if i "))
+                        && !lower.contains(['.', ';', '!', '\n']) {
+                        if let Some((verb,base))=[(" used "," use "),(" applied "," apply "),(" invoked "," invoke ")]
+                            .into_iter().find(|(verb,_)|lower.contains(verb)) {
+                            let text = lower.replacen(verb,base,1);
+                            let label = "Discuss a possible skill use";
+                            let interpretation = locallore::contracts::DialogueInterpretation {
+                                original:draft.clone(),label:label.into(),model_profile:None
+                            };
+                            if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,&text,Some(interpretation))
+                                .is_some_and(|r|!r.runs_trial && !r.earns_ending && r.last_effect.is_some_and(|(e,_)|
+                                    e.title=="Lesson requirements" && e.kind==locallore::engine::CreatorGameplayKind::Lead))
+                            {
+                                if !current() {return fallback(Fallback::Stale);}
+                                return CreatorInterpretation::Checked {
+                                    candidate:CreatorActionCandidate{text,label:label.into()},
+                                };
+                            }
                         }
                     }
                     let lesson = trial_voice::lesson_request(&scene.speaker,&draft);

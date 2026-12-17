@@ -906,11 +906,15 @@ pub(super) fn discuss_skill(
     let ask = super::free_voice::follow(
         context.speaker(),
         &context.speaking_style(),
-        context.player_words(),
+        &format!("The visitor is deciding whether they want to use {skill}. This is their choice. You are advising them."),
         task,
         &mut generate,
     )?;
-    if context.ungrounded_prop(&ask).is_some()
+    let lower = ask.to_lowercase();
+    if lower
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| matches!(w, "i" | "my" | "mine"))
+        || context.ungrounded_prop(&ask).is_some()
         || context.addresses_self(&ask)
         || super::spoken_question::echoes_player(context.player_words(), &ask)
         || ask.to_lowercase().contains(&cost.to_lowercase())

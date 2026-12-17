@@ -342,6 +342,206 @@ pub(super) fn discuss_limits(
 
 /// A request to rehearse with a local tool is not permission to recruit
 /// a traveling companion, spend anything or perform the trial.
+// A question and a condition can arrive in either order. Ask for the
+// partner's next move, leaving execution, custody and consent to later turns.
+pub(super) fn joint_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lower = draft.to_lowercase().replace('’', "'");
+    let (before, after) = lower.trim().split_once('?')?;
+    let (question, constraint) = if after.trim().is_empty() {
+        let (first, last) = before.rsplit_once(['.', '!', '\n'])?;
+        (last.trim(), first.trim())
+    } else {
+        (before.trim(), after.trim().trim_end_matches('.'))
+    };
+    if constraint.contains(['?', '!', ';', '.', '\n', '"', '“', '”']) || constraint.len() > 106
+    {
+        return None;
+    }
+    let request = tokens(question);
+    let joint = request.windows(2).any(|w| {
+        matches!(
+            w[0].as_str(),
+            "can" | "could" | "should" | "shall" | "may" | "might"
+        ) && w[1] == "we"
+    });
+    if !joint
+        || !request.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "try"
+                    | "test"
+                    | "start"
+                    | "attempt"
+                    | "practice"
+                    | "rehearse"
+                    | "begin"
+                    | "way"
+                    | "idea"
+                    | "plan"
+                    | "method"
+                    | "approach"
+            )
+        })
+        || request.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "imagine"
+                    | "pretend"
+                    | "invent"
+                    | "fictional"
+                    | "imaginary"
+                    | "not"
+                    | "never"
+                    | "instead"
+                    | "travel"
+                    | "visit"
+                    | "go"
+                    | "invite"
+            )
+        })
+    {
+        return None;
+    }
+    let limit = [
+        "we can ",
+        "we could ",
+        "we should ",
+        "let's ",
+        "i'd like us to ",
+    ]
+    .iter()
+    .find_map(|p| constraint.strip_prefix(p))?;
+    let terms = tokens(limit);
+    if terms.len() < 2
+        || !matches!(
+            terms[0].as_str(),
+            "keep"
+                | "leave"
+                | "avoid"
+                | "use"
+                | "stay"
+                | "wait"
+                | "work"
+                | "hold"
+                | "protect"
+                | "save"
+        )
+        || terms.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "my" | "your"
+                    | "you"
+                    | "me"
+                    | "i"
+                    | "instead"
+                    | "then"
+                    | "promise"
+                    | "give"
+                    | "take"
+                    | "ask"
+                    | "sign"
+            )
+        })
+    {
+        return None;
+    }
+    let mut anchors = tokens(&format!(
+        "{} {} {} {}",
+        draft,
+        scene.here,
+        scene.recent.join(" "),
+        scene.opening_evidence.as_deref().unwrap_or_default()
+    ));
+    anchors.retain(|w| {
+        w.len() > 3
+            && !matches!(
+                w.as_str(),
+                "this"
+                    | "first"
+                    | "could"
+                    | "would"
+                    | "your"
+                    | "want"
+                    | "then"
+                    | "what"
+                    | "with"
+                    | "that"
+                    | "from"
+                    | "like"
+                    | "here"
+                    | "them"
+                    | "when"
+                    | "should"
+                    | "have"
+                    | "there"
+                    | "before"
+                    | "both"
+                    | "some"
+                    | "will"
+                    | "about"
+                    | "into"
+                    | "time"
+                    | "make"
+                    | "keep"
+                    | "leave"
+            )
+    });
+    let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{"reply":{"type":"string","pattern":r"^(I'd |We could |Let's |Could we |Can we |What if we |Would you |I'd rather )[A-Za-z][^.!?\n]{8,107}[.?]$"}}});
+    for steer in [
+        "Suggest one specific first step.",
+        "Ask for the detail you need to try it.",
+    ] {
+        let raw=generate(Generation {
+            role:Role::Narrator, max_tokens:75, schema:Some(schema.clone()),
+            prompt:format!("You are {}. {}. Shared scene {}. Recent talk {}. The player asks {}. You propose to {}. {} Use a concrete thing already in the scene. Speak as yourself. Do not repeat the condition, decide for anyone or imply anything is done.",scene.speaker,scene.disposition,json!(scene.opening_evidence),json!(scene.recent),json!(question),json!(limit),steer)
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let line = parsed["reply"].as_str()?.trim();
+        let words = tokens(line);
+        if !words.iter().any(|w| anchors.contains(w))
+            || words.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "already"
+                        | "promised"
+                        | "agreed"
+                        | "did"
+                        | "saw"
+                        | "gave"
+                        | "heard"
+                        | "decided"
+                        | "signed"
+                        | "remember"
+                )
+            })
+            || line.to_lowercase().contains(limit)
+            || scene.assigns_self_as_other(line)
+            || line.contains(['*', '"', ':', '“', '”'])
+        {
+            continue;
+        }
+        let line = format!("Let's {limit}. {line}");
+        return Some(format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        ));
+    }
+    choose_response(
+        scene,
+        draft,
+        &[
+            format!("We could {limit}. How will we know when to stop?"),
+            format!("Let's {limit}. Can I show you the first step before we commit?"),
+        ],
+        "Discuss a shared method under this condition.",
+        generate,
+    )
+}
+
 pub(super) fn local_rehearsal(
     scene: &WayfindingScene,
     draft: &str,

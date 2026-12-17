@@ -550,26 +550,37 @@ pub(in super::super) fn answer(
         ]
         .iter()
         .any(|lead| last_clause.starts_with(lead));
-    let real_question = [
-        "can you ",
-        "would you ",
-        "could you ",
-        "who ",
-        "which ",
-        "where would ",
-        "where do ",
-        "did ",
-        "what did ",
-        "what was ",
-        "where is ",
-        "where did ",
-        "do you remember ",
-        "should i ",
-        "do i ",
-        "have you ",
-    ]
-    .iter()
-    .any(|lead| last_clause.starts_with(lead));
+    // Don't strip a practical question just because the player follows
+    // it with an explanation on the same turn.
+    let shared_question = lower.split_once('?').is_some_and(|(request, _)| {
+        named_parties::tokens(request).windows(2).any(|words| {
+            matches!(
+                words[0].as_str(),
+                "can" | "could" | "shall" | "should" | "may" | "might"
+            ) && words[1] == "we"
+        })
+    });
+    let real_question = shared_question
+        || [
+            "can you ",
+            "would you ",
+            "could you ",
+            "who ",
+            "which ",
+            "where would ",
+            "where do ",
+            "did ",
+            "what did ",
+            "what was ",
+            "where is ",
+            "where did ",
+            "do you remember ",
+            "should i ",
+            "do i ",
+            "have you ",
+        ]
+        .iter()
+        .any(|lead| last_clause.starts_with(lead));
     // Earlier performances can be recalled after an interruption. They
     // don't turn an ordinary change of plans into a request for dialogue.
     if !explicit

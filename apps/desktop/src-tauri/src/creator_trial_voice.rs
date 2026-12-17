@@ -11,7 +11,11 @@ pub(super) fn choose_method<'a>(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(&'a str, bool)> {
-    let lower = draft.to_lowercase();
+    // A line break inside a short answer is ordinary whitespace. Normalize
+    // only the classifier input. Keep independent sentences and quoted
+    // directions out of this shortcut and the original text in history.
+    let compact = draft.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = compact.to_lowercase();
     let words: Vec<_> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
@@ -19,8 +23,8 @@ pub(super) fn choose_method<'a>(
     if !(2..=3).contains(&choices.len())
         || words.is_empty()
         || words.len() > 15
-        || draft.contains(['?', ';', '\n', '“', '"'])
-        || draft.trim_end_matches(['.', '!']).contains('.')
+        || compact.contains(['?', ';', '“', '"'])
+        || compact.trim_end_matches(['.', '!']).contains(['.', '!'])
         || words.iter().any(|w| {
             "not never no don won instead or if stop wait pause hold cancel later both other leave forget rather why who what where when tell then promise imagine said ask before after aside drop abandon different"
                 .split_whitespace().any(|skip|skip==*w)
@@ -51,7 +55,7 @@ pub(super) fn choose_method<'a>(
     allowed.push("unrelated".to_string());
     let raw=generate(Generation{
         role:Role::Director,max_tokens:40,
-        prompt:format!("The visitor was just asked to choose a method. Interpret their answer by intended effect, even in different words. Return the matching action verbatim. Use unrelated for a new idea, question, disagreement, or no clear match. Actions: {}. Reply: {}.", json!(choices),json!(draft)),
+        prompt:format!("The visitor was just asked to choose a method. Interpret their answer by intended effect, even in different words. Return the matching action verbatim. Use unrelated for a new idea, question, disagreement, or no clear match. Actions: {}. Reply: {}.", json!(choices),json!(compact)),
         schema:Some(json!({"type":"object","properties":{"choice":{"type":"string","enum":allowed}},"required":["choice"],"additionalProperties":false}))
     }).ok()?;
     let result: Value = serde_json::from_str(&raw).ok()?;

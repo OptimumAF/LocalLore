@@ -197,6 +197,9 @@ export type CreatorExchange = {
     eventIds: number[];
     actor: CreatorActor;
     witnesses?: string[];
+    /** Where the exchange happened, independent of an actor's location today. */
+    exchangePlace?: string;
+    listenerIds?: string[];
     witnessedAnswer?: string;
     timedArrival?: { actor: CreatorActor; source: number };
     arrival?: true;
@@ -226,6 +229,7 @@ export type CreatorSession = {
     revision: number;
 };
 export type CreatorHistory = {
+    participants?: Pick<CreatorActor, "id" | "name">[];
     exchanges: CreatorExchange[];
     citedExchanges?: CreatorExchange[];
     earlier: number;
@@ -809,6 +813,7 @@ export async function readCreatorHistory(
                 after: turn.event_ids[turn.event_ids.length - 1],
                 eventIds: turn.event_ids,
                 actor: participant,
+                listenerIds: spoken ? intent.value.audience : undefined,
                 timedArrival: timed && visitor && turn.event_ids.includes(timed.source)
                     ? { actor: visitor, source: timed.source }
                     : undefined,
@@ -849,6 +854,18 @@ export async function readCreatorHistory(
         ];
     };
     const exchanges = raw.turns.flatMap(parseTurn);
+    // Actor cards reflect current whereabouts. Replay travel in order for
+    // the timeline. In a truncated window the room before the first move
+    // is unknown, unless there is no move and we are still there.
+    let room = !raw.window.start
+        ? title.place
+        : exchanges.some(turn => turn.arrival)
+          ? undefined
+          : homes.find(home => home.placeId === raw.player.self_state.location)?.place;
+    for (const turn of exchanges) {
+        if (turn.arrival) room = turn.actor.place;
+        turn.exchangePlace = room;
+    }
     const citedExchanges = (raw.cited_turns ?? []).flatMap(parseTurn)
         .map(turn => ({ ...turn, firstMeeting: false }));
     if (creator?.ending) {
@@ -869,6 +886,7 @@ export async function readCreatorHistory(
         exchanges,
         citedExchanges,
         earlier: raw.window.start,
+        participants: cast.map(({ id, name }) => ({ id, name })),
         playerName: raw.player.self_state.name,
         playerId: raw.player.observer,
         actor: cast.find(p => p.id === latest?.actor.id && here(p)) ?? actor,

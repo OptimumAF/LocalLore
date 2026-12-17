@@ -221,11 +221,13 @@ export function ReaderTimeline({
     scope,
 }: Props & { scope: Scope }) {
     const [query, setQuery] = useState("");
+    const [listener, setListener] = useState("");
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const player = history?.playerId ?? "";
     const entries = (history?.exchanges ?? [])
         .slice()
         .reverse()
+        .filter(turn => !listener || turn.listenerIds?.includes(listener))
         .map((turn) => ({ turn, words: historyWords(scope, player, turn) }))
         .filter(({ turn, words }) => {
             if (!terms.length) return true;
@@ -236,7 +238,7 @@ export function ReaderTimeline({
             );
             const text = [
                 turn.actor.name,
-                turn.actor.place,
+                turn.exchangePlace,
                 words,
                 turn.interpretation?.label,
                 ...(turn.witnesses ?? []),
@@ -266,6 +268,23 @@ export function ReaderTimeline({
                     onChange={(event) => setQuery(event.currentTarget.value)}
                 />
             </label>
+            {(history?.participants?.length ?? 0) > 1 && (
+                <label className="timeline-find">
+                    Heard by
+                    <select
+                        aria-label="Heard by"
+                        value={listener}
+                        onChange={event => setListener(event.currentTarget.value)}
+                    >
+                        <option value="">All exchanges</option>
+                        {history?.participants?.map(person => (
+                            <option key={person.id} value={person.id}>
+                                {person.name}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            )}
             {Boolean(history?.earlier) && (
                 <p className="sheet-dim">
                     Showing the most recent exchanges. {history?.earlier}{" "}
@@ -283,7 +302,7 @@ export function ReaderTimeline({
                             >
                                 <strong>
                                     {turn.actor.name}{" "}
-                                    <span>· {turn.actor.place}</span>
+                                    {turn.exchangePlace && <span>· {turn.exchangePlace}</span>}
                                 </strong>
                                 <span>
                                     {turn.arrival
@@ -310,7 +329,9 @@ export function ReaderTimeline({
                 </ol>
             ) : (
                 <p className="sheet-dim">
-                    {query
+                    {listener
+                        ? "No matching conversations with this listener."
+                        : query
                         ? "No exchanges match this search."
                         : "Your exchanges will appear here."}
                 </p>

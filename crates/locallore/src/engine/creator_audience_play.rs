@@ -207,7 +207,7 @@ impl Engine {
         if draft.trim_end().ends_with('?')
             && matches!(words.as_slice(),[a,b,..] if (a=="what" && b=="if") || (["could","should","can"].contains(&a.as_str()) && (b=="i"||b=="we")))
             && any(&words, &["ask", "asked", "invite", "invited", "let"])
-            && any(&words, &["choose", "pick", "which", "vote"])
+            && any(&words, &["choose", "pick", "which", "vote", "decide"])
             && any(
                 &words,
                 &[
@@ -229,7 +229,7 @@ impl Engine {
         {
             return Some(vec![Beat {
                 key: "consider",
-                observation: String::new(),
+                observation: "That would give them a say in the performance.".into(),
                 motion: None,
                 source: None,
             }]);
@@ -262,6 +262,35 @@ impl Engine {
         if !recall && !play {
             return None;
         }
+        // A speaker who was outside the exchange has no result to quote.
+        // The same response is available before any vote, without inspecting
+        // another private conversation for possible wording.
+        let unknown = || {
+            (recall
+                && any(
+                    &words,
+                    &["children", "audience", "crowd", "spectators", "visitors"],
+                )
+                && any(
+                    &words,
+                    &[
+                        "stream", "route", "trail", "path", "way", "side", "channel", "lane",
+                        "road", "fork",
+                    ],
+                )
+                && any(
+                    &room,
+                    &["audience", "crowd", "spectators", "visitors", "children"],
+                ))
+            .then(|| {
+                vec![Beat {
+                    key: "unknown",
+                    observation: "I can’t say which way they pointed.".into(),
+                    motion: None,
+                    source: None,
+                }]
+            })
+        };
         let history = self.state.creator.as_ref()?;
         let mut played = false;
         for receipt in self.receipts().iter().rev() {
@@ -283,7 +312,7 @@ impl Engine {
                     if !event.witnesses().contains(&self.seed.player)
                         || !audience.is_subset(event.witnesses())
                     {
-                        return None;
+                        return unknown();
                     }
                     if g.title == PLAYED {
                         played = true;
@@ -378,7 +407,7 @@ impl Engine {
                 }
             }
         }
-        None
+        unknown()
     }
 }
 
@@ -410,14 +439,11 @@ pub(super) fn accept(
         .into_iter()
         .find(|b| b.key == p.audience_play)
         .ok_or(Error::Rule)?;
-    let question = if beat.key == "consider" {
-        p.line.as_str()
-    } else {
-        p.line
-            .strip_prefix(&beat.observation)
-            .and_then(|s| s.strip_prefix(' '))
-            .ok_or(Error::Rule)?
-    };
+    let question = p
+        .line
+        .strip_prefix(&beat.observation)
+        .and_then(|s| s.strip_prefix(' '))
+        .ok_or(Error::Rule)?;
     if p.act != Act::Respond
         || !question.ends_with('?')
         || !(8..=120).contains(&question.chars().count())
@@ -445,6 +471,14 @@ pub(super) fn accept(
         turn.record(
             CreatorGameplayKind::Lead,
             "Discussed staging",
+            &p.line,
+            source,
+            None,
+        );
+    } else if beat.key == "unknown" {
+        turn.record(
+            CreatorGameplayKind::Lead,
+            "Choice not witnessed",
             &p.line,
             source,
             None,

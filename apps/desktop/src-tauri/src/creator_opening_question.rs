@@ -37,6 +37,19 @@ pub(super) fn opening_sentences(place: &str) -> impl Iterator<Item = &str> {
     place
         .split(['"', '“', '”'])
         .step_by(2)
+        // Single-quoted dialogue may end just before an independent
+        // observation. Don't split at an apostrophe inside a contraction.
+        .flat_map(|part| {
+            let mut chunks = part.split('‘');
+            let first = chunks.next().unwrap_or_default();
+            std::iter::once(first).chain(chunks.filter_map(|quote| {
+                quote.match_indices('’').find_map(|(i, _)| {
+                    let after = &quote[i + '’'.len_utf8()..];
+                    (quote[..i].ends_with(['.', '?', '!']) && after.starts_with(char::is_whitespace))
+                        .then_some(after)
+                })
+            }))
+        })
         .flat_map(|part| part.split_inclusive(['.', '!', '?']))
         .map(str::trim)
         .filter(|line| line.ends_with('.') && line.len() <= 180)

@@ -30,20 +30,22 @@ pub(super) fn respond(
         let pick = data["pick"].as_str()?;
         options.iter().find(|o| o.0 == pick)?
     };
-    let context = if key == "consider" {
-        format!("A proposed idea, not an action: {draft}")
-    } else {
-        format!("We are performing together. This already happened: {observation}")
+    let context = match key.as_str() {
+        "consider" => format!("The visitor suggests this: {draft}"),
+        "unknown" => format!("The visitor asks: {draft} You have no firsthand answer."),
+        _ => format!("We are performing together. This already happened: {observation}"),
     };
     let prompt = match key.as_str() {
-        "consider" => "Ask how we could show the alternatives before the audience chooses.",
+        "consider" => "Ask the visitor how to handle two conflicting votes. This is only a proposal.",
+        "unknown" => "Ask the visitor what they saw.",
         "follow" | "other" => "Ask what sound or movement might bring the next moment to life.",
         "recall" => "You remember the audience's choice. Ask if we should follow that choice or surprise them.",
-        _ => "One spectator has picked a direction. Ask the puppeteer how they want to respond to that choice.",
+        _ => "One spectator has picked a direction. Ask your partner whether to follow that choice or surprise the audience.",
     };
     for direction in [
         prompt,
-        "Invite the visitor to add a sound or a gesture to this moment.",
+        "Ask your partner how they would handle a disagreement.",
+        "Ask for one small suggestion.",
     ] {
         let Some(question) = free_voice::follow(speaker, style, &context, direction, &mut generate)
         else {

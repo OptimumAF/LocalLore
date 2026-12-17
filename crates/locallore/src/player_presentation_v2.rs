@@ -238,8 +238,16 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
     if !shown.complete() {
         // The last public event is not a legal whole-turn fork boundary.
         turn["can_fork_after"] = json!(false);
-    } else if let Some(answer) = engine.witnessed_answer(receipt.request()) {
-        turn["witnessed_answer"] = json!(answer);
+    } else if !shown.events.iter().any(|event| {
+        // A signed decision need not repeat the topic noun ("count me in").
+        // Never cover its cited readback with a lexical search of old speech.
+        matches!(event.outcome(), Effect::CreatorDialogue(effects)
+            if effects.gameplay.iter().any(|e| e.title == "Invitation record"
+                && e.agreement.is_some_and(|source| source < event.sequence())))
+    }) {
+        if let Some(answer) = engine.witnessed_answer(receipt.request()) {
+            turn["witnessed_answer"] = json!(answer);
+        }
     }
     if let Some(effects) = shown.events.iter().find_map(|event| match event.outcome() {
         Effect::CreatorDialogue(effects) => Some(effects),

@@ -353,6 +353,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub learned_skill: Option<String>,
     #[serde(skip)]
+    pub skill_inquiry: Option<(String,String,String)>,
+    #[serde(skip)]
     pub course_answer: Option<(bool, String)>,
     #[serde(skip)]
     pub checked_trial: Option<String>,
@@ -2436,6 +2438,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut trial_setup = None;
     let mut set_aside = false;
     let mut learned_skill = None;
+    let mut skill_inquiry = None;
     let mut course_answer = None;
     let mut reports_view = false;
     let mut checked_trial = None;
@@ -2583,6 +2586,20 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                                 _ => return None,
                             };
                             Some((yes, record.invitation.clone()))
+                        });
+                }
+                // Pass only the public cost and place from this receipt's
+                // own rule. No future outcome or private training history.
+                if action.kind == CreatorGameplayKind::Lead && action.title == "Lesson requirements"
+                    && action.source == event.sequence() && action.detail == reply.text
+                    && effects.gameplay.len()==1 && effects.ending.is_none()
+                {
+                    skill_inquiry = engine.seed().initial_world.as_ref()
+                        .and_then(|w|w.creator_rules.as_ref()?.advancement.as_ref())
+                        .and_then(|rule| {
+                            let effort = engine.state().creator.as_ref()?.stats.iter().find(|s|s.id==rule.effort_stat)?;
+                            let cost = format!("Performing it at {} takes one {}.",rule.assignment_place,effort.name);
+                            action.detail.ends_with(&cost).then(|| (rule.ability.clone(),rule.assignment_place.clone(),effort.name.clone()))
                         });
                 }
                 if action.kind == CreatorGameplayKind::Learned
@@ -2909,6 +2926,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             None
         },
         learned_skill,
+        skill_inquiry,
         course_answer,
         checked_trial,
         comparison_exchange,

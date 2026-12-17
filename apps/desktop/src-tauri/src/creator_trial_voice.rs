@@ -890,6 +890,42 @@ pub(super) fn directs_start(speaker: &str, draft: &str) -> bool {
         .is_some_and(target)
 }
 
+pub(super) fn discuss_skill(
+    context: &CreatorVoiceContext,
+    skill: &str,
+    place: &str,
+    cost: &str,
+    refused: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let task = if refused {
+        "Respect their refusal. Ask what else they would prefer to try. No pressure."
+    } else {
+        "They are considering a technique. Ask what they would like to discover. Leave the decision open."
+    };
+    let ask = super::free_voice::follow(
+        context.speaker(),
+        &context.speaking_style(),
+        context.player_words(),
+        task,
+        &mut generate,
+    )?;
+    if context.ungrounded_prop(&ask).is_some()
+        || context.addresses_self(&ask)
+        || super::spoken_question::echoes_player(context.player_words(), &ask)
+        || ask.to_lowercase().contains(&cost.to_lowercase())
+    {
+        return None;
+    }
+    if refused {
+        Some(ask)
+    } else {
+        Some(format!(
+            "Using {skill} at {place} would cost one {cost}. {ask}"
+        ))
+    }
+}
+
 /// Split an explicit present action from an indirect question about its
 /// purpose. Never strip a condition on whether to act. The caller must
 /// preview the entire action again and require a named assignment receipt.

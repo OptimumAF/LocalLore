@@ -407,6 +407,22 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => answer(reason),
             };
         }
+        if let Some((skill,place,cost)) = &context.skill_inquiry {
+            let words=context.player_words().to_lowercase().replace('’',"'");
+            let refused = ["i won't ", "i will not ", "i refuse ", "i don't want to "].iter().any(|p|words.starts_with(p));
+            let possible = words.starts_with("what if ") || words.starts_with("what would happen ");
+            if (refused || possible) && words.contains(&skill.to_lowercase()) {
+                let Some(profile) = attempt.profile() else {return fallback(Fallback::ModelUnavailable,None);};
+                let Ok(_permit) = permits.try_acquire() else {return fallback(Fallback::Busy,None);};
+                if let Some(text) = trial_voice::discuss_skill(&context,skill,place,cost,refused,|r|attempt.generate(r)) {
+                    if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                        return fallback(Fallback::Stale,None);
+                    }
+                    return CreatorVoice::LocalModel {text,model_profile:profile,presentation:None,
+                        witnessed_event:None,suggested_lead:None};
+                }
+            }
+        }
         if context.set_aside || context.decision.is_some() || context.trial_setup.is_some() || context.learned_skill.is_some() || context.course_answer.is_some() {
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
@@ -745,6 +761,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                                     candidate: CreatorActionCandidate{text:text.into(),label:label.into()},
                                 };
                             }
+                        }
+                        // The original is already a safe, non-spending
+                        // inquiry. A hypothetical needs no confirmation.
+                        if draft.trim_end().ends_with('?') {
+                            return fallback(if current(){Fallback::Grounded}else{Fallback::Stale});
                         }
                     }
                     let lesson = trial_voice::lesson_request(&scene.speaker,&draft);

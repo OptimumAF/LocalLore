@@ -586,3 +586,92 @@ pub(super) fn beside(
         .any(|(tool, _)| before.to_lowercase().contains(&tool.to_lowercase()))
         .then(|| format!("{before} beside the {site}?"))
 }
+
+pub(super) fn acknowledge(
+    context: &CreatorVoiceContext,
+    accepted: bool,
+    invitation: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let (direction, start) = if accepted {
+        ("They said yes. Welcome them. Say what you look forward to doing together, without claiming the work is done.",
+         "(I('m| am) (glad|happy|looking forward|excited)|I('ll| will) (be glad|be happy|look forward|see you)|We('ll| can)|It('ll| will) be|Welcome)")
+    } else {
+        ("They said no. Respect their choice without pressure or plans for them. Their training stands.",
+         "(I (understand|respect|appreciate)|I('m| am) grateful|Thank you|Thanks|That('s| is) (fine|okay|all right))")
+    };
+    let mut prompt = format!("You are {}. {} You asked {}. The student's reply was {}. {} Give just your personal reaction, one short spoken sentence. No instructions, new terms, scores, promises or narration.",context.speaker(),context.example_voice_direction(""),json!(invitation),json!(context.player_words()),direction);
+    for _ in 0..2 {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 72,
+            prompt: prompt.clone(),
+            schema: Some(
+                json!({"type":"object","properties":{"line":{"type":"string","pattern":format!(r"^{start} [^.!?\n]{{5,96}}[.!]$")}},"required":["line"],"additionalProperties":false}),
+            ),
+        })?;
+        let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+        let line = reply["line"].as_str().unwrap_or("").trim();
+        let lower = line.to_lowercase().replace('’', "'");
+        let has = |parts: &[&str]| parts.iter().any(|s| lower.contains(s));
+        let contrary = if accepted {
+            has(&[
+                "declin",
+                "refus",
+                "not join",
+                "can't",
+                "won't",
+                "didn't",
+                "couldn't",
+                "no longer",
+            ])
+        } else {
+            has(&[
+                "you'll",
+                "you will",
+                "you can",
+                "see you",
+                "join",
+                "together",
+                "come back",
+                "change your",
+                "welcome",
+                " but ",
+                "reconsider",
+                "look forward",
+                "your help",
+                "having you",
+            ])
+        };
+        if !contrary
+            && line.ends_with(['.', '!'])
+            && !line.chars().any(|c| c.is_numeric() || c.is_control())
+            && !has(&[
+                "*",
+                "<",
+                ">",
+                ":",
+                "[",
+                "]",
+                "must ",
+                "need to",
+                "you should",
+                "you have to",
+                "completed",
+                "finished",
+                "earned",
+                "lost ",
+                "signed",
+                "promise",
+                "rank ",
+                "level ",
+            ])
+            && !context.addresses_self(line)
+            && !super::spoken_question::echoes_player(context.player_words(), line)
+        {
+            return Ok(line.into());
+        }
+        prompt.push_str(" React to the answer without adding an action.");
+    }
+    Err(Fallback::WordingRejected)
+}

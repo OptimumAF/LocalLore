@@ -425,11 +425,13 @@ pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
     let Some(question) = current_question(engine, request) else {
         return false;
     };
-    if question.kind != ReplyKind::PotionGift {
+    if question.kind == ReplyKind::Dialogue {
         return true;
     }
-    // A different outcome stays on its regular mechanical path. The
-    // optional reply should never keep the accepted action from committing.
+    // A reported-account question can also be a Studio recall with its own
+    // reply, witnesses and source. Route only a matching receipt through the
+    // optional voice lane, just as for a gift. Never drop the extra events
+    // or relax reply_events to fit a single utterance.
     Engine::proposal(request)
         .and_then(|proposal| engine.preview(request, &proposal))
         .is_ok_and(|approved| reply_events(engine, &approved, &question).is_ok())

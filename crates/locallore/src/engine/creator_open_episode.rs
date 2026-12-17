@@ -1269,7 +1269,7 @@ pub(in crate::engine) fn accept(
             })
             .or_else(|| {
                 engine
-                    .personal_choice_reply(speaker, audience, &p.original)
+                    .personal_choice_reply(speaker, audience, &p.original, recipe.witnessed_preferences())
                     .filter(matches_receipt)
             })
             .ok_or(Error::Rule)?;

@@ -407,6 +407,23 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => answer(reason),
             };
         }
+        if let Some((skill,place,cost)) = &context.skill_inquiry {
+            let words=context.player_words().to_lowercase().replace('’',"'");
+            let refused = ["i won't ", "i will not ", "i refuse ", "i don't want to "].iter().any(|p|words.starts_with(p));
+            let possible = words.starts_with("what if ") || words.starts_with("what would happen ")
+                || (words.starts_with("i ") && words.contains(" if "));
+            if (refused || possible) && words.contains(&skill.to_lowercase()) {
+                let Some(profile) = attempt.profile() else {return fallback(Fallback::ModelUnavailable,None);};
+                let Ok(_permit) = permits.try_acquire() else {return fallback(Fallback::Busy,None);};
+                if let Some(text) = trial_voice::discuss_skill(&context,skill,place,cost,refused,|r|attempt.generate(r)) {
+                    if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                        return fallback(Fallback::Stale,None);
+                    }
+                    return CreatorVoice::LocalModel {text,model_profile:profile,presentation:None,
+                        witnessed_event:None,suggested_lead:None};
+                }
+            }
+        }
         if context.set_aside || context.decision.is_some() || context.trial_setup.is_some() || context.learned_skill.is_some() || context.course_answer.is_some() {
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable, None); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
@@ -726,6 +743,54 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if !p.earns_ending && !p.witnessed_reply && p.last_effect.as_ref().is_none_or(|(e,_)|
                     matches!(e.kind,locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
                 {
+                    // A modal in the purpose of a performed skill can make
+                    // the full preview look like a lesson inquiry. Recheck
+                    // the action itself. The original stays on the receipt.
+                    if p.last_effect.as_ref().is_some_and(|(e,_)|e.title == "Lesson requirements") {
+                        if let Some(text) = trial_voice::applied_for_information(&draft) {
+                            let label = "Use the skill to investigate";
+                            let interpretation = locallore::contracts::DialogueInterpretation {
+                                original:draft.clone(), label:label.into(), model_profile:None
+                            };
+                            if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,text,Some(interpretation))
+                                .is_some_and(|r|r.last_effect.is_some_and(|(e,_)|matches!((e.title.as_str(),e.kind),
+                                    ("Assignment completed",locallore::engine::CreatorGameplayKind::Applied)
+                                    | ("Completed assignment",locallore::engine::CreatorGameplayKind::Lead))))
+                            {
+                                if !current() {return fallback(Fallback::Stale);}
+                                return CreatorInterpretation::Checked {
+                                    candidate: CreatorActionCandidate{text:text.into(),label:label.into()},
+                                };
+                            }
+                        }
+                        // The original is already a safe, non-spending
+                        // inquiry. A hypothetical needs no confirmation.
+                        if draft.trim_end().ends_with('?') {
+                            return fallback(if current(){Fallback::Grounded}else{Fallback::Stale});
+                        }
+                    }
+                    let lower = draft.trim().to_lowercase();
+                    if lower.ends_with('?') && lower.matches('?').count()==1
+                        && (lower.starts_with("what if i ") || lower.starts_with("what would happen if i "))
+                        && !lower.contains(['.', ';', '!', '\n']) {
+                        if let Some((verb,base))=[(" used "," use "),(" applied "," apply "),(" invoked "," invoke ")]
+                            .into_iter().find(|(verb,_)|lower.contains(verb)) {
+                            let text = lower.replacen(verb,base,1);
+                            let label = "Discuss a possible skill use";
+                            let interpretation = locallore::contracts::DialogueInterpretation {
+                                original:draft.clone(),label:label.into(),model_profile:None
+                            };
+                            if host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,&text,Some(interpretation))
+                                .is_some_and(|r|!r.runs_trial && !r.earns_ending && r.last_effect.is_some_and(|(e,_)|
+                                    e.title=="Lesson requirements" && e.kind==locallore::engine::CreatorGameplayKind::Lead))
+                            {
+                                if !current() {return fallback(Fallback::Stale);}
+                                return CreatorInterpretation::Checked {
+                                    candidate:CreatorActionCandidate{text,label:label.into()},
+                                };
+                            }
+                        }
+                    }
                     let lesson = trial_voice::lesson_request(&scene.speaker,&draft);
                     let start = trial_voice::directs_start(&scene.speaker,&draft);
                     let hypothetical = draft.trim().strip_suffix('?').is_some_and(|q|

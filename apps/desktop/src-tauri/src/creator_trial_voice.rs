@@ -890,6 +890,115 @@ pub(super) fn directs_start(speaker: &str, draft: &str) -> bool {
         .is_some_and(target)
 }
 
+pub(super) fn discuss_skill(
+    context: &CreatorVoiceContext,
+    skill: &str,
+    place: &str,
+    cost: &str,
+    refused: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let task = if refused {
+        "Respect their refusal. Ask what else they would prefer to try. No pressure."
+    } else {
+        "They are considering a technique. Ask what they would like to discover. Leave the decision open."
+    };
+    let ask = super::free_voice::follow(
+        context.speaker(),
+        &context.speaking_style(),
+        &format!("The visitor is deciding whether they want to use {skill}. This is their choice. You are advising them."),
+        task,
+        &mut generate,
+    )?;
+    let lower = ask.to_lowercase();
+    if lower
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| matches!(w, "i" | "my" | "mine"))
+        || context.ungrounded_prop(&ask).is_some()
+        || context.addresses_self(&ask)
+        || super::spoken_question::echoes_player(context.player_words(), &ask)
+        || ask.to_lowercase().contains(&cost.to_lowercase())
+    {
+        return None;
+    }
+    if refused {
+        Some(ask)
+    } else {
+        Some(format!(
+            "Using {skill} at {place} would cost one {cost}. {ask}"
+        ))
+    }
+}
+
+/// Split an explicit present action from an indirect question about its
+/// purpose. Never strip a condition on whether to act. The caller must
+/// preview the entire action again and require a named assignment receipt.
+pub(super) fn applied_for_information(draft: &str) -> Option<&str> {
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    if line.contains(['?', '.', ';', '\n', '"', '“', '”', ':']) {
+        return None;
+    }
+    let lower = line.to_ascii_lowercase();
+    if ![
+        "i use ",
+        "i apply ",
+        "i invoke ",
+        "i perform ",
+        "i try ",
+        "i test ",
+    ]
+    .iter()
+    .any(|s| lower.starts_with(s))
+    {
+        return None;
+    }
+    let (at, _) = lower.match_indices(" to ").find(|(at, _)| {
+        let rest = &lower[at + 4..];
+        [
+            "see ",
+            "check ",
+            "find ",
+            "tell ",
+            "determine ",
+            "learn ",
+            "discover ",
+            "decide ",
+            "figure out ",
+        ]
+        .iter()
+        .any(|p| rest.starts_with(p))
+    })?;
+    let purpose: Vec<_> = lower[at + 4..]
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if !purpose.iter().any(|w| {
+        matches!(
+            *w,
+            "which" | "what" | "whether" | "where" | "how" | "who" | "when" | "why"
+        )
+    }) || purpose.iter().any(|w| {
+        matches!(
+            *w,
+            "if" | "unless"
+                | "until"
+                | "after"
+                | "provided"
+                | "once"
+                | "later"
+                | "instead"
+                | "but"
+                | "and"
+                | "or"
+                | "before"
+                | "then"
+        )
+    }) {
+        return None;
+    }
+    Some(line[..at].trim_end())
+}
+
 // Trim only an affirmative or a direct address, retaining the entire
 // request including any qualifications for the ordinary engine preview.
 pub(super) fn lesson_request<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
@@ -1217,18 +1326,71 @@ pub(super) fn acknowledge(
         ("They said no. Respect their choice without pressure or plans for them. Their training stands.",
          "(I (understand|respect|appreciate)|I('m| am) grateful|Thank you|Thanks|That('s| is) (fine|okay|all right))")
     };
-    let mut prompt = format!("You are {}. {} You asked {}. The student's reply was {}. {} Give just your personal reaction, one short spoken sentence. No instructions, new terms, scores, promises or narration.",context.speaker(),context.example_voice_direction(""),json!(invitation),json!(context.player_words()),direction);
-    for _ in 0..2 {
+    let repair_prompt = format!("You are {}. {} You asked {}. The student's reply was {}. {} Give just your personal reaction, one short spoken sentence. No instructions, new terms, scores, promises or narration.",context.speaker(),context.example_voice_direction(""),json!(invitation),json!(context.player_words()),direction);
+    // Describe the roles without replaying a first-person refusal as
+    // the start of the teacher's own line.
+    let prompt = format!("You are the host, {}. {} {} Reply warmly to your student in one short sentence. Do not narrate.",context.speaker(),context.speaking_style(),
+        if accepted {"You invited them. They said yes! Welcome them to your group."}
+        else {"You invited them and they said no. Thank them for being honest. Let them go without pressure."});
+    let retry = if accepted {
+        format!("You are {}. Your student accepted your invitation. Respond warmly in one short sentence. No instructions.",context.speaker())
+    } else {
+        format!("You are {}. Your student said no to an invitation from you. Thank them for being direct, in one short sentence. No future plans.",context.speaker())
+    };
+    // The decision is already committed. Ask for the reaction without
+    // choosing its words, then narrow only a failed attempt.
+    let repair = format!(r"^{start} [^.!?\n]{{5,96}}[.!]$");
+    for (pattern, prompt) in [
+        (r"^[^.!?\n]{8,118}[.!]$", &prompt),
+        (repair.as_str(), &repair_prompt),
+        (repair.as_str(), &retry),
+    ] {
         let raw = generate(Generation {
             role: Role::Narrator,
             max_tokens: 72,
             prompt: prompt.clone(),
             schema: Some(
-                json!({"type":"object","properties":{"line":{"type":"string","pattern":format!(r"^{start} [^.!?\n]{{5,96}}[.!]$")}},"required":["line"],"additionalProperties":false}),
+                json!({"type":"object","properties":{"line":{"type":"string","pattern":pattern}},"required":["line"],"additionalProperties":false}),
             ),
         })?;
         let reply: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
-        let line = reply["line"].as_str().unwrap_or("").trim();
+        let generated = reply["line"].as_str().unwrap_or("").trim();
+        // A complete thank-you can be followed by an unsolicited plan.
+        // Only keep it if it acknowledges candour, never attendance.
+        // Run the same attribution and fact checks on the spoken clause.
+        let thanks = (!accepted)
+            .then(|| generated.split_once(", but "))
+            .flatten()
+            .map(|(first, _)| first.trim())
+            .filter(|first| {
+                let words = first.to_lowercase();
+                ["thanks for ", "thank you for "]
+                    .iter()
+                    .any(|p| words.starts_with(p))
+                    && words.split_whitespace().any(|w| {
+                        matches!(
+                            w,
+                            "honest"
+                                | "honesty"
+                                | "candor"
+                                | "candour"
+                                | "direct"
+                                | "frank"
+                                | "straightforward"
+                                | "clear"
+                                | "openness"
+                        )
+                    })
+                    && !words.contains([',', ';'])
+                    && !words.split_whitespace().any(|w| {
+                        matches!(
+                            w,
+                            "coming" | "accepting" | "attending" | "agreeing" | "not" | "helping"
+                        )
+                    })
+            })
+            .map(|first| format!("{first}."));
+        let line = thanks.as_deref().unwrap_or(generated);
         let lower = line.to_lowercase().replace('’', "'");
         let has = |parts: &[&str]| parts.iter().any(|s| lower.contains(s));
         let contrary = if accepted {
@@ -1258,9 +1420,30 @@ pub(super) fn acknowledge(
                 "look forward",
                 "your help",
                 "having you",
+                "glad you accepted",
+                "wait for you",
+                "you agreed",
+                "you said yes",
             ])
         };
         if !contrary
+            && !has(&[
+                "i accept",
+                "i decline",
+                "my decision",
+                "to accept",
+                "i refuse",
+                "your invitation",
+                "i don't have time",
+                "invite me",
+                "inviting me",
+            ])
+            && (accepted
+                || lower.contains("you")
+                || lower.contains("thanks")
+                || lower.contains("understand"))
+            && !line.contains(['"', '“', '”'])
+            && context.ungrounded_prop(line).is_none()
             && line.ends_with(['.', '!'])
             && !line.chars().any(|c| c.is_numeric() || c.is_control())
             && !has(&[
@@ -1288,7 +1471,6 @@ pub(super) fn acknowledge(
         {
             return Ok(line.into());
         }
-        prompt.push_str(" React to the answer without adding an action.");
     }
     Err(Fallback::WordingRejected)
 }

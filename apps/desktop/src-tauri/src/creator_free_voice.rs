@@ -184,11 +184,32 @@ fn explanation(text: &str) -> Option<&str> {
 pub(super) fn recent_explanation(
     scene: &locallore::host::creator_voice::WayfindingScene,
 ) -> Option<&str> {
-    scene.last_shared_movement.as_ref()?;
-    scene
+    for speech in scene
         .shared_cue_context
-        .first()
-        .and_then(|s| explanation(s))
+        .iter()
+        .take(scene.after_demonstration)
+    {
+        if let Some(clause) = explanation(speech) {
+            return Some(clause);
+        }
+        let lower = speech.to_lowercase();
+        if [
+            "forget that",
+            "drop the signal",
+            "new signal",
+            "changed my mind",
+            "no longer",
+            "instead of",
+            "doesn't mean",
+            "doesn’t mean",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
+        {
+            break;
+        }
+    }
+    None
 }
 
 /// The explanation belongs to the player. A witness may quote it without
@@ -198,7 +219,7 @@ pub(super) fn meaning(
     player: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let has_motion = scene.last_shared_movement.is_some();
+    let has_motion = scene.last_shared_movement.is_some() || recent_explanation(scene).is_some();
     let line = if has_motion && explanation(player).is_some() {
         let (_, part) = player.split_once(['.', '!'])?;
         if player.matches('?').count() != 1 {

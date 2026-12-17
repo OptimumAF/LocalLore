@@ -1901,14 +1901,30 @@ pub(super) fn signal_response(
 }
 
 pub(super) fn checks_shown_motion(draft: &str) -> bool {
-    let Some((_, question)) = draft.trim_end().strip_suffix('?').and_then(|s|s.rsplit_once(['.', '!', ';', '\n'])) else {
+    let Some((_, question)) = draft
+        .trim_end()
+        .strip_suffix('?')
+        .and_then(|s| s.rsplit_once(['.', '!', ';', '\n']))
+    else {
         return false;
     };
     let q = question.trim().to_ascii_lowercase();
-    ["could you see ", "did you see ", "can you see ", "did you notice ", "could you spot "]
-        .iter()
-        .any(|start| q.strip_prefix(start).is_some_and(|s|matches!(s,"this"|"that"|"it"|"my gesture"|"the signal"|"my hand")))
-        && locallore::engine::Engine::visible_player_action(draft).is_some()
+    [
+        "could you see ",
+        "did you see ",
+        "can you see ",
+        "did you notice ",
+        "could you spot ",
+    ]
+    .iter()
+    .any(|start| {
+        q.strip_prefix(start).is_some_and(|s| {
+            matches!(
+                s,
+                "this" | "that" | "it" | "my gesture" | "the signal" | "my hand"
+            )
+        })
+    }) && locallore::engine::Engine::visible_player_action(draft).is_some()
 }
 
 pub(super) fn respond_to_motion(

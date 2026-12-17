@@ -662,15 +662,30 @@ fn qualified_posture(sentence: &str) -> Option<String> {
     let parts = action_tokens(sentence)?;
     let (_, rest) = parts.split_first()?;
     let (speed, rest) = match rest {
-        [adverb, rest @ ..] if matches!(adverb.as_str(), "slowly" | "quickly" | "gently" | "deliberately") => (format!("{adverb} "), rest),
+        [adverb, rest @ ..]
+            if matches!(
+                adverb.as_str(),
+                "slowly" | "quickly" | "gently" | "deliberately"
+            ) =>
+        {
+            (format!("{adverb} "), rest)
+        }
         _ => (String::new(), rest),
     };
     let (hand, rest) = match rest {
         [base @ .., on, which, hand]
-            if on == "on" && which == "one" && hand == "hand" && base.iter().any(|s| s=="fingers") => (" on one hand", base),
+            if on == "on"
+                && which == "one"
+                && hand == "hand"
+                && base.iter().any(|s| s == "fingers") =>
+        {
+            (" on one hand", base)
+        }
         _ => ("", rest),
     };
-    if hand.is_empty() && speed.is_empty() { return None; }
+    if hand.is_empty() && speed.is_empty() {
+        return None;
+    }
     let plain = current_posture(&format!("I {}", rest.join(" ")))?;
     Some(format!("you {speed}{}{hand}", plain.strip_prefix("you ")?))
 }

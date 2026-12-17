@@ -321,19 +321,41 @@ pub(crate) async fn creator_turn_voice_for_player(
                 return CreatorVoice::LocalModel {text,model_profile:profile,
                     presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
             }
-            let request = Generation {
-                role:Role::Narrator, max_tokens:65,
-                schema:Some(json!({"type":"object","properties":{"question":{"type":"string","pattern":r"^(What (would you like|do you want) me to do|How (would you like|do you want) me to respond|What should I do) (when|if|the next time) I (see|notice|spot) (that|it|the signal|that gesture)( again|)[?]$"}},"required":["question"],"additionalProperties":false})),
-                prompt:format!("You are {}. Your grounded answer is already spoken: {}. {} You have described what happened. Ask the player what they want you to DO next time you notice the movement. Address them as you. Give them the choice. Leave the answer open. Do not introduce things, people or commitments. Output JSON with question.", context.speaker(),json!(evidence),context.example_voice_direction("")),
-            };
-            let raw = match attempt.generate(request) {Ok(raw)=>raw,Err(reason)=>return fallback(reason)};
-            if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {return fallback(Fallback::Stale);}
-            let response = serde_json::from_str::<Value>(&raw).ok();
-            let Some(question) = response.as_ref().and_then(|v|v.get("question")).and_then(Value::as_str).map(str::trim)
-                .filter(|s| (8..=150).contains(&s.len()) && s.ends_with('?') && !s[..s.len()-1].contains(['.','?','!'])
-                    && !s.chars().any(char::is_control) && !spoken_question::echoes_player(context.player_words(),s) && context.ungrounded_prop(s).is_none()) else {return fallback(Fallback::WordingRejected);};
-            return CreatorVoice::LocalModel {text:question.into(),model_profile:profile,
-                presentation:Some(VoicePresentation::Reaction),suggested_lead:None,witnessed_event:Some(*source)};
+            // Give the speaker room to ask in their own voice. Only constrain a
+            // retry if the first question strays from the witnessed exchange.
+            let prompt = format!("You are {}. Your grounded answer is already spoken: {}. {} You have described what happened. Ask the player what they want you to DO next time you notice the movement. Address them as you. Give them the choice. Leave the answer open. Do not introduce things, people or commitments. Output JSON with question.", context.speaker(),json!(evidence),context.example_voice_direction(""));
+            for shape in [
+                json!({"type":"string","maxLength":125}),
+                json!({"type":"string","pattern":r"^(What (would you like|do you want) me to do|How (would you like|do you want) me to respond|What should I do) (when|if|the next time) I (see|notice|spot) (that|it|the signal|that gesture)( again|)[?]$"}),
+            ] {
+                let request = Generation {
+                    role: Role::Narrator,
+                    max_tokens: 65,
+                    schema: Some(json!({"type":"object","properties":{"question":shape},"required":["question"],"additionalProperties":false})),
+                    prompt: prompt.clone(),
+                };
+                let raw = match attempt.generate(request) {
+                    Ok(raw) => raw,
+                    Err(reason) => return fallback(reason),
+                };
+                if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                    return fallback(Fallback::Stale);
+                }
+                let response = serde_json::from_str::<Value>(&raw).ok();
+                let Some(question) = response.as_ref().and_then(|v| v.get("question"))
+                    .and_then(Value::as_str).map(str::trim)
+                    .filter(|s| (8..=150).contains(&s.len()) && s.ends_with('?')
+                        && !s[..s.len()-1].contains(['.', '?', '!']) && !s.chars().any(char::is_control)
+                        && !spoken_question::echoes_player(context.player_words(), s)
+                        && context.ungrounded_prop(s).is_none())
+                else { continue; };
+                return CreatorVoice::LocalModel {
+                    text: question.into(), model_profile: profile,
+                    presentation: Some(VoicePresentation::Reaction), witnessed_event: Some(*source),
+                    suggested_lead: None,
+                };
+            }
+            return fallback(Fallback::WordingRejected);
         }
         let gesture = context.witnessed_result()
             .and_then(|r| r.demonstration.as_deref())

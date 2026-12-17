@@ -2,12 +2,14 @@
 //! that a sound reached anyone or that the intended image was understood.
 use super::*;
 const CUE: &str = "Expressive gesture";
+const DISCUSSION: &str = "Discussed a gesture";
 const RESPONSE: &str = "Answered the cue";
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum CueReply {
     React,
     Discuss,
+    RecalledDiscussion,
     Remember,
     Improvise(String),
     Quote(String),
@@ -264,7 +266,28 @@ impl Engine {
                     "invent",
                     "make",
                 ])));
-        if asks_for_words || offers_floor {
+        let checks_performance = lower.ends_with('?')
+            && has(&["did", "have", "was", "were"])
+            && has(&["i", "me", "my"])
+            && has(&[
+                "perform",
+                "performed",
+                "make",
+                "made",
+                "play",
+                "played",
+                "show",
+                "shown",
+                "demonstrate",
+                "demonstrated",
+                "try",
+                "tried",
+            ])
+            && has(&[
+                "beat", "gesture", "sound", "it", "that", "rhythm", "motion", "movement",
+            ])
+            && !has(&["if", "would", "could"]);
+        if asks_for_words || offers_floor || checks_performance {
             // Only build on a performance shared in this room with the same
             // speaker. Don't volunteer someone else's private reply.
             let history = self.state.creator.as_ref()?;
@@ -289,10 +312,36 @@ impl Engine {
             let Effect::CreatorDialogue(fx) = event.outcome() else {
                 return None;
             };
-            let effect = fx
-                .gameplay
-                .iter()
-                .find(|g| matches!(g.title.as_str(), CUE | "Recalled gesture" | RESPONSE))?;
+            let effect = fx.gameplay.iter().find(|g| {
+                matches!(
+                    g.title.as_str(),
+                    CUE | "Recalled gesture" | RESPONSE | DISCUSSION
+                )
+            })?;
+            if effect.title == DISCUSSION {
+                if !checks_performance {
+                    return None;
+                }
+                return Some(ExpressiveCue {
+                    reply: CueReply::RecalledDiscussion,
+                    motion: String::new(),
+                    image: String::new(),
+                    stage: None,
+                    recalled: Some(beat.source),
+                });
+            }
+            if checks_performance && effect.title == CUE {
+                let (wire, _, _) = self
+                    .receipts()
+                    .last()?
+                    .request()
+                    .intent
+                    .addressed_dialogue()?;
+                let (_, mut cue) = performance(&parse(wire).ok()?.original)?;
+                cue.reply = CueReply::Remember;
+                cue.recalled = Some(effect.source);
+                return Some(cue);
+            }
             if asks_for_words && effect.title == RESPONSE {
                 return Some(ExpressiveCue {
                     reply: CueReply::Quote(beat.line.clone()),
@@ -418,6 +467,8 @@ pub(super) fn accept(
         || cue.motion != p.expressive_cue
         || (cue.reply == CueReply::Remember
             && !line.starts_with(&format!("I saw you {}.", cue.motion)))
+        || (cue.reply == CueReply::RecalledDiscussion
+            && !line.starts_with("We only talked about it."))
         || matches!(&cue.reply,CueReply::Quote(prior) if !line.contains(prior))
         || !(8..=310).contains(&line.chars().count())
         || line.chars().any(char::is_control)
@@ -436,19 +487,14 @@ pub(super) fn accept(
                 dir.next = String::new();
                 (CreatorGameplayKind::Shared, RESPONSE)
             }
+            CueReply::RecalledDiscussion => (CreatorGameplayKind::Lead, "Discussion only"),
             CueReply::Quote(_) => (CreatorGameplayKind::Lead, "Recalled own performance"),
             CueReply::Remember => (CreatorGameplayKind::Lead, "Recalled gesture"),
             CueReply::React | CueReply::Discuss => return Err(Error::Rule),
         };
         turn.record(kind, title, line, source, Some(prior));
     } else if cue.reply == CueReply::Discuss {
-        turn.record(
-            CreatorGameplayKind::Lead,
-            "Discussed a gesture",
-            line,
-            source,
-            None,
-        );
+        turn.record(CreatorGameplayKind::Lead, DISCUSSION, line, source, None);
     } else {
         turn.input_kind = CreatorInputKind::Mixed;
         let detail = format!("You {} to suggest {}.", cue.motion, cue.image);

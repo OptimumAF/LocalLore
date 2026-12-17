@@ -116,6 +116,16 @@ pub(super) fn respond(
             )?;
             return Some(respond(&format!("{observation} {question}")));
         }
+        CueReply::RecalledDiscussion => {
+            let question = free_voice::follow(
+                speaker,
+                style,
+                "We only talked about the performance.",
+                "Ask what to do instead.",
+                &mut generate,
+            )?;
+            return Some(respond(&format!("We only talked about it. {question}")));
+        }
         CueReply::Discuss => {
             let prompt=format!("You are {speaker}. Your partner says {}. No gesture happened. Respect their choice. Suggest a different way to suggest {image} in ten words.",json!(draft));
             speak("reply", prompt, &mut generate).or_else(|| {
@@ -135,13 +145,22 @@ pub(super) fn respond(
                 "Offer to add one specific sound of your own."
             };
             let prompt=format!("Your partner says {}. You are {speaker}. {task} Give one short spoken line about {image} in eight words.",json!(draft));
+            let own_voice = |line: &String| {
+                let lower = line.to_lowercase();
+                !cue.motion
+                    .split_whitespace()
+                    .zip(cue.motion.split_whitespace().skip(1))
+                    .any(|(a, b)| a == "your" && lower.contains(&format!("my {b}")))
+            };
             speak("reply", prompt, &mut generate)
+                .filter(own_voice)
                 .or_else(|| {
                     speak(
                         "suggestion",
                         format!("Suggest a sound to go with {image}. Ten words or less."),
                         &mut generate,
                     )
+                    .filter(own_voice)
                 })
                 .or_else(|| {
                     free_voice::follow(

@@ -89,6 +89,7 @@ impl Engine {
         speaker: &str,
         audience: &BTreeSet<String>,
         draft: &str,
+        include_witnessed: bool,
     ) -> Option<ReportReply> {
         let actor = self.state.actors.get(speaker).filter(|actor| actor.alive)?;
         if !audience.contains(speaker)
@@ -289,6 +290,60 @@ impl Engine {
         });
         let (id, name, at, len) = subjects.next().filter(|_| subjects.next().is_none())?;
         let sought = topics(&input[at + len..].join(" "));
+        // Saying a preference in front of someone is itself a source.
+        // Require both the accepted decision and that person's actual line
+        // in the same turn. A mention, the prompt and physical presence alone
+        // never grant knowledge. Keep the audience check for both events.
+        let heard = self.receipts().iter().filter_map(|receipt| {
+            if !include_witnessed {
+                return None;
+            }
+            let intent = &receipt.request().intent;
+            let (_, actor, _) = intent.addressed_dialogue()?;
+            if actor != id {
+                return None;
+            }
+            let witnessed = |event: &&AcceptedEvent| {
+                event.witnesses().contains(speaker) && event.witnesses().contains(&self.seed.player)
+            };
+            let decision = receipt.events().iter().filter(witnessed).find(|event| {
+                let Effect::CreatorDialogue(turn) = event.outcome() else {
+                    return false;
+                };
+                turn.gameplay.iter().any(|entry| {
+                    matches!(
+                        entry.title.as_str(),
+                        "In their own words" | "Answered a witnessed choice"
+                    )
+                })
+            })?;
+            let (spoken, line) = receipt
+                .events()
+                .iter()
+                .filter(witnessed)
+                .find_map(|event| match event.outcome() {
+                    Effect::Said(line)
+                        if &line.speaker == id
+                            && event.sequence() > decision.sequence()
+                            && line.text.len() <= 200 =>
+                    {
+                        Some((event, line.text.as_str()))
+                    }
+                    _ => None,
+                })?;
+            if !own_preference(line) && !line.to_ascii_lowercase().starts_with("i would like ") {
+                return None;
+            }
+            let score = asks_about(line, &sought) * 3
+                + asks_about(intent.original_input().unwrap_or(""), &sought);
+            (sought.is_empty() || score > 0).then_some((
+                score,
+                decision.sequence(),
+                line,
+                audience.is_subset(decision.witnesses()) && audience.is_subset(spoken.witnesses()),
+                true,
+            ))
+        });
         let received = self
             .receipts()
             .iter()
@@ -325,10 +380,12 @@ impl Engine {
                     event.sequence(),
                     account.evidence.as_str(),
                     audience.is_subset(event.witnesses()),
+                    false,
                 ))
             })
-            .max_by_key(|(score, seq, _, _)| (*score, *seq));
-        let Some((_, source, line, true)) = received else {
+            .chain(heard)
+            .max_by_key(|(score, seq, ..)| (*score, *seq));
+        let Some((_, source, line, true, firsthand)) = received else {
             return Some(ReportReply {
                 source: 0,
                 claim: String::new(),
@@ -344,10 +401,17 @@ impl Engine {
             source,
             claim: line.to_owned(),
             testimony: None,
-            options: vec![
-                (HEARD, format!("{name} told me directly: “{line}”")),
-                (HEARD, format!("I heard it from {name}: “{line}”")),
-            ],
+            options: if firsthand {
+                vec![
+                    (HEARD, format!("I heard {name} say, “{line}”")),
+                    (HEARD, format!("I was there. {name} said, “{line}”")),
+                ]
+            } else {
+                vec![
+                    (HEARD, format!("{name} told me directly: “{line}”")),
+                    (HEARD, format!("I heard it from {name}: “{line}”")),
+                ]
+            },
         })
     }
 }

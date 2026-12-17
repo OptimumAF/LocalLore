@@ -680,19 +680,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return fallback(Fallback::Grounded);
                 }
             }
-            if let Some(answer) = personal_voice::take_floor(
-                &scene, &draft, listeners.len(), &profile, |request| attempt.generate(request),
-                |text, label| host.creator_checked_dialogue_record(
-                    &session, &scope, revision, &speaker, &listeners, text,
-                    Some(locallore::contracts::DialogueInterpretation {
-                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
-                    }),
-                ).map(|e| e.title),
-            ) {
-                return if current() { answer } else { fallback(Fallback::Stale) };
-            }
-            let follow = visit_question::respond(&scene, &draft, |r| attempt.generate(r))
-                .map(|text| (text, "Answer the question I heard"))
+            let follow = if safe_to_direct {
+                visit_question::pause(&scene, &draft, |r| attempt.generate(r))
+                    .map(|text| (text, "Hold the question"))
+                    .or_else(|| visit_question::speak(&scene, &draft, |r| attempt.generate(r))
+                        .map(|text| (text, "Let the visitor ask")))
+            } else { None }
+                .or_else(|| visit_question::respond(&scene, &draft, |r| attempt.generate(r))
+                    .map(|text| (text, "Answer the question I heard")))
                 .or_else(|| consult_later::answer(&scene, &draft, |r| attempt.generate(r))
                     .map(|text| (text, "Advise on asking later")));
             if let Some((text, label)) = follow {
@@ -709,6 +704,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         model_profile: profile,
                     };
                 }
+            }
+            if let Some(answer) = personal_voice::take_floor(
+                &scene, &draft, listeners.len(), &profile, |request| attempt.generate(request),
+                |text, label| host.creator_checked_dialogue_record(
+                    &session, &scope, revision, &speaker, &listeners, text,
+                    Some(locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
+                    }),
+                ).map(|e| e.title),
+            ) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
             }
             // A stated purpose can accompany a request to try someone's own
             // suggestion. Preserve a more specific physical or social receipt.
@@ -877,19 +883,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     if current() && checked_answer(&text,label).is_some_and(|e| e.title=="Scene conversation") {
                         return CreatorInterpretation::LocalModel {
                             candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
-                        };
-                    }
-                }
-            }
-            if !scene.visit_listeners.is_empty() {
-                if let Some(text) = visit_question::speak(&scene, &draft, |r| attempt.generate(r)) {
-                    let label = "Let the visitor ask";
-                    if current() && checked_answer(&text, label)
-                        .is_some_and(|e| e.title == "Scene conversation")
-                    {
-                        return CreatorInterpretation::LocalModel {
-                            candidate: CreatorActionCandidate { text, label: label.into() },
-                            model_profile: profile,
                         };
                     }
                 }

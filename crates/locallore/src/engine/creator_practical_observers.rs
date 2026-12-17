@@ -487,33 +487,54 @@ fn contact_setup(
     if !tool_named(&w[index + 1..prep], tool) {
         return None;
     }
-    const FIXTURES:&str="rail wall floor door frame counter desk table workbench bench screen sill post board window pane step plank ledge gate bar";
-    let mut words = w[prep + 1..]
+    let mut surface = Vec::new();
+    for word in w[prep + 1..]
         .iter()
         .skip_while(|s| matches!(s.as_str(), "a" | "the" | "an"))
-        .take(4);
-    let mut surface = vec![];
-    for word in &mut words {
+        .take(4)
+    {
+        if !word.chars().all(char::is_alphabetic) {
+            return None;
+        }
         surface.push(word.as_str());
-        if any(std::slice::from_ref(word), FIXTURES) {
-            break;
+        if matches!(
+            word.as_str(),
+            "rail"
+                | "wall"
+                | "floor"
+                | "door"
+                | "frame"
+                | "counter"
+                | "desk"
+                | "table"
+                | "workbench"
+                | "bench"
+                | "screen"
+                | "sill"
+                | "post"
+                | "board"
+                | "window"
+                | "pane"
+                | "step"
+                | "plank"
+                | "ledge"
+                | "gate"
+                | "bar"
+        ) {
+            let site = surface.join(" ");
+            let here = n.social.engine.current_fixture_scene(n.listener)?;
+            if !contains(&tokens(here), &site) || site == p.observer.as_ref()?.position {
+                return None;
+            }
+            let motion = if contains(w, "edge") {
+                format!("{verb} its edge lightly")
+            } else {
+                format!("{verb} lightly")
+            };
+            return Some((site, motion));
         }
     }
-    let last = *surface.last()?;
-    if !FIXTURES.split_whitespace().any(|v| v == last) {
-        return None;
-    }
-    let surface = surface.join(" ");
-    let here = n.social.engine.current_fixture_scene(n.listener)?;
-    if !contains(&tokens(here), &surface) || surface == p.observer.as_ref()?.position {
-        return None;
-    }
-    let motion = if contains(w, "edge") {
-        format!("{verb} its edge lightly")
-    } else {
-        format!("{verb} lightly")
-    };
-    Some((surface, motion))
+    None
 }
 
 #[allow(clippy::too_many_arguments)]

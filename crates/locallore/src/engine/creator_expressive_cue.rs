@@ -302,7 +302,15 @@ impl Engine {
                 "sound",
                 "noise",
                 "note",
+                "hum",
                 "hummed",
+                "whistle",
+                "whistled",
+                "chant",
+                "chanted",
+                "echo",
+                "echoed",
+                "add",
                 "added",
             ])
             && !has(&[
@@ -550,7 +558,7 @@ pub(super) fn accept(
         || (cue.reply == CueReply::RecalledDiscussion
             && !line.starts_with("We only talked about it."))
         || matches!(&cue.reply,CueReply::Quote(prior) if !line.contains(prior))
-        || !(8..=310).contains(&line.chars().count())
+        || !(if p.duet { 3 } else { 8 }..=310).contains(&line.chars().count())
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"'])
     {

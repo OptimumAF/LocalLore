@@ -59,6 +59,55 @@ fn speak(
     Some(line.into())
 }
 
+// Request an actual utterance rather than a description of making one.
+// Sound effects can be much shorter than a sentence of dialogue.
+fn voice_effect(
+    invitation: &str,
+    image: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt=format!("For a live performance about {image}, your partner asks {}. Perform ONE sound effect out loud. Spell out the noises with rhythmic syllables. No description, just the sounds.",json!(invitation));
+    let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:64,
+        schema:Some(json!({"type":"object","properties":{"sound":{"type":"string","pattern":r"^[A-Za-z][a-zA-Z! ,.~'-]{2,54}$"}},"required":["sound"],"additionalProperties":false}))}).ok()?;
+    let data: Value = serde_json::from_str(&raw).ok()?;
+    let sound = data["sound"]
+        .as_str()?
+        .trim()
+        .trim_end_matches([',', '-', ' ']);
+    let lower = sound.to_lowercase();
+    if sound.len() < 3
+        || sound.len() > 48
+        || lower.split_whitespace().any(|word| {
+            matches!(
+                word,
+                "i" | "say"
+                    | "the"
+                    | "this"
+                    | "my"
+                    | "a"
+                    | "your"
+                    | "you"
+                    | "of"
+                    | "and"
+                    | "with"
+                    | "sound"
+                    | "it"
+                    | "is"
+                    | "to"
+                    | "an"
+                    | "for"
+            )
+        })
+    {
+        return None;
+    }
+    Some(if sound.ends_with(['!', '.', '~']) {
+        sound.to_owned()
+    } else {
+        format!("{sound}!")
+    })
+}
+
 pub(super) fn respond(
     speaker: &str,
     style: &str,
@@ -84,16 +133,20 @@ pub(super) fn respond(
                 who.trim().eq_ignore_ascii_case(name) || who.trim().eq_ignore_ascii_case(speaker)
             })
             .map_or(invitation, |(_, words)| words.trim_start());
-        let prompt=format!("I am performing a duet about {image}. My partner asks {}. Write the sound I make with my voice, using onomatopoeia. Just a short, rhythmic phrase, no description.",json!(invitation));
-        let contribution = speak("performance", prompt, &mut generate)
-            .filter(|s| !s.contains(name) && !s.to_lowercase().starts_with("i can"))
-            .or_else(|| {
-                speak(
-                    "verse",
-                    format!("Sing eight words about {image} using rhyming sounds."),
-                    &mut generate,
-                )
-            });
+        let lyrics = invitation.split_whitespace().any(|w| {
+            matches!(
+                w.trim_matches(|c: char| !c.is_alphabetic())
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "sing" | "lyrics" | "verse" | "rhyme" | "line"
+            )
+        });
+        let contribution=(!lyrics).then(||voice_effect(invitation,image,&mut generate)).flatten().or_else(||{
+            let prompt=format!("Your duet partner just suggested {image} with a gesture and asks: {}. As {speaker}, perform your contribution now in your own voice. Write ONLY what we hear: a playful sound in syllables or a sung line. No explanation. Eight words at most.",json!(invitation));
+            speak("performance",prompt,&mut generate)
+                .filter(|s| !s.contains(name) && !s.to_lowercase().starts_with("i can"))
+                .or_else(||speak("verse",format!("Write one short playful line of an original song about {image}."),&mut generate))
+        });
         if let Some(words) = contribution {
             let line = format!("{stage} {words}").trim().to_owned();
             return Some(format!(

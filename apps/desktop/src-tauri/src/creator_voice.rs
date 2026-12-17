@@ -583,14 +583,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
             // Rehearsing a fictional scene does not perform pending practical work.
             let performance = open_scene::improv::duet::performance(&scene, &draft);
-            let staged = if let Some(line) = &performance {
+            let safe_to_direct = original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)
+                && locallore::engine::Engine::visible_player_action(&draft).is_none();
+            let revision = if safe_to_direct && performance.is_none() {
+                open_scene::improv::duet::revise(&scene, &draft, &mut |r| attempt.generate(r))
+            } else {None};
+            let label = if revision.is_some() { "Revise the rehearsal" } else { "Improvise together" };
+            let staged = if revision.is_some() {revision} else if let Some(line) = &performance {
                 open_scene::improv::perform(&scene, &draft, line, |r| attempt.generate(r))
-            } else if original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)
-                && locallore::engine::Engine::visible_player_action(&draft).is_none() {
+            } else if safe_to_direct {
                 open_scene::improv::duet::play(&scene, &draft, &mut |r| attempt.generate(r))
             } else { None };
             if let Some(text) = staged {
-                let label = "Improvise together";
                 let interpretation = locallore::contracts::DialogueInterpretation {
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                 };

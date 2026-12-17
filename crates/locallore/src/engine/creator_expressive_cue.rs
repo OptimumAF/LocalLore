@@ -199,6 +199,8 @@ impl Engine {
                         | "gesture"
                         | "sound"
                         | "miming"
+                        | "resemble"
+                        | "remind"
                 )
             })
         {
@@ -266,6 +268,7 @@ pub(super) fn accept(
     let line = p.line.trim();
     if p.act != Act::Respond
         || cue.motion != p.expressive_cue
+        || (cue.recalled.is_some() && !line.starts_with(&format!("I saw you {}.", cue.motion)))
         || !(8..=310).contains(&line.chars().count())
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"'])

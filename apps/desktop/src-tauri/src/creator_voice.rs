@@ -668,7 +668,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            if let Some(cue) = scene.expressive_cue.as_ref().filter(|_| original.as_ref()
+            if let Some(cue) = scene.expressive_cue.as_ref().filter(|c| c.recalled.is_some() || original.as_ref()
                 .is_none_or(|p| !p.runs_trial && !p.practical))
             {
                 let label="Respond to the performance";

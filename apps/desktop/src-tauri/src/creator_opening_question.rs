@@ -673,6 +673,59 @@ impl OpeningAnswer<'_> {
         draft: &str,
         mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     ) -> Result<String, Fallback> {
+        if draft.matches('?').count() == 2 && visible_cue(self.fact, speaker, draft).is_some() {
+            // The observation is verbatim opening evidence. Only generate a
+            // prospective reply to the proposal. No cue has been given yet.
+            let prompt = format!(
+                "Speak as {speaker}. The visitor asks {}. Your observation is {}. Follow it with one practical question inviting them to try their proposed cue. Respect their constraints. Do not claim it works or say anyone saw it.",
+                json!(draft), json!(self.fact)
+            );
+            // Anchor the proposed action, including any modifier such as
+            // a hand count. Only narrow the form for a short literal phrase.
+            let proposal = draft
+                .split_once('?')
+                .and_then(|(_, p)| question_for_speaker(speaker, p))
+                .unwrap_or_default()
+                .to_lowercase();
+            let anchor = proposal
+                .split_whitespace()
+                .skip(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let pattern = if !anchor.is_empty()
+                && anchor.len() <= 54
+                && anchor
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-')
+            {
+                format!(
+                    r"^(Could you|Can you|Would you|Shall we|Could we|Can we) {anchor}( first| now| once| so I can check| so I can see it|)[?]$"
+                )
+            } else {
+                r"^(Could you|Can you|Would you|Shall we|Could we|Can we) (try|show|test|give|use|demonstrate|practice) [^.!?\n]{3,82}[?]$".into()
+            };
+            let raw = generate(Generation {
+                role: Role::Narrator,
+                prompt,
+                max_tokens: 76,
+                schema: Some(json!({
+                    "type":"object","properties":{"question":{"type":"string",
+                        "pattern":pattern}},
+                    "required":["question"],"additionalProperties":false
+                })),
+            })?;
+            let response: Value =
+                serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+            if let Some(question) = response["question"].as_str() {
+                let lower = question.to_lowercase();
+                if tokens(&lower)
+                    .any(|w| matches!(w, "cue" | "gesture" | "wave" | "signal" | "hand"))
+                    && !question.contains(['"', '“', '[', '<', '*', '\n'])
+                {
+                    return Ok(format!("{} {question}", self.fact));
+                }
+            }
+        }
         let prompt = format!("You are {speaker}. The scene opened with this shared visible fact: {}. The visitor asks {}. Decide how to answer within that evidence. Choose first for {} or second for {}.",
             json!(self.fact), json!(draft), json!(self.options[0]), json!(self.options[1]));
         let raw = generate(Generation {
@@ -1861,6 +1914,9 @@ fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<Openi
         "what do you see",
         "what can you see",
         "what can you make out",
+        "what can you spot",
+        "what is visible",
+        "what's visible",
     ]
     .iter()
     .find_map(|prefix| view.strip_prefix(prefix))?;
@@ -1872,6 +1928,9 @@ fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<Openi
             " from where you are",
             " on your side",
             " from your side",
+            " at your end",
+            " to you",
+            " from your spot",
             " right now",
         ]
         .contains(&view))

@@ -656,7 +656,19 @@ pub(in super::super) fn answer(
             }
         }
     }
-    let real_question = shared_question
+    // Punctuation between consecutive questions is not a request for a
+    // fictional line. Keep both clauses for the normal evidence/offer path,
+    // including a speaker's name on either side of the first question.
+    let paired_questions = draft.trim_end().ends_with('?')
+        && draft.split_once('?').is_some_and(|(first, rest)| {
+            !first.contains(['!', ';']) && rest.trim().len() > 1
+                && first.split(|c: char| !c.is_alphabetic()).any(|word| {
+                    matches!(word.to_ascii_lowercase().as_str(),
+                        "what" | "where" | "when" | "who" | "why" | "how" | "which"
+                        | "can" | "could" | "would" | "should" | "do" | "did")
+                })
+        });
+    let real_question = shared_question || (paired_questions && quoted_line(draft).is_none())
         || [
             "can you ",
             "would you ",

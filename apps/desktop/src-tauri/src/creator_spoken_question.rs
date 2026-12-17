@@ -1653,8 +1653,54 @@ pub(super) fn answer_contact_followup(
     )
 }
 
-/// An explicit hypothetical is a question about a possible outcome. It
-/// cannot supply a role, consent, or a performed clause.
+// A player can ask about visibility before showing anything. Parse only
+// the condition for context. The conditional supplies no new evidence.
+pub(super) fn possible_gesture(
+    speaker: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lower = opening_question::question_for_speaker(speaker, draft)?.to_lowercase();
+    let (gesture, query) = lower.strip_prefix("if ")?.split_once(',')?;
+    if ![
+        "could you see",
+        "would you see",
+        "can you see",
+        "would you notice",
+        "could you spot",
+    ]
+    .iter()
+    .any(|prefix| {
+        query
+            .trim()
+            .strip_prefix(prefix)
+            .is_some_and(|tail| matches!(tail, " it" | " that" | " the signal" | " my hand"))
+    }) {
+        return None;
+    }
+    if gesture.contains([';', '\n', '!', '.', '?'])
+        || gesture
+            .split_whitespace()
+            .any(|w| matches!(w, "deny" | "decline" | "refuse" | "cancel" | "and" | "but"))
+    {
+        return None;
+    }
+    let motion = locallore::engine::Engine::visible_player_action(gesture)?;
+    let prompt = format!(
+        "Speak as {}. The visitor asks {}. The movement {} is only hypothetical. Explain that you would need to test its visibility, then invite them to show you. No agreement or test yet.",
+        speaker, json!(draft), json!(motion)
+    );
+    let raw = generate(request(
+        Role::Narrator, prompt,
+        json!({"text":{"type":"string","pattern":r"^I('d| would) (need|want) to (check|test|try) (that|it|the signal|the movement)( from here| first|)[.] (Can|Would|Could) you (show me|try it|do it)( once| from there| so I can watch|)[?]$"}}),
+        &["text"],
+    )).ok()?;
+    let answer: Value = serde_json::from_str(&raw).ok()?;
+    let line = answer["text"].as_str()?;
+    Some(line.to_owned())
+}
+
+/// An explicit hypothetical cannot supply a role, consent, or a performed clause.
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
     text.ends_with('?')
@@ -1900,6 +1946,33 @@ pub(super) fn signal_response(
     Ok(format!("I saw that {motion}. {question}"))
 }
 
+pub(super) fn checks_shown_motion(draft: &str) -> bool {
+    let Some((_, question)) = draft
+        .trim_end()
+        .strip_suffix('?')
+        .and_then(|s| s.rsplit_once(['.', '!', ';', '\n']))
+    else {
+        return false;
+    };
+    let q = question.trim().to_ascii_lowercase();
+    [
+        "could you see ",
+        "did you see ",
+        "can you see ",
+        "did you notice ",
+        "could you spot ",
+    ]
+    .iter()
+    .any(|start| {
+        q.strip_prefix(start).is_some_and(|s| {
+            matches!(
+                s,
+                "this" | "that" | "it" | "my gesture" | "the signal" | "my hand"
+            )
+        })
+    }) && locallore::engine::Engine::visible_player_action(draft).is_some()
+}
+
 pub(super) fn respond_to_motion(
     scene: &WayfindingScene,
     draft: &str,
@@ -2075,6 +2148,22 @@ pub(super) fn respond_to_motion(
             "Discuss the cue",
             "Scene conversation",
         ));
+    }
+    if !surface_contact && checks_shown_motion(draft) {
+        let prompt = format!(
+            "Speak as {}. {} You saw the visitor do this: {}. They ask {}. Ask one short question about its meaning or when to use it, without claiming agreement.",
+            scene.speaker, scene.disposition, json!(motion), json!(draft)
+        );
+        let raw = generate(request(
+            Role::Narrator, prompt,
+            json!({"question":{"type":"string","pattern":r"^(What (does|should|would) (that|this|that gesture|this motion) (mean|tell me|mean to you)|When (should|would) I (watch|look) for (it|that|that movement)|How should I (respond|react) (if|when) I see (it|that)( again|))[?]$"}}),
+            &["question"],
+        )).ok()?;
+        let answer:Value = serde_json::from_str(&raw).ok()?;
+        let question = answer["question"].as_str()?;
+        let line = format!("I saw that {motion}. {question}");
+        let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
+        return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
     }
     let mut prompt = if speech.contains('?') {
         format!(

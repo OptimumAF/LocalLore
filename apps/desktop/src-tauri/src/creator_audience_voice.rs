@@ -30,8 +30,13 @@ pub(super) fn respond(
         let pick = data["pick"].as_str()?;
         options.iter().find(|o| o.0 == pick)?
     };
-    let context = format!("We are performing together. This already happened: {observation}");
+    let context = if key == "consider" {
+        format!("A proposed idea, not an action: {draft}")
+    } else {
+        format!("We are performing together. This already happened: {observation}")
+    };
     let prompt = match key.as_str() {
+        "consider" => "Ask how we could show the alternatives before the audience chooses.",
         "follow" | "other" => "Ask what sound or movement might bring the next moment to life.",
         "recall" => "You remember the audience's choice. Ask if we should follow that choice or surprise them.",
         _ => "One spectator has picked a direction. Ask the puppeteer how they want to respond to that choice.",
@@ -63,7 +68,7 @@ pub(super) fn respond(
         {
             continue;
         }
-        let line = format!("{observation} {question}");
+        let line = format!("{observation} {question}").trim_start().to_owned();
         return Some(format!(
             "Open scene: {}",
             json!({

@@ -673,6 +673,15 @@ impl OpeningAnswer<'_> {
         draft: &str,
         mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     ) -> Result<String, Fallback> {
+        if question_for_speaker(speaker, draft)
+            .is_some_and(|q| placement_and_evidence(&q.to_lowercase()).is_some())
+        {
+            if let Some(question) = super::free_voice::follow(
+                speaker, "", self.fact, "Ask what the visitor would like to test next. No results yet.", &mut generate
+            ) {
+                return Ok(format!("{} {question}", self.options[0]));
+            }
+        }
         if draft.matches('?').count() == 2 && visible_cue(self.fact, speaker, draft).is_some() {
             // The observation is verbatim opening evidence. Only generate a
             // prospective reply to the proposal. No cue has been given yet.
@@ -1158,6 +1167,7 @@ pub(super) fn direct_location_or_placement_question(speaker: &str, draft: &str) 
             || named_location_target(&question).is_some()
             || witness_location_target(&question).is_some()
             || placement_question(&question).is_some()
+            || placement_and_evidence(&question).is_some()
     })
 }
 
@@ -1243,7 +1253,10 @@ enum PlacementQuestionKind<'a> {
 }
 
 fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQuestionKind<'_>)> {
-    let (phrase, kind) = if let Some(phrase) = question.strip_prefix("who ") {
+    let (phrase, kind) = if let Some(phrase) = question.strip_prefix("who ")
+        .or_else(|| question.strip_prefix("whose hand "))
+        .or_else(|| question.strip_prefix("whose hands "))
+    {
         (phrase, PlacementQuestionKind::Actor)
     } else if let Some(phrase) = question.strip_prefix("did you ") {
         (phrase, PlacementQuestionKind::Confirmation)
@@ -1605,6 +1618,24 @@ fn named_opening_location<'a>(
     Some(OpeningAnswer { fact, options })
 }
 
+// A placement can establish who handled a prop without establishing
+// that an experiment worked. Keep both halves of the question.
+fn placement_and_evidence(question: &str) -> Option<&str> {
+    let (first, second) = question.rsplit_once(" and ")?;
+    let second = second.strip_prefix("what ")?;
+    let mut words = second.split_whitespace();
+    if !matches!(words.next()?, "can" | "does" | "could" | "would")
+        || !matches!(words.next()?, "it" | "that" | "this")
+        || !matches!(words.next()?, "prove" | "establish" | "show" | "demonstrate")
+        || words.next().is_some()
+    {
+        return None;
+    }
+    let first = first.trim_end_matches(',');
+    let (_, _, kind) = placement_question(first)?;
+    matches!(kind, PlacementQuestionKind::Actor).then_some(first)
+}
+
 fn opening_placement_account<'a>(
     opening: &'a str,
     speaker: &str,
@@ -1612,7 +1643,8 @@ fn opening_placement_account<'a>(
     at_opening: bool,
     belongs_to_speaker: bool,
 ) -> Option<OpeningAnswer<'a>> {
-    let (target, asked_place, kind) = placement_question(question)?;
+    let evidence = placement_and_evidence(question);
+    let (target, asked_place, kind) = placement_question(evidence.unwrap_or(question))?;
     if let PlacementQuestionKind::NamedConfirmation(actor) = kind {
         return named_placement_confirmation(opening, speaker, actor, target, asked_place?);
     }
@@ -1622,6 +1654,17 @@ fn opening_placement_account<'a>(
             if let Some((actor, verb, location)) =
                 named_opening_placement(sentence, target, asked_place)
             {
+                if evidence.is_some() {
+                    let who = if placement_actor_matches(speaker, actor) { "I" } else { actor };
+                    let action = format!("{who} {verb} the {target} {location}");
+                    return Some(OpeningAnswer {
+                        fact,
+                        options: [
+                            format!("{action}. That tells us where it was, nothing about a test result."),
+                            format!("{action}. I can vouch for the placement. We'd have to try it to learn more."),
+                        ],
+                    });
+                }
                 let options = if placement_actor_matches(speaker, actor) {
                     let when = if at_opening { "" } else { " at the start" };
                     [format!("I {verb} it {location}{when}."), format!("That was me{when}.")]

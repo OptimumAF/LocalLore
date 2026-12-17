@@ -28,21 +28,27 @@ fn any(input: &[String], terms: &[&str]) -> bool {
 fn invitation(draft: &str, scene: &[String]) -> Option<(String, String, String)> {
     // Keep a direct address after the movement in the same beat, including
     // "I spread ... . Children, which way ...?".
-    let lower = draft.to_ascii_lowercase();
-    let offset = lower
-        .rmatch_indices(". i ")
-        .next()
-        .map_or(0, |(i, _)| i + 2);
-    let sentence = draft[offset..].trim();
+    let lower = draft.trim().to_ascii_lowercase();
+    let offset = lower.rfind(". i ").map_or(0, |i| i + 2);
+    let sentence = lower[offset..].trim();
     let tokens = parts(sentence);
     let input = tokens.as_slice();
-    if !matches!(input, [i,verb,..] if i=="i" && ["pull","spread","part","separate","fan","stretch","slide","hold","lay","open","move","draw"].contains(&verb.as_str()))
-        || sentence.starts_with(['"', '“', '\''])
+    let [subject, verb, ..] = input else {
+        return None;
+    };
+    let movement = [
+        "pull", "spread", "part", "separate", "fan", "stretch", "slide", "hold", "lay", "open",
+        "move", "draw", "split",
+    ];
+    if subject != "i"
+        || !movement.contains(&verb.as_str())
+        || !sentence.starts_with("i ")
         || any(
             input,
             &[
                 "not", "never", "instead", "pretend", "if", "unless", "borrow", "take", "steal",
-                "without", "imagine", "before",
+                "without", "imagine", "before", "together", "close", "don", "wait", "refuse",
+                "locked", "leave",
             ],
         )
     {
@@ -88,7 +94,7 @@ fn invitation(draft: &str, scene: &[String]) -> Option<(String, String, String)>
         action,
         &[
             "spread", "part", "separate", "fan", "open", "apart", "wide", "out", "sides", "fork",
-            "two", "split",
+            "split",
         ],
     ) || !any(
         question,
@@ -195,7 +201,39 @@ impl Engine {
             );
         }
 
+        // A hypothetical is a question about staging, even when it names
+        // every element of a real demonstration.
         let words = parts(draft);
+        if draft.trim_end().ends_with('?')
+            && matches!(words.as_slice(),[a,b,..] if (a=="what" && b=="if") || (["could","should","can"].contains(&a.as_str()) && (b=="i"||b=="we")))
+            && any(&words, &["ask", "asked", "invite", "invited", "let"])
+            && any(&words, &["choose", "pick", "which", "vote"])
+            && any(
+                &words,
+                &[
+                    "children",
+                    "kids",
+                    "audience",
+                    "crowd",
+                    "spectators",
+                    "visitors",
+                ],
+            )
+            && any(
+                &room,
+                &["audience", "crowd", "spectators", "visitors", "children"],
+            )
+            && words
+                .iter()
+                .any(|s| s.ends_with('s') && room.contains(s) && s.len() > 3)
+        {
+            return Some(vec![Beat {
+                key: "consider",
+                observation: String::new(),
+                motion: None,
+                source: None,
+            }]);
+        }
         let recall = draft.trim_end().ends_with('?')
             && any(&words, &["which", "where", "what", "who", "remind"])
             && any(
@@ -371,11 +409,14 @@ pub(super) fn accept(
         .into_iter()
         .find(|b| b.key == p.audience_play)
         .ok_or(Error::Rule)?;
-    let question = p
-        .line
-        .strip_prefix(&beat.observation)
-        .and_then(|s| s.strip_prefix(' '))
-        .ok_or(Error::Rule)?;
+    let question = if beat.key == "consider" {
+        p.line.as_str()
+    } else {
+        p.line
+            .strip_prefix(&beat.observation)
+            .and_then(|s| s.strip_prefix(' '))
+            .ok_or(Error::Rule)?
+    };
     if p.act != Act::Respond
         || !question.ends_with('?')
         || !(8..=120).contains(&question.chars().count())
@@ -399,7 +440,15 @@ pub(super) fn accept(
     }
     let mut turn = GameplayTurn::recall(&p.original, recipe);
     turn.social_reply = true;
-    if beat.key == "recall" {
+    if beat.key == "consider" {
+        turn.record(
+            CreatorGameplayKind::Lead,
+            "Discussed staging",
+            &p.line,
+            source,
+            None,
+        );
+    } else if beat.key == "recall" {
         turn.record(
             CreatorGameplayKind::Lead,
             "Recalled audience choice",

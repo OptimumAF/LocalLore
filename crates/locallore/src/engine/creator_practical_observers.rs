@@ -695,7 +695,11 @@ pub(in super::super) fn observer_trial(
             let in_position = contains(&w, "in position")
                 || contains(&w, "in place")
                 || contains(&w, &view.position) && any(&w, "take settle watch ready reach");
+            let ready = n.recipe.shared_setup()
+                && !any(&w, "wait stop pause later unless if or")
+                && (contains(&w, "go ahead") || contains(&w, "i m ready"));
             if present_cue(text, p, tool, n)
+                || ready
                 || !future_or_conditional(&w)
                     && !states_intention(&w)
                     && (any(&w, "ready") && any(&w, "i we")

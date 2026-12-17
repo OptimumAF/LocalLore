@@ -43,7 +43,7 @@ fn ask_method(
     {
         let choice = options.join(" or ");
         Some(format!(
-            r"^I('ll| will| can) (hold|keep|place|set|use) the {tool} (at|by|near) the {site}[.] (From|At) the {view}, (would you like me to|do you want me to|should I|shall I) {choice}[?]$"
+            r"^I('ll| will| can) (hold|keep|place|set|use) the {tool} (at|by|near) the {site}[.] (While you (watch|observe|listen) from the {view}|With you at the {view}), (would you like me to|do you want me to|should I|shall I) {choice}[?]$"
         ))
     } else {
         None

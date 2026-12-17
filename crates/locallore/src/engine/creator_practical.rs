@@ -1310,6 +1310,13 @@ pub(super) fn declared_title_turn(
 ) -> bool {
     let sources = evidence(origin, n, world);
     let available = tools(origin, n, &sources, state);
+    // A declared instrument normally wins over other scene actions. Resolve
+    // both roles before its single-operator path can discard the second one.
+    if n.recipe.shared_setup()
+        && declared::observer_trial(state, origin, n, &sources, &available, text, source, turn)
+    {
+        return true;
+    }
     declared::resolve(state, origin, n, &sources, &available, text, source, turn)
 }
 

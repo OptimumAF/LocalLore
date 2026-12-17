@@ -583,14 +583,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
             // Rehearsing a fictional scene does not perform pending practical work.
             let performance = open_scene::improv::duet::performance(&scene, &draft);
-            let staged = if let Some(line) = &performance {
+            let safe_to_direct = original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)
+                && locallore::engine::Engine::visible_player_action(&draft).is_none();
+            // An explicit request to accompany the player belongs to the
+            // companion decision even if someone has just offered a part.
+            let recruit = wayfinding::invites_companion(&scene, &draft);
+            let confirmation = if safe_to_direct && performance.is_none() && !recruit {
+                open_scene::improv::duet::confirm(&scene, &draft, &mut |r| attempt.generate(r))
+            } else {None};
+            let redirection = if confirmation.is_none() && safe_to_direct && performance.is_none() {
+                open_scene::improv::duet::revise(&scene, &draft, &mut |r| attempt.generate(r))
+            } else {None};
+            // Confirming availability doesn't replace a proposed or performed line.
+            let label = if confirmation.is_some() { "Confirm the rehearsal" }
+                else if redirection.is_some() { "Revise the rehearsal" }
+                else { "Improvise together" };
+            let staged = if confirmation.is_some() {confirmation}
+            else if redirection.is_some() {redirection} else if let Some(line) = &performance {
                 open_scene::improv::perform(&scene, &draft, line, |r| attempt.generate(r))
-            } else if original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)
-                && locallore::engine::Engine::visible_player_action(&draft).is_none() {
+            } else if safe_to_direct {
                 open_scene::improv::duet::play(&scene, &draft, &mut |r| attempt.generate(r))
             } else { None };
             if let Some(text) = staged {
-                let label = "Improvise together";
                 let interpretation = locallore::contracts::DialogueInterpretation {
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                 };
@@ -1294,7 +1308,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // the invitee for a decision before interpreting those clauses as
             // a division of labor or a question about an earlier observation.
             let hypothetical = open_scene::hypothetical_question(&draft);
-            let invites_companion = !hypothetical && wayfinding::invites_companion(&scene, &draft);
+            let invites_companion = !hypothetical && recruit;
             if !invites_companion && !hypothetical && !explicit_wait && !player_moves()
                 && scene.division.is_none() && current_record.as_ref().is_none_or(|effect|
                     matches!(effect.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))

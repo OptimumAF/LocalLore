@@ -2,6 +2,10 @@
 //! invitation until they answer it. Never perform real work on their behalf.
 use super::*;
 
+#[path = "creator_recast.rs"]
+mod recast;
+pub(in super::super::super) use recast::{confirm, revise};
+
 struct Duet<'a> {
     cue: &'a str,
     partner: Option<&'a str>,
@@ -11,6 +15,10 @@ struct Duet<'a> {
 
 fn offered(scene: &WayfindingScene) -> Option<(&str, &str)> {
     let (_, line) = scene.shared_improv.first()?;
+    offer_parts(line)
+}
+
+fn offer_parts(line: &str) -> Option<(&str, &str)> {
     line.strip_prefix(OFFER)?
         .strip_suffix('”')?
         .strip_prefix("I'll ")?
@@ -390,12 +398,57 @@ fn pause(
     )
 }
 
-fn request_parts<'a>(line: &'a str, first: &str) -> Option<(&'a str, &'a str)> {
+fn stage_name<'a>(scene: &WayfindingScene, who: &'a str) -> Option<&'a str> {
+    let first = who.split_whitespace().next()?;
+    let cast = scene.present_helpers.iter().chain([&scene.speaker]);
+    if cast.clone().filter(|n| n.as_str() == who).count() != 1 {
+        return None;
+    }
+    Some(
+        if cast
+            .filter(|n| n.split_whitespace().next() == Some(first))
+            .count()
+            > 1
+        {
+            who
+        } else {
+            first
+        },
+    )
+}
+
+fn plain_cue(cue: &str) -> &str {
+    cue.strip_suffix(", quietly at first").unwrap_or(cue)
+}
+
+fn same_picture(picture: &str, setting: &str, speaker: &str) -> bool {
+    let expected = picture
+        .strip_prefix("I ")
+        .map(|v| {
+            format!(
+                "let {} {v}",
+                speaker.split_whitespace().next().unwrap_or(speaker)
+            )
+        })
+        .unwrap_or_else(|| picture.to_owned());
+    setting
+        .trim_end_matches('.')
+        .eq_ignore_ascii_case(&expected)
+}
+
+fn request_parts<'a>(line: &'a str, first: &str) -> Option<(&'a str, &'static str, &'a str)> {
     let request = line.strip_prefix(first)?.strip_prefix(", ")?;
     let question = request
         .strip_prefix("would you ")
         .or_else(|| request.strip_prefix("could you "))?;
-    question.split_once('?')?.0.split_once(" while ")
+    let body = question.split_once('?')?.0;
+    [" while ", " when ", " as "]
+        .into_iter()
+        .filter_map(|sep| {
+            body.split_once(sep)
+                .map(|(part, scene)| (part, sep.trim(), scene))
+        })
+        .min_by_key(|(part, _, _)| part.len())
 }
 
 // Rehearse the pickup without accepting for the invited person. Both sides
@@ -405,21 +458,50 @@ fn count_in(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (who, response) = scene.heard_invitation.as_ref()?;
-    let first = who.split_whitespace().next()?;
-    let last = &scene.shared_improv.first()?.1;
-    let pickup = last.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
-    let (cue, picture) = request_parts(pickup.map_or(last.as_str(), |(_, line)| line), first)?;
-    let accepted = response
-        .strip_prefix(OFFER)
-        .and_then(|line| line.strip_prefix("I'll "))
-        .and_then(|line| line.split_once(". "))
-        .is_some_and(|(part, _)| part.strip_suffix(", quietly at first").unwrap_or(part) == cue);
-    if !scene.co_listeners.contains(who)
-        || !(accepted || response.starts_with("I'd rather listen first."))
-    {
+    let (who, response, revised) = scene.rehearsal.first()?;
+    if !scene.co_listeners.contains(who) {
         return None;
     }
+    let first = stage_name(scene, who)?;
+    let (index, last) = scene
+        .rehearsal
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, (actor, _, _))| actor == &scene.speaker)
+        .map(|(idx, (_, line, _))| (idx, line))?;
+    let pickup = last.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
+    let (original, link, picture) =
+        request_parts(pickup.map_or(last.as_str(), |(_, line)| line), first)?;
+    let (cue, accepted) = if let Some((part, image)) = offer_parts(response) {
+        // A separate performance of the same sound is not an answer.
+        // A revision must follow the listener's answer to this invitation.
+        let part = plain_cue(part);
+        let initial = if *revised {
+            scene.rehearsal[1..index]
+                .iter()
+                .rev()
+                .find(|(actor, _, _)| actor == who)?
+                .1
+                .as_str()
+        } else {
+            response
+        };
+        let (agreed, setting) = offer_parts(initial)?;
+        if plain_cue(agreed) != original
+            || !same_picture(picture, setting, &scene.speaker)
+            || (*revised && part != original && image != setting)
+        {
+            return None;
+        }
+        (part, true)
+    } else if response.starts_with("I'd rather listen first.")
+        && response.ends_with(&format!("before I {original}?"))
+    {
+        (original, false)
+    } else {
+        return None;
+    };
     let terms = named_parties::tokens(draft);
     let counting = pickup.is_some_and(|(part, _)| part.starts_with("count "))
         && (terms.ends_with(&["the".into(), "count".into()])
@@ -457,13 +539,13 @@ fn count_in(
     } else if let Some((part, _)) = pickup {
         let count = sound(part);
         [
-            format!("{count}… {first}, would you {cue} while {picture}?"),
-            format!("Slowly. {count}… {first}, could you {cue} while {picture}?"),
+            format!("{count}… {first}, would you {cue} {link} {picture}?"),
+            format!("Slowly. {count}… {first}, could you {cue} {link} {picture}?"),
         ]
     } else {
         [
-            format!("One, two, three… {first}, would you {cue} while {picture}?"),
-            format!("Slowly. One… two… {first}, could you {cue} while {picture}?"),
+            format!("One, two, three… {first}, would you {cue} {link} {picture}?"),
+            format!("Slowly. One… two… {first}, could you {cue} {link} {picture}?"),
         ]
     };
     choose_reply(
@@ -483,14 +565,20 @@ fn invited(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (who, line) = scene.heard_invitation.as_ref()?;
-    let first = scene.speaker.split_whitespace().next()?;
-    let timing = line.rsplit_once("… ").map(|(_, s)| s);
-    let proposal = line.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
-    let (cue, image) = request_parts(
-        timing.or_else(|| proposal.map(|(_, s)| s)).unwrap_or(line),
-        first,
-    )?;
+    let first = stage_name(scene, &scene.speaker)?;
+    let (who, line, timing, cue, image) = scene
+        .rehearsal
+        .iter()
+        .take_while(|(name, _, _)| name != &scene.speaker)
+        .find_map(|(who, line, _)| {
+            let timing = line.rsplit_once("… ").map(|(_, s)| s);
+            let proposal = line.strip_prefix("I'll ").and_then(|s| s.split_once(". "));
+            let (cue, _, image) = request_parts(
+                timing.or_else(|| proposal.map(|(_, s)| s)).unwrap_or(line),
+                first,
+            )?;
+            Some((who, line, timing, cue, image))
+        })?;
     let words = named_parties::tokens(draft);
     if !words.iter().any(|w| {
         [
@@ -514,7 +602,7 @@ fn invited(
     }) {
         return None;
     }
-    let name = who.split_whitespace().next()?;
+    let name = stage_name(scene, who)?;
     let idea = image
         .strip_prefix("I ")
         .map(|v| format!("let {name} {v}"))
@@ -557,7 +645,7 @@ pub(in super::super::super) fn play(
         pickup,
         image,
     } = direction(scene, draft)?;
-    let name = partner.and_then(|p| p.split_whitespace().next());
+    let name = partner.and_then(|p| stage_name(scene, p));
     let role = partner.unwrap_or(&scene.speaker);
     let raw=generate(Generation{
         role:Role::Director,

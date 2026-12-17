@@ -128,10 +128,10 @@ pub struct WayfindingScene {
     /// Recent story seeds and lines from this speaker witnessed by everyone listening, newest first.
     #[serde(skip)]
     pub shared_improv: Vec<(String, String)>,
-    /// Latest rehearsal request spoken by somebody else in this room.
-    /// Never include the other player's instructions in the listener's prompt.
+    /// Spoken beats by this speaker and the named listeners, newest first.
+    /// Never expose another actor's private direction or an unshared line.
     #[serde(skip)]
-    pub heard_invitation: Option<(String, String)>,
+    pub rehearsal: Vec<(String, String, bool)>,
     pub open_threads: Vec<String>,
     /// An earlier acknowledgment by this speaker, shared with this audience.
     #[serde(skip)]
@@ -780,7 +780,7 @@ impl Host {
                 _ => None,
             })
         });
-        let mut heard_invitation = None;
+        let mut rehearsal = Vec::new();
         let mut shared_improv = Vec::new();
         for beat in engine
             .state()
@@ -793,11 +793,7 @@ impl Host {
                 continue;
             }
             let mine = beat.speaker == speaker;
-            if !mine
-                && (beat.location != *here
-                    || heard_invitation.is_some()
-                    || !shared_improv.is_empty())
-            {
+            if !mine && (beat.location != *here || !audience.contains(&beat.speaker)) {
                 continue;
             }
             let Some(receipt) = engine.receipts().iter().rev().find(|r| {
@@ -820,16 +816,17 @@ impl Host {
             else {
                 continue;
             };
-            if i.label != "Improvise together" || i.model_profile.is_none() {
+            let revision = i.label == "Revise the rehearsal";
+            if (!revision && i.label != "Improvise together") || i.model_profile.is_none() {
                 continue;
             }
-            if mine {
+            if mine && shared_improv.len() < 5 {
                 shared_improv.push((bounded(&i.original, 320), beat.line.clone()));
-                if shared_improv.len() == 5 {
-                    break;
+            }
+            if beat.location == *here {
+                if let Some(who) = engine.state().actors.get(&beat.speaker) {
+                    rehearsal.push((who.name.clone(), beat.line.clone(), revision));
                 }
-            } else if let Some(who) = engine.state().actors.get(&beat.speaker) {
-                heard_invitation = Some((who.name.clone(), beat.line.clone()));
             }
         }
         Ok(WayfindingScene {
@@ -874,7 +871,7 @@ impl Host {
             needs_recipient_in_audience,
             open_offer: engine.current_role_offer(speaker, &audience),
             shared_improv,
-            heard_invitation,
+            rehearsal,
             open_threads: engine
                 .state()
                 .creator

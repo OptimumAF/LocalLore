@@ -199,6 +199,26 @@ pub(crate) async fn creator_turn_voice_for_player(
             return CreatorVoice::LocalModel { text, model_profile, presentation:None,
                 suggested_lead:None, witnessed_event:context.remembered_event() };
         }
+        if let Some((source, statement)) = &context.view_report {
+            // If the follow-up question fails, the verified quote still
+            // answers the player. Never label the quote alone as generated.
+            let quote = |reason| CreatorVoice::AuthoredFallback {
+                reason, witnessed_event:*source,
+                text: source.filter(|_| statement.len() < 480 && statement.chars().count() < 256
+                    && !statement.chars().any(char::is_control)).map(|_| format!("You said, “{statement}”")),
+            };
+            let Some(profile) = attempt.profile() else { return quote(Fallback::ModelUnavailable); };
+            let Ok(_permit) = permits.try_acquire() else { return quote(Fallback::Busy); };
+            let generated = trial_voice::respond_to_report(&context, statement, source.is_some(), |request| attempt.generate(request));
+            if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            return match generated {
+                Ok(text) => CreatorVoice::LocalModel { text, model_profile:profile, presentation:None,
+                    suggested_lead:None, witnessed_event:*source },
+                Err(reason) => quote(reason),
+            };
+        }
         if let Some((comes_along, brief)) = context.checked_visit() {
             let Some(profile) = attempt.profile() else {
                 return fallback(Fallback::ModelUnavailable, None);
@@ -576,6 +596,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if scene.asks_about_view_report && original.as_ref().is_some_and(|p|
+                !p.earns_ending && !p.practical && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind==locallore::engine::CreatorGameplayKind::Lead)) {
+                return fallback(if current(){Fallback::Grounded}else{Fallback::Stale});
+            }
             // A trial signal or direct acceptance can look like recruiting
             // a companion or rehearsing a role. Check the full effect first.
             if let Some(p) = &original {

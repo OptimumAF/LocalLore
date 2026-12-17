@@ -357,3 +357,63 @@ pub(super) fn teach(
     }
     Err(Fallback::WordingRejected)
 }
+
+// Attribution and the source quotation come from the observed turn.
+// Only the reaction is generated. Never send hidden words to the narrator.
+pub(super) fn respond_to_report(
+    context: &CreatorVoiceContext,
+    statement: &str,
+    recalling: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Result<String, Fallback> {
+    let heard = !statement.is_empty();
+    let (task, pattern) = if heard {
+        ("This is the visitor's own report from another position. Ask what they want to do with it. Keep its meaning and further disclosure up to them.",
+        r"^(What (would you|should we|do you)|Would you like|How (do you|should we|would you)|Should we) [^.!?\n]{4,80}[?]$")
+    } else {
+        (
+            "You missed this report. Ask the visitor what they noticed from their own position. Do not guess or repeat their question.",
+            r"^(Could you|Can you|Would you) (tell me|remind me|describe) what you (saw|heard|noticed|told|said) [^.!?\n]{3,55}[?]$",
+        )
+    };
+    let prompt = format!(
+        "Speak as {}. {} {} {} Give just your spoken question to the visitor.",
+        context.speaker(),
+        context.example_voice_direction(""),
+        task,
+        json!(if heard {
+            statement
+        } else {
+            context.player_words()
+        })
+    );
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 60,
+        schema: Some(
+            json!({"type":"object","required":["question"],"additionalProperties":false,"properties":{"question":{"type":"string","pattern":pattern}}}),
+        ),
+    })?;
+    let value: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+    let question = value["question"].as_str().unwrap_or("").trim();
+    if !question.ends_with('?')
+        || question.chars().any(char::is_control)
+        || question.contains(['*', '<', '>'])
+        || question.len() > 125
+        || ["i saw", "i heard", "we saw", "we found", "i will", "i'll"]
+            .iter()
+            .any(|w| question.to_lowercase().contains(w))
+    {
+        return Err(Fallback::WordingRejected);
+    }
+    if heard && recalling {
+        let reply = format!("You said, “{statement}” {question}");
+        if reply.len() > 580 || reply.chars().count() > 295 || reply.chars().any(char::is_control) {
+            return Err(Fallback::WordingRejected);
+        }
+        Ok(reply)
+    } else {
+        Ok(question.into())
+    }
+}

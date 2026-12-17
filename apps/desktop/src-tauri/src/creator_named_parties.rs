@@ -369,7 +369,17 @@ pub(crate) async fn creator_named_parties_for_player(
     tauri::async_runtime::spawn_blocking(move || {
         with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
             let words = tokens(&draft);
-            let discussion = disclosure_under_discussion(&words).is_some();
+            // A past-tense question can name a person without inviting
+            // them into this turn. Do not deliver new testimony to them.
+            let recalling_report = draft.trim_end().ends_with('?')
+                && words.windows(3).any(|p| {
+                    matches!(
+                        (p[0].as_str(), p[1].as_str(), p[2].as_str()),
+                        ("did", "i", "tell" | "say" | "report")
+                            | ("what", "i", "told" | "reported")
+                    )
+                });
+            let discussion = recalling_report || disclosure_under_discussion(&words).is_some();
             let indirect = discussion
                 || words.iter().any(|w| {
                     matches!(

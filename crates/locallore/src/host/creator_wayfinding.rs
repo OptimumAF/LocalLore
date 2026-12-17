@@ -40,6 +40,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub shared_demonstrations: Vec<(u64, String)>,
     #[serde(skip)]
+    pub asks_about_view_report: bool,
+    #[serde(skip)]
     pub surface_contact: Option<String>,
     #[serde(skip)]
     pub hypothetical_contact: Option<String>,
@@ -946,6 +948,9 @@ impl Host {
                 })
                 .collect(),
             shared_demonstrations,
+            asks_about_view_report: engine
+                .shared_view_report(speaker, &audience, draft)
+                .is_some(),
             surface_contact: engine
                 .creator_surface_contact(speaker, draft)
                 .map(|action| action.replace(" with my ", " with your ")),

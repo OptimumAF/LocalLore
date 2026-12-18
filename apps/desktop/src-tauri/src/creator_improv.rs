@@ -1099,7 +1099,7 @@ fn improvise(
     // Keep a pronoun's antecedent in the same model request. Classification
     // already established that the player wants a contribution to the fiction.
     let staged = mixed && playful && excerpt.is_none() && draft.trim_end().ends_with('?');
-    let casting = draft.strip_suffix('?').and_then(|turn| turn.strip_suffix(request))
+    let casting = draft.trim_end().strip_suffix('?').and_then(|turn| turn.strip_suffix(request))
         .unwrap_or(draft).trim_end_matches([' ', '.', '!', '\n']);
     let part = staged.then(|| {
         played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
@@ -1107,7 +1107,10 @@ fn improvise(
         && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')));
     // Determine whether the player wants any line, or gave the performer
     // further directions. Keep the complete cue if classification is uncertain.
-    let free_line = part.is_some() && generate(Generation {
+    // An explicit addressee can change the meaning even when the
+    // director thinks the content of the line is up to the actor.
+    let addressed_line = request.split_whitespace().any(|word| word.eq_ignore_ascii_case("to"));
+    let free_line = part.is_some() && !addressed_line && generate(Generation {
         role: Role::Director,
         prompt: format!("This is a cue for an imaginary speaker: {}. Choose free if asked for any line in character. Choose specific if given a topic, an addressee, a question to answer or something to accomplish.", json!(request)),
         schema: Some(json!({"type":"object","additionalProperties":false,

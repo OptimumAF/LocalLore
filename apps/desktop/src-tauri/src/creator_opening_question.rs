@@ -1164,6 +1164,9 @@ pub(super) fn orientation<'a>(
         });
     }
     if let Some(opening) = scene.opening_evidence.as_deref() {
+        if let Some(answer) = placement_detail(opening, &question) {
+            return Some(answer);
+        }
         // Speak only about the explicitly named side of an observed object.
         // Do not turn an unknown front into a description of the back.
         if viewed_surface(&question).is_some_and(|surface| {
@@ -1760,6 +1763,15 @@ fn named_opening_placement<'a>(
     target: &str,
     asked_place: Option<&str>,
 ) -> Option<(&'a str, &'static str, &'a str)> {
+    let (actor, past, _, location) = placement_parts(sentence, Some(target), asked_place)?;
+    Some((actor, past, location))
+}
+
+fn placement_parts<'a>(
+    sentence: &'a str,
+    target: Option<&str>,
+    asked_place: Option<&str>,
+) -> Option<(&'a str, &'static str, &'a str, &'a str)> {
     sentence.match_indices(' ').take(3).find_map(|(split, _)| {
         let actor = &sentence[..split];
         let (verb, rest) = sentence[split + 1..].split_once(' ')?;
@@ -1782,8 +1794,8 @@ fn named_opening_placement<'a>(
         {
             return None;
         }
-        let location = rest.match_indices(' ').find_map(|(split, _)| {
-            if !placement_phrase_matches(&rest[..split], target) {
+        let (object, location) = rest.match_indices(' ').find_map(|(split, _)| {
+            if target.is_some_and(|asked| !placement_phrase_matches(&rest[..split], asked)) {
                 return None;
             }
             let query = &rest[split + 1..];
@@ -1792,13 +1804,52 @@ fn named_opening_placement<'a>(
                 .filter_map(|tail| query.find(tail))
                 .min()
                 .map_or(query, |end| &query[..end]);
-            bounded_placement(location)
+            Some((&rest[..split], bounded_placement(location)?))
         })?;
         if asked_place.is_some_and(|asked| !placement_matches(location, asked)) {
             return None;
         }
-        Some((actor, past, location))
+        Some((actor, past, object, location))
     })
+}
+
+// Resolve either end of a single relation. The player need not repeat
+// every adjective. Only the source's words can describe the actual object.
+fn placement_detail<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    let (who, what, place) = if let Some(rest) = question.strip_prefix("what did ") {
+        let (actor, action) = named_placement_clause(rest, placement_infinitive)?;
+        (Some(actor), None, bounded_placement(action.split_once(' ')?.1)?)
+    } else {
+        let (object, Some(place), PlacementQuestionKind::Actor) = placement_question(question)? else {
+            return None;
+        };
+        (None, Some(object), place)
+    };
+    let mut matches = opening_sentences(opening).filter_map(|fact| {
+        let (actor, _, object, _) = placement_parts(fact.strip_suffix('.')?, None, Some(place))?;
+        if !bounded_location_target(without_determiner(object))
+            || object.contains([':', ';', ','])
+            || who.is_some_and(|name| !placement_actor_matches(actor, name))
+        {
+            return None;
+        }
+        let answer = if let Some(target) = what {
+            // Require the same head noun and a second identifying anchor.
+            // Keep the existing direct attribution path for exact matches.
+            if placement_phrase_matches(object, target) || !tokens(object).last()?.eq_ignore_ascii_case(tokens(target).last()?)
+                || !tokens(target).take(tokens(target).count().saturating_sub(1)).any(|word|
+                    !connective(word) && tokens(object).any(|known| known.eq_ignore_ascii_case(word)))
+            {
+                return None;
+            }
+            actor
+        } else {
+            object
+        };
+        Some(OpeningAnswer { fact, options: [fact.to_owned(), format!("{answer}.")] })
+    });
+    let answer = matches.next()?;
+    matches.next().is_none().then_some(answer)
 }
 
 fn placement_matches(known: &str, asked: &str) -> bool {

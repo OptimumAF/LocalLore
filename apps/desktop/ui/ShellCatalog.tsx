@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { TitleReport } from "./TitleReport";
 import { editionLabel, ListingMetadata, sharesListingName, storyFocus, titleCopyLabel, titleWithCopy } from "./ListingMetadata";
 import { creatorCast } from "./creator-play";
@@ -290,6 +290,7 @@ function CatalogCard({
     id,
     title,
     category,
+    status,
     description,
     image,
     onClick,
@@ -297,16 +298,27 @@ function CatalogCard({
     id?: string;
     title: string;
     category: string;
+    status?: string;
     description?: string;
     image?: string;
     onClick: () => void;
 }) {
+    const statusId = useId();
     return (
-        <button id={id} className="shell-card" type="button" onClick={onClick}>
+        <button
+            id={id}
+            className="shell-card"
+            type="button"
+            onClick={onClick}
+            aria-describedby={status ? statusId : undefined}
+        >
             <Cover image={image} title={title} />
             <span className="shell-card-copy">
                 <strong>{title}</strong>
-                <small>{category}</small>
+                <small>
+                    {category}
+                    {status && <span aria-hidden="true"> · <span id={statusId}>{status}</span></span>}
+                </small>
                 {description && (
                     <span className="shell-card-description">
                         {description}
@@ -321,6 +333,15 @@ function titleCategory(title: CreatorTitle) {
     if (title.kind === "story") return "Interactive story";
     if (title.kind === "character") return "Character conversation";
     return "Published title";
+}
+
+function bundledStatus(added: boolean) {
+    return added ? "Official · Added to My Titles" : "Official · Ready to open";
+}
+
+function installedTitleStatus(title: CreatorTitle) {
+    const bundled = title.id === featuredStory.id || shelfTitles.some((entry) => entry.id === title.id);
+    return bundled ? bundledStatus(true) : "Added locally";
 }
 
 function titleSource(title: CreatorTitle) {
@@ -360,6 +381,7 @@ function TitleCard({
             id={returnFocusId}
             title={title.title}
             category={metadata.join(" · ")}
+            status={installedTitleStatus(title)}
             image={titleCover(title)}
             description={
                 distinguishEdition && title.opening ? title.opening : title.description
@@ -740,6 +762,7 @@ export function Discover({
             key="lantern-quay"
             title={lantern.title}
             category="Interactive story"
+            status="Official · Included"
             description={lantern.description}
             image={lantern.image}
             onClick={onLantern}
@@ -751,6 +774,7 @@ export function Discover({
             id={featuredFocusId}
             title={feature.title}
             category="Featured in this edition"
+            status={bundledStatus(Boolean(installedFeature))}
             description={feature.description}
             image={titleCover(feature)}
             onClick={openFeature}
@@ -778,6 +802,7 @@ export function Discover({
                         title={entry.title}
                         description={entry.description}
                         image={titleCover(entry)}
+                        status={bundledStatus(Boolean(installed))}
                         category={
                             entry.kind === "character"
                                 ? "Included character chat"
@@ -943,6 +968,7 @@ export function Discover({
                     <div className="shell-feature-copy">
                         <small>{latest ? "Featured story" : "Recommended first story"}</small>
                         <h2 id="shell-feature-title">{feature.title}</h2>
+                        <small>{bundledStatus(Boolean(installedFeature))}</small>
                         <p>{feature.description}</p>
                         {!latest && <div className="discover-start-hint">Describe what you do or say in your own words.</div>}
                         <div className="shell-actions">
@@ -1540,7 +1566,7 @@ export function AuthoredDetails({
                     <small>{titleCategory(title)}</small>
                     <h1 id="shell-title-heading">{title.title}</h1>
                     <p>{title.description}</p>
-                    <p>{byline}</p>
+                    <p>{byline} · {installedTitleStatus(title)}</p>
                     <ListingMetadata title={title} />
                     <DetailSessions
                         resume={resume}

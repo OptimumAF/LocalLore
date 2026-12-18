@@ -264,6 +264,14 @@ type SheetKind =
 // If the player quit after committing a decision but before hearing it,
 // recover the voice on that receipt. Never resubmit the signed action.
 function decisionReply(exchange: CreatorExchange | undefined) {
+    const outcome = exchange?.creator;
+    if (outcome?.ending) {
+        // Keep a private instructor's terms out of a group conversation.
+        if (!exchange?.listenerIds?.length && outcome.gameplay?.length === 1
+            && outcome.gameplay[0].title === "Invitation answered") return true;
+        if (!outcome.gameplay?.length && !outcome.stats.length && !outcome.notes.length
+            && !outcome.scenes?.length && outcome.ending.epilogue?.trim()) return true;
+    }
     return exchange?.creator?.gameplay?.some(effect => [
         "Invitation record", "Assignment completed", "Completed assignment",
         "Witness offers a handoff", "Witness signs the handoff",

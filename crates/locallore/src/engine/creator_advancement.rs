@@ -326,7 +326,12 @@ fn explicit_invitation_answer(text: &str, rule: &Rule, name: &str, direct: bool)
                     _ => None,
                 };
                 if let Some((decision,terms)) = verdict {
-                    return refers_to_invitation(terms,rule).then_some(decision);
+                    let object = match terms {
+                        ["the" | "that" | "your" | "this", rest @ ..] => rest,
+                        ["tomorrow" | "today", "s", rest @ ..] => rest,
+                        _ => terms,
+                    };
+                    return refers_to_invitation(&object[..object.len().min(2)],rule).then_some(decision);
                 }
             }
             let (decision, terms) = match answer {
@@ -565,6 +570,7 @@ pub(super) fn lesson(
             None
         };
     let answers_invitation = pending
+        && (!recipe.course_closure() || !has_any("but provided assuming unless if maybe instead"))
         && (invitation || accepts_invitation)
         && speaker == instructor
         && !question

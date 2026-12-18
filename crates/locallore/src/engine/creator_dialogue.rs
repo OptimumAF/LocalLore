@@ -381,7 +381,7 @@ impl CreatorState {
                         let signed_off = course.invitation_answer.is_some()
                             && (course.performance_source == Some(source)
                                 || course.invitation_source == Some(source));
-                        let finish = eligibility.as_ref().is_some_and(|eligible| {
+                        let finish = !text.contains('?') && eligibility.as_ref().is_some_and(|eligible| {
                             let phrase = eligible.join(" ");
                             let Some(object) = ["i end ", "i finish ", "i close ", "i wrap up ", "let s end "]
                                 .iter().find_map(|verb| phrase.strip_prefix(verb)) else {return false;};

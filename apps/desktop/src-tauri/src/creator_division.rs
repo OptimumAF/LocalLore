@@ -6,16 +6,20 @@ mod inspection_voice;
 mod return_place_voice;
 use locallore::{engine::Engine, host::creator_voice::WayfindingScene};
 
-fn spoken(raw: &str) -> Option<String> {
+fn spoken_with_minimum(raw: &str, words: usize) -> Option<String> {
     let parsed: Value = serde_json::from_str(raw).ok()?;
     let line = parsed["reply"]
         .as_str()?
         .trim()
         .trim_matches(['"', '“', '”']);
-    (line.split_whitespace().count() >= 4
+    (line.split_whitespace().count() >= words
         && line.len() <= 300
         && !line.chars().any(char::is_control))
     .then(|| line.to_owned())
+}
+
+fn spoken(raw: &str) -> Option<String> {
+    spoken_with_minimum(raw, 4)
 }
 
 fn ask_model(
@@ -43,8 +47,16 @@ fn utter(
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    utter_with_minimum(prompt, 4, generate)
+}
+
+fn utter_with_minimum(
+    prompt: String,
+    minimum: usize,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
     let schema = json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false});
-    spoken(
+    spoken_with_minimum(
         &generate(Generation {
             role: Role::Narrator,
             prompt,
@@ -52,6 +64,7 @@ fn utter(
             max_tokens: 94,
         })
         .ok()?,
+        minimum,
     )
 }
 
@@ -450,11 +463,15 @@ pub(super) fn follow_through(
         if hold || matches!(command, "not yet" | "hold off" | "wait a moment") {
             for prompt in [
                 format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft)),
-                format!("The other person said {}. Tell them you will wait. Begin with I'll wait. Short JSON reply.",json!(draft)),
+                String::from("Someone asks you to pause. Say you will wait for their signal in five to ten words. JSON reply."),
             ] {
-                let Some(line) = utter(prompt, &mut generate) else { continue; };
+                let Some(line) = utter_with_minimum(prompt, 2, &mut generate) else { continue; };
                 let l = line.to_lowercase().replace('’', "'");
-                if !l.contains("already") && (l.contains("wait") || l.contains("hold off")) {
+                if ["i'll wait", "i will wait", "i'll hold off", "i will hold off"]
+                    .iter()
+                    .any(|prefix| l.starts_with(prefix))
+                    && !l.contains("already")
+                {
                     let label = "Hold the question";
                     let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
                     let text = format!("Open scene: {wire}");
@@ -483,7 +500,7 @@ pub(super) fn follow_through(
     };
     let mut alternative = None;
     for prompt in prompts {
-        let Some(line) = utter(prompt, &mut generate) else {
+        let Some(line) = utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate) else {
             continue;
         };
         if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {

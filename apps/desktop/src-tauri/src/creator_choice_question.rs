@@ -806,6 +806,7 @@ pub(super) fn answer(
             let first = first.rsplit(['.', '!', '?']).next().unwrap_or(first).trim();
             (first, second.trim().trim_end_matches('?'))
         });
+        let mut grounded = false;
         let focus = if let Some((first, second)) = alternatives {
             format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second))
         } else {
@@ -822,18 +823,23 @@ pub(super) fn answer(
                 }))
                 .take(2)
                 .collect::<String>();
-            let setting = if relevant.is_empty() { setting } else { Some(relevant.as_str()) };
+            grounded = !relevant.is_empty();
+            let setting = if grounded { Some(relevant.as_str()) } else { setting };
+            if !grounded {
+                "Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned()
+            } else {
             format!(
                 "Scene: {}. Recent conversation: {}.",
                 json!(setting), json!(scene.recent.iter().rev().take(2).collect::<Vec<_>>())
             )
+            }
         };
-        let prompt = if alternatives.is_some() {
+        let prompt = if alternatives.is_some() || !grounded {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} The player asks: {}. Suggest one small, reversible physical action with the object they mentioned. Use only what is already there. Do not introduce other objects. One short line of dialogue.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {} at {}. {} {} The player asks: {}. Give them one specific action to try, using the object in the question. Say exactly what to do with it in a single short sentence. Use only the materials already there.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
         };
-        let pattern = if alternatives.is_some() {
+        let pattern = if alternatives.is_some() || !grounded {
             r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
         } else {
             r"^(Let |Have |Ask |Try |I'd |Could |What if |We could |Would you |I need |I prefer |I wouldn't )[A-Za-z][^.!?\n]{6,116}[.!?]$"

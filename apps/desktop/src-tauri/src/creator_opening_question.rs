@@ -828,7 +828,15 @@ pub(super) fn answer(
     draft: &str,
     generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    let answer = scene_choices(scene, draft)?;
+    line_for(scene_choices(scene, draft)?,scene,draft,generate)
+}
+
+pub(super) fn line_for(
+    answer: OpeningAnswer<'_>,
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
     let line = answer.speak(&scene.speaker, draft, generate).ok()?;
     let wire = json!({"act":"respond","basis":answer.fact,"line":line,"original":draft});
     Some((format!("Open scene: {wire}"), "Ask about the opening"))

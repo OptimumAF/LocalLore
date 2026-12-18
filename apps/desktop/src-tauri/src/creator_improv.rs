@@ -830,6 +830,9 @@ fn improvise(
             )
         });
     let lower = draft.to_lowercase();
+    // A player can assign a role by acting it out, without saying "pretend".
+    // This only invites the director to classify a mixed turn.
+    let playful = playful || (mixed && lower.starts_with("i play ") && lower.contains(" as "));
     let last_clause = lower
         .trim_end_matches(['?', '.', '!'])
         .rsplit(['.', '!', ';', '\n'])
@@ -1087,6 +1090,8 @@ fn improvise(
     // Keep a pronoun's antecedent in the same model request. Classification
     // already established that the player wants a contribution to the fiction.
     let staged = mixed && playful && excerpt.is_none() && draft.trim_end().ends_with('?');
+    let casting = draft.strip_suffix('?').and_then(|turn| turn.strip_suffix(request))
+        .unwrap_or(draft).trim_end_matches([' ', '.', '!', '\n']);
     let giving_voice = staged || question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
     // A direction assigning a part to someone else benefits from a narrator.
@@ -1165,7 +1170,7 @@ fn improvise(
         );
     }
     let prompt = if staged {
-        format!("The player has just cast a part: {} Identify the imaginary role. As that character, say one vivid line in your own voice about your predicament. Only the spoken words in reply, no writing advice.", json!(draft))
+        format!("Play the imaginary character in this scene: {}. Direction: {}. Speak as that character in first person. One surprising sentence of eight to fifteen words about your life. No stage directions.", json!(casting), json!(request))
     } else if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
@@ -1219,7 +1224,7 @@ fn improvise(
             (format!("{} Tell one short funny incident about the {}. Keep its unusual trait and show how it copes. Start with its action.",json!(draft),subject),fixed.as_str())
         } else if staged {
             let task = if retry {
-                format!("Improvise inside this scene: {} What would the imagined speaker cry out? Use a detail from this setup. One original line.", json!(draft))
+                format!("What would this character say on stage? {} Speak one sentence directly from inside the part. Tell us what you want using one detail about yourself.", json!(casting))
             } else {
                 prompt.clone()
             };
@@ -1247,7 +1252,7 @@ fn improvise(
         } else {
             (prompt.clone(), r#"^[^“”"*.!?\n]{6,122}[.!?]$"#)
         };
-        let schema = if giving_voice && !retry {
+        let schema = if giving_voice && !staged && !retry {
             // Binding the role first lets a small model answer in character.
             // Only the proposed speech ever reaches the transcript.
             json!({"type":"object","additionalProperties":false,

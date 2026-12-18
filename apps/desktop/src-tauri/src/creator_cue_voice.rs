@@ -34,6 +34,7 @@ fn speak(
         .trim();
     let lower = line.to_lowercase().replace('’', "'");
     if line.chars().count() > 138
+        || line.trim_end_matches(['.', '!']).ends_with([' ', ',', '-'])
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"', ':', '?'])
         || [
@@ -342,7 +343,7 @@ fn react_to_move(
         // Use the prior demonstration visible to this audience. A proposal
         // for a comparison is neither a finding nor another performed move.
         let prompt = format!(
-            "While you {motion}, repeat this earlier test: {earlier}. You ask me: {}. Give a practical tip for comparing the two. Begin with Watch or Try. Ten words.",
+            "While you {motion}, repeat this earlier test: {earlier}. You ask me: {}. Give a practical tip combining both. Start with Try. Fewer than fourteen words.",
             json!(question)
         );
         speak("suggestion", prompt, generate)

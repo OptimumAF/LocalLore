@@ -26,6 +26,8 @@ import {
     maxCastDirectoryArt,
     newCreatorDraft,
     nextLocalTitleEdition,
+    maxTitleEdition,
+    editionLimitMessage,
     normalizedDraft,
     previewCreatorDraft,
     publicCreatorIdError,
@@ -1614,6 +1616,11 @@ export function CreatorStudio({
                 place: draft.place.trim() || defaults.place,
                 world: draft.world.trim() || defaults.world,
             };
+            if (ready.publication && ready.publication.edition > maxTitleEdition) {
+                setNotice("");
+                setError(editionLimitMessage);
+                return;
+            }
             const checked = normalizedDraft(ready);
             await saveCreatorDraft(draft);
             const review = await previewCreatorDraft(checked);
@@ -1806,6 +1813,23 @@ export function CreatorStudio({
                             )}
                         </div>
                         <div className="creator-actions">
+                            {error === editionLimitMessage && draft.publication && (
+                                <button
+                                    type="button"
+                                    className="creator-button"
+                                    disabled={busy}
+                                    onClick={() => change({
+                                        publication: {
+                                            ...draft.publication,
+                                            ...newCreatorDraft().publication!,
+                                            creator: undefined,
+                                            creatorId: undefined,
+                                        },
+                                    })}
+                                >
+                                    Keep edits as a new title
+                                </button>
+                            )}
                             {step === "preview" ? (
                                 <>
                                     <button type="button" className="creator-button" disabled={busy}

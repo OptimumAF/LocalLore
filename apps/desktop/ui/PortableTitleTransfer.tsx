@@ -7,6 +7,8 @@ import {
     currentCreatorDraft,
     newCreatorDraft,
     nextLocalTitleEdition,
+    maxTitleEdition,
+    editionLimitMessage,
     saveCreatorDraft,
     normalizedDraft,
     previewCreatorDraft,
@@ -570,6 +572,9 @@ export function PortableTitleExport({
 
     const [draftInUse, setDraftInUse] = useState(false);
 
+    const editionLimit = !!title.publication &&
+        nextLocalTitleEdition(title.publication.titleId, title.publication.edition) > maxTitleEdition;
+
     async function editCopy(revise = false) {
         setPending(true);
         setFailure("");
@@ -590,6 +595,10 @@ export function PortableTitleExport({
             const publication = revise
                 ? { ...previous, titleId, edition: nextLocalTitleEdition(titleId, previous?.edition ?? 1) }
                 : { ...previous, ...fresh.publication!, creator: undefined, creatorId: undefined };
+            if (publication.edition > maxTitleEdition) {
+                setFailure(editionLimitMessage);
+                return;
+            }
             await saveCreatorDraft({ ...definition, id: fresh.id, publication });
             onOpenStudio();
         } catch {
@@ -630,7 +639,7 @@ export function PortableTitleExport({
                     Export title file
                 </button>
                 <button type="button" className="shell-secondary"
-                    onClick={() => void editCopy(true)} disabled={pending}>
+                    onClick={() => void editCopy(true)} disabled={pending || editionLimit}>
                     Revise this title in Studio
                 </button>
                 <button
@@ -652,6 +661,7 @@ export function PortableTitleExport({
                     </button>
                 )}
             </div>
+            {editionLimit && <p>{editionLimitMessage}</p>}
             <p>Shares the title's cast, places, openings, rules, and images.</p>
             {notice && <p role="status">{notice}</p>}
             {failure && <p role="alert">{failure}</p>}

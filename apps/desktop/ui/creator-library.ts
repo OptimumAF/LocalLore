@@ -64,7 +64,7 @@ function validEndingLinks(value: unknown): value is EndingLink[] {
             || typeof link.openingId !== "string" || !authoredIdPattern.test(link.openingId)) return false;
         if ((link.sourceTitleId !== undefined || link.sourceEdition !== undefined)
             && (typeof link.sourceTitleId !== "string" || !titleIdPattern.test(link.sourceTitleId)
-                || !Number.isSafeInteger(link.sourceEdition) || link.sourceEdition < 1 || link.sourceEdition > 1_000_000)) return false;
+                || !Number.isSafeInteger(link.sourceEdition) || link.sourceEdition < 1 || link.sourceEdition > maxTitleEdition)) return false;
         const key = `${link.sourceEditionKey}:${link.sourceEndingId}`;
         if (keys.has(key)) return false;
         keys.add(key);
@@ -475,6 +475,10 @@ export const creatorLibrary = {
     },
 };
 
+export const maxTitleEdition = 1_000_000;
+export const editionLimitMessage =
+    "This title has reached its edition limit. You can still play or export it, or continue as a separate title.";
+
 export function nextLocalTitleEdition(titleId: string, afterEdition: number) {
     let latest = afterEdition;
     for (const title of catalog.titles) {
@@ -667,7 +671,7 @@ export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
     const publicText = (value: string | undefined, label: string, chars: number, bytes: number) =>
         value?.trim() ? oneLine(value, label, chars, bytes) : undefined;
     if (publication && (!/^[0-9a-f]{32}$/.test(publication.titleId)
-        || !Number.isSafeInteger(publication.edition) || publication.edition < 1 || publication.edition > 1_000_000)) {
+        || !Number.isSafeInteger(publication.edition) || publication.edition < 1 || publication.edition > maxTitleEdition)) {
         throw Error("Check the Studio title identifier and edition.");
     }
     const characterName = oneLine(

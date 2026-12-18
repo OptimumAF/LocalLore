@@ -3285,7 +3285,11 @@ fn shared_character_context(
                     | CreatorGameplayKind::Fulfilled
             )
         })
-        .filter(|effect| action_question.is_none() || effect.title != "In their own words")
+        // In "Name, what did I ...?" a match on Name alone can revive
+        // an unrelated exchange. Require the subject from the question.
+        .filter(|effect| action_question.as_ref().is_none_or(|question| {
+            effect.title != "In their own words" && question.matches_subject(&effect.detail)
+        }))
         .filter_map(|effect| {
             let result = effect
                 .practical

@@ -92,6 +92,11 @@ impl ActionQuestion {
         (!anchors.is_empty()).then_some(Self { anchors })
     }
 
+    pub(super) fn matches_subject(&self, text: &str) -> bool {
+        let terms = words(text).collect::<Vec<_>>();
+        self.anchors.iter().all(|anchor| terms.iter().any(|word| noun_key(word) == noun_key(anchor)))
+    }
+
     pub(super) fn subject(&self) -> String {
         self.anchors.join(" ")
     }
@@ -143,10 +148,7 @@ impl ActionQuestion {
                                 | "plan"
                         )
                     })
-                    && self
-                        .anchors
-                        .iter()
-                        .all(|anchor| terms.iter().any(|word| noun_key(word) == noun_key(anchor)))
+                    && self.matches_subject(clause)
             })
     }
 }

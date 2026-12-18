@@ -1852,32 +1852,34 @@ pub(super) fn placed_detail(
         return None;
     }
 
-    // A question can contain a mistaken name. Never drop the real actor
-    // and give the impression the premise was true.
-    let correction = who.is_some_and(|name| !placement_actor_matches(actor, name));
-    let instruction = if correction {
-        "Correct the name. Say only who you saw and what that person placed."
+    // Pose the resolved question, not a possibly mistaken name supplied
+    // by the visitor. Never detach an object from the person who placed it.
+    let direction = if who.is_some() {
+        format!("What did {actor} put there? Answer in one short spoken sentence using the person's name and the object.")
     } else {
-        "Answer their question directly in one short sentence. Keep the named object or person."
+        "Who put the object there? Answer just the person's name.".to_owned()
     };
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {}. A visitor asks {}. You remember just this fact from the opening: {}. {instruction} Use the original words for the evidence. No further actions.", scene.speaker, json!(draft), json!(fact)),
+        prompt: format!("You observed this: {}. {direction}", json!(fact)),
         max_tokens: 62,
         schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":145}},
             "required":["reply"],"additionalProperties":false})),
     }).ok()?;
     let data = serde_json::from_str::<Value>(&raw).ok()?;
     let line = data["reply"].as_str()?.trim();
-    let lower = line.to_lowercase();
-    let supports = |word: &str| tokens(fact).any(|w| w.eq_ignore_ascii_case(word));
-    let named = lower.contains(&actor.to_lowercase());
-    let detail = without_determiner(object).to_lowercase();
-    let grounded = !line.contains(['?', '[', ']', '*', '"', '\n'])
-        && (what.is_none() && !correction || named)
-        && (what.is_some() || lower.contains(&detail))
-        && tokens(&lower).all(|w| supports(w) || w == past || connective(w)
-            || matches!(w, "that" | "it" | "saw" | "i" | "remember"));
+    let statement = line.trim_end_matches('.');
+    let grounded = if what.is_some() {
+        statement.eq_ignore_ascii_case(actor)
+    } else {
+        // Reuse the placement parser on the reply. Word overlap alone
+        // cannot check reversed roles, a different relation or lost detail.
+        placement_parts(statement, None, Some(place)).is_some_and(|(name, verb, item, location)| {
+            name == actor && (verb == past || verb == "put")
+                && without_determiner(item) == without_determiner(object)
+                && fact.trim_end_matches('.').ends_with(location)
+        })
+    };
     let line = if grounded { line } else { fact };
     let wire = json!({"act":"respond","basis":fact,"line":line,"original":draft});
     Some((format!("Open scene: {wire}"), "Ask about the opening"))

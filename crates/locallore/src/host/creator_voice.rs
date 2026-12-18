@@ -861,7 +861,7 @@ impl CreatorVoiceContext {
             || self.observation_gap.is_none() {
             return None;
         }
-        Some(action_account::ActionQuestion::parse(&self.player_words)?.subject())
+        Some(action_account::ActionQuestion::addressed(&self.player_words, &self.character.speaker)?.subject())
     }
 
     pub fn observation_gap(&self) -> Option<&str> {
@@ -3240,7 +3240,7 @@ fn shared_character_context(
             })
         })
     });
-    let action_question = action_account::ActionQuestion::parse(draft);
+    let action_question = action_account::ActionQuestion::addressed(draft, &actor.name);
     let action_result = action_question.as_ref().and_then(|question| {
         let visible = |event: &crate::contracts::AcceptedEvent| {
             event.witnesses().contains(player)
@@ -3285,7 +3285,11 @@ fn shared_character_context(
                     | CreatorGameplayKind::Fulfilled
             )
         })
-        .filter(|effect| action_question.is_none() || effect.title != "In their own words")
+        // In "Name, what did I ...?" a match on Name alone can revive
+        // an unrelated exchange. Require the subject from the question.
+        .filter(|effect| action_question.as_ref().is_none_or(|question| {
+            effect.title != "In their own words" && question.matches_subject(&effect.detail)
+        }))
         .filter_map(|effect| {
             let result = effect
                 .practical

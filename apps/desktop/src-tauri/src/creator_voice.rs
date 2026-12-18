@@ -1233,13 +1233,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
-                if let Some((text, label)) = open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r)) {
+                let assessment = open_scene::assess_attempt(&scene, &draft, |r| attempt.generate(r))
+                    .map(|(text, effect)| (text, "Discuss the attempt", effect));
+                if let Some((text, label, effect)) = assessment.or_else(|| {
+                    open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r))
+                        .map(|(text, label)| (text, label, "Scene conversation"))
+                }) {
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };
                     if current() && host.creator_checked_dialogue_effect(
                         &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation),
-                    ).as_deref() == Some("Scene conversation") {
+                    ).as_deref() == Some(effect) {
                         return CreatorInterpretation::LocalModel {
                             candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
                         };
@@ -2430,7 +2435,18 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     };
     let focus = context.example_voice_direction(focus);
     let prompt = if let Some(subject) = context.missing_action_subject() {
-        format!("You are {}. Someone wants to know what happened to the {}. You have no record of this. Answer briefly in the first person. Mention the {}.", context.speaker(), subject, subject)
+        // The topic is a retrieval hint, never independent evidence. Keep
+        // an uninformed listener in first person even on a wording retry.
+        return Some(Generation {
+            role: Role::Narrator,
+            prompt: format!("You are {}. Someone asks what they did. You lack any information about the {}. Say so to them in a short sentence, mentioning the {}. No guess or explanation.", context.speaker(), subject, subject),
+            schema: Some(json!({
+                "type":"object","additionalProperties":false,
+                "properties":{"text":{"type":"string","pattern":r"^I (don't|can't|cannot|haven't|couldn't|do not) [^.?!\n]{5,110}[.]$"}},
+                "required":["text"]
+            })),
+            max_tokens: 68,
+        });
     } else if let Some(limit) = context.observation_gap() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")

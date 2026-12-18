@@ -28,16 +28,26 @@ fn related(a: &str, b: &str) -> bool {
 }
 
 pub(super) struct ActionQuestion {
+    action: Option<String>,
     anchors: Vec<String>,
 }
 
 impl ActionQuestion {
+    pub(super) fn addressed(input: &str, speaker: &str) -> Option<Self> {
+        let names = |address: &str| address.trim().eq_ignore_ascii_case(speaker)
+            || speaker.split_whitespace().next().is_some_and(|first| address.trim().eq_ignore_ascii_case(first));
+        let text = input.split_once(',').filter(|(who, _)| names(who))
+            .map_or(input, |(_, rest)| rest.trim());
+        Self::parse(text)
+    }
+
     pub(super) fn parse(input: &str) -> Option<Self> {
         let line = input.trim().strip_suffix('?')?;
         if line.contains(['?', '.', '!', ';', '"', '“', '”']) {
             return None;
         }
         let terms: Vec<_> = words(line).collect();
+        let mut action = None;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -45,24 +55,15 @@ impl ActionQuestion {
             .as_slice()
         {
             ["what", "did", "i", verb, tail @ ..]
-                if tail.iter().any(|term| {
-                    matches!(
-                        *term,
-                        "on" | "with"
-                            | "onto"
-                            | "at"
-                            | "into"
-                            | "under"
-                            | "against"
-                            | "beside"
-                            | "over"
-                            | "to"
-                    )
-                }) && !matches!(
+                // The relation can be expressed many ways. Match the
+                // verb in the witnessed clause instead of requiring a
+                // particular preposition in the player's question.
+                if tail.len() >= 2 && !matches!(
                     *verb,
                     "tell" | "say" | "ask" | "promise" | "learn" | "think" | "mean"
                 ) =>
             {
+                action = Some((*verb).to_owned());
                 tail.to_vec()
             }
             ["what", "did", "you", "see" | "watch", "me", "do", tail @ ..]
@@ -81,11 +82,22 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (!anchors.is_empty()).then_some(Self { anchors })
+        (!anchors.is_empty()).then_some(Self { action, anchors })
+    }
+
+    pub(super) fn matches_subject(&self, text: &str) -> bool {
+        let terms = words(text).collect::<Vec<_>>();
+        self.anchors.iter().all(|anchor| terms.iter().any(|word| noun_key(word) == noun_key(anchor)))
     }
 
     pub(super) fn subject(&self) -> String {
-        self.anchors.join(" ")
+        // Keep spatial relationships for matching but don't render a
+        // preposition as part of a noun in a missing-witness answer.
+        self.anchors.iter()
+            .filter(|word| !matches!(word.as_str(), "between" | "beside" | "against" | "under" | "onto" | "over" | "from" | "into"))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {
@@ -135,10 +147,8 @@ impl ActionQuestion {
                                 | "plan"
                         )
                     })
-                    && self
-                        .anchors
-                        .iter()
-                        .all(|anchor| terms.iter().any(|word| noun_key(word) == noun_key(anchor)))
+                    && self.action.as_ref().is_none_or(|v| terms.iter().skip(1).any(|term| related(v, term)))
+                    && self.matches_subject(clause)
             })
     }
 }

@@ -154,6 +154,7 @@ fn preference(
         .strip_prefix("would you ")
         .or_else(|| left.strip_prefix("should i "))
         .or_else(|| left.rsplit_once(" as ").map(|(_, s)| s))
+        .or_else(|| left.strip_prefix("would that feel "))
         .or_else(|| left.strip_prefix("is it "))?;
     if [alternatives, right]
         .iter()
@@ -244,6 +245,43 @@ fn react_to_move(
         return Some(format!("{evidence} {follow}"));
     }
     let choice = question.contains(" or ");
+    if cue.reply == CueReply::Explore || matches!(cue.reply, CueReply::Attempt(_)) {
+        let considering = cue.reply == CueReply::Explore;
+        let question = if question.is_empty() {
+            draft.trim()
+        } else {
+            question
+        };
+        if choice {
+            if let Some(line) =
+                preference(speaker, motion, question, generate).filter(|s| s.len() >= 8)
+            {
+                return Some(line);
+            }
+        }
+        let condition = if considering {
+            "This is only an idea. Predict one specific effect of this movement. What might it suggest to a viewer? Use might or could."
+        } else {
+            "Your friend just did it. Interpret what their movement might convey. Answer the question with one visible detail."
+        };
+        let prompt=format!("You are {speaker} at {room}. Movement under discussion: {motion}. Your friend's words: {}. {condition} Speak directly to them in under 16 words.",json!(question));
+        let useful = |line: &String| {
+            let l = line.to_lowercase();
+            !l.contains("could could")
+                && !l.contains("might might")
+                && !l.contains(motion)
+                && !l.contains("i saw")
+                && !l.contains("i watched")
+                && !l.contains("my friend")
+                && (!considering
+                    || ["could", "might", "would", "perhaps", "maybe"]
+                        .iter()
+                        .any(|w| l.contains(w)))
+        };
+        return speak("possibility",prompt,generate).filter(useful).or_else(||{
+            speak("impression", format!("If you {motion}, what could it suggest? Give a specific visual impression. Start with It could. Ten words."),generate).filter(useful)
+        }).or_else(||free_voice::follow(speaker,style,motion,"Ask about a detail of this proposed gesture.",generate));
+    }
     if choice {
         if let Some(opinion) = preference(speaker, motion, question, generate) {
             return Some(format!("{stage} {opinion}").trim().into());
@@ -421,7 +459,12 @@ pub(super) fn respond(
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
-    if image.is_empty() && matches!(cue.reply, CueReply::React | CueReply::Remember) {
+    if image.is_empty()
+        && matches!(
+            cue.reply,
+            CueReply::React | CueReply::Remember | CueReply::Explore | CueReply::Attempt(_)
+        )
+    {
         return react_to_move(speaker, style, room, prior, cue, draft, &mut generate)
             .map(|s| respond(&s));
     }
@@ -509,6 +552,7 @@ pub(super) fn respond(
             )?;
             return Some(respond(&format!("We only talked about it. {question}")));
         }
+        CueReply::Explore | CueReply::Attempt(_) => return None,
         CueReply::Discuss => {
             let prompt=format!("You are {speaker}. Your partner says {}. No gesture happened. Respect their choice. Suggest a different way to suggest {image} in ten words.",json!(draft));
             speak("reply", prompt, &mut generate).or_else(|| {

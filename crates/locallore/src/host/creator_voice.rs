@@ -861,7 +861,7 @@ impl CreatorVoiceContext {
             || self.observation_gap.is_none() {
             return None;
         }
-        Some(action_account::ActionQuestion::parse(&self.player_words)?.subject())
+        Some(action_account::ActionQuestion::addressed(&self.player_words, &self.character.speaker)?.subject())
     }
 
     pub fn observation_gap(&self) -> Option<&str> {

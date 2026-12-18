@@ -1234,9 +1234,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
                 let assessment = open_scene::assess_attempt(&scene, &draft, |r| attempt.generate(r))
-                    .map(|text| (text, "Discuss the attempt"));
-                let effect = if assessment.is_some() { "Shared observation" } else { "Scene conversation" };
-                if let Some((text, label)) = assessment.or_else(|| open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r))) {
+                    .map(|(text, effect)| (text, "Discuss the attempt", effect));
+                if let Some((text, label, effect)) = assessment.or_else(|| {
+                    open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r))
+                        .map(|(text, label)| (text, label, "Scene conversation"))
+                }) {
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };

@@ -1434,7 +1434,7 @@ pub(super) fn assess_attempt(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
+) -> Option<(String, &'static str)> {
     let text = draft.trim().strip_suffix('?')?;
     let (lead, question) = text.rsplit_once(['.', '!', ';', '\n'])?;
     if !lead.trim_start().to_ascii_lowercase().starts_with("i ")
@@ -1452,16 +1452,29 @@ pub(super) fn assess_attempt(
     if serde_json::from_str::<Value>(&intent).ok()?["kind"] != "physical" {
         return None;
     }
+    // Even if the director sees a tangible method in the proposal, a
+    // conditional or negative first-person clause has not happened.
+    let words = lead.to_lowercase().replace('’', "'");
+    let tentative = words.split_whitespace().any(|word| {
+        matches!(word, "might" | "would" | "could" | "will" | "if" | "unless" | "never" | "not")
+            || word.ends_with("n't")
+    });
+    let stance = if tentative {
+        "Discuss the possibility only. They haven't performed it."
+    } else {
+        "Mention something they just did."
+    };
     let concern = scene.division.as_ref().filter(|role| role.speaker == scene.speaker)
         .map(|role| role.answer.as_str());
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {} in {}. Your last terms: {}. A friend describes an attempt: {}. They ask {}? Answer that question directly. Mention something they just did. Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
+        prompt: format!("You are {} in {}. Your last terms: {}. A friend describes an attempt: {}. They ask {}? Answer that question directly. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})),
         max_tokens: 85,
     }).ok()?;
     let line = spoken_line(&raw, draft, scene)?;
     if scene.assigns_self_as_other(&line) { return None; }
-    let wire = json!({"act":"observe","original":draft,"basis":draft,"line":line});
-    Some(format!("Open scene: {wire}"))
+    let act = if tentative { Act::Respond } else { Act::Observe };
+    let wire = json!({"act":act,"original":draft,"basis":draft,"line":line});
+    Some((format!("Open scene: {wire}"), act.effect()))
 }

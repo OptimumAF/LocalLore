@@ -808,25 +808,27 @@ pub(in super::super) fn discuss_prop(
     let words = named_parties::tokens(question);
     if !words.iter().take(3).any(|w| w == "i") { return None; }
     let (prop, _) = shared_prop(scene, &words)?;
+    let mut places = vec![String::from("none")];
+    places.extend(words.iter().skip_while(|w| **w != prop).skip(1)
+        .filter(|w| w.len() > 2 && w.as_str() != "the").cloned());
+    if !(2..=14).contains(&places.len()) { return None; }
     let decision = generate(Generation {
         role: Role::Director,
-        prompt: format!("The player asks {}. Choose placement for advice about where or how to arrange the {prop} physically. Choose other for a performance, transfer, action, prior event or change of role.", json!(draft)),
-        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"topic":{"enum":["placement","other"]}},"required":["topic"]})),
-        max_tokens: 16,
+        prompt: format!("The player asks {}. Which physical place do they propose for the {prop}? Extract the place noun. Pick none for a transaction, performance or no proposed place.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"place":{"enum":places}},"required":["place"]})),
+        max_tokens: 18,
     }).ok()?;
-    if serde_json::from_str::<Value>(&decision).ok()?["topic"] != "placement" { return None; }
+    let choice: Value = serde_json::from_str(&decision).ok()?;
+    let place = choice.get("place")?.as_str()?;
+    if place == "none" || !places.iter().any(|p| p == place) { return None; }
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {}. Your friend asks {}. Give your practical opinion on their proposed spot for the {prop}. Name the spot and one specific precaution or advantage. No one has moved it yet. One short spoken sentence in JSON reply.", scene.speaker, json!(draft)),
+        prompt: format!("Your friend asks {}. Give practical advice to them about keeping the {prop} in the {place}. Mention the {place} and a concrete risk to avoid in under 17 words.", json!(draft)),
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"]})),
-        max_tokens: 72,
+        max_tokens: 85,
     }).ok()?;
     let reply = spoken_line(&raw, draft, scene)?;
-    let answer = named_parties::tokens(&reply);
-    if !words.iter().skip_while(|w| **w != prop).skip(1)
-        .any(|w| w.len() > 2 && answer.contains(w) && !matches!(w.as_str(), "the" | "until")) {
-        return None;
-    }
+    if !named_parties::tokens(&reply).iter().any(|w| w == place) { return None; }
     wire(draft, &reply)
 }
 

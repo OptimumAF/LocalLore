@@ -21,7 +21,7 @@ fn related(a: &str, b: &str) -> bool {
                 .is_some_and(|extra| extra.len() == 1 && base.ends_with(extra))
     };
     noun_key(a) == noun_key(b)
-        || matches!((a, b), ("make", "made") | ("made", "make"))
+        || matches!((a, b), ("make", "made") | ("made", "make") | ("wind", "wound") | ("wound", "wind"))
         || doubled(a, b)
         || doubled(b, a)
         || (placement(a) && placement(b))
@@ -99,6 +99,42 @@ impl ActionQuestion {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    // Use the subject of the adjacent exchange to *locate* the player's
+    // statement. Keep the exact statement as evidence, even on a retry.
+    pub(super) fn indirect_clause<'a>(
+        &self,
+        text: &'a str,
+        previous: &str,
+        response: &str,
+    ) -> Option<&'a str> {
+        let end = text.find(['.', '!', '?'])?;
+        let clause = text[..=end].trim();
+        if !clause.ends_with(" it.") || self.action.is_none() {
+            return None;
+        }
+        let subject = words(&self.subject())
+            .filter(|term| !words(clause).any(|word| &word == term))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if subject.is_empty()
+            || !words(&subject).all(|word| {
+                words(previous).any(|w| w == word) && words(response).any(|w| w == word)
+            })
+        {
+            return None;
+        }
+        // The reply also needs to mention the player's contribution.
+        if !words(clause).skip(2).any(|word| {
+            voice_keyword(&word) && !words(previous).any(|w| w == word)
+                && words(response).any(|w| w == word)
+        }) {
+            return None;
+        }
+        let stem = clause.strip_suffix(" it.")?.replace(" next to", " beside");
+        self.clause(&format!("{stem} the {subject}."))?;
+        Some(clause)
     }
 
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {

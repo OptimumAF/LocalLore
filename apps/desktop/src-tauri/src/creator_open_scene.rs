@@ -1428,6 +1428,63 @@ pub(super) fn propose(
     })
 }
 
+// Resolve an implicit object for advice only. Use a consecutive exchange
+// heard by the entire current audience. Never amend the witnessed action,
+// or infer ownership or even existence from a mention in a question.
+fn paired_advice(
+    scene: &WayfindingScene,
+    lead: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let previous = scene.shared_cue_context.first()?;
+    if !question.split(|c: char| !c.is_alphabetic())
+        .any(|word| matches!(word.to_ascii_lowercase().as_str(), "both" | "these" | "those" | "them"))
+        || !lead.split(|c: char| !c.is_alphabetic())
+            .any(|word| matches!(word.to_ascii_lowercase().as_str(), "it" | "these" | "those" | "them"))
+    {
+        return None;
+    }
+    let last = scene.shared_previous_reply.as_deref().unwrap_or("");
+    let options = |source: &str| {
+        let mut choices = Vec::new();
+        for phrase in detail_phrases(source) {
+            let object = phrase.split_whitespace()
+                .take_while(|word| !matches!(word.to_ascii_lowercase().as_str(),
+                    "beside" | "around" | "next" | "behind" | "across" | "above" | "between"))
+                .collect::<Vec<_>>().join(" ");
+            if object.len() >= 3 && source.contains(&object) && !choices.contains(&object) {
+                choices.push(object);
+            }
+        }
+        choices
+    };
+    let mut objects = options(previous);
+    if objects.is_empty() {
+        objects = options(last);
+    }
+    let added = options(lead);
+    if objects.is_empty() || added.len() != 1 {
+        return None;
+    }
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt: format!("Resolve \"it\" in the last action. Last subject of conversation: {} {}. Action: {}. Choose the object being discussed, rather than the background place. Possible objects: {}. Leave empty if unclear.",
+            json!(previous),json!(last),json!(lead),json!(objects)),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"object":{"enum":objects.iter().map(String::as_str).chain([""]).collect::<Vec<_>>()}},
+            "required":["object"]})),
+        max_tokens: 32,
+    }).ok()?;
+    let pair = serde_json::from_str::<Value>(&raw).ok()?;
+    let old = pair["object"].as_str()?;
+    let new = &added[0];
+    if old.eq_ignore_ascii_case(new) || !objects.iter().any(|s| s == old) {
+        return None;
+    }
+    Some(format!("A friend is asking for an idea. {} Possible materials: {old}, {new}. Suggest how they could use one WITH the other. Be specific. In one brief sentence tell them what to do, naming both things, no introduction.",json!(format!("{}?",question.trim()))))
+}
+
 // A first-person move followed by a question may be asking the
 // listener to judge a physical attempt, not to invent a line of fiction.
 pub(super) fn assess_attempt(
@@ -1470,10 +1527,16 @@ pub(super) fn assess_attempt(
     };
     let concern = scene.division.as_ref().filter(|role| role.speaker == scene.speaker)
         .map(|role| role.answer.as_str());
+    let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten();
+    let schema = if advice.is_some() {
+        json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
+    } else {
+        json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})
+    };
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {} in {}. Your last terms: {}. A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
-        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})),
+        prompt: advice.unwrap_or_else(|| format!("You are {} in {}. Your last terms: {}. A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim())),
+        schema: Some(schema),
         max_tokens: 85,
     }).ok()?;
     // Echo detection against the whole turn misses a verbatim question

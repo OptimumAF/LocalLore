@@ -2284,7 +2284,7 @@ pub(super) fn replacement(
     }
     // The plain classification prompt returned the same intent for
     // opposite requests. Give contrasting examples before extracting spans.
-    let prompt = format!(r#"Decide what the person means. If they want to take or need something, say keep. For example "I need the pen" = keep, "Leave the pen behind" = drop. {} ="#, json!(lead));
+    let prompt = format!(r#"Classify request about an item. "Keep the rope." = keep. "Leave the lamp behind." = drop. "We should take the torch." = keep. "Abandon the chair." = drop. {} ="#, json!(format!("{lead}.")));
     let raw = generate(Generation {
         role: Role::Director, prompt, max_tokens: 57,
         schema: Some(json!({"type":"object","properties":{"answer":{"type":"string","maxLength":121}},"required":["answer"],"additionalProperties":false})),

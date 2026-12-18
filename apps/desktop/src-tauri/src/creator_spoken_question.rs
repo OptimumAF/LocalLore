@@ -1903,7 +1903,7 @@ pub(super) fn answer_hypothetical(
     // A revised proposal often refers to something in the last answer.
     // The speaker and all listeners must share this context. Earlier ideas
     // are alternatives, not evidence that any of them were carried out.
-    let exchange = scene.recent.iter().rev().take(3).collect::<Vec<_>>();
+    let exchange = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
     let revised = (!exchange.is_empty() && trip.is_empty()).then(|| {
         format!(
             "You are {}. {} In your last exchange (most recent first): {}. The visitor now asks {}. What difference would this new idea make? Give one practical consequence, reason or reservation. No one has acted. Speak directly in one short sentence, without repeating the question.",
@@ -1916,7 +1916,14 @@ pub(super) fn answer_hypothetical(
     );
     // Reconsider with scene facts instead of guessing a missing reference.
     // A rejected wording does not by itself make the player's intent ambiguous.
-    for prompt in revised.into_iter().chain(std::iter::once_with(situated)) {
+    let limit = || {
+        let voice = format!("You are {}. {}", scene.speaker, scene.disposition);
+        format!("{voice} A visitor suggests: {draft} What is one difficulty with that? Answer as yourself, in a few words.")
+    };
+    for prompt in revised.into_iter()
+        .chain(std::iter::once_with(situated))
+        .chain(trip.is_empty().then(limit))
+    {
         let raw = generate(request(
             Role::Narrator,
             prompt,

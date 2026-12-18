@@ -808,8 +808,16 @@ pub(in super::super) fn discuss_prop(
     let words = named_parties::tokens(question);
     if !words.iter().take(3).any(|w| w == "i") { return None; }
     let (prop, _) = shared_prop(scene, &words)?;
+    // Constrain the small model's noun choices to a spatial complement.
+    // A recipient or new imaginary role isn't a storage location.
+    let tail = words.get(words.iter().position(|w| w == &prop)? + 1..)?;
+    let (relation, objects) = tail.split_first()?;
+    if !matches!(relation.as_str(), "in" | "on" | "inside" | "under" | "behind" | "beside" | "near" | "by" | "above" | "below")
+        || words.iter().any(|w| matches!(w.as_str(), "and" | "or" | "while")) {
+        return None;
+    }
     let mut places = vec![String::from("none")];
-    places.extend(words.iter().skip_while(|w| **w != prop).skip(1)
+    places.extend(objects.iter()
         .filter(|w| w.len() > 2 && w.as_str() != "the").cloned());
     if !(2..=14).contains(&places.len()) { return None; }
     let decision = generate(Generation {
@@ -823,7 +831,7 @@ pub(in super::super) fn discuss_prop(
     if place == "none" || !places.iter().any(|p| p == place) { return None; }
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("Your friend asks {}. Give practical advice to them about keeping the {prop} in the {place}. Mention the {place} and a concrete risk to avoid in under 17 words.", json!(draft)),
+        prompt: format!("Your friend asks {}. Give practical advice to them about keeping the {prop} {relation} the {place}. Mention the {place} and how to prevent damage in under 17 words.", json!(draft)),
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"]})),
         max_tokens: 85,
     }).ok()?;

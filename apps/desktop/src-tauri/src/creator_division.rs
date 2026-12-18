@@ -1217,12 +1217,8 @@ pub(super) fn pending_answer(
     if Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
-        let prompt = format!("Speak as {} at {}. Your friend wants more time before you start. Reassure them in the first person that you will wait for their cue. One sentence under twelve words.", scene.speaker, scene.here);
+        let prompt = format!("I need more time. You are {}. Tell me you will wait for my signal. One short sentence in first person.", scene.speaker);
         let line = utter(prompt, &mut generate)?;
-        let reply = line.to_lowercase().replace('’', "'");
-        if !reply.contains("wait") && !reply.contains("hold off") {
-            return None;
-        }
         let label = "Pause the agreed work";
         let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
             "division":{"source":role.source,"step":"pause"}});

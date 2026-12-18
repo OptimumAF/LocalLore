@@ -6000,6 +6000,14 @@ pub(super) fn accept(
         if engine.duty_event_gate(role.source, speaker).is_some() {
             return Err(Error::Rule);
         }
+        let reply = normalized(line);
+        let first = reply.trim_end_matches(['.', '!']);
+        if !first.starts_with("i") || first.contains(['.', '!', '?', ';', ','])
+            || !words(first).any(|w| matches!(w.as_str(), "wait" | "waiting"))
+            || words(first).any(|w| matches!(w.as_str(), "not" | "never" | "won't" | "can't" | "did" | "and"))
+        {
+            return Err(Error::Rule);
+        }
         // This receipt describes timing only. Leave the last validated
         // agreement in place for a later explicit instruction.
         let mut turn = GameplayTurn::recall(original, recipe);

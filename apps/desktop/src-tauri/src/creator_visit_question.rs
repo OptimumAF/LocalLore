@@ -527,6 +527,14 @@ pub(super) fn respond(
             json!(anchors),
             json!(question)
         );
+        let prompt = if pending {
+            format!(
+                "You are {}. A visitor just asked you {}. Someone asks whether you answered. You haven't. Begin with Not yet. Say what you need to check first. Use the topic word {} in your reply. Give only your spoken words.",
+                scene.speaker, json!(question), json!(anchors)
+            )
+        } else {
+            prompt
+        };
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt,
@@ -613,6 +621,10 @@ pub(super) fn respond(
             0,
             format!("Could we try each {item} in turn? I'd like to compare them first."),
         );
+    }
+    if pending {
+        // Even a grounded alternative must say the answer is outstanding.
+        options = options.into_iter().map(|line| format!("Not yet. {line}")).collect();
     }
     let prompt = format!(
         "You are {}. {} Someone asked you {}. Pick your own next step. Keep the decision open. Select one line from {}.",

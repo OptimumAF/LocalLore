@@ -421,6 +421,68 @@ pub(super) fn follow_through(
     alternative
 }
 
+/// Asking whether a question arrived is not an invitation to answer it.
+/// Match the person in the room, but use only this listener's receipts.
+pub(super) fn question_receipt(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, Option<u64>)> {
+    let body = draft.trim().strip_suffix('?')?;
+    if body.contains(['?', '!', '.', ';', '"', '“', '\n']) {
+        return None;
+    }
+    let words = named_parties::tokens(body);
+    let mut query = words.iter().map(String::as_str).collect::<Vec<_>>();
+    if let Some(name) = scene.speaker.split_whitespace().next() {
+        if query.first().is_some_and(|s| s.eq_ignore_ascii_case(name)) {
+            query.remove(0);
+        }
+    }
+    let ask = query.iter().position(|s| matches!(*s, "ask" | "asked"))?;
+    if !matches!(query.first()?, &"did" | &"has" | &"what") || ask < 2
+        || query.get(ask + 1) != Some(&"you")
+        || !query[ask + 2..].iter().all(|word| matches!(*word,
+            "anything" | "something" | "a" | "question" | "yet" | "already" | "just" | "now" | "here"))
+    {
+        return None;
+    }
+    let name = query[1..ask].iter().copied().filter(|word| !matches!(*word,
+        "did" | "has" | "actually" | "just" | "already" | "ever" | "really")).collect::<Vec<_>>().join(" ");
+    let mut candidates = scene.present_helpers.iter().filter(|person| {
+        person.eq_ignore_ascii_case(&name)
+            || person.split_whitespace().next().is_some_and(|s| s.eq_ignore_ascii_case(&name))
+    });
+    let visitor = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    let (line, source) = match &scene.division {
+        Some(role) if role.step == "carry" && role.speaker == *visitor && role.helper == *visitor
+            && role.recipient.as_ref() == Some(&scene.speaker) && !role.answer.is_empty() => {
+            let lead = format!("{} asked me", visitor.split_whitespace().next()?);
+            let quotes = [format!("{lead}: “{}”", role.answer),
+                format!("I heard {visitor} ask: “{}”", role.answer)];
+            let line = ask_model(format!("You are {}. {} Answer {} by identifying the question you heard. Choose the most natural direct quotation from {}. Leave your decision open.",scene.speaker,scene.own_persona,json!(draft),json!(quotes)), "account", &[&quotes[0], &quotes[1]],128,&mut generate)?;
+            if !quotes.contains(&line) {
+                return None;
+            }
+            (line, Some(role.source))
+        }
+        None => {
+            let line = utter(format!("You are {}. {} The player asks {}. You have heard no question from {}. Tell the player just that, mentioning the person by name. Speak in first person, beginning I haven't heard. Do not invent a question or speculate.",scene.speaker, scene.own_persona,json!(draft),visitor), &mut generate)?;
+            if !line.to_lowercase().contains(&name) {
+                return None;
+            }
+            (line, None)
+        }
+        _ => return None,
+    };
+    let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+        "division":{"step":"recall","source":source}});
+    Some((format!("Open scene: {wire}"), source))
+}
+
 /// A visitor's question and its recipient's reply are separate receipts.
 /// Use the audience-filtered view, then ask the engine to check the exact source.
 pub(super) fn answer_record(

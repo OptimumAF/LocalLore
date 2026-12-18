@@ -1212,7 +1212,7 @@ fn blocked_terms(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
     preview: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let reason = scene.shared_setback.as_deref()?;
+    let (owner, item) = scene.shared_permission_block.as_ref()?;
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
     let words = named_parties::tokens(&question);
     if words.len() > 14 || !words.iter().any(|w| w == "you")
@@ -1224,18 +1224,18 @@ fn blocked_terms(
         return None;
     }
     let prompt = format!(
-        "You are {}. This last request was blocked: {}. A visitor asks {}. No agreement was made on that request. Tell them that, and explain the obstacle in your own words. Don't offer to carry out the job. Be brief.",
-        scene.speaker, json!(reason), json!(draft)
+        "You are {}. {owner} controls the {item}. The player asks {} You did not agree to anything because you need permission from {owner}. Explain in your own words. One short sentence.",
+        scene.speaker, json!(draft)
     );
     let raw = generate(Generation {
-        role: Role::Narrator, prompt, max_tokens: 82,
+        role: Role::Narrator, prompt, max_tokens: 80,
         schema: Some(json!({"type":"object","additionalProperties":false,"required":["text"],
-            "properties":{"text":{"type":"string","pattern":r"^(I|We) (didn't|haven't|couldn't|did not|have not|could not) [^!?\n]{10,145}[.]$"}}})),
+            "properties":{"text":{"type":"string","pattern":r"^(I|We) (didn't|haven't|couldn't|did not|have not|could not) [^.!?\n]{7,120}[.]$"}}})),
     }).ok()?;
     let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
     let lower = line.to_lowercase();
-    if lower.contains("i will") || lower.contains("i'll") || lower.contains("we will")
-        || lower.contains("i agreed") || lower.contains("we agreed")
+    if !lower.contains("agree") || !lower.contains("permission")
+        || !lower.contains(&owner.to_lowercase()) || lower.contains("contract")
     {
         return None;
     }

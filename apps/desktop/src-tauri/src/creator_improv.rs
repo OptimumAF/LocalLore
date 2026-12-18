@@ -851,15 +851,20 @@ pub(in super::super) fn change_part(
     let choice: Value = serde_json::from_str(&raw).ok()?;
     let part = choice["character"].as_str()?;
     if part == "other" || !options.iter().skip(1).any(|s| s == part) {return None;}
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt: format!("You are {part} in our make-believe scene. Your prop is a {prop}. Tell us in one sentence about a funny mishap with this prop. In first person."),
-        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{8,112}[.!?]$"#}},"required":["reply"],"additionalProperties":false})),
-        max_tokens: 65,
-    }).ok()?;
-    let reply = spoken_line(&raw, draft, scene)?;
-    if scene.assigns_self_as_other(&reply) {return None;}
-    wire(draft, &format!("As {part}: “{reply}”"))
+    for prompt in [
+        format!("You are {part} in our make-believe scene. Your prop is a {prop}. Tell us in one sentence about a funny mishap with this prop. In first person."),
+        format!("In a play, you are {part}. How did you get tangled up with a {prop}? Speak as yourself in one funny, vivid line."),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{8,112}[.!?]$"#}},"required":["reply"],"additionalProperties":false})),
+            max_tokens: 65,
+        });
+        let Some(reply) = raw.ok().and_then(|raw| spoken_line(&raw, draft, scene)) else {continue;};
+        if scene.assigns_self_as_other(&reply) || reply.contains('…') {continue;}
+        if let Some(result) = wire(draft, &format!("As {part}: “{reply}”")) {return Some(result);}
+    }
+    None
 }
 
 /// The host supplies only performances shared by the current audience.

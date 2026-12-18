@@ -564,6 +564,20 @@ fn owned_surface(tokens: &[String]) -> Option<String> {
     }
 }
 
+// Keep an unfamiliar verb verbatim. This proposal conveys only a movement
+// of one's own body, never an implied outcome, tool use or a listener's consent.
+fn proposed_body_motion(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = &tokens[..] else {
+        return None;
+    };
+    if excluded_pose_verb(verb) || !verb.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    let part = owned_surface(rest)?;
+    Some(format!("you {verb} your {part}"))
+}
+
 fn positioned_motion(sentence: &str) -> Option<String> {
     positioned_parts(&action_tokens(sentence)?)
 }
@@ -1390,6 +1404,14 @@ impl Engine {
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
             .or_else(|| physical_clauses(text, situated_gesture))
+            .or_else(|| {
+                // Preserve the established literal reading first. Only the
+                // director can propose a new, performed personal motion.
+                if Self::visible_player_action(text).is_some() {
+                    return None;
+                }
+                physical_clauses(text, proposed_body_motion)
+            })
     }
     fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)

@@ -80,7 +80,18 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
             continue;
         }
         let at = index + 1;
-        let Some(name) = head(&tokens[at + 1..]) else {
+        // In "make the X more/less Y", Y describes the change. It isn't
+        // the thing being changed. Still check X (including any modifiers).
+        let tail = &tokens[at + 1..];
+        let noun = if matches!(pair[0].as_str(), "make" | "makes" | "made" | "making") {
+            tail.iter()
+                .position(|w| matches!(w.as_str(), "more" | "less"))
+                .filter(|&i| (1..5).contains(&i))
+                .map_or(tail, |i| &tail[..i])
+        } else {
+            tail
+        };
+        let Some(name) = head(noun) else {
             continue;
         };
         let key = noun_key(name);

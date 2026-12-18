@@ -295,13 +295,22 @@ fn terms(
     // whether this is a proposal, without asking it to retype both
     // sides, swap pronouns or shorten a timing condition.
     let v: Value = if let Some((helper, player)) = sequential {
-        let prompt = if action_first.is_some() {
-            format!("The player writes {}. They describe their own action and address {speaker}. Choose divide only if they now want {speaker} to help by taking on this job: {}. Choose other for a question about perception or advice, a hypothetical, recollection, or a request for information.", json!(draft), json!(helper))
+        if action_first.is_some() {
+            // Classify the request separately: the preceding action is
+            // evidence about the player and can swamp a short question.
+            // Normalize the modal only here, never in the saved utterance.
+            if helper.split_whitespace().any(|word| word.eq_ignore_ascii_case("if")) {
+                return None;
+            }
+            let prompt = format!(r#"In "Could you {helper}?", what response does the speaker want? Choose action for asking a person to take on a task, answer for information or an opinion."#);
+            if ask_model(prompt, "intent", &["action", "answer"], 14, generate)? != "action" {
+                return None;
+            }
         } else {
-            format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player))
-        };
-        if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
-            return None;
+            let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player));
+            if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
+                return None;
+            }
         }
         Value::Null
     } else {

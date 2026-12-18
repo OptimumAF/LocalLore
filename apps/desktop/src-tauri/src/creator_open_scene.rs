@@ -1484,7 +1484,11 @@ pub(super) fn assess_attempt(
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
     };
-    let line = spoken_line(&raw, draft, scene).filter(responds).or_else(|| {
+    // A missing assessment can mean the whole turn is a proposal for
+    // several people. Let the division reader try it. Only repair an
+    // actual echo here, never turn a failed assessment into advice.
+    let first = spoken_line(&raw, draft, scene)?;
+    let line = Some(first).filter(responds).or_else(|| {
         if tentative { return None; }
         let action = lead.trim().split_whitespace().skip(1)
             .map(|word| if word.eq_ignore_ascii_case("my") { "their" } else { word })

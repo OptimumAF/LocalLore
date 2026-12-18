@@ -331,7 +331,10 @@ pub(super) fn answer_record(
     let query = named_parties::tokens(body);
     let has = |w: &str| query.iter().any(|word| word == w);
     if !["did", "was", "have", "said", "decided", "remember", "answered", "chose", "accepted"]
-        .iter().any(|s| has(s)) || ["if", "would", "instead", "pretend", "imagine", "why", "then"].iter().any(|s| has(s)) {
+        .iter()
+        .any(|s| has(s))
+        || ["if", "would", "instead", "pretend", "imagine", "why", "then"].iter().any(|s| has(s))
+    {
         return None;
     }
     let first = recipient.split_whitespace().next()?;
@@ -340,32 +343,93 @@ pub(super) fn answer_record(
     if !(own && (has("you") || has("your")) || waiting && has(&first.to_lowercase())) {
         return None;
     }
-    let topic = named_parties::tokens(&format!("{} {} {} {}", role.helper_task, role.helper, recipient, role.answer));
-    let decision = |s: &str| matches!(s,
-        "answer" | "answered" | "decision" | "decide" | "decided" | "agree" | "agreed" |
-        "accept" | "accepted" | "decline" | "declined" | "choose" | "chose" | "reply" |
-        "replied" | "say" | "said" | "choice" | "tell");
-    let related = query.iter().any(|s| s.len() > 3 && topic.contains(s) && !matches!(s.as_str(),"would" | "what" | "have" | "that"));
-    let explicit = query.iter().any(|s| decision(s)) && query.iter().all(|s| topic.contains(s) || decision(s) || matches!(s.as_str(),
-        "so" | "and" | "what" | "which" | "when" | "how" | "did" | "was" | "have" | "has" |
-        "you" | "your" | "remember" | "to" | "the" | "that" | "their" | "her" | "him" |
-        "them" | "he" | "she" | "they" | "about" | "just" | "actually" | "earlier" | "yet" |
-        "hear" | "heard" | "asked" | "ask"));
+    let topic =
+        named_parties::tokens(&format!("{} {} {} {}", role.helper_task, role.helper, recipient, role.answer));
+    let decision = |s: &str| {
+        matches!(
+            s,
+            "answer"
+                | "answered"
+                | "decision"
+                | "decide"
+                | "decided"
+                | "agree"
+                | "agreed"
+                | "accept"
+                | "accepted"
+                | "decline"
+                | "declined"
+                | "choose"
+                | "chose"
+                | "reply"
+                | "replied"
+                | "say"
+                | "said"
+                | "choice"
+                | "tell"
+        )
+    };
+    let related = query.iter().any(|s| {
+        s.len() > 3 && topic.contains(s) && !matches!(s.as_str(), "would" | "what" | "have" | "that")
+    });
+    let explicit = query.iter().any(|s| decision(s))
+        && query.iter().all(|s| {
+            topic.contains(s)
+                || decision(s)
+                || matches!(
+                    s.as_str(),
+                    "so" | "and"
+                        | "what"
+                        | "which"
+                        | "when"
+                        | "how"
+                        | "did"
+                        | "was"
+                        | "have"
+                        | "has"
+                        | "you"
+                        | "your"
+                        | "remember"
+                        | "to"
+                        | "the"
+                        | "that"
+                        | "their"
+                        | "her"
+                        | "him"
+                        | "them"
+                        | "he"
+                        | "she"
+                        | "they"
+                        | "about"
+                        | "just"
+                        | "actually"
+                        | "earlier"
+                        | "yet"
+                        | "hear"
+                        | "heard"
+                        | "asked"
+                        | "ask"
+                )
+        });
     if !explicit {
         if !related || ask_model(format!("The visitor asks {} of {}. Is this about the recipient {}'s decision on {}? Choose decision only for a request to recall the recipient's answer. Choose other for the helper's question, a new job, a deed, or another topic.",json!(draft),scene.speaker,recipient,json!(role.helper_task)), "intent", &["decision","other"], 12, &mut generate)?.as_str() != "decision" {return None;}
     }
     let options = if own {
-        vec![format!("I said, “{}”", role.answer),format!("My words were “{}”",role.answer)]
+        vec![format!("I said, “{}”", role.answer), format!("My words were “{}”", role.answer)]
     } else {
-        vec![format!("I asked, “{}” I haven't heard {first}'s answer.",role.answer),
-             format!("I asked, “{}” I don't know what {first} decided.",role.answer)]
+        vec![
+            format!("I asked, “{}” I haven't heard {first}'s answer.", role.answer),
+            format!("I asked, “{}” I don't know what {first} decided.", role.answer),
+        ]
     };
     let choices = options.iter().map(String::as_str).collect::<Vec<_>>();
     let reply = ask_model(format!("You're {}. {} The player asks {}. Pick the most natural exact account of your part from {}. Do not change what was said.",scene.speaker,scene.own_persona,json!(draft),json!(options)), "account",&choices,128,&mut generate)?;
-    if !options.contains(&reply) { return None; }
-    let wire=json!({"act":"respond", "original":draft,"basis":draft,"line":reply,
+    if !options.contains(&reply) {
+        return None;
+    }
+    let wire = json!({"act":"respond", "original":draft,"basis":draft,"line":reply,
         "division":{"step":"recall","source":role.source}});
-    Some((format!("Open scene: {wire}"),role.source))
+    Some((format!("Open scene: {wire}"), role.source))
 }
 
 pub(super) fn work_question(draft: &str) -> bool {

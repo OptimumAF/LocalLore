@@ -429,7 +429,7 @@ pub(super) fn follow_through(
                 "You have not agreed. Offer a different approach, or explain the condition under which you'd help."
             };
             for prompt in [
-                format!("You objected to a plan: {}. The other person is asking you again. What precaution would address your worry? Name a concrete change that would make it safer, in your own words. JSON reply.", json!(role.answer)),
+                format!("You said {}. Now a friend asks {}. {instruction} Give one precaution they can try by hand here in {}. Use everyday language. One short spoken sentence, JSON reply.", json!(role.answer), json!(draft), scene.here),
                 format!("We are at {}. I asked you {}. You replied {}. My new message is {}. {instruction} Suggest one small practical adjustment that addresses your concern. Talk to me in one sentence as yourself. No stage directions. JSON reply.", scene.here, json!(role.helper_task), json!(role.answer), json!(draft)),
                 format!("Your worry: {}. Your friend says {}. Give a concrete alternative in under 18 words. Use we could or I would. JSON reply.", json!(role.answer), json!(draft)),
             ] {

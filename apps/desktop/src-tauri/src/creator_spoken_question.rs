@@ -1743,8 +1743,8 @@ pub(super) fn hypothetical_question(draft: &str) -> bool {
             "what would happen if ",
             "what could happen if ",
             "what happens if ",
-            "what if i ",
-            "what if we ",
+            // A bystander, object, group or circumstance can be the subject.
+            "what if ",
         ]
         .iter()
         .any(|prefix| text.starts_with(prefix))
@@ -1900,10 +1900,19 @@ pub(super) fn answer_hypothetical(
     let trip = destination.map(|terms| format!(
         "The proposed visit was {}. Answer what you personally could do there. Keep the other person's answer open.",
         json!(terms))).unwrap_or_default();
-    let prompt = format!(
+    // A revised proposal often refers to something in the last answer.
+    // The speaker and all listeners must share this context. Earlier ideas
+    // are alternatives, not evidence that any of them were carried out.
+    let exchange = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
+    let prompt = if !exchange.is_empty() && trip.is_empty() {
+        format!(
+            "You are {}. {} In your last exchange (most recent first): {}. The visitor now asks {}. What difference would this new idea make? Give one practical consequence, reason or reservation. No one has acted. Speak directly in one short sentence, without repeating the question.",
+            scene.speaker, scene.disposition, json!(exchange), json!(draft),
+        )
+    } else { format!(
         "You are {}, at {}. {}\nWhat you can see: {}. {trip}\nThe visitor asks about an action that hasn't happened: {}. Give one practical possibility or limitation in character. Answer using could, might, or would. Do not assign work, agree to a task, or say that anyone did it. Answer in one brief sentence.",
         scene.speaker, scene.here, scene.disposition, json!(scene.evidence), json!(draft),
-    );
+    ) };
     let raw = generate(request(
         Role::Narrator,
         prompt,

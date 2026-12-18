@@ -581,10 +581,21 @@ impl ConversationMove<'_> {
         }
     }
 
+    fn counteroffer_context(&self) -> String {
+        let Some(motive) = self.motive else { return String::new(); };
+        let role = self.character
+            .and_then(|s| s.split_inclusive(['.', '!', '?']).next())
+            .filter(|s| s.len() <= 150);
+        match role {
+            Some(role) => format!("{role} {motive} "),
+            None => format!("{motive} "),
+        }
+    }
+
     /// Narrow a failed joint proposal to one piece of shared evidence.
     /// Return its original index so a generated counteroffer still goes
     /// through the same grounding, permissions and echo checks.
-    pub fn counteroffer_basis(&self) -> Option<(usize, &str)> {
+    pub fn counteroffer_basis(&self) -> Option<(usize, &str, String)> {
         if !self.addressed_request || self.requires_lead() || self.accepted.is_some() {
             return None;
         }
@@ -601,6 +612,7 @@ impl ConversationMove<'_> {
             .max_by_key(|(_, sentence)| (
                 voice_relevance(&topic, sentence), voice_relevance(&motives, sentence),
             ))
+            .map(|(index, sentence)| (index, sentence, self.counteroffer_context()))
     }
 
     pub fn fallback_condition(&self) -> Option<String> {

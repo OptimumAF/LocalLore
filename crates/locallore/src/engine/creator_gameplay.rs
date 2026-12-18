@@ -2773,7 +2773,7 @@ impl Engine {
                 if advancement::addresses_technique(text, &course.ability)
                     || recipe.explicit_training_invitations()
                         && advancement::pending_invitation_addressed(
-                            self, state, course, speaker, text,
+                            self, state, course, speaker, text, recipe,
                         )
                 {
                     if let Some(turn) =

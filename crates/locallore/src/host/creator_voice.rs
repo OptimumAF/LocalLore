@@ -190,6 +190,17 @@ fn decision_voice(
     reply: &str,
 ) -> Option<DecisionVoice> {
     use CreatorGameplayKind as K;
+    // A standalone curtain call has no gameplay action. The published
+    // epilogue is the only new evidence available to this audience.
+    if effects.gameplay.is_empty() && effects.notes.is_empty()
+        && effects.scenes.is_empty() && effects.stats.is_empty()
+    {
+        let ending = effects.ending.as_ref()?;
+        return (!ending.epilogue.trim().is_empty()).then(|| DecisionVoice::Result {
+            evidence: ending.epilogue.clone(),
+            repeated: false,
+        });
+    }
     let [action] = effects.gameplay.as_slice() else {
         return None;
     };
@@ -2570,7 +2581,6 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 if action.title == "Invitation answered"
                     && action.source == event.sequence()
                     && action.detail == reply.text
-                    && effects.ending.is_none()
                     && audience.iter().all(|a| a == speaker || a == player)
                 {
                     course_answer = engine
@@ -2781,7 +2791,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 .map(|e| bounded(&e.detail, 350))
                 .or(open_method);
             decision = decision_voice(engine, effects, speaker, audience, &reply.text);
-            if effects.ending.is_some() && decision.is_none() {
+            if effects.ending.is_some() && decision.is_none() && course_answer.is_none() {
                 return None;
             }
             // An unvoiced negotiation stays open. An improvised second

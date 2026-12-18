@@ -372,6 +372,25 @@ impl CreatorState {
                 // This is emitted only by the witness who actually disposed of an offered account.
                 return gameplay.is_some_and(|turn| turn.ending_decision == Some(required));
             }
+            // A threshold reached in a supervised assignment can stay true
+            // through many later conversations. Don't treat incidental speech
+            // as closing the course. Either order of the two decisions works.
+            if recipe.course_closure() && ending.phrase.is_empty() {
+                if let (Some(course), Some(condition)) = (&self.advancement, &ending.condition) {
+                    if course.effort_stat == condition.stat && course.performance_source.is_some() {
+                        let signed_off = course.invitation_answer.is_some()
+                            && (course.performance_source == Some(source)
+                                || course.invitation_source == Some(source));
+                        let finish = !text.contains('?')
+                            && eligibility.as_ref().is_some_and(|words| ends_course(words));
+                        let new_cost = course.performance_source != Some(source)
+                            && effects.stats.iter().any(|s| {
+                                s.id == condition.stat && s.value != s.previous
+                            });
+                        return signed_off || finish || new_cost;
+                    }
+                }
+            }
             eligibility.as_ref().is_some_and(|eligible| {
                 ending.phrase.is_empty()
                     || matches(eligible, &ending.phrase)
@@ -394,6 +413,33 @@ impl CreatorState {
         }
         Ok((effects, lines))
     }
+}
+
+pub(super) fn ends_course(eligible: &[String]) -> bool {
+    let phrase = eligible.join(" ");
+    let Some(object) = [
+        "i end ",
+        "i finish ",
+        "i close ",
+        "i wrap up ",
+        "let s end ",
+    ]
+    .iter()
+    .find_map(|verb| phrase.strip_prefix(verb)) else {
+        return false;
+    };
+    let object = object
+        .strip_suffix(" here")
+        .or_else(|| object.strip_suffix(" now"))
+        .unwrap_or(object);
+    let object = object
+        .strip_prefix("the ")
+        .or_else(|| object.strip_prefix("this "))
+        .unwrap_or(object);
+    matches!(
+        object,
+        "show" | "performance" | "episode" | "story" | "term" | "session" | "assignment" | "course"
+    )
 }
 
 pub(super) fn condition_met(

@@ -1319,6 +1319,50 @@ fn offer_question(
     spoken_line(&raw, draft, scene)
 }
 
+pub(in super::super) fn discuss_terms(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let terms = scene.open_course_terms.as_deref()?;
+    let advice = draft.contains('?');
+    // The offer often contains a question of its own. Don't ask the
+    // player the old question again. Focus on their proposed change.
+    let prior = named_parties::tokens(terms);
+    let words = named_parties::tokens(draft);
+    let added = words.iter().filter(|w| {
+        w.len() >= 3 && !prior.contains(w)
+            && !matches!(w.as_str(), "for" | "that" | "the" | "can" | "will" | "take" | "with" | "and" | "you")
+    }).collect::<Vec<_>>();
+    let (prompt, pattern) = if advice {
+        (format!("Your priorities: {}. A pupil asks: {}. Speak as their teacher. Give one short reason for your advice and let them choose. One sentence under fifteen words.", scene.disposition, json!(draft)),
+            "^(You|If|Try|Consider|It|One|Only|Take|Think|There|We|Your|Before|Have|Ask|Finish|Let|Keep)[a-zA-Z ,’'—-]{8,154}[.!]$")
+    } else {
+        (format!("Player: {}. Ask the player a simple follow-up question about {}. Use their words. Fewer than twelve words.", json!(draft), json!(added)),
+            "^(Who|What|Which|When|Where|How|Would|Could|Can|Is|Are|Do|Does|Why|Will) [a-zA-Z ,’'—-]{7,148}[?]$")
+    };
+    for instruction in ["", " Make it shorter. Ask about the new detail itself."] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("{prompt}{instruction} Return JSON text."),
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false})),
+            max_tokens: 86,
+        }).ok()?;
+        let data: Value = serde_json::from_str(&raw).ok()?;
+        let line = data["text"].as_str()?.trim();
+        let reply = named_parties::tokens(line);
+        if spoken_question::echoes_player(draft, line)
+            || line.chars().any(char::is_control)
+            || line.chars().count() >= 147
+            || (!advice && !added.is_empty() && !added.iter().any(|w| reply.contains(w)))
+        {
+            continue;
+        }
+        return Some((wire(draft, line)?, "Discuss the invitation"));
+    }
+    None
+}
+
 fn wire(draft: &str, line: &str) -> Option<String> {
     let text = format!(
         "Open scene: {}",

@@ -283,7 +283,48 @@ fn refers_to_invitation(terms: &[&str], rule: &Rule) -> bool {
     })
 }
 
-fn explicit_invitation_answer(text: &str, rule: &Rule, name: &str) -> Option<InvitationDecision> {
+impl Engine {
+    /// Supply a private counterproposal with the instructor's own terms.
+    /// A mention of the work isn't proof of accepting it.
+    pub(crate) fn open_course_terms(&self, speaker: &str, draft: &str) -> Option<String> {
+        let course = self.state.creator.as_ref()?.advancement.as_ref()?;
+        course.training_source?;
+        let rule = self
+            .seed
+            .initial_world
+            .as_ref()?
+            .creator_rules
+            .as_ref()?
+            .advancement
+            .as_ref()?;
+        if course.invitation_answer.is_some() || teacher(self, rule)?.0 != speaker {
+            return None;
+        }
+        let tokens = words(draft).collect::<Vec<_>>();
+        let terms = tokens.iter().map(String::as_str).collect::<Vec<_>>();
+        let asking = draft.contains('?');
+        let offered_work = refers_to_invitation(&terms, rule);
+        let finishing = asking
+            && course.performance_source.is_some()
+            && super::creator_dialogue::ends_course(&tokens);
+        if !finishing
+            && (!offered_work
+                || !(asking
+                    || contains(&tokens, "if unless provided assuming")
+                    || terms.windows(2).any(|w| matches!(w, ["i", "will" | "ll"]))))
+        {
+            return None;
+        }
+        Some(course.invitation.clone())
+    }
+}
+
+fn explicit_invitation_answer(
+    text: &str,
+    rule: &Rule,
+    name: &str,
+    direct: bool,
+) -> Option<InvitationDecision> {
     let instructor = words(name).collect::<Vec<_>>();
     text.split_inclusive(['.', '!', '?', ';', '\n'])
         .find_map(|clause| {
@@ -307,7 +348,34 @@ fn explicit_invitation_answer(text: &str, rule: &Rule, name: &str) -> Option<Inv
                 return None;
             }
             let tokens = line.iter().map(String::as_str).collect::<Vec<_>>();
-            let (decision, terms) = match tokens.as_slice() {
+            // A performer can answer in terms of the offered work without
+            // repeating "invitation". Do not invert "I won't take ..." or
+            // turn a counteroffer into an acceptance.
+            let mut answer = tokens.as_slice();
+            if direct {
+                answer = match answer {
+                    ["yes" | "no" | "thanks", tail @ ..] => tail,
+                    _ => answer,
+                };
+                if contains(&line, "but provided assuming unless instead") {
+                    return None;
+                }
+                let verdict = match answer {
+                    ["i", "ll" | "will", "take" | "join" | "do" | "cover" | "attend", rest @ ..] => Some((InvitationDecision::Accept,rest)),
+                    ["i", "won" | "can" | "don", "t", "take" | "join" | "do" | "cover" | "attend" | "accept", rest @ ..]
+                    | ["i", "will" | "can", "not", "take" | "join" | "do" | "cover" | "attend" | "accept", rest @ ..] => Some((InvitationDecision::Decline,rest)),
+                    _ => None,
+                };
+                if let Some((decision,terms)) = verdict {
+                    let object = match terms {
+                        ["the" | "that" | "your" | "this", rest @ ..] => rest,
+                        ["tomorrow" | "today", "s", rest @ ..] => rest,
+                        _ => terms,
+                    };
+                    return refers_to_invitation(&object[..object.len().min(2)],rule).then_some(decision);
+                }
+            }
+            let (decision, terms) = match answer {
                 ["i", "accept" | "agree", rest @ ..]
                 | ["i", "ll" | "will", "accept" | "agree", rest @ ..]
                 | ["count", "me", "in", rest @ ..]
@@ -327,13 +395,15 @@ pub(super) fn pending_invitation_addressed(
     rule: &Rule,
     speaker: &str,
     text: &str,
+    recipe: CreatorRecipe,
 ) -> bool {
     state
         .advancement
         .as_ref()
         .is_some_and(|a| a.training_source.is_some() && a.invitation_answer.is_none())
         && teacher(engine, rule).is_some_and(|(instructor, name)| {
-            instructor == speaker && explicit_invitation_answer(text, rule, &name).is_some()
+            instructor == speaker
+                && explicit_invitation_answer(text, rule, &name, recipe.course_closure()).is_some()
         })
 }
 
@@ -537,11 +607,12 @@ pub(super) fn lesson(
         && !has_any("invitation invite");
     let explicit_invitation =
         if recipe.explicit_training_invitations() && pending && speaker == instructor {
-            explicit_invitation_answer(text, rule, &name)
+            explicit_invitation_answer(text, rule, &name, recipe.course_closure())
         } else {
             None
         };
     let answers_invitation = pending
+        && (!recipe.course_closure() || !has_any("but provided assuming unless if maybe instead"))
         && (invitation || accepts_invitation)
         && speaker == instructor
         && !question

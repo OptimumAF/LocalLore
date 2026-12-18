@@ -140,7 +140,7 @@ You can tell a companion who you want to help and ask them to try a method in th
 
 ### Let an audience help direct a performance
 
-In River, you can spread the two ribbons and ask the children which stream the otter should follow in the same turn. Look for the movement and a spectator’s response under **Changes**. A single pointing finger tells you what one person wants. You can follow that path or send the otter the other way. Fern’s invitation is a separate decision.
+In River, you can spread the two ribbons and ask the children which stream the otter should follow in the same turn. Look for the movement and a spectator’s response under **Changes**. A single pointing finger tells you what one person wants. You can follow that path or send the otter the other way. Fern’s invitation is a separate decision. After the field assignment, you can keep trying ideas before you answer. You can also end the show without promising to return.
 
 For a Studio performance, introduce the spectators, the pair of props and the figure in the room description. This interaction supports a choice between two directions. It does not run a ballot, give you custody of a tool, or decide for a named character.
 

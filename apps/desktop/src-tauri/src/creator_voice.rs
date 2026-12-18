@@ -668,18 +668,39 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            if let Some(answer) = opening_question::orientation(&scene, &draft) {
-                if let Some((text,label)) = opening_question::line_for(answer, &scene, &draft, |r| attempt.generate(r)) {
-                    let interpretation = locallore::contracts::DialogueInterpretation {
-                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+            // A private invitation answer is already a binding choice, even
+            // when a second sentence sounds like a direction for a play.
+            if original.as_ref().is_some_and(|p| p.last_effect.as_ref()
+                .is_some_and(|(effect, _)| effect.title == "Invitation answered")) {
+                return fallback(Fallback::Grounded);
+            }
+            let conversational = original.as_ref().is_some_and(|preview|
+                !preview.earns_ending && !preview.practical && !preview.runs_trial
+                    && !preview.witnessed_reply && preview.last_effect.is_none())
+                && locallore::engine::Engine::visible_player_action(&draft).is_none();
+            let orientation = opening_question::orientation(&scene, &draft).or_else(|| {
+                if !conversational || draft.matches('?').count() != 1 {
+                    return None;
+                }
+                let (_, question) = draft.trim_end().rsplit_once(['.', '!', ';', '\n'])?;
+                opening_question::orientation(&scene, question.trim())
+            });
+            let discussion = orientation.and_then(|answer|
+                opening_question::line_for(answer, &scene, &draft, |r| attempt.generate(r))
+            ).or_else(|| {
+                if !conversational { return None; }
+                open_scene::improv::discuss_terms(&scene, &draft, |r| attempt.generate(r))
+            });
+            if let Some((text,label)) = discussion {
+                let interpretation = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                if current() && host.creator_checked_dialogue_effect(
+                    &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
+                ).as_deref() == Some("Scene conversation") {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
                     };
-                    if current() && host.creator_checked_dialogue_effect(
-                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
-                    ).as_deref() == Some("Scene conversation") {
-                        return CreatorInterpretation::LocalModel {
-                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
-                        };
-                    }
                 }
             }
             if let Some(cue) = scene.expressive_cue.as_ref().filter(|c| c.recalled.is_some() || matches!(c.reply,locallore::engine::CueReply::Attempt(..)) || original.as_ref()

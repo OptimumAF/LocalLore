@@ -375,6 +375,7 @@ fn creative_cue(draft: &str, ongoing: bool) -> bool {
     .iter()
     .any(|p| lower.contains(p));
     (form && prompt)
+        || (has(&["line", "lines"]) && (has(&["write", "compose", "improvise", "invent"]) || lower.contains("make up")))
         || (ongoing
             && (has(&["rewrite", "improvise", "compose", "sing"])
                 || [
@@ -637,7 +638,55 @@ fn impression(
     None
 }
 
+/// Check the question separately from the explanation. With a shared
+/// performance, a judgement about its effect is ordinary conversation.
+/// It must not become the next line in the shared fiction history.
+fn asks_for_feedback(scene: &WayfindingScene, draft: &str) -> bool {
+    let Some(body) = draft.trim().strip_suffix('?') else { return false };
+    if scene.last_shared_movement.is_none()
+        || body.contains('?')
+        || quoted_line(draft).is_some()
+        || chooses_time_passage(draft)
+        || wayfinding::joint_question(body)
+        || creative_cue(draft, !scene.shared_improv.is_empty())
+        || opening_question::after_topic_change(draft).is_some()
+    {
+        return false;
+    }
+    let last = draft.trim().rsplit(['.', '!', ';', '\n']).next().unwrap_or(draft).trim();
+    let Some(question) = opening_question::question_for_speaker(&scene.speaker, last) else {return false};
+    let lower = question.to_lowercase();
+    let q = lower.as_str();
+    // Keep requests for a job, memory, role or change on their own paths.
+    if ["would you ", "could you ", "could we ", "would we ", "might you ", "would i ", "could i "]
+        .iter().any(|p| q.starts_with(p))
+        || staged_action(scene, q).is_some()
+        || q.split_whitespace().any(|w|matches!(w,
+            "invite"|"sign"|"ask"|"lend"|"promise"|"offer"|"tell"|"perform"|"say"|"sing"|"write"|"speak"|"remember"))
+    {
+        return false;
+    }
+    let reflective = ["do you think ", "how do you think ", "what do you think ",
+        "how might ", "how would ", "how does ", "would ", "might ", "could ",
+        "does it ", "does that ", "is that ", "is it ", "is this ", "will that "]
+        .iter().any(|p| q.starts_with(p)) || q.ends_with("don't you think") || q.ends_with("don’t you think");
+    reflective && (last.len() < draft.trim().len() || q.contains(" or ")
+        || q.split_whitespace().any(|w|matches!(w, "that"|"this"|"it"|"feel"|"look"|"come"|"sound"|"seem"|"too")))
+}
+
 pub(in super::super) fn answer(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    if asks_for_feedback(scene, draft) {
+        return impression(scene, draft, &mut generate).map(|wire| (wire, "Discuss the performance"));
+    }
+    let label = if needs_cue(scene, draft) { "Ask for a cue" } else { "Improvise together" };
+    improvise(scene, draft, generate).map(|wire| (wire, label))
+}
+
+fn improvise(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
@@ -824,19 +873,6 @@ pub(in super::super) fn answer(
         ]
         .iter()
         .any(|lead| addressed.starts_with(lead));
-    // Interpret the final question in context. The sentence explaining
-    // the player's intention is not, by itself, a request for a script.
-    if !explicit && !revision && suggestion.is_none() && !real_question
-        && !playful && scene.last_shared_movement.is_some()
-        && draft.trim_end().ends_with('?') && draft.matches('?').count() == 1
-        && quoted_line(draft).is_none()
-        && !addressed.starts_with("what if ")
-        && !addressed.split_whitespace().any(|w|matches!(w, "ask"|"invite"|"sign"|"lend"|"promise"|"offer"|"give"|"tell"|"perform"|"say"|"sing"|"write"|"speak"))
-        && (mixed || ["would ", "might ", "do you think ", "how would ", "how does ", "is that ", "does that "]
-            .iter().any(|p| addressed.starts_with(p)))
-    {
-        return impression(scene, draft, &mut generate);
-    }
     // Earlier performances can be recalled after an interruption. They
     // don't turn an ordinary change of plans into a request for dialogue.
     if !explicit

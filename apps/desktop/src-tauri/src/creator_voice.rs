@@ -2435,7 +2435,18 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     };
     let focus = context.example_voice_direction(focus);
     let prompt = if let Some(subject) = context.missing_action_subject() {
-        format!("You are {}. The visitor asks {}. You have no record of this. Say in one short sentence that you don't know what they did. Address the visitor as you. Mention {}. No assumptions. Start with I don't know or I can't tell. Return JSON with one field named text.",context.speaker(),json!(context.player_words()),json!(subject))
+        // The topic is a retrieval hint, never independent evidence. Keep
+        // an uninformed listener in first person even on a wording retry.
+        return Some(Generation {
+            role: Role::Narrator,
+            prompt: format!("You are {}. Someone asks what they did. You lack any information about the {}. Say so to them in a short sentence, mentioning the {}. No guess or explanation.", context.speaker(), subject, subject),
+            schema: Some(json!({
+                "type":"object","additionalProperties":false,
+                "properties":{"text":{"type":"string","pattern":r"^I (don't|can't|cannot|haven't|couldn't|do not) [^.?!\n]{5,110}[.]$"}},
+                "required":["text"]
+            })),
+            max_tokens: 68,
+        });
     } else if let Some(limit) = context.observation_gap() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")

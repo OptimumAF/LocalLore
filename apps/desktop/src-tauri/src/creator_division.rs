@@ -323,8 +323,26 @@ pub(super) fn answer_record(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, u64)> {
     let role = scene.division.as_ref()?;
-    let recipient = role.recipient.as_deref()?;
     let body = draft.trim().strip_suffix('?')?;
+    if role.step == "perform" && role.speaker == scene.speaker && !role.answer.is_empty() {
+        let question = body.split_once(',').filter(|(who,_)| {
+            who.trim().eq_ignore_ascii_case(&scene.speaker) || scene.speaker.split_whitespace()
+                .next().is_some_and(|name| name.eq_ignore_ascii_case(who.trim()))
+        }).map_or(body, |(_, rest)| rest.trim());
+        let words = named_parties::tokens(question);
+        let plain = words.iter().filter(|s| !matches!(s.as_str(), "just" | "actually" | "really"))
+            .map(String::as_str).collect::<Vec<_>>();
+        if matches!(plain.as_slice(), ["what","did","you","do"] | ["what","have","you","done"]
+            | ["what","did","you","do","there"] | ["did","you","do","it"]) {
+            let answers = [format!("I said, “{}”", role.answer),format!("My words were “{}”",role.answer)];
+            let reply = ask_model(format!("You are {}. {} The question is {}. Answer from your own completed part, without claiming anyone else's result. Pick the closest account {}.",scene.speaker,scene.own_persona,json!(draft),json!(answers)), "account",&[&answers[0],&answers[1]],128,&mut generate)?;
+            if !answers.contains(&reply) {return None;}
+            let wire=json!({"act":"respond", "original":draft,"basis":draft,"line":reply,
+                "division":{"step":"recall","source":role.source}});
+            return Some((format!("Open scene: {wire}"),role.source));
+        }
+    }
+    let recipient = role.recipient.as_deref()?;
     if role.answer.is_empty() || body.contains(['?', '!', '.', ';', '\n', '"', '“']) {
         return None;
     }

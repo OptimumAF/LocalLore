@@ -676,6 +676,38 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             // Asking someone to consult the keeper doesn't borrow their tool.
             // Preview the request itself before a legacy equipment or improv reading.
+            if let Some(role) = scene.division.as_ref().filter(|role|
+                role.step == "choose" && role.choice.as_deref() == Some("accept")
+                && role.speaker == scene.speaker && role.recipient.as_deref() == Some(scene.speaker.as_str()))
+            {
+                let lower = draft.trim().trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+                let command = lower.split_once(',').filter(|(who, _)| scene.speaker.split_whitespace()
+                    .next().is_some_and(|first| who.trim().eq_ignore_ascii_case(first) || who.trim().eq_ignore_ascii_case(&scene.speaker)))
+                    .map_or(lower.as_str(), |(_, rest)| rest.trim());
+                let command = command.strip_prefix("please ").unwrap_or(command);
+                let hold = command.strip_prefix("don't ").or_else(||command.strip_prefix("do not "))
+                    .and_then(|rest| rest.strip_suffix(" yet"))
+                    .is_some_and(|task| !task.is_empty() && role.answer.trim_end_matches(['.', '!']).to_lowercase().ends_with(&format!(" {task}")));
+                if hold || matches!(command,"not yet"|"hold off"|"wait a moment") {
+                    let prompt = format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft));
+                    if let Some(line) = division::utter(prompt, &mut |r| attempt.generate(r)).filter(|line| {
+                        let l=line.to_lowercase().replace('’', "'");
+                        (l.starts_with("i'll wait") || l.starts_with("i'll hold off")) && !l.contains("already")
+                    }) {
+                        let label = "Hold the question";
+                        let wire = json!({"act":"respond","original":draft,"line":line});
+                        let text = format!("Open scene: {wire}");
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())};
+                        if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
+                            &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
+                            };
+                        }
+                    }
+                }
+            }
             if let (Some(task), Some(role)) = (&scene.recipient_cue, &scene.division) {
                 let label = "Follow through";
                 for instruction in ["Say what you did in your own voice.", "Use I followed by the past tense of the verb and its exact object."] {

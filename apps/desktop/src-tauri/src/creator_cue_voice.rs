@@ -154,20 +154,20 @@ fn preference(
     }
     let a = alternatives.replace(" my ", " your ");
     let b = right.replace(" my ", " your ");
-    let prompt=format!("You are {speaker}. I {}. {}? Choose one option. Give one short reason based on what you saw. Speak to me directly.",motion.replace("your ","my "),question);
-    let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:90,schema:Some(json!({
-        "type":"object","properties":{"choice":{"type":"string","enum":[a,b]},"reason":{"type":"string","maxLength":116}},
-        "required":["choice","reason"],"additionalProperties":false
-    }))}).ok()?;
+    let prompt=format!("You're {speaker}. Your friend just performed this gesture: {motion}. Your friend asks: {}. Pick your preference.",json!(question));
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 55,
+        schema: Some(json!({
+            "type":"object","properties":{"choice":{"type":"string","enum":[a,b]}},
+            "required":["choice"],"additionalProperties":false
+        })),
+    })
+    .ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
     let selected = data["choice"].as_str()?;
-    let reason = data["reason"].as_str()?.trim();
-    if (selected != a && selected != b)
-        || reason.len() < 7
-        || reason.chars().count() > 109
-        || reason.contains(['*', '"', '[', ']', ':', '?'])
-        || reason.chars().any(char::is_control)
-    {
+    if selected != a && selected != b {
         return None;
     }
     let pick = if lower.starts_with("would you ") {
@@ -176,11 +176,11 @@ fn preference(
         let mut letters = selected.chars();
         format!("{}{}", letters.next()?.to_uppercase(), letters.as_str())
     };
-    let mut line = format!("{pick}. {reason}");
-    if !line.ends_with(['.', '!']) {
-        line.push('.')
-    }
-    Some(line)
+    let reason=speak("reason",format!("As {speaker}, you chose {} after seeing your friend {}. Give them a short reason for this choice in one vivid sentence. Refer to the gesture. Twelve words or less.",json!(selected),motion.replace("your ","their ")),generate);
+    Some(match reason {
+        Some(line) if !line.eq_ignore_ascii_case(&format!("{pick}.")) => format!("{pick}. {line}"),
+        _ => format!("{pick}."),
+    })
 }
 
 // Give the model a concrete conversational task instead of treating an
@@ -189,6 +189,7 @@ fn react_to_move(
     speaker: &str,
     style: &str,
     room: &str,
+    prior: Option<&str>,
     cue: &ExpressiveCue,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
@@ -255,7 +256,8 @@ fn react_to_move(
             .map(|w| w.trim_end_matches('s').to_owned())
             .collect::<Vec<_>>()
     };
-    let anchors = words(&format!("{motion} {stage}"));
+    let earlier = prior.filter(|_| practical).unwrap_or("");
+    let anchors = words(&format!("{motion} {stage} {earlier}"));
     let relevant = |reply: &String| {
         let lower = reply.to_lowercase().replace('’', "'");
         ![
@@ -280,6 +282,9 @@ fn react_to_move(
             "your own perspective",
             "i see through",
             "i just saw",
+            "could that",
+            "does that",
+            "the visitor",
             "i'd start by",
             "i think you",
         ]
@@ -299,7 +304,9 @@ fn react_to_move(
                 || (question.contains("next") && lower.starts_with("i'd")))
     };
     let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
-    let line = if choice || practical {
+    let line = if practical && !earlier.is_empty() {
+        speak("test",format!("Your partner is at {room}. Earlier: {earlier}. Now: {evidence} They ask: {}. Suggest how the two actions could work together. Name a detail from each. Address them directly.",json!(question)),generate).filter(relevant)
+    } else if choice || practical {
         speak(
             "opinion",
             format!(
@@ -351,6 +358,7 @@ fn react_to_move(
 pub(super) fn respond(
     speaker: &str,
     room: &str,
+    prior: Option<&str>,
     style: &str,
     cue: &ExpressiveCue,
     draft: &str,
@@ -365,7 +373,8 @@ pub(super) fn respond(
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
     if image.is_empty() && matches!(cue.reply, CueReply::React | CueReply::Remember) {
-        return react_to_move(speaker, style, room, cue, draft, &mut generate).map(|s| respond(&s));
+        return react_to_move(speaker, style, room, prior, cue, draft, &mut generate)
+            .map(|s| respond(&s));
     }
     if let Some(invitation) = cue.invitation(draft) {
         // Addressing someone by name shouldn't make them sing their own

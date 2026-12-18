@@ -672,7 +672,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 .is_none_or(|p| !p.runs_trial && !p.practical))
             {
                 let label="Respond to the performance";
-                if let Some(text)=cue_voice::respond(&scene.speaker,&scene.here,&scene.disposition,cue,&draft,|r|attempt.generate(r)) {
+                if let Some(text)=cue_voice::respond(&scene.speaker,&scene.here,scene.last_shared_movement.as_deref(),&scene.disposition,cue,&draft,|r|attempt.generate(r)) {
                     let interpretation=locallore::contracts::DialogueInterpretation {
                         original:draft.clone(),label:label.into(),model_profile:Some(profile.clone()),
                     };

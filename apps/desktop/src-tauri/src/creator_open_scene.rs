@@ -1476,8 +1476,27 @@ pub(super) fn assess_attempt(
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})),
         max_tokens: 85,
     }).ok()?;
-    let line = spoken_line(&raw, draft, scene)?;
-    if scene.assigns_self_as_other(&line) { return None; }
+    // Echo detection against the whole turn misses a verbatim question
+    // after an action. Retry just the judgment without changing the act.
+    let responds = |line: &String| {
+        let lower = line.to_lowercase();
+        !scene.assigns_self_as_other(line)
+            && !lower.contains(&question.trim().to_lowercase())
+            && !lower.contains("the friend ")
+    };
+    let line = spoken_line(&raw, draft, scene).filter(responds).or_else(|| {
+        if tentative { return None; }
+        let action = lead.trim().split_whitespace().skip(1)
+            .map(|word| if word.eq_ignore_ascii_case("my") { "their" } else { word })
+            .collect::<Vec<_>>().join(" ");
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("You are {}. A friend just did this: {action}. Your friend asks: {}? Give them your practical recommendation in English. Use 15 words. Include a reason or condition.", scene.speaker, question.trim()),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
+            max_tokens: 85,
+        }).ok()?;
+        spoken_line(&raw, draft, scene).filter(responds)
+    })?;
     let act = if tentative { Act::Respond } else { Act::Observe };
     let wire = json!({"act":act,"original":draft,"basis":draft,"line":line});
     Some((format!("Open scene: {wire}"), act.effect()))

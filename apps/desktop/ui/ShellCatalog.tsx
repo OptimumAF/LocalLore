@@ -667,6 +667,7 @@ export function Discover({
     opening: boolean;
 }) {
     const { playStyle, genre, language, source, alphabetical } = options;
+    const [expanded, setExpanded] = useState(false);
     const searchInput = useRef<HTMLInputElement>(null);
     const filterTitles = [featuredStory, ...shelfTitles,
         ...titles.filter((title) => !title.id.startsWith("cast-"))];
@@ -678,6 +679,7 @@ export function Discover({
     const searching = words.length > 0;
     const browsingResults =
         searching || !!activeStyle || !!genre || !!language || source !== "all" || alphabetical;
+    const optionCount = [activeStyle, genre, language, source !== "all", alphabetical].filter(Boolean).length;
     const sourceLabel =
         source === "included"
             ? "Included with LocalLore"
@@ -845,7 +847,7 @@ export function Discover({
                     inputRef={searchInput}
                 />
             </header>
-            <div className="shell-library-browse">
+            <div className="shell-library-browse discover-browse">
                 <FilterTabs<CatalogFilter>
                     name="Discover categories"
                     choices={[
@@ -856,46 +858,57 @@ export function Discover({
                     current={filter}
                     onChange={onFilter}
                 />
-                {filter !== "characters" && (
+                <button
+                    type="button"
+                    className="discover-filter-toggle"
+                    aria-controls="discover-options"
+                    aria-expanded={expanded}
+                    onClick={() => setExpanded(!expanded)}
+                >
+                    Filters{optionCount > 0 && ` (${optionCount})`}
+                </button>
+                <div id="discover-options" className="discover-options">
+                    {filter !== "characters" && (
+                        <label>
+                            Play style{" "}
+                            <select
+                                value={playStyle}
+                                onChange={(event) => onOptionsChange({ playStyle: event.target.value })}
+                            >
+                                <option value="">All play styles</option>
+                                <option>Narrative</option>
+                                <option>Progression</option>
+                                <option>Relationships</option>
+                            </select>
+                        </label>
+                    )}
+                    <PublicationPickers titles={filterTitles} options={options} onChange={onOptionsChange} />
                     <label>
-                        Play style{" "}
+                        Title source{" "}
                         <select
-                            value={playStyle}
-                            onChange={(event) => onOptionsChange({ playStyle: event.target.value })}
+                            value={source}
+                            onChange={(event) =>
+                                onOptionsChange({ source: event.target.value as CatalogSource })
+                            }
                         >
-                            <option value="">All play styles</option>
-                            <option>Narrative</option>
-                            <option>Progression</option>
-                            <option>Relationships</option>
+                            <option value="all">All sources</option>
+                            <option value="included">Included with LocalLore</option>
+                            <option value="local">Added to My Titles</option>
                         </select>
                     </label>
-                )}
-                <PublicationPickers titles={filterTitles} options={options} onChange={onOptionsChange} />
-                <label>
-                    Title source{" "}
-                    <select
-                        value={source}
-                        onChange={(event) =>
-                            onOptionsChange({ source: event.target.value as CatalogSource })
-                        }
-                    >
-                        <option value="all">All sources</option>
-                        <option value="included">Included with LocalLore</option>
-                        <option value="local">Added to My Titles</option>
-                    </select>
-                </label>
-                <label>
-                    Title order{" "}
-                    <select
-                        value={alphabetical ? "alphabetical" : "default"}
-                        onChange={(event) =>
-                            onOptionsChange({ alphabetical: event.target.value === "alphabetical" })
-                        }
-                    >
-                        <option value="default">Default order</option>
-                        <option value="alphabetical">Title A–Z</option>
-                    </select>
-                </label>
+                    <label>
+                        Title order{" "}
+                        <select
+                            value={alphabetical ? "alphabetical" : "default"}
+                            onChange={(event) =>
+                                onOptionsChange({ alphabetical: event.target.value === "alphabetical" })
+                            }
+                        >
+                            <option value="default">Default order</option>
+                            <option value="alphabetical">Title A–Z</option>
+                        </select>
+                    </label>
+                </div>
             </div>
             <div className="sr-only" role="status">
                 {browsingResults && resultCount > 0 &&
@@ -916,9 +929,10 @@ export function Discover({
                 >
                     <Cover image={titleCover(feature)} title={feature.title} />
                     <div className="shell-feature-copy">
-                        <small>Featured story</small>
+                        <small>{latest ? "Featured story" : "Recommended first story"}</small>
                         <h2 id="shell-feature-title">{feature.title}</h2>
                         <p>{feature.description}</p>
+                        {!latest && <div className="discover-start-hint">Describe what you do or say in your own words.</div>}
                         <div className="shell-actions">
                             <button
                                 className="shell-primary"

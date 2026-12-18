@@ -36,9 +36,6 @@ fn speak(
             "your turn",
             "the performer",
             "the visitor",
-            "my fingers",
-            "my wrist",
-            "my sleeve",
             "i tapped",
             "you have to",
             "i remember you",
@@ -129,8 +126,254 @@ fn voice_effect(
     })
 }
 
+// Only resolve a spoken preference. A reply here never performs the
+// requested action, allocates equipment or binds either participant.
+fn preference(
+    speaker: &str,
+    motion: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = question.trim_end_matches('?');
+    let lower = question.to_ascii_lowercase();
+    let (left, right) = lower.split_once(" or ")?;
+    let alternatives = left
+        .strip_prefix("would you ")
+        .or_else(|| left.strip_prefix("should i "))
+        .or_else(|| left.rsplit_once(" as ").map(|(_, s)| s))
+        .or_else(|| left.strip_prefix("is it "))?;
+    if [alternatives, right]
+        .iter()
+        .any(|s| s.trim().is_empty() || s.len() > 55 || s.contains(['"', ':', '?', '*']))
+        || right.contains(" or ")
+    {
+        return None;
+    }
+    let a = alternatives.replace(" my ", " your ");
+    let b = right.replace(" my ", " your ");
+    let prompt=format!("You're {speaker}. Your friend just performed this gesture: {motion}. Your friend asks: {}. Pick your preference.",json!(question));
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 55,
+        schema: Some(json!({
+            "type":"object","properties":{"choice":{"type":"string","enum":[a,b]}},
+            "required":["choice"],"additionalProperties":false
+        })),
+    })
+    .ok()?;
+    let data: Value = serde_json::from_str(&raw).ok()?;
+    let selected = data["choice"].as_str()?;
+    if selected != a && selected != b {
+        return None;
+    }
+    let pick = if lower.starts_with("would you ") {
+        format!("I'd {selected}")
+    } else {
+        let mut letters = selected.chars();
+        format!("{}{}", letters.next()?.to_uppercase(), letters.as_str())
+    };
+    // A reason is optional. The voice may explain its opinion, never narrate
+    // the next action or swap the speaker and the performer.
+    let prompt = format!(
+        "My movement: I {}. My question: {}. Your answer: {pick}. Explain to me why in one short sentence. Speak directly to me. No names or stage directions.",
+        motion.replace("your ", "my "), json!(question)
+    );
+    let reason = speak("reason", prompt, generate).filter(|line| {
+        let lower = line.to_lowercase();
+        !line.eq_ignore_ascii_case(&format!("{pick}."))
+            && !speaker.split_whitespace().any(|name| {
+                lower
+                    .split_whitespace()
+                    .any(|w| w.eq_ignore_ascii_case(name))
+            })
+            && !lower.split_whitespace().any(|w| {
+                matches!(
+                    w,
+                    "he" | "she" | "his" | "her" | "friend" | "they" | "their"
+                )
+            })
+            && !lower.starts_with("i ")
+    });
+    Some(match reason {
+        Some(line) => format!("{pick}. {line}"),
+        None => format!("{pick}."),
+    })
+}
+
+// Give the model a concrete conversational task instead of treating an
+// unfamiliar action as a writing prompt. The witnessed part is not sampled.
+fn react_to_move(
+    speaker: &str,
+    style: &str,
+    room: &str,
+    prior: Option<&str>,
+    cue: &ExpressiveCue,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let motion = &cue.motion;
+    let evidence = format!("I saw you {motion}.");
+    let question = draft.rsplit(['.', '!', ';', '\n']).next()?.trim();
+    let question = question
+        .split_once(',')
+        .filter(|(name, _)| {
+            speaker
+                .split_whitespace()
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case(name.trim()))
+        })
+        .map_or(question, |(_, q)| q.trim());
+    let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
+    if cue.reply == CueReply::Remember {
+        let prompt=format!("You're {speaker}. {evidence} Ask your friend a question about this specific gesture, such as what it meant to them. Only ask about the gesture.");
+        let follow = free_voice::follow(speaker, "", motion, &prompt, generate)?;
+        return Some(format!("{evidence} {follow}"));
+    }
+    let choice = question.contains(" or ");
+    if choice {
+        if let Some(opinion) = preference(speaker, motion, question, generate) {
+            return Some(format!("{stage} {opinion}").trim().into());
+        }
+    }
+    let practical = question.to_lowercase().split_whitespace().any(|w| {
+        matches!(
+            w,
+            "tell"
+                | "reveal"
+                | "prove"
+                | "establish"
+                | "learn"
+                | "test"
+                | "compare"
+                | "demonstrate"
+        )
+    });
+    let task = if choice {
+        "Choose between those options with a concrete reason. Start with I'd and include because."
+    } else if practical {
+        "Explain what could be different between attempts. Name the specific thing to compare. Suggest a simple test without reporting an outcome."
+    } else if question.to_lowercase().contains("next") {
+        "Invent a DIFFERENT movement in response to what they did. Describe the next action you'd like to try, starting with I'd."
+    } else {
+        "What could this gesture reveal or suggest? Give a specific possible interpretation in direct reply."
+    };
+    let words = |s: &str| {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| {
+                w.len() >= 3
+                    && ![
+                        "the", "and", "you", "your", "with", "that", "this", "what", "which",
+                        "then", "would", "just", "could", "should", "before", "about", "more",
+                        "think", "when", "have", "make", "there", "next", "into", "from", "one",
+                        "let", "how",
+                    ]
+                    .contains(w)
+            })
+            .map(|w| w.trim_end_matches('s').to_owned())
+            .collect::<Vec<_>>()
+    };
+    let earlier = prior.filter(|_| practical).unwrap_or("");
+    let anchors = words(&format!("{motion} {stage} {earlier} {question}"));
+    let relevant = |reply: &String| {
+        let lower = reply.to_lowercase().replace('’', "'");
+        ![
+            "how about this line",
+            "as an ai",
+            "the player",
+            "the character",
+            "i can't see",
+            "i cannot see",
+            "i didn't see",
+            "i suggest you rephrase",
+            "i'm not sure if i should",
+            "my movement",
+            "your intention is",
+            "you're trying",
+            "you were trying",
+            "as a language",
+            "my gesture",
+            "communicate effectively",
+            "i'm looking",
+            "your own perspective",
+            "i see through",
+            "i just saw",
+            "could that",
+            "does that",
+            "the visitor",
+        ]
+        .iter()
+        .any(|p| lower.contains(p))
+            && reply.split_whitespace().count() >= 5
+            && reply.chars().count() <= 148
+            && (!choice
+                || lower.contains("because")
+                || lower.contains("so ")
+                || lower.contains(" to "))
+            && !words(motion)
+                .windows(3)
+                .any(|triple| words(reply).windows(3).any(|w| w == triple))
+            && (words(reply).iter().any(|w| anchors.contains(w))
+                || choice && lower.starts_with("i'd")
+                || (question.contains("next") && lower.starts_with("i'd")))
+    };
+    let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
+    let line = if practical && !earlier.is_empty() {
+        speak("test",format!("Your partner is at {room}. Earlier: {earlier}. Now: {evidence} They ask: {}. Suggest how the two actions could work together. Name a detail from each. Address them directly.",json!(question)),generate).filter(relevant)
+    } else if choice || practical {
+        speak(
+            "opinion",
+            format!(
+                "{} I ask: {}. {task} Answer me in one short sentence.",
+                draft.split(['.', '!']).next()?,
+                json!(question)
+            ),
+            generate,
+        )
+        .filter(relevant)
+    } else {
+        None
+    }
+    .or_else(|| speak("answer", prompt, generate).filter(relevant))
+    .or_else(|| {
+        speak(
+            "reply",
+            format!(
+                "{} My question: {}. {task} Respond to me with one concrete idea in 12 words.",
+                draft.split(['.', '!']).next()?,
+                json!(question)
+            ),
+            generate,
+        )
+        .filter(relevant)
+    })
+    .or_else(|| {
+        free_voice::draft(
+            speaker,
+            &evidence,
+            question,
+            &format!("{task} Start with a detail about what you saw. One sentence."),
+            generate,
+        )
+        .filter(relevant)
+    })
+    .or_else(|| {
+        free_voice::follow(
+            speaker,
+            style,
+            &evidence,
+            "Ask what they hoped to learn about a specific detail of the movement.",
+            generate,
+        )
+    })?;
+    Some(format!("{stage} {line}").trim().into())
+}
+
 pub(super) fn respond(
     speaker: &str,
+    room: &str,
+    prior: Option<&str>,
     style: &str,
     cue: &ExpressiveCue,
     draft: &str,
@@ -144,6 +387,10 @@ pub(super) fn respond(
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
+    if image.is_empty() && matches!(cue.reply, CueReply::React | CueReply::Remember) {
+        return react_to_move(speaker, style, room, prior, cue, draft, &mut generate)
+            .map(|s| respond(&s));
+    }
     if let Some(invitation) = cue.invitation(draft) {
         // Addressing someone by name shouldn't make them sing their own
         // name back. Keep the exact address in the interpreted turn.

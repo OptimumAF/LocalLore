@@ -60,7 +60,7 @@ impl ExpressiveCue {
     /// A player can invite the listener to contribute in the same breath.
     /// Authorize a spoken contribution only, never a physical task or loan.
     pub fn invitation<'a>(&self, draft: &'a str) -> Option<&'a str> {
-        if self.reply != CueReply::React {
+        if self.reply != CueReply::React || self.image.is_empty() {
             return None;
         }
         let (_, rest) = draft.rsplit_once(self.image.as_str())?;
@@ -128,7 +128,141 @@ impl ExpressiveCue {
     }
 }
 
+// Match a witness's description at either the general or specific level.
+// A hand can refer to a palm. A question about a thumb cannot identify a wrist.
+fn refers_to(part: &str, observed: &str) -> bool {
+    let asked = part.trim_end_matches('s');
+    let seen = observed.trim_end_matches('s');
+    asked == seen
+        || matches!(
+            (asked, seen),
+            (
+                "hand",
+                "palm" | "finger" | "fingertip" | "thumb" | "knuckle" | "fist" | "nail"
+            ) | ("finger", "fingertip" | "knuckle" | "nail")
+                | ("arm", "forearm" | "elbow" | "sleeve")
+                | ("foot" | "feet", "heel" | "toe" | "foot" | "feet")
+        )
+}
+
+fn motion_part(w: &str) -> bool {
+    body(w)
+        || [
+            "eye",
+            "fist",
+            "pupil",
+            "forehead",
+            "brow",
+            "head",
+            "fingerpad",
+            "forearm",
+            "palm",
+            "forefinger",
+            "torso",
+            "nose",
+            "pinky",
+            "teeth",
+            "chest",
+            "ankle",
+            "eyelid",
+            "eyebrow",
+            "ear",
+            "neck",
+            "waist",
+            "hip",
+        ]
+        .contains(&w.trim_end_matches('s'))
+}
+
+fn movement_clause(action: &str) -> bool {
+    let Some(verb) = tokens(action).next() else {
+        return false;
+    };
+    let air = action.contains("in the air")
+        || action.contains("in midair")
+        || action.contains("in mid-air");
+    // Leave plans, claims and actions involving someone else's authority
+    // to the ordinary intent resolver. This path has no object effects.
+    let mental = [
+        "am", "have", "see", "watch", "feel", "hear", "like", "think", "know", "guess", "wonder",
+        "remember", "need", "say", "tell", "want", "hope", "wish", "ask", "mean", "imagine",
+        "pretend", "plan", "offer", "agree", "promise", "try", "refuse", "expect", "saw", "had",
+        "dream", "forget", "decide", "love", "hate",
+    ];
+    let other = [
+        "if", "unless", "not", "never", "would", "should", "could", "can", "will", "might", "did",
+        "without", "before", "after", "you", "your", "his", "hers", "her", "their", "him", "she",
+        "he", "they", "we", "our", "borrow", "lend", "handed", "give", "take", "return", "buy",
+        "offer", "trade", "release", "drop", "keep", "steal", "hold", "ask", "tell", "sign",
+        "teach", "learn", "spend", "pay", "cast", "use", "accept", "agree", "unlock", "break",
+        "cut", "hurt", "hit", "punch", "kill", "leave", "enter", "promise", "prove", "win",
+        "claim", "read", "check", "inspect", "measure",
+    ];
+    let plural_self = action
+        .split_once(" them ")
+        .is_some_and(|(before, _)| tokens(before).any(|s| s.ends_with('s') && motion_part(s)));
+    (!tokens(action).any(|w| w == "them") || plural_self)
+        && !verb.ends_with("ed")
+        && !mental.contains(&verb)
+        && !tokens(action).any(|w| other.contains(&w))
+        && (tokens(action).any(motion_part) || air)
+}
+
+// A comparison is optional. Separate the performed clause from the
+// question, retaining the player's own words for unusual movements.
+// Never infer a new prop, change to an object, or another person's action.
+fn unscripted(draft: &str) -> Option<(&str, ExpressiveCue)> {
+    let text = draft.trim();
+    let lower = text.to_ascii_lowercase();
+    let start = lower
+        .rmatch_indices("i ")
+        .find(|(at, _)| *at == 0 || lower[..*at].trim_end().ends_with(['.', '!', ';']))?
+        .0;
+    let prefix =
+        text[..start].trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ';'));
+    let acted = &lower[start + 2..];
+    let end = acted.find(['.', '!', ';', '\n'])?;
+    let action = acted[..end].trim();
+    let rest = acted[end + 1..].trim();
+    if !rest.ends_with('?')
+        || rest.contains(['.', '!', '\n'])
+        || action.len() > 130
+        || !action
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ',' | ' ' | '-'))
+    {
+        return None;
+    }
+    if !movement_clause(action) {
+        return None;
+    }
+    let motion = action
+        .split_whitespace()
+        .map(|s| match s {
+            "my" => "your",
+            "myself" => "yourself",
+            "me" => "you",
+            _ => s,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some((
+        prefix,
+        ExpressiveCue {
+            reply: CueReply::React,
+            motion,
+            image: String::new(),
+            recalled: None,
+            stage: None,
+        },
+    ))
+}
+
 fn performance(draft: &str) -> Option<(&str, ExpressiveCue)> {
+    compared(draft).or_else(|| unscripted(draft))
+}
+
+fn compared(draft: &str) -> Option<(&str, ExpressiveCue)> {
     let text = draft.trim();
     let lower = text.to_ascii_lowercase();
     let (at, join) = [
@@ -499,8 +633,12 @@ impl Engine {
             }
         }
         if !lower.trim_end().ends_with('?')
-            || !tokens(&lower)
-                .any(|w| matches!(w, "what" | "how" | "remember" | "recall" | "describe"))
+            || !tokens(&lower).any(|w| {
+                matches!(
+                    w,
+                    "what" | "how" | "which" | "remember" | "recall" | "describe"
+                )
+            })
             || tokens(&lower).any(|w| {
                 matches!(
                     w,
@@ -510,7 +648,7 @@ impl Engine {
         {
             return None;
         }
-        let specific = tokens(&lower).any(body);
+        let specific = tokens(&lower).any(motion_part);
         if !specific
             && !tokens(&lower).any(|w| {
                 matches!(
@@ -524,6 +662,13 @@ impl Engine {
                         | "miming"
                         | "resemble"
                         | "remind"
+                        | "shape"
+                        | "move"
+                        | "movement"
+                        | "action"
+                        | "motion"
+                        | "pattern"
+                        | "pause"
                 )
             })
         {
@@ -550,10 +695,16 @@ impl Engine {
                 let original = parse(wire).ok()?;
                 let (_, mut cue) = performance(&original.original)?;
                 if specific
-                    && !tokens(&lower).filter(|w| body(w)).any(|term| {
-                        tokens(&cue.motion)
-                            .any(|w| w.trim_end_matches('s') == term.trim_end_matches('s'))
-                    })
+                    && !tokens(&lower)
+                        .filter(|w| motion_part(w))
+                        .any(|term| tokens(&cue.motion).any(|w| refers_to(term, w)))
+                {
+                    continue;
+                }
+                if cue.image.is_empty()
+                    && !specific
+                    && !tokens(&lower)
+                        .any(|w| matches!(w, "i" | "me" | "my" | "gesture" | "movement" | "motion"))
                 {
                     continue;
                 }
@@ -627,7 +778,11 @@ pub(super) fn accept(
         turn.record(CreatorGameplayKind::Lead, DISCUSSION, line, source, None);
     } else {
         turn.input_kind = CreatorInputKind::Mixed;
-        let detail = format!("You {} to suggest {}.", cue.motion, cue.image);
+        let detail = if cue.image.is_empty() {
+            format!("You {}.", cue.motion)
+        } else {
+            format!("You {} to suggest {}.", cue.motion, cue.image)
+        };
         turn.record(CreatorGameplayKind::Performed, CUE, &detail, source, None);
         turn.effects.last_mut().ok_or(Error::Rule)?.demonstration =
             Some(format!("you {}", cue.motion));

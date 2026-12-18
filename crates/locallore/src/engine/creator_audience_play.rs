@@ -269,7 +269,7 @@ impl Engine {
         let play = words.get(1).is_some_and(|verb| {
             [
                 "guide", "move", "steer", "lead", "send", "take", "follow", "play", "turn",
-                "float", "sail", "carry", "nudge", "swim",
+                "float", "sail", "carry", "nudge", "swim", "walk", "glide", "escort", "usher", "drift",
             ]
             .contains(&verb.as_str())
         }) && draft.trim_start().to_ascii_lowercase().starts_with("i ")

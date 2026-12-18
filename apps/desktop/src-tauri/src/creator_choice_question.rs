@@ -747,6 +747,7 @@ pub(super) fn answer(
     // purpose clause contains a decision verb. Keep ownership and
     // permission questions in their own paths.
     let advice = question
+        && !draft.trim_end_matches(['?', ' ']).contains(['.', '!', '?'])
         && tokens.windows(3).any(|w| {
             w[0] == "how" && matches!(w[1], "can" | "could" | "might")
                 && matches!(w[2], "we" | "i")
@@ -824,11 +825,15 @@ pub(super) fn answer(
             // Preserve the surrounding clause for matched objects. A short
             // prompt keeps other characters' dialogue from becoming instructions.
             let setting = setting.unwrap_or_default();
+            let topic = normalized.trim_end_matches('?').rsplit(['.', '!', '?']).next()?
+                .to_lowercase();
+            let topic = topic.split(|c: char| !c.is_alphanumeric()).collect::<Vec<_>>();
             let relevant = setting.split_inclusive(['.', '!', '?'])
                 .filter(|line| line.split(|c: char| !c.is_alphanumeric()).any(|term| {
                     let word = term.to_lowercase();
-                    word.len() > 3 && has(&word) && !matches!(word.as_str(),
-                        "would" | "could" | "like" | "this" | "that" | "with" | "want" | "have" | "which" | "what" | "about" | "your")
+                    word.len() > 3 && topic.contains(&word.as_str()) && !matches!(word.as_str(),
+                        "would" | "could" | "like" | "this" | "that" | "with" | "want" | "have" | "which" | "what" | "about" | "your"
+                        | "here" | "already" | "where" | "should" | "help" | "rather")
                 }))
                 .take(2)
                 .collect::<String>();

@@ -9,10 +9,22 @@ fn speak(
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let raw=generate(Generation{
-        role: Role::Narrator,prompt,max_tokens:84,
-        schema:Some(json!({"type":"object","properties":{(field):{"type":"string","pattern":r"^[^?\n]{7,192}[.!]$"}},"required":[field],"additionalProperties":false})),
-    }).ok()?;
+    // Bound a practical suggestion to one spoken sentence. A long list can
+    // otherwise hit the token limit before the model closes its object.
+    let pattern = match field {
+        "suggestion" | "comparison" => r"^[A-Za-z][a-zA-Z ,’'-]{12,99}[.!]$",
+        _ => r"^[^?\n]{7,192}[.!]$",
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 84,
+        schema: Some(json!({
+            "type":"object","properties":{(field):{"type":"string","pattern":pattern}},
+            "required":[field],"additionalProperties":false
+        })),
+    })
+    .ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
     let line = data[field]
         .as_str()?
@@ -330,14 +342,14 @@ fn react_to_move(
         // Use the prior demonstration visible to this audience. A proposal
         // for a comparison is neither a finding nor another performed move.
         let prompt = format!(
-            "First, {earlier}. Now you {motion}. You ask me: {}. Suggest one short experiment combining the two movements. Tell me exactly what to watch for. Just one practical sentence, beginning with Try.",
+            "While you {motion}, repeat this earlier test: {earlier}. You ask me: {}. Give a practical tip for comparing the two. Begin with Watch or Try. Ten words.",
             json!(question)
         );
         speak("suggestion", prompt, generate)
             .filter(relevant)
             .or_else(|| {
                 let prompt = format!(
-                    "A friend asks {}. They just did this: {motion}. Before that: {earlier}. Name one visible difference to look for between attempts. Include one detail from each action. Under 18 words.",
+                    "Answer {}. If you {motion} while {earlier}, what could change? One sentence. Begin with Look for.",
                     json!(question)
                 );
                 speak("comparison", prompt, generate).filter(relevant)

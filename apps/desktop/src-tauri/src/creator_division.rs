@@ -1362,6 +1362,24 @@ pub(super) fn inspection_completion(scene: &WayfindingScene, draft: &str) -> Opt
     ))
 }
 
+pub(super) fn consider(
+    speaker: &str,
+    performer: &str,
+    task: &str,
+    player: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt = format!("You are {speaker}. The player says {}. Give one practical reason why the plan for {performer} to {task} while the player would {player} might work or be difficult. Nothing has happened. No one has agreed. Speak in one short sentence.",json!(draft));
+    utter(prompt, &mut generate).filter(|line| {
+        let lower = line.to_lowercase().replace('’', "'");
+        !["agreed", "said yes", "has decided", "i'll", "i will", "we'll", "we will"]
+            .iter().any(|w| lower.contains(w))
+            && (shares_subject(line, task) || shares_subject(line, player)
+                || lower.contains(&performer.to_lowercase()))
+    })
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
@@ -1694,7 +1712,12 @@ pub(super) fn interpret(
             None
         };
         let subject = spoken_subject.as_deref().unwrap_or(subject);
-        let prompt = if next == "carry" && !plain {
+        let personal_request = next == "carry" && !plain
+            && own_task.is_some_and(|task| task.starts_with("ask ") && task.contains(" to "))
+            && opening == "Would you";
+        let prompt = if personal_request {
+            format!("You are asking someone else to do a job. Put this exact task after 'Would you' and add a question mark: {}. One simple question, no extra tasks.", json!(subject))
+        } else if next == "carry" && !plain {
             if retry == 0 {
                 format!("Dialogue-writing exercise. Write a short natural spoken question about {:?} using the opening {:?}. Speak directly to the person who can answer. Output the whole question and end with a question mark.",subject,opening)
             } else {
@@ -1735,6 +1758,16 @@ pub(super) fn interpret(
         let Some(line) = line else {
             continue;
         };
+        if personal_request {
+            let lower = line.to_lowercase();
+            if !["would you ", "will you ", "could you ", "can you "].iter()
+                .any(|prefix| lower.strip_prefix(prefix).is_some_and(|tail| {
+                    tail.trim_start_matches("please ").starts_with(&subject.to_lowercase())
+                }))
+            {
+                continue;
+            }
+        }
         if next == "carry" && !plain && (!line.ends_with('?') || !shares_subject(&line, subject)) {
             continue;
         }

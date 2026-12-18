@@ -813,16 +813,16 @@ pub(super) fn answer(
             // Only use the setting visible to this speaker and audience.
             let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref());
             format!(
-                "At the start you saw {}. Recent shared words: {}. Suggest one small action using the materials in that scene. Keep their real nature. Name the thing to use. Speak directly to the visitor.",
+                "Scene: {}. Recent conversation: {}.",
                 json!(setting), json!(scene.recent.iter().rev().take(2).collect::<Vec<_>>())
             )
         };
         let prompt = if alternatives.is_some() {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} The visitor asks {}. Answer in your own words with what you'd like them to try, in one short sentence. Nobody has acted yet.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {} at {}. {} {} Someone asks you: {}. Reply with one short practical suggestion using the objects in this scene. Start with an action you want them to try.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
         };
-        let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:82,schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd |I |We could |Let's |How about )[A-Za-z][^.!?\n]{3,105}[.!?]$"}},"required":["text"]}))}).ok();
+        let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:82,schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd |I (want |would |prefer |haven't |need |can't decide |think I'd )|We could |Let's |How about )[A-Za-z][^.!?\n]{3,105}[.!?]$"}},"required":["text"]}))}).ok();
         let line = raw
             .as_deref()
             .and_then(|r| spoken_question::spoken_reply(r, draft, &scene.speaker))

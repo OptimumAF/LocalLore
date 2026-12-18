@@ -1903,38 +1903,41 @@ pub(super) fn answer_hypothetical(
     // A revised proposal often refers to something in the last answer.
     // The speaker and all listeners must share this context. Earlier ideas
     // are alternatives, not evidence that any of them were carried out.
-    let exchange = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
-    let prompt = if !exchange.is_empty() && trip.is_empty() {
+    let exchange = scene.recent.iter().rev().take(3).collect::<Vec<_>>();
+    let revised = (!exchange.is_empty() && trip.is_empty()).then(|| {
         format!(
             "You are {}. {} In your last exchange (most recent first): {}. The visitor now asks {}. What difference would this new idea make? Give one practical consequence, reason or reservation. No one has acted. Speak directly in one short sentence, without repeating the question.",
             scene.speaker, scene.disposition, json!(exchange), json!(draft),
         )
-    } else { format!(
+    });
+    let situated = || format!(
         "You are {}, at {}. {}\nWhat you can see: {}. {trip}\nThe visitor asks about an action that hasn't happened: {}. Give one practical possibility or limitation in character. Answer using could, might, or would. Do not assign work, agree to a task, or say that anyone did it. Answer in one brief sentence.",
         scene.speaker, scene.here, scene.disposition, json!(scene.evidence), json!(draft),
-    ) };
-    let raw = generate(request(
-        Role::Narrator,
-        prompt,
-        json!({"text":{"type":"string","pattern":r"^(I|We|You|They|That|It) (could|might|would) [^.!?\n]{6,133}[.]$"}}),
-        &["text"],
-    ))
-    .ok()?;
-    let line = spoken_reply(&raw, draft, &scene.speaker)?;
-    let lower = line.to_lowercase();
-    if scene.unsupported_object(draft, &line).is_some()
-        || !lower
-            .split_whitespace()
-            .any(|word| matches!(word, "could" | "might" | "would"))
-        || lower.contains("i will")
-        || lower.contains("i'll")
-    {
-        return None;
+    );
+    // Reconsider with scene facts instead of guessing a missing reference.
+    // A rejected wording does not by itself make the player's intent ambiguous.
+    for prompt in revised.into_iter().chain(std::iter::once_with(situated)) {
+        let raw = generate(request(
+            Role::Narrator,
+            prompt,
+            json!({"text":{"type":"string","pattern":r"^(I|We|You|They|That|It) (could|might|would) [^.!?\n]{6,133}[.]$"}}),
+            &["text"],
+        )).ok()?;
+        let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
+        let lower = line.to_lowercase();
+        if scene.unsupported_object(draft, &line).is_some()
+            || !lower.split_whitespace().any(|word| matches!(word, "could" | "might" | "would"))
+            || lower.contains("i will") || lower.contains("i'll")
+        {
+            continue;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        let text = format!("Open scene: {wire}");
+        if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+            return Some((text, "Consider what might happen"));
+        }
     }
-    let wire = json!({"act":"respond","original":draft,"line":line});
-    let text = format!("Open scene: {wire}");
-    (text.len() <= locallore::contracts::MAX_TEXT_BYTES)
-        .then_some((text, "Consider what might happen"))
+    None
 }
 
 pub(super) fn recount_contact(

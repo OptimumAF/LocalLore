@@ -1891,7 +1891,10 @@ fn placement_matches(known: &str, asked: &str) -> bool {
     else {
         return false;
     };
-    relation == asked_relation && placement_phrase_matches(known, asked)
+    // Both relations describe adjacency. Keep containment, height and
+    // direction distinct, and still require one unique matching source.
+    (relation == asked_relation || matches!((relation, asked_relation), ("by", "beside") | ("beside", "by")))
+        && placement_phrase_matches(known, asked)
 }
 
 fn placement_actor_matches(known: &str, asked: &str) -> bool {

@@ -405,6 +405,33 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     let role = scene.division.as_ref()?;
+    if role.step == "choose" && role.speaker != scene.speaker && !role.answer.is_empty()
+        && draft.trim().ends_with('?') && !draft.trim_end_matches('?').contains(['?', '.', ';', '!'])
+    {
+        let words = named_parties::tokens(draft);
+        let name = role.speaker.split_whitespace().next()?;
+        if words.iter().any(|w| w.eq_ignore_ascii_case(name))
+            && words.iter().any(|w| matches!(w.as_str(), "did" | "was" | "has"))
+        {
+            let intent = ask_model(
+                format!("Someone asks you {}. You heard {name} say {}. Choose account if asked to report their response or decision. Choose other for an unrelated subject, a new request or an action.",json!(draft),json!(role.answer)),
+                "intent", &["account","other"], 16, &mut generate,
+            );
+            if intent.as_deref() == Some("account") {
+                // Ask for attribution, but quote the exact witnessed answer.
+                // Rephrasing a hesitation as consent changes the decision.
+                if let Some(intro) = utter_with_minimum(format!("You heard {name}'s own answer. Introduce a direct quote from {name} with a two or three word attribution containing their name and said or answered. Do not supply the quote itself."),2,&mut generate) {
+                    let intro = intro.trim_end_matches(|c:char| !c.is_alphabetic());
+                    let line = format!("{intro}, “{}”", role.answer);
+                    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"basis":draft,"line":line,"division":{"step":"recall","source":role.source}}));
+                    let label = "Recall their answer";
+                    if check(&text, label, "Work account", Some(role.source)) {
+                        return Some((text, label));
+                    }
+                }
+            }
+        }
+    }
     // A renewed request isn't a new observation. Only the proposed
     // recipient can speak to this choice. Give the model the question
     // that reached them, never the player's private terms with a helper.
@@ -2368,7 +2395,9 @@ pub(super) fn interpret(
             text.split_whitespace().any(|w| w == "you")
                 && text.split_whitespace().any(|w| matches!(w, "want" | "prefer" | "like"))
         });
-        let prompt = if indirect {
+        let prompt = if indirect && retry > 0 {
+            format!(r#"Rewrite dialogue in second person. Example: "how she likes it" becomes "How do you like it?" Now: "{subject}". Write just the question."#)
+        } else if indirect {
             format!("You are speaking to one person about their own preference. Ask them directly {subject}. Rewrite that indirect question in second person, using you. Only the question.")
         } else if let Some(place) = destination {
             let person = record?.recipient.as_deref()?;

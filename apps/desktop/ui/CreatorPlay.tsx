@@ -1050,6 +1050,7 @@ function CreatorConversation({
 
     const readDestination = (text: string) => creatorWrittenDestination(
         text, writtenDestinations, present, history?.creator?.direction?.partners ?? {},
+        history && !listeners.length ? { speaker: actor, exchanges: history.exchanges } : undefined,
     );
     const writtenDestination = readDestination(draft);
     const deferredHandoff = writtenDestination ? undefined : creatorTravelHandoff(draft, readDestination);
@@ -1866,13 +1867,20 @@ function CreatorConversation({
             setSourceReturn(null);
             // A vocative changes this turn's speaker. The next draft retains
             // the audience the player selected before addressing someone by name.
-            const nextSpeaker = traveling ? accepted.actor : actor;
+            // An arriving companion just spoke to the player. Reply privately
+            // to that person, unless a prepared handoff belongs at the destination.
+            const arrival = traveling && !work.arrivalDraft && newest?.id === request.turn &&
+                newest.arrival && !newest.earlierArrivalVoices?.length ? newest.arrivalVoice?.actor : undefined;
+            const replyTo = arrival?.id === actor.id && accepted.creator?.direction?.partners[actor.id]?.role === "visiting"
+                && creatorActorHere(arrival, accepted.actor.placeId, accepted.scheduledActorPresence)
+                ? arrival : accepted.actor;
+            const nextSpeaker = traveling ? replyTo : actor;
             setHistory({...accepted, actor: nextSpeaker});
             setSession(latest);
             const nextDraft =
                 traveling && draftKey.current
                     ? savedDraftFor(
-                          accepted.actor,
+                          nextSpeaker,
                           readLocalDraft(draftKey.current),
                           "",
                           latest.revision,
@@ -1885,7 +1893,7 @@ function CreatorConversation({
                       };
             if (traveling && work.arrivalDraft && nextDraft.text !== work.arrivalDraft)
                 nextDraft.text = [nextDraft.text, work.arrivalDraft].filter(Boolean).join("\n\n");
-            void saveDraft(nextDraft, draftKey.current, nextSpeaker);
+            void saveDraft(nextDraft, draftKey.current, nextSpeaker, false, traveling ? [] : listeners);
         } catch (failure) {
             const reason = failure instanceof Error ? failure.message : "";
             if (!work?.committed && reason === "Stale") {

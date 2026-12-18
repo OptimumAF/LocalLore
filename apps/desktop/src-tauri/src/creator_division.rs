@@ -405,6 +405,56 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     let role = scene.division.as_ref()?;
+    // A renewed request isn't a new observation. Only the proposed
+    // recipient can speak to this choice. Give the model the question
+    // that reached them, never the player's private terms with a helper.
+    // Never collapse an action followed by a question into the negotiation.
+    let single = draft.trim().trim_end_matches(['?', '!', '.']);
+    if role.step == "choose"
+        && role.choice.as_deref().is_some_and(|choice| choice != "accept")
+        && !single.contains(['?', '!', '.', ';', '\n'])
+        && !single.split_whitespace().any(|word| word.eq_ignore_ascii_case("I"))
+        && role.speaker == scene.speaker
+        && role.recipient.as_deref() == Some(scene.speaker.as_str())
+        && (shares_subject(draft, &role.helper_task) || shares_subject(draft, &role.answer))
+    {
+        let request = ask_model(
+            format!("Someone asked {}. You replied {}. Now the visitor says {}. Classify ONLY their new message. request = pressing you to do that work. advice = asking how to work around your concern. other = asking about the past, changing the plan, or doing or showing something themselves.", json!(role.helper_task), json!(role.answer), json!(draft)),
+            "intent", &["request", "advice", "other"], 14, &mut generate,
+        );
+        if matches!(request.as_deref(), Some("request" | "advice")) {
+            let instruction = if request.as_deref() == Some("advice") {
+                "Answer how to address your concern. Give a practical change to try."
+            } else {
+                "You have not agreed. Offer a different approach, or explain the condition under which you'd help."
+            };
+            for prompt in [
+                format!("I asked {} but you objected: {}. {instruction} What could we change? Use one short sentence as if talking to a friend. JSON reply.", json!(draft), json!(role.answer)),
+                format!("You objected to a plan: {}. The other person is asking you again. What precaution would address your worry? Name a concrete change that would make it safer, in your own words. JSON reply.", json!(role.answer)),
+                format!("We are at {}. I asked you {}. You replied {}. My new message is {}. {instruction} Suggest one small practical adjustment that addresses your concern. Talk to me in one sentence as yourself. No stage directions. JSON reply.", scene.here, json!(role.helper_task), json!(role.answer), json!(draft)),
+                format!("Your worry: {}. Your friend says {}. Give a concrete alternative in under 18 words. Use we could or I would. JSON reply.", json!(role.answer), json!(draft)),
+            ] {
+                let Some(line) = utter(prompt, &mut generate) else { continue; };
+                // A generation limit can cut a second thought mid-word.
+                // Never display a fragment or speak for another participant.
+                let Some(end) = line.rfind(['.', '!', '?']) else { continue; };
+                let line = &line[..=end];
+                if line.to_lowercase().contains(&role.answer.to_lowercase())
+                    || line.eq_ignore_ascii_case(draft)
+                    || scene.assigns_self_as_other(line)
+                    || (!shares_subject(line, &role.answer) && !shares_subject(line, &role.helper_task))
+                {
+                    continue;
+                }
+                let label = "Reconsider the request";
+                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+                let text = format!("Open scene: {wire}");
+                if check(&text, label, "Scene conversation", None) {
+                    return Some((text, label));
+                }
+            }
+        }
+    }
     // An immediate deictic question can refer to any completed job, even
     // when it isn't the authored demonstration. Quote the scoped receipt;
     // don't ask a second narrator to infer a new result or perform again.

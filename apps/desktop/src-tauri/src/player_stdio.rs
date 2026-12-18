@@ -149,6 +149,7 @@ fn open_profile(dir: &Path) -> Result<File, String> {
 struct Session {
     _profile_lock: File,
     workspace: WorkspaceState,
+    evaluations: Arc<evaluation::EvaluationManager>,
     model: Arc<models::ModelManager>,
     permits: Arc<Semaphore>,
     archive: Arc<archive::ArchiveBroker>,
@@ -171,6 +172,7 @@ impl Session {
         Ok(Self {
             _profile_lock: lock,
             workspace,
+            evaluations: Arc::new(evaluation::EvaluationManager::new(dir.join("evaluation-runs-v1"))),
             model: Arc::new(models::ModelManager::desktop(
                 dir.join("models"),
                 runtime,
@@ -195,6 +197,25 @@ impl Session {
         }
         match cmd {
             "player_assets" => player_assets(),
+            "evaluation_catalog" | "evaluation_curated" => {
+                let epoch = w.lease.capture(l).map_err(str::to_owned)?;
+                let lease = w.lease.clone();
+                let manager = self.evaluations.clone();
+                let models = m.clone();
+                let request: Option<(String, Value)> = if cmd == "evaluation_curated" {
+                    Some((arg!("action"), arg!("query")))
+                } else {
+                    None
+                };
+                tauri::async_runtime::spawn_blocking(move || match request {
+                    Some((action, query)) => evaluation_commands::curated(
+                        manager, lease, epoch, models, action, query,
+                    ),
+                    None => manager.catalog(&lease, epoch),
+                })
+                .await
+                .map_err(|_| "EvaluationInternal".to_owned())?
+            }
             "author_context" => w.author_context_value(self.epoch).await,
             "author_prepare_start" => response(
                 author_ipc::author_prepare_start_for_player(l, w, &self.archive, arg!("request"))
@@ -385,6 +406,8 @@ impl Session {
 
     fn close(&self) {
         self.workspace.lease.invalidate(&self.label);
+        self.evaluations.retire(self.epoch);
+        self.evaluations.drain(self.epoch);
         let retired = self.model.retire();
         self.archive.retire(self.epoch);
         self.archive.drain(self.epoch);

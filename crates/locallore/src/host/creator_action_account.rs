@@ -21,6 +21,7 @@ fn related(a: &str, b: &str) -> bool {
                 .is_some_and(|extra| extra.len() == 1 && base.ends_with(extra))
     };
     noun_key(a) == noun_key(b)
+        || matches!((a, b), ("make", "made") | ("made", "make"))
         || doubled(a, b)
         || doubled(b, a)
         || (placement(a) && placement(b))
@@ -147,7 +148,13 @@ impl ActionQuestion {
                                 | "plan"
                         )
                     })
-                    && self.action.as_ref().is_none_or(|v| terms.iter().skip(1).any(|term| related(v, term)))
+                    // A purpose or an attempt ("I try to ...") is not
+                    // the action itself. Keep coordinated player actions.
+                    && self.action.as_ref().is_none_or(|v| {
+                        related(v, verb) || terms.windows(2).any(|pair| {
+                            pair[0] == "and" && related(v, &pair[1])
+                        })
+                    })
                     && self.matches_subject(clause)
             })
     }

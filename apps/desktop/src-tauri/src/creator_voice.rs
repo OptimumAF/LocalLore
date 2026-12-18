@@ -1093,6 +1093,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // An explicit request to accompany the player belongs to the
             // companion decision even if someone has just offered a part.
             let recruit = wayfinding::invites_companion(&scene, &draft);
+            if safe_to_direct && !recruit && !scene.shared_improv.is_empty() {
+                if let Some(text) = open_scene::improv::change_part(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Improvise together";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             let confirmation = if safe_to_direct && performance.is_none() && !recruit {
                 open_scene::improv::duet::confirm(&scene, &draft, &mut |r| attempt.generate(r))
             } else {None};

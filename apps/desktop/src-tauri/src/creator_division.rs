@@ -386,7 +386,9 @@ fn question_subject<'a>(task: &'a str, name: &str) -> (&'a str, &'static str) {
     .unwrap_or(phrase.len());
     let phrase = &phrase[..end];
     let low = phrase.to_ascii_lowercase();
-    let (subject, opening) = if let Some(q) = ["whether ", "if "]
+    let (subject, opening) = if let Some(task) = phrase.strip_prefix("to ").filter(|_| l.starts_with("ask ")) {
+        (task, "Would you")
+    } else if let Some(q) = ["whether ", "if "]
         .iter()
         .find_map(|p| low.find(p).map(|i| &phrase[i + p.len()..]))
     {
@@ -1570,7 +1572,12 @@ pub(super) fn interpret(
         if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
             None
         } else {
-            terms(draft, &scene.speaker, &mut generate)
+            if let Some((name, task, player, ask)) = &scene.suggested_performer {
+                if !ask { return None; }
+                Some((format!("ask {name} to {task}"), player.clone(), Some(name.clone())))
+            } else {
+                terms(draft, &scene.speaker, &mut generate)
+            }
         };
     let mut next = if accepts_terms {
         "accept".to_owned()

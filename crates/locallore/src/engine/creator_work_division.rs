@@ -1694,6 +1694,56 @@ impl Engine {
                 .all(|(report, task)| matches_part(report, task))
     }
 
+    /// The named performer owns the proposed job. The listener can take
+    /// responsibility for asking, never for the performer's consent.
+    pub(crate) fn suggested_performer(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(String, String, String, bool)> {
+        let (plan, question) = draft.split_once(['.', '?', '!', ';', '\n']).unwrap_or((draft, ""));
+        let lower = plan.to_ascii_lowercase();
+        let (at, separator) = [" while i ", " and i ", " while i'll ", " while i’ll ", " and i'll ", " and i’ll "]
+            .into_iter().find_map(|s| lower.find(s).map(|at| (at,s)))?;
+        let subject = plan[..at].trim().trim_end_matches(',').trim_end();
+        let (name, role) = subject.to_ascii_lowercase().match_indices(' ').find_map(|(i,_)| {
+            let (name, rest) = subject.split_at(i);
+            let (modal, role) = rest.trim_start().split_once(char::is_whitespace)?;
+            matches!(modal.to_ascii_lowercase().as_str(), "could"|"might"|"can"|"would")
+                .then_some((name,role.trim()))
+        })?;
+        let recipient = self.division_recipient(name, audience)?;
+        if recipient.id.as_deref()? == speaker {
+            return None;
+        }
+        let player = plan[at+separator.len()..].trim();
+        let player = player.strip_prefix("can ").or_else(||player.strip_prefix("will ")).unwrap_or(player);
+        let request = words(question).collect::<Vec<_>>();
+        let request = request.iter().map(String::as_str).collect::<Vec<_>>();
+        let first = name.split_whitespace().next()?.to_lowercase();
+        let wants_ask = match request.as_slice() {
+            ["could" | "can" | "will" | "would", "you", rest @ ..]
+            | ["please", rest @ ..] => rest.strip_prefix(&["please"]).unwrap_or(rest),
+            other => other,
+        };
+        let wants_ask = match wants_ask {
+            ["ask", rest @ ..] | ["check", "with", rest @ ..] => {
+                let rest = match rest {
+                    [who, tail @ ..] if matches!(*who, "her"|"him"|"them") || *who == first => tail,
+                    other => other,
+                };
+                matches!(rest, [] | ["first"] | ["please"] | ["about","it"])
+            }
+            _ => false,
+        };
+        let direct = wants_ask && role.split_whitespace().count() >= 2
+            && player.split_whitespace().count() >= 2
+            && !words(role).any(|w|matches!(w.as_str(),"not"|"never"|"unless"|"if"|"instead"))
+            && !words(player).any(|w|matches!(w.as_str(),"not"|"unless"|"if"));
+        Some((name.into(), role.into(), player.into(), direct))
+    }
+
     fn division_recipient(
         &self,
         candidate: &str,
@@ -5763,7 +5813,14 @@ pub(super) fn accept(
         if named_work.is_some_and(|(name, _)| name != actor.name) {
             return Err(Error::Rule);
         }
-        let helper = job(r.helper_task.as_deref(), false)?;
+        let helper = job(r.helper_task.as_deref(), false).or_else(|_| {
+            // A derived request has exactly one valid recipient, action and
+            // retained player task. Recompute all three on validation and replay.
+            let (name, role, player, true) = engine.suggested_performer(speaker, audience, original).ok_or(Error::Rule)? else {return Err(Error::Rule);};
+            let expected = format!("ask {name} to {role}");
+            if r.recipient.as_ref() != Some(&name) || r.player_task.as_ref() != Some(&player) || r.helper_task.as_ref() != Some(&expected) {return Err(Error::Rule);}
+            Ok(expected)
+        })?;
         let player = job(r.player_task.as_deref(), true)?;
         if helper.to_lowercase().contains(&player.to_lowercase())
             || player.to_lowercase().contains(&helper.to_lowercase())

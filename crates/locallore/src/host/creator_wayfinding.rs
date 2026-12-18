@@ -174,6 +174,8 @@ pub struct WayfindingScene {
     pub division: Option<crate::engine::WorkDivisionView>,
     #[serde(skip)]
     pub needs_recipient_in_audience: bool,
+    #[serde(skip)]
+    pub suggested_performer: Option<(String, String, String, bool)>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -890,6 +892,7 @@ impl Host {
             division,
             mentioned_tasks,
             needs_recipient_in_audience,
+            suggested_performer: engine.suggested_performer(speaker, &audience, draft),
             open_offer: engine.current_role_offer(speaker, &audience),
             open_course_terms: if listeners.is_empty() {
                 engine.open_course_terms(speaker, draft)

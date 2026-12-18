@@ -3230,9 +3230,7 @@ fn shared_character_context(
             })
         })
     });
-    let action_question = (skip_receipts != 0)
-        .then(|| action_account::ActionQuestion::parse(draft))
-        .flatten();
+    let action_question = action_account::ActionQuestion::parse(draft);
     let action_result = action_question.as_ref().and_then(|question| {
         let visible = |event: &crate::contracts::AcceptedEvent| {
             event.witnesses().contains(player)

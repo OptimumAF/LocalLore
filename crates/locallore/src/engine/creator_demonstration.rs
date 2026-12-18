@@ -1410,8 +1410,11 @@ impl Engine {
                 if Self::visible_player_action(text).is_some() {
                     return None;
                 }
-                physical_clauses(text, proposed_body_motion)
+                Self::proposed_body_gesture(text)
             })
+    }
+    pub fn proposed_body_gesture(text: &str) -> Option<String> {
+        physical_clauses(text, proposed_body_motion)
     }
     fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)

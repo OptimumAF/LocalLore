@@ -263,6 +263,18 @@ type SheetKind =
 
 // If the player quit after committing a decision but before hearing it,
 // recover the voice on that receipt. Never resubmit the signed action.
+// The archive carries the exchange, but local drafts and audience preferences
+// stay on the original device. Only infer a reply to one present visitor.
+function arrivalSpeaker(history: CreatorHistory) {
+    const last = history.exchanges.at(-1);
+    if (!last?.arrival || last.earlierArrivalVoices?.length) return;
+    const visitor = last.arrivalVoice?.actor;
+    if (visitor && history.creator?.direction?.partners[visitor.id]?.role === "visiting" &&
+        creatorActorHere(visitor, history.actor.placeId, history.scheduledActorPresence)) {
+        return visitor;
+    }
+}
+
 function decisionReply(exchange: CreatorExchange | undefined) {
     const outcome = exchange?.creator;
     if (outcome?.ending) {
@@ -1243,6 +1255,10 @@ function CreatorConversation({
                         creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence),
                 );
                 if (restoredActor) accepted.actor = restoredActor;
+                else if (!address && !invited.length && !incomingDraft.current &&
+                    !restored.attempt && !Object.keys(restored.text).length) {
+                    accepted.actor = arrivalSpeaker(accepted) ?? accepted.actor;
+                }
                 const savedListeners = restoredCast
                     .filter(
                         (person) =>
@@ -1878,11 +1894,9 @@ function CreatorConversation({
                 ? newest.actor : undefined;
             // An arriving companion just spoke to the player. Reply privately
             // to that person, unless a prepared handoff belongs at the destination.
-            const arrival = traveling && !work.arrivalDraft && newest?.id === request.turn &&
-                newest.arrival && !newest.earlierArrivalVoices?.length ? newest.arrivalVoice?.actor : undefined;
-            const replyTo = arrival?.id === actor.id && accepted.creator?.direction?.partners[actor.id]?.role === "visiting"
-                && creatorActorHere(arrival, accepted.actor.placeId, accepted.scheduledActorPresence)
-                ? arrival : accepted.actor;
+            const arrival = traveling && !work.arrivalDraft && newest?.id === request.turn
+                ? arrivalSpeaker(accepted) : undefined;
+            const replyTo = arrival?.id === actor.id ? arrival : accepted.actor;
             const nextSpeaker = traveling ? replyTo : answered ?? actor;
             setHistory({...accepted, actor: nextSpeaker});
             setSession(latest);

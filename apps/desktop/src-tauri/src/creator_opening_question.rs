@@ -1164,9 +1164,6 @@ pub(super) fn orientation<'a>(
         });
     }
     if let Some(opening) = scene.opening_evidence.as_deref() {
-        if let Some(answer) = placement_detail(opening, &question) {
-            return Some(answer);
-        }
         // Speak only about the explicitly named side of an observed object.
         // Do not turn an unknown front into a description of the back.
         if viewed_surface(&question).is_some_and(|surface| {
@@ -1815,41 +1812,75 @@ fn placement_parts<'a>(
 
 // Resolve either end of a single relation. The player need not repeat
 // every adjective. Only the source's words can describe the actual object.
-fn placement_detail<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+pub(super) fn placed_detail(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let (who, what, place) = if let Some(rest) = question.strip_prefix("what did ") {
         let (actor, action) = named_placement_clause(rest, placement_infinitive)?;
         (Some(actor), None, bounded_placement(action.split_once(' ')?.1)?)
     } else {
-        let (object, Some(place), PlacementQuestionKind::Actor) = placement_question(question)? else {
+        let (object, Some(place), PlacementQuestionKind::Actor) = placement_question(&question)? else {
             return None;
         };
         (None, Some(object), place)
     };
-    let mut matches = opening_sentences(opening).filter_map(|fact| {
-        let (actor, _, object, _) = placement_parts(fact.strip_suffix('.')?, None, Some(place))?;
-        if !bounded_location_target(without_determiner(object))
-            || object.contains([':', ';', ','])
-            || who.is_some_and(|name| !placement_actor_matches(actor, name))
-        {
+    let mut candidates = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
+        let (actor, past, object, _) = placement_parts(fact.strip_suffix('.')?, None, Some(place))?;
+        if !bounded_location_target(without_determiner(object)) || object.contains([':', ';', ',']) {
             return None;
         }
-        let answer = if let Some(target) = what {
-            // Require the same head noun and a second identifying anchor.
-            // Keep the existing direct attribution path for exact matches.
-            if placement_phrase_matches(object, target) || !tokens(object).last()?.eq_ignore_ascii_case(tokens(target).last()?)
-                || !tokens(target).take(tokens(target).count().saturating_sub(1)).any(|word|
-                    !connective(word) && tokens(object).any(|known| known.eq_ignore_ascii_case(word)))
-            {
+        if let Some(target) = what {
+            let mut modifiers = tokens(target).collect::<Vec<_>>();
+            let noun = modifiers.pop()?;
+            if !tokens(object).last()?.eq_ignore_ascii_case(noun) {
                 return None;
             }
-            actor
-        } else {
-            object
-        };
-        Some(OpeningAnswer { fact, options: [fact.to_owned(), format!("{answer}.")] })
+            // Leave simple questions to the existing attribution path.
+            if !modifiers.iter().any(|word| {
+                !connective(word) && tokens(object).any(|known| known.eq_ignore_ascii_case(word))
+            }) {
+                return None;
+            }
+        }
+        Some((fact, actor, past, object))
     });
-    let answer = matches.next()?;
-    matches.next().is_none().then_some(answer)
+    let (fact, actor, past, object) = candidates.next()?;
+    if candidates.next().is_some() || what.is_some_and(|target| placement_phrase_matches(object, target)) {
+        return None;
+    }
+
+    // A question can contain a mistaken name. Never drop the real actor
+    // and give the impression the premise was true.
+    let correction = who.is_some_and(|name| !placement_actor_matches(actor, name));
+    let instruction = if correction {
+        "Correct the name. Say only who you saw and what that person placed."
+    } else {
+        "Answer their question directly in one short sentence. Keep the named object or person."
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("You are {}. A visitor asks {}. You remember just this fact from the opening: {}. {instruction} Use the original words for the evidence. No further actions.", scene.speaker, json!(draft), json!(fact)),
+        max_tokens: 62,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":145}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let data = serde_json::from_str::<Value>(&raw).ok()?;
+    let line = data["reply"].as_str()?.trim();
+    let lower = line.to_lowercase();
+    let supports = |word: &str| tokens(fact).any(|w| w.eq_ignore_ascii_case(word));
+    let named = lower.contains(&actor.to_lowercase());
+    let detail = without_determiner(object).to_lowercase();
+    let grounded = !line.contains(['?', '[', ']', '*', '"', '\n'])
+        && (what.is_none() && !correction || named)
+        && (what.is_some() || lower.contains(&detail))
+        && tokens(&lower).all(|w| supports(w) || w == past || connective(w)
+            || matches!(w, "that" | "it" | "saw" | "i" | "remember"));
+    let line = if grounded { line } else { fact };
+    let wire = json!({"act":"respond","basis":fact,"line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), "Ask about the opening"))
 }
 
 fn placement_matches(known: &str, asked: &str) -> bool {

@@ -1937,7 +1937,7 @@ impl Engine {
             && role.recipient.as_deref() == Some(speaker)
             && role.choice.is_none()
             && role.answer.trim_end().ends_with('?')
-            && role.helper_task.trim_end().ends_with('?')
+            && role.helper_task.trim_end().ends_with(" it?")
             && role.helper_task.split_whitespace().any(|w| {
                 matches!(w.to_ascii_lowercase().as_str(), "want" | "prefer" | "like")
             })

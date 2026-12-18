@@ -1920,6 +1920,38 @@ pub(super) fn inspection_completion(scene: &WayfindingScene, draft: &str) -> Opt
     ))
 }
 
+// Resolve a missing noun from the player's own explanation. A question
+// about another topic must not be mined for an answer to an older turn.
+fn explained_object(
+    speaker: &str,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lead = draft.trim().split_inclusive(['.', '!', '?', ';', '\n']).next()?.trim();
+    if lead.ends_with('?') {
+        return None;
+    }
+    let lead = lead.trim_end_matches(['.', '!', ';']);
+    let lead = lead.rsplit_once(',').filter(|(_, name)| {
+        speaker.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case(name.trim()))
+    }).map_or(lead, |(text, _)| text);
+    let schema = json!({"type":"object","properties":{"object":{"type":"string","maxLength":72}},
+        "required":["object"],"additionalProperties":false});
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt: format!(r#"Someone is explaining what they meant by "it". Copy the shortest noun phrase naming the concrete object from their explanation. If they only asked you a question, give an empty string. Message: {}"#, json!(lead)),
+        schema: Some(schema),
+        max_tokens: 38,
+    }).ok()?;
+    let parsed = serde_json::from_str::<Value>(&raw).ok()?;
+    let noun = parsed["object"].as_str()?.trim().to_lowercase();
+    let text = named_parties::tokens(lead);
+    let anchor = named_parties::tokens(&noun);
+    (!anchor.is_empty() && text.windows(anchor.len()).any(|w| w == anchor.as_slice())
+        && !speaker.to_lowercase().split_whitespace().any(|name| name == noun))
+        .then_some(noun)
+}
+
 pub(super) fn responding_to_offer(scene: &WayfindingScene, draft: &str) -> bool {
     let Some(r) = scene.division.as_ref() else {
         return false;
@@ -2184,9 +2216,10 @@ pub(super) fn interpret(
             }
         }
     }
-    let clarified = record.filter(|r| Engine::open_preference(r, &scene.speaker))
-        .filter(|_| !hazard && !quoted_cue);
-    if let Some(r) = clarified {
+    let clarified = if let Some(r) = record.filter(|r| Engine::open_preference(r, &scene.speaker)) {
+        if hazard || quoted_cue {
+            return None;
+        }
         let intent = ask_model(
             format!("You were asked {}. You asked for clarification: {}. The player says {}. Does this supply the missing detail? Choose clarify when they name or describe the thing you were discussing. Choose other for a new topic, action, or different question.",
                 json!(r.helper_task), json!(r.answer), json!(draft)),
@@ -2195,7 +2228,10 @@ pub(super) fn interpret(
         if intent != "clarify" {
             return None;
         }
-    }
+        Some(explained_object(&scene.speaker, draft, &mut generate)?)
+    } else {
+        None
+    };
     let cue = (!hazard && !quoted_cue)
         .then(|| {
             record.and_then(|r| match r.step.as_str() {
@@ -2428,8 +2464,13 @@ pub(super) fn interpret(
             } else {
                 format!("{} is speaking directly to {}. Their question concerns {:?}. Write what they ask, beginning {:?}. Address this person as you. Keep the actual subject of the question.",scene.speaker,json!(record?.recipient),subject,opening)
             }
-        } else if let Some(r) = clarified {
-            format!("You are {speaker}. {} Your friend asked {}. You asked what they meant and they clarified: {}. Answer the original question in one short spoken sentence in first person, naming the object they just specified. State your own preference or hesitation. Nothing has been moved.", scene.disposition, json!(r.helper_task), json!(draft))
+        } else if let Some(object) = &clarified {
+            let question = &record?.helper_task;
+            if retry == 0 {
+                format!("As {speaker}, answer your friend’s question {} about the {object} in one short sentence. Your friend explains: {}. Express a preference or concern, naming the object. Speak for yourself. No actions or stage directions.", json!(question), json!(draft))
+            } else {
+                format!("A friend asks you: {} They meant the {object}. Speak as {speaker} at {}. Give your preference for the {object} in one first person sentence. Include its name. You can disagree or wait.", json!(question), scene.here)
+            }
         } else if asks_preference && record?.answer.ends_with(" it?") {
             format!(r#"A friend asks "{}" without naming the object. Ask your friend what "it" refers to, in one short question. Don't guess."#, record?.answer)
         } else if asks_preference && retry > 0 {
@@ -2531,8 +2572,8 @@ pub(super) fn interpret(
             }
             if opening != "Would you like" && opening != "Would you" {
                 let clarification = asks_preference && record?.answer.ends_with(" it?") && line.ends_with('?');
-                if clarified.is_some() {
-                    if !shares_subject(&line, draft) {
+                if let Some(object) = &clarified {
+                    if line.contains('?') || !shares_subject(&line, object) {
                         continue;
                     }
                 } else if !clarification && (asks_preference || !uncertain(&line)) && !shares_subject(&line, subject) {

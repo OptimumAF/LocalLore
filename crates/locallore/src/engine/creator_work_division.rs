@@ -521,6 +521,27 @@ impl Engine {
         ]
     }
 
+    // A temporary veto addresses this helper's accepted task. It cannot
+    // dissolve the arrangement or postpone a different person's work.
+    pub fn pauses_agreed_task(role: &WorkDivisionView, draft: &str) -> bool {
+        if role.step != "accept" || role.recipient.is_some() || role.condition.is_some()
+            || role.shift.is_some() || role.cover_line.is_some() || role.relay.is_some() {
+            return false;
+        }
+        let raw = normalized(draft);
+        let words = raw.trim().trim_end_matches(['.', '!']);
+        let words = words.strip_prefix("please ").unwrap_or(words);
+        let Some(negative) = words.strip_prefix("don't ").or_else(|| words.strip_prefix("do not ")) else {
+            return false;
+        };
+        let direct = negative.strip_prefix("go ahead and ").unwrap_or(negative);
+        let Some(job) = [" right now", " just yet", " yet", " now"].iter()
+            .find_map(|suffix| direct.strip_suffix(suffix)) else { return false; };
+        let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        !job.contains(['.', '!', '?', '\n', ';', '"', '“', '”'])
+            && !job.is_empty() && work_terms(job) == work_terms(task)
+    }
+
     fn short_refusal(draft: &str) -> bool {
         matches!(
             normalized(draft).trim().trim_end_matches(['.', '!']),
@@ -1688,7 +1709,14 @@ impl Engine {
             let Some((completed, objects)) = reported.split_first() else {
                 return false;
             };
+            // With a consonant + y, the regular past changes y to i.
+            // Match the entire stem. Keep the existing object and role checks.
+            let past_y = verb.strip_suffix('y').is_some_and(|stem| {
+                stem.ends_with(|c: char| c.is_ascii_alphabetic() && !"aeiou".contains(c))
+                    && completed.strip_suffix("ied") == Some(stem)
+            });
             let same_verb = *completed == verb
+                || past_y
                 || completed
                     .strip_suffix("ed")
                     .is_some_and(|stem| {
@@ -5965,6 +5993,35 @@ pub(super) fn accept(
         .is_none_or(|p| p.location != actor.location)
     {
         return Err(Error::Rule);
+    }
+    if r.step == "pause" {
+        if !recipe.direct_duty_deferral() || r.helper_task.is_some() || r.player_task.is_some()
+            || r.recipient.is_some() || r.choice.is_some() || r.reference_from.is_some()
+            || r.reference_trial.is_some() || r.honor_visit_terms || r.confirm_mutual_condition
+            || r.paired_gesture || !audience.contains(speaker) {
+            return Err(Error::Rule);
+        }
+        let role = engine.deferrable_duty(speaker, audience)
+            .filter(|role| Some(role.source) == r.source && Engine::pauses_agreed_task(role, original))
+            .ok_or(Error::Rule)?;
+        if engine.duty_event_gate(role.source, speaker).is_some() {
+            return Err(Error::Rule);
+        }
+        let reply = normalized(line);
+        let first = reply.trim_end_matches(['.', '!']);
+        if !first.starts_with("i") || first.contains(['.', '!', '?', ';', ','])
+            || !words(first).any(|w| matches!(w.as_str(), "wait" | "waiting"))
+            || words(first).any(|w| matches!(w.as_str(), "not" | "never" | "won't" | "can't" | "did" | "and"))
+        {
+            return Err(Error::Rule);
+        }
+        // This receipt describes timing only. Leave the last validated
+        // agreement in place for a later explicit instruction.
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Lead, "Duty on hold", line, source, Some(role.source));
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
     }
     if r.step == "player_part" {
         if !recipe.checked_work_execution() || r.helper_task.is_some() || r.player_task.is_some()

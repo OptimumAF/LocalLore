@@ -1214,6 +1214,22 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if Engine::pauses_agreed_task(role, draft) {
+        // The player vetoed immediate execution. Repeating the name of
+        // the deed in the prompt led the narrator to perform it instead.
+        let prompt = format!("I need more time. You are {}. Tell me you will wait for my signal. One short sentence in first person.", scene.speaker);
+        let line = utter(prompt, &mut generate)?;
+        let label = "Pause the agreed work";
+        let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+            "division":{"source":role.source,"step":"pause"}});
+        let text = format!("Open scene: {wire}");
+        if preview(&text, label).as_deref() == Some("Duty on hold") {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            });
+        }
+    }
     let withdrawn = Engine::stand_down_reply(role, draft);
     let releasing = withdrawn.is_some();
     if let Some((step, lines)) = withdrawn

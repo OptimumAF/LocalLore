@@ -1709,6 +1709,116 @@ impl Engine {
                 .all(|(report, task)| matches_part(report, task))
     }
 
+    /// A messenger's agreement to ask isn't the recipient's consent. Only
+    /// promote the task the recipient actually heard and agreed to, on a
+    /// separate cue. No private terms from the commission follow it.
+    pub(crate) fn recipient_cue(
+        &self,
+        role: &WorkDivisionView,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<String> {
+        let actor = self.state.actors.get(speaker)?;
+        if role.step != "choose"
+            || role.choice.as_deref() != Some("accept")
+            || role.speaker != actor.name
+            || role.helper == actor.name
+            || role.recipient.as_ref() != Some(&actor.name)
+            || role.condition.is_some()
+            || role.relay.is_some()
+            || draft.contains(['"', '“', '”', ';', '\n'])
+        {
+            return None;
+        }
+        let mut history = self.division_history().filter(|(r, _)| r.origin == role.origin);
+        let (latest, present) = history.next()?;
+        if latest.source != role.source || !present.contains(speaker) || !audience.is_subset(present) {
+            return None;
+        }
+        let (asked, heard) = history.next()?;
+        if !heard.contains(speaker)
+            || !audience.is_subset(heard)
+            || asked.recipient != role.recipient
+            || !self.carried_job(asked)
+        {
+            return None;
+        }
+        let question = asked.answer.trim().strip_suffix('?')?;
+        let question = question.split_once(',').map_or(question, |(_, q)| q.trim());
+        let task = ["Would you ", "Could you ", "Will you ", "Can you "].iter().find_map(|prefix| {
+            question
+                .get(..prefix.len())?
+                .eq_ignore_ascii_case(prefix)
+                .then(|| question[prefix.len()..].trim())
+        })?;
+        let consent = normalized(&role.answer);
+        let yes = consent.trim_end_matches(['.', '!']);
+        let agreed = ["yes, i can ", "yes, i will ", "yes, i'll ", "yes, i'd ", "yes, i could "]
+            .iter()
+            .find_map(|prefix| yes.strip_prefix(prefix))?;
+        // Agreement alone cannot commit a transfer, resource spend, travel
+        // or a locked practical trial. Keep these under their own rules.
+        if words(task).any(|w| {
+            matches!(
+                w.as_str(),
+                "borrow"
+                    | "lend"
+                    | "pay"
+                    | "spend"
+                    | "buy"
+                    | "trade"
+                    | "hand"
+                    | "return"
+                    | "transfer"
+                    | "unlock"
+                    | "deliver"
+                    | "move"
+                    | "travel"
+                    | "use"
+                    | "take"
+            )
+        }) || normalized(task).starts_with("give ")
+            && !normalized(task)
+                .split_whitespace()
+                .any(|s| matches!(s, "cue" | "signal" | "sign" | "nod" | "wave" | "warning" | "call"))
+            || !task.eq_ignore_ascii_case(agreed)
+            || task.split_whitespace().count() < 2
+            || Self::agreed_work_action(task) != task
+            || words(task).any(|w| {
+                matches!(
+                    w.as_str(),
+                    "if" | "unless" | "when" | "and" | "or" | "not" | "never" | "without" | "instead"
+                )
+            })
+        {
+            return None;
+        }
+        let command = draft.trim().trim_end_matches(['.', '!', '?']);
+        let command = command
+            .split_once(',')
+            .filter(|(who, _)| {
+                who.trim().eq_ignore_ascii_case(&actor.name)
+                    || actor
+                        .name
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|n| who.trim().eq_ignore_ascii_case(n))
+            })
+            .map_or(command, |(_, rest)| rest.trim());
+        if command.contains([',', '.', '!', '?']) || !Self::explicit_work_cue(command, task, false) {
+            return None;
+        }
+        let line = normalized(command);
+        let action = line.trim_end_matches(" now").trim_end_matches(" please");
+        let exact =
+            ["", "please ", "now ", "go ahead and ", "could you ", "can you ", "would you ", "will you "]
+                .iter()
+                .any(|prefix| action.strip_prefix(prefix).is_some_and(|s| s.eq_ignore_ascii_case(task)));
+        (exact || matches!(action, "go ahead" | "your turn" | "over to you" | "take it from here"))
+            .then(|| task.to_owned())
+    }
+
     /// Identify an addressed job offer by its source without exposing
     /// the private wording of the original negotiation to its recipient.
     pub(crate) fn carried_job(&self, role: &WorkDivisionView) -> bool {
@@ -5926,6 +6036,15 @@ pub(super) fn accept(
             ("choose", "carry") if visible.recipient_here => {}
             ("perform", "accept") if is_helper && visible.recipient.is_none() => {}
             ("perform", "choose") if is_helper && visible.choice.as_deref() == Some("accept") => {}
+            ("perform", "choose") if recipe.checked_work_execution() => {
+                let task = engine.recipient_cue(&visible, speaker, audience, original).ok_or(Error::Rule)?;
+                visible.helper = actor.name.clone();
+                visible.helper_task = task;
+                visible.recipient = None;
+                visible.recipient_location = None;
+                visible.recipient_here = false;
+                visible.choice = None;
+            }
             _ => return Err(Error::Rule),
         }
         visible

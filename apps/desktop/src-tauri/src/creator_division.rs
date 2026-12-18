@@ -39,7 +39,7 @@ fn ask_model(
         .map(str::to_owned)
 }
 
-fn utter(
+pub(super) fn utter(
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {

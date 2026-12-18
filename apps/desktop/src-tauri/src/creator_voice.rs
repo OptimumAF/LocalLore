@@ -676,6 +676,26 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             // Asking someone to consult the keeper doesn't borrow their tool.
             // Preview the request itself before a legacy equipment or improv reading.
+            if let (Some(task), Some(role)) = (&scene.recipient_cue, &scene.division) {
+                let label = "Follow through";
+                for instruction in ["Say what you did in your own voice.", "Use I followed by the past tense of the verb and its exact object."] {
+                    let prompt = format!("You are {}. You accepted this task and the player just gave you the go-ahead: {}. {instruction} One short sentence, no extra outcomes. JSON reply.", scene.speaker, json!(task));
+                    let Some(line) = division::utter(prompt, &mut |r| attempt.generate(r)) else { continue; };
+                    let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+                        "division":{"step":"perform","source":role.source}});
+                    let text = format!("Open scene: {wire}");
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())
+                    };
+                    if current() && host.creator_checked_dialogue_record(&session,&scope,revision,
+                        &speaker,&listeners,&text,Some(reading)).is_some_and(|e|
+                            e.title == "Role carried out" && e.agreement == Some(role.source)) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
+                        };
+                    }
+                }
+            }
             let revision_offer = scene.division.as_ref().and_then(|role|
                 locallore::engine::Engine::accepted_revision(role, &scene.speaker, &draft));
             if scene.suggested_performer.is_some() || revision_offer.is_some()

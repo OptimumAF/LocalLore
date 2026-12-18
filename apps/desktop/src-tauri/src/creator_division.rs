@@ -779,7 +779,14 @@ pub(super) fn answer_record(
                         | "ask"
                 )
         });
-    if !explicit {
+    // An addressed question about the helper's own delivery has a
+    // different subject from a question about the recipient's decision.
+    // A short name may be its only shared term. Use the witnessed role
+    // rather than guessing from the length of the recipient's name.
+    let about_delivery = waiting && has("you") && (has("ask") || has("asked"))
+        && ask_model(format!("You are {}. You asked {} this exact question: {}. Their answer is pending. The player now says {}. Choose delivery for recalling your question, other for a different topic, a new request, or a claim the job is done.", scene.speaker, recipient, json!(role.answer), json!(draft)), "intent", &["delivery","other"], 14, &mut generate)
+            .as_deref() == Some("delivery");
+    if !explicit && !about_delivery {
         if !related || ask_model(format!("The visitor asks {} of {}. Is this about the recipient {}'s decision on {}? Choose decision only for a request to recall the recipient's answer. Choose other for the helper's question, a new job, a deed, or another topic.",json!(draft),scene.speaker,recipient,json!(role.helper_task)), "intent", &["decision","other"], 12, &mut generate)?.as_str() != "decision" {return None;}
     }
     let options = if own {

@@ -3248,20 +3248,36 @@ fn shared_character_context(
                 && audience.is_none_or(|listeners| listeners.is_subset(event.witnesses()))
         };
         engine.receipts().iter().rev().skip(skip_receipts).find_map(|prior| {
-            let observed = prior.events().iter().any(|event| {
-                visible(event) && matches!(event.outcome(), Effect::CreatorDialogue(effects)
-                    if effects.gameplay.iter().any(|effect| effect.kind == CreatorGameplayKind::Lead
-                        && matches!(effect.title.as_str(), "Shared observation" | "Player claim")
-                        && effect.source == event.sequence()))
-            });
-            if !observed { return None; }
+            // A division of work records the agreement. A separate statement in
+            // the same turn remains the player's account, never proof of the job.
+            let mut observed = false;
+            let mut negotiated = false;
+            for event in prior.events().iter().filter(|event| visible(event)) {
+                let Effect::CreatorDialogue(effects) = event.outcome() else { continue; };
+                for effect in effects.gameplay.iter().filter(|effect| effect.source == event.sequence()) {
+                    observed |= effect.kind == CreatorGameplayKind::Lead
+                        && matches!(effect.title.as_str(), "Shared observation" | "Player claim");
+                    negotiated |= effect.division.as_ref().is_some_and(|role|
+                        role.step == "accept" && role.origin == effect.source);
+                }
+            }
+            if !(observed || negotiated) { return None; }
             prior.events().iter().find_map(|event| {
                 let Effect::Said(claim) = event.outcome() else { return None; };
                 if !visible(event) || &claim.speaker != player || !claim.audience.contains(speaker)
                     || audience.is_some_and(|listeners| !listeners.is_subset(&claim.audience)) {
                     return None;
                 }
-                let clause = question.clause(&claim.text)?;
+                let account = if observed {
+                    claim.text.as_str()
+                } else {
+                    // Only complete statements before the request. Never
+                    // promote an assigned task or a proposed action to history.
+                    let end = claim.text.trim_end_matches(['.', '!']).rfind(['.', '!'])?;
+                    if claim.text[end + 1..].trim().is_empty() { return None; }
+                    &claim.text[..=end]
+                };
+                let clause = question.clause(account)?;
                 Some(WitnessedResult {
                     source: event.sequence(), detail: clause.to_owned(), practical: false,
                     demonstration: None, player_account: true,

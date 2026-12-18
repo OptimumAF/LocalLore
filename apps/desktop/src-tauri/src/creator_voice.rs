@@ -779,6 +779,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let requests_help = division::action_and_request(&draft).is_some()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial)
                 && scene.division.as_ref().is_none_or(|r| r.relay_intent.is_none());
+            // A keeper can still refuse the named prop, but the player
+            // may have mentioned it only to drop it from the new proposal.
+            if scene.division.is_none() && original.as_ref().is_some_and(|result|
+                !result.earns_ending && !result.runs_trial && result.last_effect.as_ref()
+                    .is_some_and(|(event, _)| event.title == "Keeper's decision"))
+            {
+                if let Some((_, rest)) = division::replacement_parts(&draft) {
+                    let active = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, rest, None);
+                    if active.as_ref().is_some_and(|p| !p.runs_trial && !p.practical && !p.earns_ending) {
+                        if let Some(answer) = division::interpret(&scene, &draft, &profile, Some("Keeper's decision"),
+                            |r| attempt.generate(r), |text, label| {
+                                let reading = locallore::contracts::DialogueInterpretation {
+                                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                                };
+                                host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,text,Some(reading))
+                            })
+                        {
+                            return if current() { answer } else { fallback(Fallback::Stale) };
+                        }
+                    }
+                }
+            }
             if requests_help || revised_job || visual_cue || division::refers_to_offer(&scene, &draft)
                 || scene.suggested_performer.is_some() || revision_offer.is_some()
                 || division::responding_to_offer(&scene, &draft)

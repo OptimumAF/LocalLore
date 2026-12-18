@@ -2258,6 +2258,15 @@ pub(super) fn consider(
     })
 }
 
+/// Separate only a complete two-role proposal from its introductory
+/// sentence. Both the role spans and the discarded words remain on record.
+pub(super) fn replacement_parts(draft: &str) -> Option<(&str, &str)> {
+    let (lead, plan) = draft.trim().split_once(['.', ';', '!', '\n'])?;
+    let plan = plan.trim();
+    action_and_request(plan)?;
+    Some((lead, plan))
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
@@ -2266,6 +2275,16 @@ pub(super) fn interpret(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     mut preview: impl FnMut(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
+    let plan = if checked == Some("Keeper's decision") {
+        let (lead, plan) = replacement_parts(draft)?;
+        let prompt = format!("The player says {}. Does the opening clause {} explicitly discard the old method in favor of a separate new one? Choose replace only if the rest no longer needs the original object. Choose retain if kept, used, referenced indirectly, or uncertain.", json!(draft), json!(lead));
+        if ask_model(prompt, "intent", &["retain", "replace"], 15, &mut generate)?.as_str() != "replace" {
+            return None;
+        }
+        plan
+    } else {
+        draft
+    };
     if let Some(turn) = relay_turn(scene, draft, profile, &mut generate, &mut preview) {
         return Some(turn);
     }
@@ -2505,10 +2524,10 @@ pub(super) fn interpret(
                 .as_deref()
                 .is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line))
     });
-    let sequential = sequential_roles(draft).is_some() || action_and_request(draft).is_some();
+    let sequential = sequential_roles(plan).is_some() || action_and_request(plan).is_some();
     let proposal =
         if sequential {
-            Some(terms(draft, &scene.speaker, &mut generate)?)
+            Some(terms(plan, &scene.speaker, &mut generate)?)
         } else if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
             None
         } else if let Some(plan) = &scene.suggested_performer {

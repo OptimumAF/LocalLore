@@ -85,7 +85,23 @@ pub(super) fn explicit_outcome(effect: Option<&str>) -> bool {
     })
 }
 
-fn stated_goal(draft: &str) -> Option<&str> {
+// Check only the declined tactic with the physical parser. The affirmative
+// probe is never submitted or saved. A new priority needs its own wording.
+pub(super) fn declined_movement(draft: &str) -> bool {
+    let lower = draft.trim_start().to_lowercase().replace('’', "'");
+    let Some(rest) = ["i won't ", "i will not ", "i'm not going to ", "i am not going to ", "i refuse to "]
+        .iter()
+        .find_map(|prefix| lower.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    let first = rest.split(['.', ';', '!', '?', '\n']).next().unwrap_or("");
+    let probe = format!("I {first}");
+    locallore::engine::Engine::visible_player_action(&probe).is_some()
+        || locallore::engine::Engine::proposed_player_pose(&probe).is_some()
+}
+
+pub(super) fn stated_goal(draft: &str) -> Option<&str> {
     let plain = draft.to_ascii_lowercase();
     // These select a more precise *verbatim* clause when it exists. Free-form
     // goals remain possible through the model even without a comparative.
@@ -739,6 +755,8 @@ pub(super) fn read(
     if intent == Intent::Goal {
         if let Some(objective) = stated_goal(draft) {
             route.terms = objective.to_owned();
+        } else if declined_movement(draft) {
+            return None;
         }
     }
     let unquoted_terms = matches!(

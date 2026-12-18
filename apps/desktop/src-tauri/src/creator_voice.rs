@@ -2022,6 +2022,31 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if direct.is_none() && speech_only && !invites_companion && !draft.contains('?')
+                && wayfinding::declined_movement(&draft)
+            {
+                if let Some(objective) = wayfinding::stated_goal(&draft) {
+                    if let Some(answer) = wayfinding::read(&scene,
+                        locallore::host::creator_voice::WayfindingIntent::Goal,
+                        &json!({"terms":objective}).to_string(), &draft, &profile, preview)
+                    {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                } else if let Some(line) = free_voice::draft(&scene.speaker, &scene.disposition, &draft,
+                    "They ruled out that gesture. Respect their reason. Offer a different way to help or ask one specific question about the alternative. Nothing has happened yet.",
+                    &mut |r| attempt.generate(r))
+                    .filter(|line| scene.unsupported_object(&draft, line).is_none()
+                        && !spoken_question::echoes_player(&draft, line))
+                {
+                    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                    let label = "Discuss another approach";
+                    if current() && checked_work(&text, label).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             let meaning = attempt.generate(wayfinding::meaning(&draft)).unwrap_or_default();
             let open_candidate = (!invites_companion).then(|| open_scene::propose(&scene,&draft,&profile,
                 |request| attempt.generate(request),

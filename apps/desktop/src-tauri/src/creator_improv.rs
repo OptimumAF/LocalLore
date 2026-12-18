@@ -1084,7 +1084,10 @@ fn improvise(
             .map(str::trim)
             .unwrap_or(draft)
     });
-    let giving_voice = question.is_some()
+    // Keep a pronoun's antecedent in the same model request. Classification
+    // already established that the player wants a contribution to the fiction.
+    let staged = mixed && playful && excerpt.is_none() && draft.trim_end().ends_with('?');
+    let giving_voice = staged || question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
     // A direction assigning a part to someone else benefits from a narrator.
     // Keep ordinary additions (a destination, a new line) in the performer’s voice.
@@ -1161,7 +1164,9 @@ fn improvise(
             &mut generate,
         );
     }
-    let prompt = if giving_voice {
+    let prompt = if staged {
+        format!("The player has just cast a part: {} Identify the imaginary role. As that character, say one vivid line in your own voice about your predicament. Only the spoken words in reply, no writing advice.", json!(draft))
+    } else if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
         format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
@@ -1212,6 +1217,13 @@ fn improvise(
                 r#"^(The|A|An|Once the|Even the|Then the) {subject} [^“”"*.!?\n]{{6,108}}[.!]$"#
             );
             (format!("{} Tell one short funny incident about the {}. Keep its unusual trait and show how it copes. Start with its action.",json!(draft),subject),fixed.as_str())
+        } else if staged {
+            let task = if retry {
+                format!("Improvise inside this scene: {} What would the imagined speaker cry out? Use a detail from this setup. One original line.", json!(draft))
+            } else {
+                prompt.clone()
+            };
+            (task, r#"^[^“”"*.!?\n]{6,112}[.!?]$"#)
         } else if !retry && giving_voice {
             (
                 prompt.clone(),
@@ -1229,7 +1241,7 @@ fn improvise(
                 (format!("Act out a witty one-liner. {} Give the audience a startling fact about yourself. Only character dialogue.", json!(request)),
                  r#"^(I'm |I’m |My |Even |Every |If |Look |Tonight |Let |Just |Watch |Come |Here |Oops)[^“”"*.!?\n]{6,98}[.!]$"#)
             } else {
-                (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(request)),
+                (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(draft)),
              r#"^(Suddenly |Instead |Then |My |Look |We |Even |Imagine |Right |The |Out |What |Welcome |Here |Oops)[^“”"*.!?\n]{6,94}[.!?]$"#)
             }
         } else {

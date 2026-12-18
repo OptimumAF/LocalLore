@@ -1997,8 +1997,14 @@ pub(super) fn discuss_suggestion(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let body = draft.trim().strip_suffix('?')?;
-    if body.contains(['.', '!', ';', '\n', '"']) ||
-        !super::open_scene::hypothetical_question(draft) {
+    let lower = body.to_lowercase();
+    let (proposal, follow_up) = lower.split_once('?').unwrap_or((&lower, ""));
+    let asks_only = follow_up.is_empty() || (!follow_up.contains('?') &&
+        matches!(follow_up.split_whitespace().next(), Some("would" | "could" | "how" | "why" | "what")));
+    if body.contains(['.', '!', ';', '\n', '"']) || !asks_only ||
+        !(super::open_scene::hypothetical_question(draft) ||
+            ["what if i ", "what if we ", "suppose i ", "suppose we "]
+                .iter().any(|start| proposal.starts_with(start))) {
         return None;
     }
     let topic = suggestion.to_lowercase();

@@ -1477,6 +1477,8 @@ pub fn project_with_suggestion(
                 "{recipient} has heard {}’s question and has yet to answer.",
                 work.helper
             )),
+            ("choose", Some(recipient)) if Engine::open_preference(work, recipient) =>
+                Some(format!("{recipient} asked “{}”", work.answer)),
             ("choose", Some(recipient)) => Some(format!("{recipient} answered “{}”", work.answer)),
             ("cover" | "reported", _) => Some(format!(
                 "{} took the post to {}.",
@@ -1497,6 +1499,18 @@ pub fn project_with_suggestion(
         let lead_covers_stage = lead
             .as_ref()
             .is_some_and(|(source, _)| *source == work.source);
+        // Older archives recorded a clarification as a recipient answer.
+        // Project the open question without rewriting that historical event
+        // or obscuring a newer goal, lead, or witnessed change.
+        if lead_covers_stage && Engine::open_preference(work, &work.speaker) {
+            lead = Some((work.source, "The choice is still open. You can name the object or change the plan.".to_owned()));
+            lead_speaker = None;
+            if direction.is_none_or(|d| d.source <= work.source)
+                && witnessed_change.as_ref().is_none_or(|(at, _)| *at <= work.source)
+            {
+                last_change = Some(format!("{} asked “{}”", work.speaker, work.answer));
+            }
+        }
         let open = if let Some(decision) = relay_decision {
             // The permission or decision still applies when a later conversation
             // becomes the last change. The words alone never finish a physical job.

@@ -805,8 +805,10 @@ fn changed_plan(
             }
         } else if !proposal && refers_back && pass == 1 {
             format!("Your colleague asks: {}. Offer one concrete suggestion that fits their new plan. Use a detail of the plan. If the answer needs information you lack, say what is missing. Be brief.", json!(draft))
-        } else if proposal && pass == 1 {
+        } else if proposal && refers_back {
             format!("Someone proposes {}. They ask {}. Answer them with one practical suggestion that fits their idea. Keep other people's decisions open. One sentence.", json!(setup),json!(format!("{}?",question.trim())))
+        } else if proposal && pass == 1 {
+            format!("We are in the {}. My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",scene.here,question.trim())
         } else if proposal {
             format!("My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",question.trim())
         } else if pass == 0 {

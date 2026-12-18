@@ -1905,6 +1905,13 @@ pub(super) fn responding_to_offer(scene: &WayfindingScene, draft: &str) -> bool 
     }
     let low = draft.to_lowercase();
     let short = low.split_whitespace().count() < 12;
+    if short && draft.trim().ends_with('?') && shares_subject(draft, &r.helper_task)
+        && !low.contains(" instead") && !low.contains(" about ")
+        && low.split_whitespace().any(|word| word == "you")
+        && low.split_whitespace().any(|word| matches!(word, "would" | "want" | "prefer"))
+    {
+        return true;
+    }
     short
         && [
             "your decision",
@@ -2351,7 +2358,19 @@ pub(super) fn interpret(
             && opening == "Would you";
         let destination = record.filter(|_| next == "carry" && plain)
             .and_then(|r| r.recipient_location.as_deref());
-        let prompt = if let Some(place) = destination {
+        // Ask the recipient directly when the embedded subject refers to
+        // them. Leave questions about named third parties intact.
+        let indirect = next == "carry" && !plain
+            && subject.strip_prefix(opening).and_then(|s| s.split_whitespace().next())
+                .is_some_and(|p| matches!(p, "she" | "he" | "they"));
+        let asks_preference = next == "choose" && record.is_some_and(|r| {
+            let text = r.answer.to_lowercase();
+            text.split_whitespace().any(|w| w == "you")
+                && text.split_whitespace().any(|w| matches!(w, "want" | "prefer" | "like"))
+        });
+        let prompt = if indirect {
+            format!("You are speaking to one person about their own preference. Ask them directly {subject}. Rewrite that indirect question in second person, using you. Only the question.")
+        } else if let Some(place) = destination {
             let person = record?.recipient.as_deref()?;
             format!("You are {speaker}. You promised to speak to {person} but they are absent. They are at {place}. In one sentence tell me where we would need to go to ask them. Name the place. No one has gone yet. Do not answer for them.")
         } else if personal_request {
@@ -2367,6 +2386,8 @@ pub(super) fn interpret(
             } else {
                 format!("{} is speaking directly to {}. Their question concerns {:?}. Write what they ask, beginning {:?}. Address this person as you. Keep the actual subject of the question.",scene.speaker,json!(record?.recipient),subject,opening)
             }
+        } else if asks_preference {
+            format!("You are {speaker}. {} Someone asks you {}. Reply in the first person with your own preference, a different idea or a reason to wait. Mention the object or choice. Nothing has been done yet. One short spoken sentence.", if speaker == &scene.speaker { &scene.disposition } else { "" }, json!(record?.answer))
         } else if next == "choose" {
             let q = &record?.answer;
             if retry > 0 && opening != "Would you like" && opening != "Would you" {
@@ -2423,6 +2444,9 @@ pub(super) fn interpret(
         let Some(line) = line else {
             continue;
         };
+        if indirect && !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you")) {
+            continue;
+        }
         if let Some(place) = destination {
             let lower = line.to_lowercase();
             if !lower.contains(&place.to_lowercase()) || lower.contains("already")

@@ -1709,7 +1709,14 @@ impl Engine {
             let Some((completed, objects)) = reported.split_first() else {
                 return false;
             };
+            // With a consonant + y, the regular past changes y to i.
+            // Match the entire stem. Keep the existing object and role checks.
+            let past_y = verb.strip_suffix('y').is_some_and(|stem| {
+                stem.ends_with(|c: char| c.is_ascii_alphabetic() && !"aeiou".contains(c))
+                    && completed.strip_suffix("ied") == Some(stem)
+            });
             let same_verb = *completed == verb
+                || past_y
                 || completed
                     .strip_suffix("ed")
                     .is_some_and(|stem| {

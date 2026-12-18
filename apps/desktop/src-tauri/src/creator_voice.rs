@@ -585,6 +585,21 @@ pub(crate) async fn creator_turn_voice_for_player(
                     .flatten();
                 if let Some(prompt) = opening_prompt {
                     request.prompt = prompt;
+                } else if let Some((index, concern, situation)) = next_move.as_ref()
+                    .and_then(ConversationMove::counteroffer_basis)
+                {
+                    request.prompt = format!(
+                        "{situation}A visitor suggests {}. Your concern: {concern} Offer a compromise in one short question, mentioning a detail of the plan and the obstacle. Return JSON with lead {index} and question.",
+                        json!(context.player_words()),
+                    );
+                    request.schema = Some(json!({
+                        "type":"object", "additionalProperties":false,
+                        "properties":{
+                            "lead":{"type":"integer","minimum":index,"maximum":index},
+                            "question":{"type":"string","pattern":r"^[^?!.\n]{12,155}[?]$"}
+                        },
+                        "required":["lead","question"]
+                    }));
                 } else {
                     if use_dialogue_retry {
                         request.prompt = context.retry_voice_prompt(direction.as_deref());

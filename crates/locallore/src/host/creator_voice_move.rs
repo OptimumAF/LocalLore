@@ -581,6 +581,60 @@ impl ConversationMove<'_> {
         }
     }
 
+    // Very short nouns are normally too weak to identify an observation.
+    // Here the same noun must also be part of the speaker's authored aim
+    // and a definite object in the selected source.
+    fn shared_subject(&self, topic: &[String], source: &str) -> usize {
+        let overlap = voice_relevance(topic, source);
+        if overlap != 0 || !self.addressed_request || self.requires_lead() {
+            return overlap;
+        }
+        let Some(motive) = self.motive else { return 0 };
+        let terms = words(source).collect::<Vec<_>>();
+        usize::from(terms.windows(2).any(|pair| {
+            let [article, noun] = pair else { return false; };
+            matches!(article.as_str(), "a" | "an" | "the")
+                && noun.chars().count() == 3
+                && words(motive).any(|word| word == *noun)
+                && topic.contains(noun)
+        }))
+    }
+
+    fn counteroffer_context(&self) -> String {
+        let Some(motive) = self.motive else { return String::new(); };
+        let role = self.character
+            .and_then(|s| s.split_inclusive(['.', '!', '?']).next())
+            .filter(|s| s.len() <= 150);
+        match role {
+            Some(role) => format!("{motive} {role} "),
+            None => format!("{motive} "),
+        }
+    }
+
+    /// Narrow a failed joint proposal to one piece of shared evidence.
+    /// Return its original index so a generated counteroffer still goes
+    /// through the same grounding, permissions and echo checks.
+    pub fn counteroffer_basis(&self) -> Option<(usize, &str, String)> {
+        if !self.addressed_request || self.requires_lead() || self.accepted.is_some() {
+            return None;
+        }
+        let topic = words(self.player).collect::<Vec<_>>();
+        // A biography may share the actor’s name and trade with many
+        // historical facts. Rank the current purpose ahead of biography.
+        let motives = words(self.motive.unwrap_or_default()).collect::<Vec<_>>();
+        self.leads.iter().enumerate()
+            .flat_map(|(index, lead)| lead.split_inclusive(['.', '!'])
+                .map(move |sentence| (index + 1, sentence.trim())))
+            .filter(|(_, sentence)| {
+                sentence.ends_with(['.', '!']) && sentence.chars().count() <= 180
+                    && words(sentence).any(|word| voice_keyword(&word))
+            })
+            .max_by_key(|(_, sentence)| (
+                voice_relevance(&topic, sentence), self.shared_subject(&motives, sentence),
+            ))
+            .map(|(index, sentence)| (index, sentence, self.counteroffer_context()))
+    }
+
     pub fn fallback_condition(&self) -> Option<String> {
         if !self.addressed_request || self.accepted.is_some() {
             return None;
@@ -650,7 +704,7 @@ impl ConversationMove<'_> {
         {
             return None;
         }
-        if voice_relevance(&topic, source) == 0
+        if self.shared_subject(&topic, source) == 0
             || (self.addressed_request || self.directed_work)
                 && voice_relevance(&topic, self.player) == 0
         {

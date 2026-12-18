@@ -1484,12 +1484,15 @@ pub(super) fn assess_attempt(
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
     };
-    // A missing assessment can mean the whole turn is a proposal for
-    // several people. Let the division reader try it. Only repair an
-    // actual echo here, never turn a failed assessment into advice.
-    let first = spoken_line(&raw, draft, scene)?;
-    let line = Some(first).filter(responds).or_else(|| {
-        if tentative { return None; }
+    let line = spoken_line(&raw, draft, scene).filter(responds).or_else(|| {
+        // When an assessment abstains, don't invent advice over a
+        // possible handoff. Keep the whole draft for work negotiation.
+        let terms = named_parties::tokens(question);
+        let names_helper = scene.present_helpers.iter().any(|person| {
+            person.split_whitespace().next().is_some_and(|name|
+                terms.iter().any(|term| term.eq_ignore_ascii_case(name)))
+        });
+        if tentative || names_helper { return None; }
         let action = lead.trim().split_whitespace().skip(1)
             .map(|word| if word.eq_ignore_ascii_case("my") { "their" } else { word })
             .collect::<Vec<_>>().join(" ");

@@ -665,6 +665,37 @@ pub(super) fn question_receipt(
     Some((format!("Open scene: {wire}"), source))
 }
 
+/// Do not fabricate an answer for a different listener, or deny a
+/// conversation outside this audience. Confirm the one known recipient.
+pub(super) fn check_addressee(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let role = scene.division.as_ref()?;
+    if role.step != "carry" || role.helper != scene.speaker || role.speaker != role.helper {
+        return None;
+    }
+    let name = role.recipient.as_deref()?.split_whitespace().next()?;
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['?', '!', '.', ';', '"', '“', '\n']) { return None; }
+    let words = named_parties::tokens(question);
+    let has = |word: &str| words.iter().any(|w| w.eq_ignore_ascii_case(word));
+    if !has("you") || !(has("did") || has("have")) || has(name) { return None; }
+    let asked = words.windows(2).find_map(|pair| {
+        matches!(pair[0].as_str(), "ask" | "asked").then_some(pair[1].as_str())
+    })?;
+    let other = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, people)| people))
+        .filter_map(|person| person.split_whitespace().next())
+        .find(|who| who.eq_ignore_ascii_case(asked))?;
+    let prompt = format!("You are {}. {} You remember asking {}. The player asks {}. You cannot verify anything about {} here. Ask one short question checking whether they meant {}. Mention only this last name. Do not say what anyone did.", scene.speaker, scene.disposition, name, json!(draft), other, name);
+    let line = utter_with_minimum(prompt, 3, &mut generate)?;
+    if !line.ends_with('?') || line[..line.len()-1].contains(['?', '.', '!', ';'])
+        || !named_parties::tokens(&line).iter().any(|word| word.eq_ignore_ascii_case(name))
+        || line.to_lowercase().contains(&other.to_lowercase()) { return None; }
+    Some(format!("Open scene: {}", json!({"act":"respond", "original":draft, "line":line})))
+}
+
 /// A visitor's question and its recipient's reply are separate receipts.
 /// Use the audience-filtered view, then ask the engine to check the exact source.
 pub(super) fn answer_record(

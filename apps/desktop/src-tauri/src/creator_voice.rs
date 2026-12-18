@@ -733,6 +733,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { turn } else { fallback(Fallback::Stale) };
                 }
             }
+            if let Some(text) = division::check_addressee(&scene, &draft, |r| attempt.generate(r)) {
+                let label = "Check who they meant";
+                let reading = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                if current() && host.creator_checked_dialogue_effect(
+                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                ).as_deref() == Some("Scene conversation") {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                    };
+                }
+            }
             if let Some((text, source)) = division::question_receipt(&scene, &draft, |r| attempt.generate(r))
                 .or_else(|| division::answer_record(&scene, &draft, |r| attempt.generate(r))
                     .map(|(text, source)| (text, Some(source)))) {

@@ -787,6 +787,49 @@ fn casting_record<'a>(turn: &'a str, speech: &str) -> Option<(&'a str, &'a str)>
     Some((prop, turn.get(prop.len()..prop.len()+part.len())?))
 }
 
+fn shared_prop<'a>(scene: &'a WayfindingScene, words: &[String]) -> Option<(String, &'a str)> {
+    scene.shared_improv.iter().filter_map(|(turn, speech)|
+        casting_record(turn, speech)).find_map(|(prefix, role)| {
+            let subject = named_parties::tokens(prefix).into_iter().rev().find(|s|
+                s.len() > 2 && !matches!(s.as_str(), "the" | "into" | "our" | "for"))?;
+            words.contains(&subject).then_some((subject, role))
+        })
+}
+
+// The player can step out of character to discuss the physical prop. Use
+// the performance only to resolve the reference, never to infer custody.
+pub(in super::super) fn discuss_prop(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['?', '.', '!', ';', '\n']) { return None; }
+    let words = named_parties::tokens(question);
+    if !words.iter().take(3).any(|w| w == "i") { return None; }
+    let (prop, _) = shared_prop(scene, &words)?;
+    let decision = generate(Generation {
+        role: Role::Director,
+        prompt: format!("The player asks {}. Choose placement for advice about where or how to arrange the {prop} physically. Choose other for a performance, transfer, action, prior event or change of role.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"topic":{"enum":["placement","other"]}},"required":["topic"]})),
+        max_tokens: 16,
+    }).ok()?;
+    if serde_json::from_str::<Value>(&decision).ok()?["topic"] != "placement" { return None; }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("You are {}. Your friend asks {}. Give your practical opinion on their proposed spot for the {prop}. Name the spot and one specific precaution or advantage. No one has moved it yet. One short spoken sentence in JSON reply.", scene.speaker, json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"]})),
+        max_tokens: 72,
+    }).ok()?;
+    let reply = spoken_line(&raw, draft, scene)?;
+    let answer = named_parties::tokens(&reply);
+    if !words.iter().skip_while(|w| **w != prop).skip(1)
+        .any(|w| w.len() > 2 && answer.contains(w) && !matches!(w.as_str(), "the" | "until")) {
+        return None;
+    }
+    wire(draft, &reply)
+}
+
 pub(in super::super) fn change_part(
     scene: &WayfindingScene,
     draft: &str,
@@ -797,12 +840,7 @@ pub(in super::super) fn change_part(
     let words = named_parties::tokens(line);
     let negated = words.iter().any(|w| matches!(w.as_str(), "not" | "never" | "don"));
     if !after.trim().is_empty() && !negated { return None; }
-    let (prop, previous) = scene.shared_improv.iter().filter_map(|(turn, speech)|
-        casting_record(turn, speech)).find_map(|(prefix, role)| {
-            let subject = named_parties::tokens(prefix).into_iter().rev().find(|s|
-                s.len() > 2 && !matches!(s.as_str(), "the" | "into" | "our" | "for"))?;
-            words.contains(&subject).then_some((subject, role))
-        })?;
+    let (prop, previous) = shared_prop(scene, &words)?;
     // Only present contiguous alternatives the player actually named. The
     // model decides if any is a recast, rather than a literal new task.
     let lower = line.to_ascii_lowercase();

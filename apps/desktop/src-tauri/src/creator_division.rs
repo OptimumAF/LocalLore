@@ -156,6 +156,15 @@ fn addressed(clause: &str) -> Option<&'static str> {
         .find(|prefix| lower.starts_with(prefix))
 }
 
+// A player can state their part before or after the question. Preserve
+// the original span and use the same boundaries in either order.
+fn offered_part(clause: &str) -> Option<&str> {
+    let lower = clause.to_ascii_lowercase();
+    let prefix = ["i'll ", "i’ll ", "i will ", "i can "]
+        .into_iter().find(|prefix| lower.starts_with(prefix))?;
+    clause.get(prefix.len()..).map(str::trim)
+}
+
 /// A first-person action can accompany a request. Keep the two spans
 /// verbatim. This proposes no physical effect: the engine independently
 /// checks the demonstration on the full, original input.
@@ -171,7 +180,9 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
     let request = request.strip_suffix(" for me")
         .filter(|task| task.split_whitespace().count() >= 2)
         .unwrap_or(request);
-    let player = action.strip_prefix("I ").or_else(|| action.strip_prefix("i "))?;
+    let player = offered_part(action)
+        .or_else(|| action.strip_prefix("I "))
+        .or_else(|| action.strip_prefix("i "))?;
     Some((exact(draft, request)?, exact(draft, player)?))
 }
 
@@ -202,10 +213,7 @@ fn sequential_roles(draft: &str) -> Option<(&str, &str)> {
     if commitment.contains(['?', '.', '!', ';', '\n', '"', '“', '”']) {
         return None;
     }
-    let lower = commitment.to_ascii_lowercase();
-    let prefix = ["i'll ", "i’ll ", "i will ", "i can "]
-        .into_iter().find(|prefix| lower.starts_with(prefix))?;
-    let player = commitment.get(prefix.len()..)?.trim();
+    let player = offered_part(commitment)?;
     Some((exact(draft, helper)?, exact(draft, player)?))
 }
 

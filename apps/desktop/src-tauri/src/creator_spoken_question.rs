@@ -638,7 +638,18 @@ fn names_another_place(scene: &WayfindingScene, draft: &str, line: &str) -> bool
     let line = line.to_lowercase();
     scene.exits.iter().any(|(place, _)| {
         let place = place.to_lowercase();
-        !draft.contains(&place) && line.contains(&place)
+        if draft.contains(&place) || !line.contains(&place) {
+            return false;
+        }
+        // A visitor may refer to a room by its final noun. Only let
+        // that disambiguate a shared fact if the exit is unique and
+        // the current place does not use the same noun. No movement.
+        let Some(noun) = place.split_whitespace().last() else { return true; };
+        let mentions = |text: &str| text.split(|c: char| !c.is_alphanumeric())
+            .any(|word| word.eq_ignore_ascii_case(noun));
+        noun.len() < 3 || !mentions(&draft) || mentions(&scene.here)
+            || scene.exits.iter().any(|(other, _)| !other.eq_ignore_ascii_case(&place)
+                && mentions(other))
     })
 }
 
@@ -842,9 +853,9 @@ pub(super) fn practical_advice(
     });
     let player_step_prompt = || {
         format!(
-        "You are {} in {}. The visitor asks what they themselves should do: {}. Local scene: {}. Shared local facts: {}. Recent exchange: {}. Give them one concrete step they can try now. Speak directly to them and begin with a verb such as Try, Feel, Look, Listen or Check. If they ask about a sensory cue, name something they can inspect or compare in this scene. If you cannot establish the cue, suggest a small check with what is present. Keep your own part yours. Nothing has happened yet.{companion_part}",
-        scene.speaker, scene.here, json!(placement_question), json!(setting), json!(local_evidence), json!(recent),
-    )
+            "You are {}. A visitor asks for your advice: {}. Conditions you both know: {}. Scene: {}. Previous remarks: {}. Answer the visitor in person. Suggest one specific action they could try under those constraints. Say which object to use and how, or explain the obstacle and a way around it. Nobody has tried it yet. Keep it under 20 words.",
+            scene.speaker, json!(placement_question),json!(local_evidence),json!(setting),json!(recent),
+        )
     };
     let cue_prompt = |favor, criterion| {
         format!(
@@ -957,8 +968,7 @@ pub(super) fn practical_advice(
                 &["text"],
             ),
             (Advice::Coordination, _) if player_step.is_some() => (
-                json!({"text":{"type":"string","pattern":r"^(Try|Feel|Look|Listen|Check|Ask|Compare|Hold|Wait|Keep|Watch|You could|You can|Can you|Which|What) [^.!?
-]{5,140}[.?!]$"}}),
+                json!({"text":{"type":"string","pattern":r"^[^.!?\n]{6,150}[.?!]$"}}),
                 &["text"],
             ),
             (Advice::Coordination, _) if alternative.is_some() => (

@@ -791,10 +791,17 @@ export function ProductionShell({
         content.current?.focus({ preventScroll: true });
     }, [route]);
 
+    const titleRecovery = useRef<Promise<void> | undefined>(undefined);
     useEffect(() => {
         if (!s.workspace) return;
-        void recoverCreatorTitles().catch(() => {});
-        void recoverMissingCreatorTitles(s.workspace.stories).catch(() => {});
+        const pending = Promise.all([
+            recoverCreatorTitles(),
+            recoverMissingCreatorTitles(s.workspace.stories),
+        ]).then(() => {}, () => {});
+        titleRecovery.current = pending;
+        return () => {
+            titleRecovery.current = undefined;
+        };
     }, [s.workspace?.stories]);
 
     useEffect(() => {
@@ -1122,6 +1129,7 @@ export function ProductionShell({
         const { scope, revision } = item.save;
         let title: CreatorTitle | undefined;
         try {
+            await titleRecovery.current;
             await recoverMissingCreatorTitles([
                 { scope: { story: scope.story, branch: "main" } },
             ]);

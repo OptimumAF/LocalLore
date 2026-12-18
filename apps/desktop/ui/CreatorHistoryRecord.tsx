@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CreatorTurnComparison } from "./CreatorTurnComparison";
+import { CreatorEventSearch } from "./CreatorEventSearch";
 import type { CreatorTitle } from "./creator-library";
 import {
     playerWords,
@@ -237,6 +238,7 @@ function HistoryRecord({ session, playerId, title }: Context) {
             <HistoryPages session={session} playerId={playerId} title={title} />
         </div>
         {search && <MessageSearch key={search.attempt} session={session} playerId={playerId} title={title} query={search.query} />}
+        <CreatorEventSearch key={`${session.scope.story}:${session.scope.branch}:${session.revision}:${playerId}`} session={session} playerId={playerId} title={title} />
     </>;
 }
 

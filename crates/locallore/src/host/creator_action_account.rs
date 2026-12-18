@@ -67,10 +67,12 @@ impl ActionQuestion {
 
 pub(super) fn supports(source: &str, answer: &str) -> bool {
     let line = answer.to_lowercase();
-    if !answer.ends_with('.') || ![
+    let Some(account) = [
         "you said ", "you told me ", "you described ", "you mentioned ",
         "i heard you say ", "i remember you saying ", "i remember you telling me ",
-    ].iter().any(|prefix| line.starts_with(prefix)) {
+    ].into_iter().find_map(|prefix| line.strip_prefix(prefix)) else { return false; };
+    if !answer.ends_with('.') || !account.starts_with("you ")
+        || words(account).any(|word| matches!(word.as_str(), "i" | "me" | "my" | "we" | "our")) {
         return false;
     }
     let source: Vec<_> = words(source).collect();
@@ -81,7 +83,8 @@ pub(super) fn supports(source: &str, answer: &str) -> bool {
         || action(term).is_some_and(|verb| action(word) == Some(verb)));
     answer.iter().all(|word| common.split_whitespace().any(|known| known == word) || grounded(word))
         && answer.iter().any(|word| action(word).is_some() && grounded(word))
-        && answer.iter().filter(|word| voice_keyword(word) && action(word).is_none() && grounded(word)).count() >= 2
+        && answer.iter().filter(|word| voice_keyword(word) && action(word).is_none() && grounded(word))
+            .map(|word| noun_key(word)).collect::<std::collections::BTreeSet<_>>().len() >= 2
 }
 
 #[cfg(test)]
@@ -99,6 +102,7 @@ mod tests {
         assert!(ActionQuestion::parse("What did you see on the ticket?").is_none());
         assert!(supports(CLAIM.split('.').next().unwrap(), "You said you folded your programme into a little star and placed it on the ticket."));
         assert!(!supports(CLAIM, "I placed a sticker on the ticket."));
+        assert!(!supports(CLAIM, "You said I placed a star on the ticket."));
         assert!(!supports(CLAIM, "You said you placed a gift on the ticket."));
     }
 }

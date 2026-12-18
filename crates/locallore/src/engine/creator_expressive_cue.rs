@@ -388,7 +388,7 @@ fn to_observer(action: &str) -> String {
         .join(" ")
 }
 
-// Resolve a short reference only inside the same uninterrupted conversation.
+// Resolve a short reference only against an active, shared proposal.
 // Neither an old proposal nor a refusal can trigger an unrelated assignment.
 fn attempt(text: &str, motion: &str) -> Option<String> {
     let (first, rest) = text.split_once(['.', '!', ';', '\n']).unwrap_or((text, ""));
@@ -567,7 +567,7 @@ fn aside(original: &str) -> bool {
         return false;
     }
     let mut words = tokens(question);
-    if words.clone().any(|w| {
+    if tokens(question).any(|w| {
         matches!(
             w,
             "instead"

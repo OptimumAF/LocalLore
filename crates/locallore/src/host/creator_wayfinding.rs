@@ -139,6 +139,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub shared_improv: Vec<(String, String)>,
     #[serde(skip)]
+    pub open_course_terms: Option<String>,
+    #[serde(skip)]
     pub audience_options: Vec<(String, String)>,
     #[serde(skip)]
     pub expressive_cue: Option<crate::engine::ExpressiveCue>,
@@ -889,6 +891,11 @@ impl Host {
             mentioned_tasks,
             needs_recipient_in_audience,
             open_offer: engine.current_role_offer(speaker, &audience),
+            open_course_terms: if listeners.is_empty() {
+                engine.open_course_terms(speaker, draft)
+            } else {
+                None
+            },
             shared_improv,
             rehearsal,
             open_threads: engine

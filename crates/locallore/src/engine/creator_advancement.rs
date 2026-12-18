@@ -283,6 +283,28 @@ fn refers_to_invitation(terms: &[&str], rule: &Rule) -> bool {
     })
 }
 
+impl Engine {
+    /// Supply a private counterproposal with the instructor's own terms.
+    /// A mention of the work isn't proof of accepting it.
+    pub(crate) fn open_course_terms(&self, speaker: &str, draft: &str) -> Option<String> {
+        let course = self.state.creator.as_ref()?.advancement.as_ref()?;
+        course.training_source?;
+        let rule = self.seed.initial_world.as_ref()?.creator_rules.as_ref()?.advancement.as_ref()?;
+        if course.invitation_answer.is_some() || teacher(self, rule)?.0 != speaker {
+            return None;
+        }
+        let tokens = words(draft).collect::<Vec<_>>();
+        let terms = tokens.iter().map(String::as_str).collect::<Vec<_>>();
+        if !refers_to_invitation(&terms, rule)
+            || !(contains(&tokens, "if unless provided assuming")
+                || terms.windows(2).any(|w| matches!(w, ["i", "will" | "ll"])))
+        {
+            return None;
+        }
+        Some(course.invitation.clone())
+    }
+}
+
 fn explicit_invitation_answer(text: &str, rule: &Rule, name: &str, direct: bool) -> Option<InvitationDecision> {
     let instructor = words(name).collect::<Vec<_>>();
     text.split_inclusive(['.', '!', '?', ';', '\n'])

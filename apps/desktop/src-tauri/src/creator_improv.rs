@@ -1319,6 +1319,27 @@ fn offer_question(
     spoken_line(&raw, draft, scene)
 }
 
+pub(in super::super) fn discuss_terms(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let terms = scene.open_course_terms.as_deref()?;
+    let data = json!({"speaker":scene.speaker, "your invitation":terms,"player":draft});
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("You are the instructor in this conversation. {data} The player has not committed. In your own voice ask one concrete question about the player's new idea before deciding. Address them as you. No promises or assumptions about anyone else. Return JSON text."),
+        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":"^[A-Z][a-zA-Z ,’'—-]{8,148}[?]$"}},"required":["text"],"additionalProperties":false})),
+        max_tokens: 84,
+    }).ok()?;
+    let data: Value = serde_json::from_str(&raw).ok()?;
+    let line = data["text"].as_str()?.trim();
+    if spoken_question::echoes_player(draft, line) || !line.ends_with('?') {
+        return None;
+    }
+    Some((wire(draft, line)?, "Discuss the invitation"))
+}
+
 fn wire(draft: &str, line: &str) -> Option<String> {
     let text = format!(
         "Open scene: {}",

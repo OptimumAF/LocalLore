@@ -982,15 +982,6 @@ export async function readCreatorKnowledge(
         limit: 16,
         search: "known_as_observed",
     };
-    const page = checkedPageV2(
-        await creatorHost.call({
-            op: "inspection_query",
-            session: session.session,
-            query,
-        }),
-        query,
-        playerId,
-    );
     const match = /^a-([0-9a-f]{20})-(\d+)$/.exec(actor.id);
     const characterFact =
         match && `f-${match[1]}-character-${Number(match[2]) - 1}`;
@@ -998,26 +989,52 @@ export async function readCreatorKnowledge(
     const characterPrefix = `Character ${actor.name}: `;
     const facts: CreatorKnowledge["facts"] = [];
     let persona: CreatorKnowledge["persona"];
-    for (const row of page.rows) {
+    let received = 0;
+    let total: number | undefined;
+    do {
+        const page = checkedPageV2(
+            await creatorHost.call({
+                op: "inspection_query",
+                session: session.session,
+                query,
+            }),
+            query,
+            playerId,
+        );
+        total ??= page.total;
+        received += page.rows.length;
+        const next = page.next_cursor;
         if (
-            row.kind !== "knowledge" ||
-            row.origin !== "known_as_observed" ||
-            row.subject !== playerId
-        )
-            continue;
-        const source = row.sources.find(
-            (entry) => entry.kind === "scoped_event",
-        )?.value;
-        if (row.id === characterFact)
-            persona = {
-                text: row.text.startsWith(characterPrefix)
-                    ? row.text.slice(characterPrefix.length)
-                    : row.text,
-                source,
-            };
-        else if (worldFact && row.id.startsWith(worldFact))
-            facts.push({ id: row.id, text: row.text, source });
-    }
+            page.total !== total ||
+            received > total ||
+            (next === null
+                ? received !== total
+                : Number(next.split(":")[1]) !== received)
+        ) {
+            throw new Error("Incomplete story information.");
+        }
+        for (const row of page.rows) {
+            if (
+                row.kind !== "knowledge" ||
+                row.origin !== "known_as_observed" ||
+                row.subject !== playerId
+            )
+                continue;
+            const source = row.sources.find(
+                (entry) => entry.kind === "scoped_event",
+            )?.value;
+            if (row.id === characterFact)
+                persona = {
+                    text: row.text.startsWith(characterPrefix)
+                        ? row.text.slice(characterPrefix.length)
+                        : row.text,
+                    source,
+                };
+            else if (worldFact && row.id.startsWith(worldFact))
+                facts.push({ id: row.id, text: row.text, source });
+        }
+        query.cursor = next;
+    } while (query.cursor !== null);
     return { persona, facts };
 }
 

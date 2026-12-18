@@ -78,7 +78,7 @@ export function EvaluationEvidencePanel({
             {s.curatedCatalog && (
                 <>
                     <label>
-                        Lane{" "}
+                        Lane for new suites{" "}
                         <select
                             disabled={busy}
                             value={lane}
@@ -171,19 +171,24 @@ export function EvaluationEvidencePanel({
                         <button
                             disabled={
                                 busy ||
+                                !status ||
                                 !selected ||
-                                (lane === "native" && !consent)
+                                (status.lane === "native" && !consent)
                             }
                             onClick={() =>
                                 void c.curatedStart(
-                                    lane,
+                                    status!.lane,
                                     selected!.id,
                                     "all",
-                                    consent,
+                                    status!.lane === "native" && consent,
                                 )
                             }
                         >
                             Rerun selected story in new run
+                            {status &&
+                                (status.lane === "native"
+                                    ? " · local model"
+                                    : " · scripted fake")}
                         </button>
                         {s.pendingClient && (
                             <button

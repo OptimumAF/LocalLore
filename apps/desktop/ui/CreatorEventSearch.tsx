@@ -25,7 +25,7 @@ function consequence(effect: EffectV2, actor: (id: string) => string, place: (id
         case "believed": return `Recorded belief of ${actor(effect.believer)} (${effect.confidence}) · ${visibleText(effect.proposition)}`;
         case "discovered": return `${actor(effect.actor)} discovered ${visibleText(effect.fact)}`;
         case "promised": return `${actor(effect.commitment.from)} promised ${actor(effect.commitment.to)} · ${visibleText(effect.commitment.terms)}`;
-        case "promise_completed": return `Commitment completed · ${effect.id} · return event #${effect.return_event}`;
+        case "promise_completed": return `Commitment completed · return event #${effect.return_event}`;
         case "time_advanced": return `Story time advanced from ${effect.from} to ${effect.to}`;
     }
 }

@@ -401,10 +401,10 @@ fn alternative_uses_local_detail(line: &str, visible: &str) -> bool {
     words(line).iter().any(|word| {
         word.len() >= 3
             && ![
-                "ask", "before", "can", "check", "compare", "could", "count", "first", "from",
-                "have", "here", "know", "look", "make", "more", "read", "see", "that", "the",
-                "their", "then", "there", "thing", "this", "want", "what", "which", "with",
-                "without", "would", "you", "your",
+                "ask", "before", "can", "check", "compare", "could", "count", "first",
+                "from", "have", "here", "know", "look", "make", "more", "read", "see",
+                "that", "the", "their", "then", "there", "thing", "this", "want", "what",
+                "which", "with", "without", "would", "you", "your",
             ]
             .contains(&word.as_str())
             && local.iter().any(|known| {
@@ -445,9 +445,7 @@ fn grounded_alternative_methods(question: &str, visible: &str) -> Option<[String
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        alternative_method_question, alternative_uses_local_detail, grounded_alternative_methods,
-    };
+    use super::{alternative_method_question, alternative_uses_local_detail, grounded_alternative_methods};
 
     #[test]
     fn alternate_method_questions_keep_the_addressee_and_constraint() {
@@ -501,17 +499,14 @@ mod tests {
     #[test]
     fn grounded_methods_pair_the_request_with_a_relevant_source() {
         let count = "how else could we verify the count without moving the tag";
-        let plans =
-            grounded_alternative_methods(count, "A brass clip lies beside the ledger.").unwrap();
+        let plans = grounded_alternative_methods(count, "A brass clip lies beside the ledger.")
+            .unwrap();
         assert!(plans.iter().all(|line| line.contains("ledger")));
         assert!(grounded_alternative_methods(count, "A brass clip lies by the gate.").is_none());
         let drawing = "what other way could we read the drawing without standing up";
-        let plans =
-            grounded_alternative_methods(drawing, "Someone has drawn on the back of the ticket.")
-                .unwrap();
-        assert!(plans
-            .iter()
-            .all(|line| line.ends_with("from here.") || line.contains("from here and")));
+        let plans = grounded_alternative_methods(drawing, "Someone has drawn on the back of the ticket.")
+            .unwrap();
+        assert!(plans.iter().all(|line| line.ends_with("from here.") || line.contains("from here and")));
     }
 }
 
@@ -775,8 +770,8 @@ pub(super) fn practical_advice(
         && evidence.is_none()
         && voice_goal.is_none()
         && player_step.is_none())
-    .then(|| alternative_method_question(draft, &scene.speaker))
-    .flatten();
+        .then(|| alternative_method_question(draft, &scene.speaker))
+        .flatten();
     let alternative_evidence = alternative.map(|_| {
         let local = local_evidence
             .iter()
@@ -1057,10 +1052,7 @@ pub(super) fn practical_advice(
         } else if player_step.is_some() {
             format!("{} If you cannot identify the exact signal, ask them to check one particular object from the local evidence.", player_step_prompt())
         } else if let Some(question) = alternative {
-            format!(
-                "{} Give a specific proposed next step instead of repeating the goal.",
-                alternative_prompt(question)
-            )
+            format!("{} Give a specific proposed next step instead of repeating the goal.", alternative_prompt(question))
         } else if kind == Advice::Placement {
             format!("The visitor asks {}. You are at the {}. The exact layout is unknown. What would you want to check WITH this person in order to answer them? Talk to them using \"can you\" or \"can I\". Keep it concrete and friendly.",json!(placement_question),scene.here)
         } else {
@@ -2173,24 +2165,12 @@ pub(super) fn respond_to_motion(
         ));
     }
     if !surface_contact && checks_shown_motion(draft) {
-        if let Some(line) = super::free_voice::gesture(
-            &scene.speaker,
-            &scene.disposition,
-            draft,
-            motion,
-            false,
-            &mut generate,
-        )
-        .filter(|line| {
-            line.split_once(". ")
-                .is_some_and(|(_, ask)| scene.unsupported_object(draft, ask).is_none())
-        }) {
+        if let Some(line) = super::free_voice::gesture(&scene.speaker, &scene.disposition,
+            draft, motion, false, &mut generate)
+            .filter(|line|line.split_once(". ").is_some_and(|(_,ask)|scene.unsupported_object(draft,ask).is_none()))
+        {
             let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
-            return Some((
-                format!("Open scene: {wire}"),
-                "Check the visible gesture",
-                "Scene conversation",
-            ));
+            return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
         }
         let prompt = format!(
             "Speak as {}. {} You saw the visitor do this: {}. They ask {}. Ask one short question about its meaning or when to use it, without claiming agreement.",
@@ -2201,15 +2181,11 @@ pub(super) fn respond_to_motion(
             json!({"question":{"type":"string","pattern":r"^(What (does|should|would) (that|this|that gesture|this motion) (mean|tell me|mean to you)|When (should|would) I (watch|look) for (it|that|that movement)|How should I (respond|react) (if|when) I see (it|that)( again|))[?]$"}}),
             &["question"],
         )).ok()?;
-        let answer: Value = serde_json::from_str(&raw).ok()?;
+        let answer:Value = serde_json::from_str(&raw).ok()?;
         let question = answer["question"].as_str()?;
         let line = format!("I saw that {motion}. {question}");
         let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
-        return Some((
-            format!("Open scene: {wire}"),
-            "Check the visible gesture",
-            "Scene conversation",
-        ));
+        return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
     }
     let mut prompt = if speech.contains('?') {
         format!(

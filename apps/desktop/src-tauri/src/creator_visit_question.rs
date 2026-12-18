@@ -374,6 +374,47 @@ pub(super) fn respond(
         .unwrap_or(prompt);
     let terms = named_parties::tokens(body);
     let subject = named_parties::tokens(question);
+    // This is the first turn since the visitor's question. The listener
+    // can say what they need now, but has not yet answered the visitor.
+    // Don't reinterpret a question with a different named subject.
+    let pending = body.ends_with('?')
+        && terms.len() <= 9
+        && terms.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "tell" | "reply" | "answer" | "say" | "respond" | "answered" | "replied"
+            )
+        })
+        && terms
+            .iter()
+            .any(|s| matches!(s.as_str(), "did" | "have" | "was"))
+        && terms.iter().all(|s| {
+            matches!(
+                s.as_str(),
+                "so" | "and"
+                    | "how"
+                    | "what"
+                    | "did"
+                    | "have"
+                    | "was"
+                    | "you"
+                    | "your"
+                    | "tell"
+                    | "say"
+                    | "reply"
+                    | "answer"
+                    | "respond"
+                    | "answered"
+                    | "replied"
+                    | "to"
+                    | "him"
+                    | "her"
+                    | "them"
+                    | "yet"
+                    | "just"
+                    | "then"
+            )
+        });
     // A speaker may repeat the actual question after an aside. Don't
     // discard the question or interpret the aside as a fiction prompt.
     let tail = body
@@ -389,7 +430,8 @@ pub(super) fn respond(
         && locallore::engine::Engine::visible_player_action(draft).is_none();
     if !body.ends_with('?')
         || terms.is_empty()
-        || !echoed
+        || !pending
+            && !echoed
             && (terms.len() > 9
                 || !terms.iter().all(|w| {
                     matches!(
@@ -461,14 +503,23 @@ pub(super) fn respond(
         .next()
         .unwrap_or_default();
     let self_name = scene.speaker.split_whitespace().next()?;
+    let (context, wording) = if pending {
+        ("The visitor has just asked. You have not answered yet. Explain what you need to check before you can respond.",
+         r"^(I haven't answered yet|I haven't replied yet|Not yet|I haven't answered that yet)[,.] [a-zA-Z][^.!?\n]{8,108}\.$")
+    } else {
+        (
+            "The visitor wants your answer to the question you heard.",
+            r"^(I'd try |I'd ask |I would ask |I don't know |I need |I'd rather |We could |I can't tell |Let's )[A-Za-z][^.!?\n]{6,118}\.$",
+        )
+    };
     let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
-        "reply":{"type":"string","pattern":r"^(I'd try |I'd ask |I would ask |I don't know |I need |I'd rather |We could |I can't tell |Let's )[A-Za-z][^.!?\n]{6,118}\.$"}}});
+        "reply":{"type":"string","pattern":wording}}});
     for guide in [
         "Give your opinion or suggest a next step.",
         "Explain what you would need before choosing.",
     ] {
         let prompt = format!(
-            "You play {}. Your outlook: {}. Here is what is in front of you: {}. The visitor wants your answer to the question you heard. {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
+            "You play {}. Your outlook: {}. Here is what is in front of you: {}. {context} {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
             scene.speaker,
             json!(scene.own_persona),
             json!(setting),

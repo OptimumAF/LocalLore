@@ -405,6 +405,31 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     let role = scene.division.as_ref()?;
+    // A renewed request isn't a new observation. Only the proposed
+    // recipient can speak to this choice. Give the model the question
+    // that reached them, never the player's private terms with a helper.
+    if role.step == "choose"
+        && role.choice.as_deref().is_some_and(|choice| choice != "accept")
+        && role.speaker == scene.speaker
+        && role.recipient.as_deref() == Some(scene.speaker.as_str())
+        && shares_subject(draft, &role.helper_task)
+    {
+        let request = ask_model(
+            format!("Someone asked {}. You replied {}. Now the visitor says {}. Classify ONLY their new message. request = they are pressing you to do that work or asking if you would reconsider it. other = asking about the past, changing the plan, or doing or showing something themselves.",json!(role.helper_task),json!(role.answer),json!(draft)),
+            "intent", &["request", "other"], 14, &mut generate,
+        );
+        if request.as_deref() == Some("request") {
+            let prompt = format!("Speak as {}. You care about {}. Someone asked you {} and you replied {}. The visitor asks again: {}. Give your own reason, objection or safer terms for helping. Nobody has acted. Make it personal and brief in the JSON reply field.",scene.speaker,json!(scene.disposition),json!(role.helper_task),json!(role.answer),json!(draft));
+            if let Some(line) = utter(prompt, &mut generate) {
+                let label = "Reconsider the request";
+                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+                let text = format!("Open scene: {wire}");
+                if check(&text, label, "Scene conversation", None) {
+                    return Some((text, label));
+                }
+            }
+        }
+    }
     // An immediate deictic question can refer to any completed job, even
     // when it isn't the authored demonstration. Quote the scoped receipt;
     // don't ask a second narrator to infer a new result or perform again.

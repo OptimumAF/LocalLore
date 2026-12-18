@@ -566,6 +566,11 @@ fn aside(original: &str) -> bool {
     if question.contains(['.', '!', '?', ';', '\n']) {
         return false;
     }
+    // Do not treat a separate first-person action followed by a question as an aside.
+    let lead = question.trim_start();
+    if lead.starts_with("i ") || lead.starts_with("we ") || lead.contains(", i ") {
+        return false;
+    }
     let mut words = tokens(question);
     if tokens(question).any(|w| {
         matches!(

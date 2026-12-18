@@ -83,6 +83,13 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         // In "make the X more/less Y", Y describes the change. It isn't
         // the thing being changed. Still check X (including any modifiers).
         let tail = &tokens[at + 1..];
+        // "With that, I'd be happy to help" ends the reference at
+        // "that". A subject pronoun starts a clause, not an object name.
+        if definite && pair[1] != "the"
+            && tail.first().is_some_and(|w| in_list(w, "i you we they she he it"))
+        {
+            continue;
+        }
         let noun = if matches!(pair[0].as_str(), "make" | "makes" | "made" | "making") {
             tail.iter()
                 .position(|w| matches!(w.as_str(), "more" | "less"))

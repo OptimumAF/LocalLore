@@ -1709,6 +1709,192 @@ impl Engine {
                 .all(|(report, task)| matches_part(report, task))
     }
 
+    /// The player's own half can be performed in front of someone who
+    /// never heard the original negotiation. Only the new action is public.
+    pub(crate) fn player_pickup(
+        &self,
+        role: &WorkDivisionView,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<String> {
+        let input = draft.trim().trim_end_matches(['.', '!']);
+        if role.step != "perform"
+            || role.speaker != self.state.actors.get(speaker)?.name
+            || input.len() > 160
+            || input.contains(['?', '"', '“', ';', '.', '!', '\n'])
+            || words(input).any(|w| {
+                matches!(
+                    w.as_str(),
+                    "if" | "not"
+                        | "unless"
+                        | "never"
+                        | "instead"
+                        | "would"
+                        | "or"
+                        | "then"
+                        | "and"
+                        | "before"
+                )
+            })
+        {
+            return None;
+        }
+        let mut stages = self.division_history().filter(|(w, _)| w.origin == role.origin);
+        let (performed, witnesses) = stages.next()?;
+        if performed.source != role.source || !witnesses.contains(speaker) || !audience.is_subset(witnesses) {
+            return None;
+        }
+        let (choice, _) = stages.next()?;
+        if choice.step != "choose"
+            || choice.choice.as_deref() != Some("accept")
+            || choice.recipient.as_deref() != Some(&role.speaker)
+        {
+            return None;
+        }
+        let (origin, seen) = stages.find(|(w, _)| w.source == role.origin)?;
+        if !seen.contains(&self.seed.player)
+            || origin.step != "accept"
+            || origin.player_task.is_empty()
+            || origin.condition.is_some()
+        {
+            return None;
+        }
+        let body = input.get(2..)?.trim();
+        if !input.get(..2)?.eq_ignore_ascii_case("I ")
+            || !Self::completed_agreed_work(input, &origin.player_task)
+            || words(body).any(|w| {
+                matches!(
+                    w.as_str(),
+                    "spend"
+                        | "pay"
+                        | "borrow"
+                        | "lend"
+                        | "return"
+                        | "sell"
+                        | "buy"
+                        | "trade"
+                        | "unlock"
+                        | "hand"
+                        | "transfer"
+                )
+            })
+        {
+            return None;
+        }
+        Some(format!("you {body}"))
+    }
+
+    /// A messenger's agreement to ask isn't the recipient's consent. Only
+    /// promote the task the recipient actually heard and agreed to, on a
+    /// separate cue. No private terms from the commission follow it.
+    pub(crate) fn recipient_cue(
+        &self,
+        role: &WorkDivisionView,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<String> {
+        let actor = self.state.actors.get(speaker)?;
+        if role.step != "choose"
+            || role.choice.as_deref() != Some("accept")
+            || role.speaker != actor.name
+            || role.helper == actor.name
+            || role.recipient.as_ref() != Some(&actor.name)
+            || role.condition.is_some()
+            || role.relay.is_some()
+            || draft.contains(['"', '“', '”', ';', '\n'])
+        {
+            return None;
+        }
+        let mut history = self.division_history().filter(|(r, _)| r.origin == role.origin);
+        let (latest, present) = history.next()?;
+        if latest.source != role.source || !present.contains(speaker) || !audience.is_subset(present) {
+            return None;
+        }
+        let (asked, heard) = history.next()?;
+        if !heard.contains(speaker)
+            || !audience.is_subset(heard)
+            || asked.recipient != role.recipient
+            || !self.carried_job(asked)
+        {
+            return None;
+        }
+        let question = asked.answer.trim().strip_suffix('?')?;
+        let question = question.split_once(',').map_or(question, |(_, q)| q.trim());
+        let task = ["Would you ", "Could you ", "Will you ", "Can you "].iter().find_map(|prefix| {
+            question
+                .get(..prefix.len())?
+                .eq_ignore_ascii_case(prefix)
+                .then(|| question[prefix.len()..].trim())
+        })?;
+        let consent = normalized(&role.answer);
+        let yes = consent.trim_end_matches(['.', '!']);
+        let agreed = ["yes, i can ", "yes, i will ", "yes, i'll ", "yes, i'd ", "yes, i could "]
+            .iter()
+            .find_map(|prefix| yes.strip_prefix(prefix))?;
+        // Agreement alone cannot commit a transfer, resource spend, travel
+        // or a locked practical trial. Keep these under their own rules.
+        if words(task).any(|w| {
+            matches!(
+                w.as_str(),
+                "borrow"
+                    | "lend"
+                    | "pay"
+                    | "spend"
+                    | "buy"
+                    | "trade"
+                    | "hand"
+                    | "return"
+                    | "transfer"
+                    | "unlock"
+                    | "deliver"
+                    | "move"
+                    | "travel"
+                    | "use"
+                    | "take"
+            )
+        }) || normalized(task).starts_with("give ")
+            && !normalized(task)
+                .split_whitespace()
+                .any(|s| matches!(s, "cue" | "signal" | "sign" | "nod" | "wave" | "warning" | "call"))
+            || !task.eq_ignore_ascii_case(agreed)
+            || task.split_whitespace().count() < 2
+            || Self::agreed_work_action(task) != task
+            || words(task).any(|w| {
+                matches!(
+                    w.as_str(),
+                    "if" | "unless" | "when" | "and" | "or" | "not" | "never" | "without" | "instead"
+                )
+            })
+        {
+            return None;
+        }
+        let command = draft.trim().trim_end_matches(['.', '!', '?']);
+        let command = command
+            .split_once(',')
+            .filter(|(who, _)| {
+                who.trim().eq_ignore_ascii_case(&actor.name)
+                    || actor
+                        .name
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|n| who.trim().eq_ignore_ascii_case(n))
+            })
+            .map_or(command, |(_, rest)| rest.trim());
+        if command.contains([',', '.', '!', '?']) || !Self::explicit_work_cue(command, task, false) {
+            return None;
+        }
+        let line = normalized(command);
+        let action = line.trim_end_matches(" now").trim_end_matches(" please");
+        let exact =
+            ["", "please ", "now ", "go ahead and ", "could you ", "can you ", "would you ", "will you "]
+                .iter()
+                .any(|prefix| action.strip_prefix(prefix).is_some_and(|s| s.eq_ignore_ascii_case(task)));
+        (exact || matches!(action, "go ahead" | "your turn" | "over to you" | "take it from here"))
+            .then(|| task.to_owned())
+    }
+
     /// Identify an addressed job offer by its source without exposing
     /// the private wording of the original negotiation to its recipient.
     pub(crate) fn carried_job(&self, role: &WorkDivisionView) -> bool {
@@ -5635,6 +5821,32 @@ pub(super) fn accept(
     {
         return Err(Error::Rule);
     }
+    if r.step == "player_part" {
+        if !recipe.checked_work_execution() || r.helper_task.is_some() || r.player_task.is_some()
+            || r.recipient.is_some() || r.choice.is_some() || r.reference_from.is_some()
+            || r.reference_trial.is_some() || r.honor_visit_terms || r.confirm_mutual_condition {
+            return Err(Error::Rule);
+        }
+        let mut role = engine.witnessed_division(speaker, audience)
+            .filter(|work| Some(work.source) == r.source).ok_or(Error::Rule)?;
+        let motion = engine.player_pickup(&role, speaker, audience, original).ok_or(Error::Rule)?;
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.input_kind = CreatorInputKind::Mixed;
+        turn.social_reply = true;
+        turn.reply = Some(line.to_owned());
+        turn.record(CreatorGameplayKind::Performed, "Player followed through", &motion, source, r.source);
+        let entry = turn.effects.last_mut().ok_or(Error::Rule)?;
+        entry.demonstration = Some(motion);
+        role.source = source;
+        role.step = r.step.clone();
+        role.answer = line.to_owned();
+        entry.division = Some(role);
+        let direction = state.direction.get_or_insert_with(Default::default);
+        direction.source = source;
+        direction.decision = format!("{} · {line}", actor.name);
+        direction.next.clear();
+        return Ok(turn);
+    }
     let full_reply = line;
     let kept_reference = if let Some(source) = r.reference_from {
         if r.step != "accept"
@@ -5926,6 +6138,15 @@ pub(super) fn accept(
             ("choose", "carry") if visible.recipient_here => {}
             ("perform", "accept") if is_helper && visible.recipient.is_none() => {}
             ("perform", "choose") if is_helper && visible.choice.as_deref() == Some("accept") => {}
+            ("perform", "choose") if recipe.checked_work_execution() => {
+                let task = engine.recipient_cue(&visible, speaker, audience, original).ok_or(Error::Rule)?;
+                visible.helper = actor.name.clone();
+                visible.helper_task = task;
+                visible.recipient = None;
+                visible.recipient_location = None;
+                visible.recipient_here = false;
+                visible.choice = None;
+            }
             _ => return Err(Error::Rule),
         }
         visible

@@ -674,6 +674,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 .is_some_and(|(effect, _)| effect.title == "Invitation answered")) {
                 return fallback(Fallback::Grounded);
             }
+            if let Some((text,label)) = division::follow_through(&scene, &draft, |r| attempt.generate(r),
+                |text, label, title, source| {
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    host.creator_checked_dialogue_record(&session,&scope,revision,&speaker,&listeners,
+                        text,Some(reading)).is_some_and(|e| e.title == title && e.agreement == source)
+                }) {
+                if !current() {return fallback(Fallback::Stale);}
+                return CreatorInterpretation::LocalModel {
+                    candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
+                };
+            }
             // Asking someone to consult the keeper doesn't borrow their tool.
             // Preview the request itself before a legacy equipment or improv reading.
             let revision_offer = scene.division.as_ref().and_then(|role|

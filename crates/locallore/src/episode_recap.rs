@@ -589,6 +589,7 @@ pub fn project_with_suggestion(
     let mut withdrawn_goal = false;
     let mut latest_division = None;
     let mut player_parts = BTreeMap::new();
+    let mut messengers = BTreeMap::new();
     let mut lead = None;
     let mut stated_aim = None;
     let mut demonstrated_idea = None;
@@ -680,6 +681,9 @@ pub fn project_with_suggestion(
                 }) {
                     if !work.player_task.is_empty() {
                         player_parts.insert(work.origin, work.player_task.as_str());
+                    }
+                    if work.step == "accept" && work.recipient.is_some() {
+                        messengers.insert(work.origin, work.helper.as_str());
                     }
                     latest_division = Some((work, effect.kind));
                 }
@@ -1059,7 +1063,11 @@ pub fn project_with_suggestion(
                                 Some((last, others)) => format!("{} and {last}", others.join(", ")),
                                 None => continue,
                             };
-                            format!("{names} saw that {movement}.")
+                            if effect.title == "Player followed through" {
+                                format!("{names} saw {movement}.")
+                            } else {
+                                format!("{names} saw that {movement}.")
+                            }
                         } else if let Some(account) = &effect.testimony {
                             let listeners: Vec<_> = account
                                 .listeners
@@ -1972,6 +1980,22 @@ pub fn project_with_suggestion(
             return None;
         }
         let companion = &state.actors.get(id)?.name;
+        // An invitation can be a means to an earlier joint plan. Once
+        // the message reaches its recipient, keep the player's own part
+        // visible instead of asking the player to make the same trip again.
+        if let Some((work, _)) = latest_division.filter(|(work, _)| {
+            work.source > partner.source && work.origin < partner.source
+                && matches!(work.step.as_str(), "carry" | "choose" | "perform" | "player_part")
+                && messengers.get(&work.origin).copied() == Some(companion.as_str())
+        }) {
+            if let Some(part) = player_parts.get(&work.origin) {
+                return Some(if work.step == "player_part" {
+                    format!("You played your part with {}", work.speaker)
+                } else {
+                    part.to_string()
+                });
+            }
+        }
         let purpose = partner
             .terms
             .split_once(" to ")

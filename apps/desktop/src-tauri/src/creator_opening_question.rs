@@ -596,6 +596,62 @@ fn opening_comparison<'a>(opening: &'a str, question: &str) -> Option<OpeningAns
 
 /// Answer how an object arrived from a unique, visible movement of the
 /// named object itself. A person's motive or ownership needs other evidence.
+fn past_arrival(verb: &str) -> Option<&'static str> {
+    Some(match verb.to_ascii_lowercase().as_str() {
+            "slides" | "slid" => "slid",
+            "rolls" | "rolled" => "rolled",
+            "drifts" | "drifted" => "drifted",
+            "floats" | "floated" => "floated",
+            "falls" | "fell" => "fell",
+            "drops" | "dropped" => "dropped",
+            "comes" | "came" => "came",
+            _ => return None,
+        })
+}
+
+// The arrival of an object doesn't identify its sender. Only use a
+// unique unquoted arrival in the speaker's visible opening. A later turn
+// may have supplied a better source, so this is first-turn evidence only.
+fn sender_question(q: &str) -> bool {
+    let mut words = tokens(q);
+    if matches!((words.next(),words.next()), (Some("what"), Some("did"|"has"|"have"))) {
+        return words.take(6).any(|w| matches!(w, "leave"|"left"|"send"|"sent"|"deliver"|"delivered"|"bring"|"brought"|"drop"|"dropped"));
+    }
+    let q = q.strip_prefix("do we know ").or_else(||q.strip_prefix("do you know ")).unwrap_or(q);
+    matches!(tokens(q).collect::<Vec<_>>().as_slice(),["who", "sent"|"left"|"delivered"|"brought"|"dropped", ..])
+}
+
+fn attributed_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    if !sender_question(question)
+        || tokens(question).any(|w|matches!(w,"or"|"and"|"if"|"why"|"before"|"after"|"instead"))
+        || tokens(opening).any(|w| matches!(w.to_lowercase().as_str(),"sent"|"left"|"delivered"|"brought"|"dropped"|"sender"|"signed")) {
+        return None;
+    }
+    let mut arrivals = opening_sentences(opening).filter_map(|fact|{
+        let mut subject = Vec::new();
+        for token in tokens(fact).take(6) {
+            if past_arrival(token).is_some() {
+                break;
+            }
+            subject.push(token.to_lowercase());
+        }
+        if !matches!(subject.first()?.as_str(),"a"|"an"|"the") || subject.len() < 2 {
+            return None;
+        }
+        let object=subject.join(" ");
+        let route=opening_arrival(fact,&format!("how did {object} arrive here"))?;
+        let object_in_question = tokens(question).any(|w|w==subject.last().unwrap());
+        if question.contains("who ") && !object_in_question && !question.ends_with(" it") {
+            return None;
+        }
+        let item = fact.split_whitespace().take(subject.len()).collect::<Vec<_>>().join(" ");
+        let visible = format!("{item} {}",route.options[0].strip_prefix("It ")?);
+        Some(OpeningAnswer {fact,options:[visible,route.options[0].clone()]})
+    });
+    let answer=arrivals.next()?;
+    arrivals.next().is_none().then_some(answer)
+}
+
 fn opening_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
     let rest = question.strip_prefix("how did ")?;
     let object = [" reach you", " get to you", " get here", " arrive here"]
@@ -622,16 +678,7 @@ fn opening_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer
             }
         }
         let verb = words.next()?;
-        let past = match verb.to_ascii_lowercase().as_str() {
-            "slides" | "slid" => "slid",
-            "rolls" | "rolled" => "rolled",
-            "drifts" | "drifted" => "drifted",
-            "floats" | "floated" => "floated",
-            "falls" | "fell" => "fell",
-            "drops" | "dropped" => "dropped",
-            "comes" | "came" => "came",
-            _ => return None,
-        };
+        let past = past_arrival(verb)?;
         let start = verb.as_ptr() as usize - fact.as_ptr() as usize + verb.len();
         let path = fact.get(start..)?.trim().strip_suffix('.')?;
         let mut route = tokens(path);
@@ -686,6 +733,27 @@ impl OpeningAnswer<'_> {
         draft: &str,
         mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     ) -> Result<String, Fallback> {
+        if question_for_speaker(speaker, draft).is_some_and(|q|sender_question(&q.to_lowercase()))
+            && attributed_arrival(self.fact,&question_for_speaker(speaker,draft).unwrap_or_default().to_lowercase())
+                .is_some_and(|answer|answer.options[0]==self.options[0]) {
+            let visible = &self.options[0];
+            let raw = generate(Generation {
+                role: Role::Narrator,
+                prompt:format!("Someone asks {}. You only saw this: {}. In your own words, express uncertainty about who sent it. A short first-person sentence, no names, no extra evidence. JSON text.",json!(draft),json!(visible)),
+                max_tokens:66,
+                schema:Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":"^I [a-zA-Z ,’'-]{8,98}[.]$"}},"required":["text"],"additionalProperties":false})),
+            })?;
+            let value:Value=serde_json::from_str(&raw).map_err(|_|Fallback::WordingRejected)?;
+            let line=value["text"].as_str().ok_or(Fallback::WordingRejected)?;
+            let lower=line.to_lowercase().replace('’',"'");
+            if !["don't know","do not know","not sure","can't tell","couldn't tell","didn't see","not certain","no idea","cannot tell","unsure"].iter().any(|w|lower.contains(w))
+                || !tokens(&lower).any(|w|matches!(w,"who"|"sender"|"whose"|"source"))
+                || tokens(&lower).any(|w|matches!(w,"note"|"letter"|"message"|"name"|"but"|"family"|"someone"|"maybe"))
+            {
+                return Err(Fallback::WordingRejected);
+            }
+            return Ok(format!("{visible} {line}"));
+        }
         if question_for_speaker(speaker, draft)
             .is_some_and(|q| placement_and_evidence(&q.to_lowercase()).is_some())
         {
@@ -2261,7 +2329,7 @@ pub(super) fn choices<'a>(
         return Some(answer);
     }
     if let Some(answer) = at_opening
-        .then(|| opening_arrival(opening, normalized))
+        .then(|| opening_arrival(opening, normalized).or_else(||attributed_arrival(opening,normalized)))
         .flatten()
     {
         return Some(answer);

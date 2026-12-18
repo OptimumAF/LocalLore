@@ -808,7 +808,13 @@ pub(super) fn answer(
         let focus = if let Some((first, second)) = alternatives {
             format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second))
         } else {
-            "Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned()
+            // The same noun can be a living thing, a model, or a drawing.
+            // Only use the setting visible to this speaker and audience.
+            let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref());
+            format!(
+                "Setting at the start: {}. Recent shared words: {}. Respect what the things in this scene are made of and what they are for. Offer one specific thing to try together in response to the question. You may decline or ask for what you need.",
+                json!(setting), json!(scene.recent.iter().rev().take(2).collect::<Vec<_>>())
+            )
         };
         let prompt = format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus);
         let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:82,schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"}},"required":["text"]}))}).ok();

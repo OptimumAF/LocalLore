@@ -664,14 +664,11 @@ impl Engine {
                         | "remind"
                         | "shape"
                         | "move"
-                        | "before"
                         | "movement"
                         | "action"
                         | "motion"
                         | "pattern"
                         | "pause"
-                        | "eyes"
-                        | "eye"
                 )
             })
         {

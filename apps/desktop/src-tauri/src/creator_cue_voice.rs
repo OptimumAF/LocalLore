@@ -36,9 +36,6 @@ fn speak(
             "your turn",
             "the performer",
             "the visitor",
-            "my fingers",
-            "my wrist",
-            "my sleeve",
             "i tapped",
             "you have to",
             "i remember you",
@@ -176,10 +173,31 @@ fn preference(
         let mut letters = selected.chars();
         format!("{}{}", letters.next()?.to_uppercase(), letters.as_str())
     };
-    let reason=speak("reason",format!("As {speaker}, you chose {} after seeing your friend {}. Give them a short reason for this choice in one vivid sentence. Refer to the gesture. Twelve words or less.",json!(selected),motion.replace("your ","their ")),generate);
+    // A reason is optional. The voice may explain its opinion, never narrate
+    // the next action or swap the speaker and the performer.
+    let prompt = format!(
+        "My movement: I {}. My question: {}. Your answer: {pick}. Explain to me why in one short sentence. Speak directly to me. No names or stage directions.",
+        motion.replace("your ", "my "), json!(question)
+    );
+    let reason = speak("reason", prompt, generate).filter(|line| {
+        let lower = line.to_lowercase();
+        !line.eq_ignore_ascii_case(&format!("{pick}."))
+            && !speaker.split_whitespace().any(|name| {
+                lower
+                    .split_whitespace()
+                    .any(|w| w.eq_ignore_ascii_case(name))
+            })
+            && !lower.split_whitespace().any(|w| {
+                matches!(
+                    w,
+                    "he" | "she" | "his" | "her" | "friend" | "they" | "their"
+                )
+            })
+            && !lower.starts_with("i ")
+    });
     Some(match reason {
-        Some(line) if !line.eq_ignore_ascii_case(&format!("{pick}.")) => format!("{pick}. {line}"),
-        _ => format!("{pick}."),
+        Some(line) => format!("{pick}. {line}"),
+        None => format!("{pick}."),
     })
 }
 
@@ -257,7 +275,7 @@ fn react_to_move(
             .collect::<Vec<_>>()
     };
     let earlier = prior.filter(|_| practical).unwrap_or("");
-    let anchors = words(&format!("{motion} {stage} {earlier}"));
+    let anchors = words(&format!("{motion} {stage} {earlier} {question}"));
     let relevant = |reply: &String| {
         let lower = reply.to_lowercase().replace('’', "'");
         ![
@@ -276,7 +294,6 @@ fn react_to_move(
             "you were trying",
             "as a language",
             "my gesture",
-            "your perspective",
             "communicate effectively",
             "i'm looking",
             "your own perspective",
@@ -285,8 +302,6 @@ fn react_to_move(
             "could that",
             "does that",
             "the visitor",
-            "i'd start by",
-            "i think you",
         ]
         .iter()
         .any(|p| lower.contains(p))

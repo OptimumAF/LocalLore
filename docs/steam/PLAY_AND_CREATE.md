@@ -144,4 +144,4 @@ For a Studio performance, introduce the spectators, the pair of props and the fi
 
 ### Sharing a performance
 
-You can follow an audience vote and add a gesture in the same message. Describe what you do and what you want it to sound or look like. Ask the person watching what they noticed, or give them the next beat. Their reply is theirs to invent. You can also ask for a sound or verse right alongside your gesture. Someone outside a private exchange will need to hear about it separately.
+You can follow an audience vote and add a gesture in the same message. Describe what you do and what you want it to sound or look like. Ask the person watching what they noticed, or give them the next beat. You can also describe an unfamiliar movement and ask what it suggests without naming what it represents. Ask which of two moves they prefer, then decide whether to try it. A preference leaves the action open. You can also ask for a sound or verse right alongside your gesture. Someone outside a private exchange will need to hear about it separately.

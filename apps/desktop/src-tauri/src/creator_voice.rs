@@ -668,7 +668,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            if let Some(answer) = opening_question::orientation(&scene, &draft) {
+            // A private invitation answer is already a binding choice, even
+            // when a second sentence sounds like a direction for a play.
+            if original.as_ref().is_some_and(|p| p.last_effect.as_ref()
+                .is_some_and(|(effect, _)| effect.title == "Invitation answered")) {
+                return fallback(Fallback::Grounded);
+            }
+            let orientation = opening_question::orientation(&scene, &draft).or_else(|| {
+                let preview = original.as_ref()?;
+                if preview.earns_ending || preview.practical || preview.runs_trial || preview.witnessed_reply
+                    || preview.last_effect.is_some() || draft.matches('?').count() != 1
+                    || locallore::engine::Engine::visible_player_action(&draft).is_some() {
+                    return None;
+                }
+                let (_, question) = draft.trim_end().rsplit_once(['.', '!', ';', '\n'])?;
+                opening_question::orientation(&scene, question.trim())
+            });
+            if let Some(answer) = orientation {
                 if let Some((text,label)) = opening_question::line_for(answer, &scene, &draft, |r| attempt.generate(r)) {
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),

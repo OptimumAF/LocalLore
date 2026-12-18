@@ -392,6 +392,26 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     let role = scene.division.as_ref()?;
+    // An immediate deictic question can refer to any completed job, even
+    // when it isn't the authored demonstration. Quote the scoped receipt;
+    // don't ask a second narrator to infer a new result or perform again.
+    if role.step == "perform" && role.helper == scene.speaker && role.speaker == scene.speaker
+        && super::opening_question::question_for_speaker(&scene.speaker, draft)
+            .is_some_and(|q| recent_action_question(&q.to_lowercase()))
+    {
+        let prompt = format!("You are {}. The player asks {}. Quote your own exact words {} in first person. Introduce the quotation with I said. One JSON reply, no additions.",scene.speaker,json!(draft),json!(role.answer));
+        if let Some(line) = utter(prompt, &mut generate)
+            .filter(|line| line.contains(&role.answer))
+        {
+            let label = "Ask what they heard";
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"step":"recall","source":role.source}});
+            let text = format!("Open scene: {wire}");
+            if check(&text, label, "Work account", Some(role.source)) {
+                return Some((text, label));
+            }
+        }
+    }
     if role.step == "choose"
         && role.choice.as_deref() == Some("accept")
         && role.speaker == scene.speaker
@@ -428,9 +448,10 @@ pub(super) fn follow_through(
             });
         if hold || matches!(command, "not yet" | "hold off" | "wait a moment") {
             let prompt = format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft));
+            for prompt in [prompt, format!("The other person said {}. Tell them you will wait. Begin with I'll wait. Short JSON reply.",json!(draft))] {
             if let Some(line) = utter(prompt, &mut generate).filter(|line| {
                 let l = line.to_lowercase().replace('’', "'");
-                (l.starts_with("i'll wait") || l.starts_with("i'll hold off"))
+                (l.starts_with("i'll wait") || l.starts_with("i'll hold off") || l.starts_with("i will wait"))
                     && !l.contains("already")
             }) {
                 let label = "Hold the question";
@@ -439,6 +460,7 @@ pub(super) fn follow_through(
                 if check(&text, label, "Scene conversation", None) {
                     return Some((text, label));
                 }
+            }
             }
             return None;
         }
@@ -817,6 +839,11 @@ fn question_subject<'a>(task: &'a str, name: &str) -> (&'a str, &'static str) {
     };
     (subject, opening)
 }
+fn recent_action_question(question: &str) -> bool {
+    let Some(rest) = question.strip_prefix("what did you ") else { return false; };
+    matches!(rest, "do" | "just do" | "do just now")
+}
+
 // Answer only from the latest agreement visible to this audience. A
 // proposal, a demonstration and a refusal have distinct sources.
 pub(super) fn signal_question(
@@ -836,14 +863,8 @@ pub(super) fn signal_question(
         .as_ref()
         .filter(|r| Engine::signal_choice(&r.helper_task));
     let lines = if let Some(r) = own.filter(|r| r.helper == scene.speaker) {
-        let past = matches!(
-            q.as_str(),
-            "what did you do"
-                | "what did you show me"
-                | "what did you just do"
-                | "what did you do just now"
-                | "what did you demonstrate"
-        ) || mentions
+        let past = recent_action_question(&q)
+            || matches!(q.as_str(), "what did you show me" | "what did you demonstrate") || mentions
             && q.contains("did you ")
             && (q.contains("show") || q.contains("use") || q.contains("demonstrate"));
         match r.step.as_str() {

@@ -267,7 +267,7 @@ function decisionReply(exchange: CreatorExchange | undefined) {
     const outcome = exchange?.creator;
     if (outcome?.ending) {
         // Keep a private instructor's terms out of a group conversation.
-        if (!exchange?.listenerIds?.length && outcome.gameplay?.length === 1
+        if (exchange?.listenerIds?.length === 1 && outcome.gameplay?.length === 1
             && outcome.gameplay[0].title === "Invitation answered") return true;
         if (!outcome.gameplay?.length && !outcome.stats.length && !outcome.notes.length
             && !outcome.scenes?.length && outcome.ending.epilogue?.trim()) return true;

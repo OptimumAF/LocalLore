@@ -176,6 +176,12 @@ fn sequential_roles(draft: &str) -> Option<(&str, &str)> {
     Some((exact(draft, helper)?, exact(draft, player)?))
 }
 
+pub(super) fn refers_to_offer(scene: &WayfindingScene, draft: &str) -> bool {
+    scene.division.as_ref().is_some_and(|r| r.step == "accept"
+        && r.helper == scene.speaker && r.recipient_here
+        && r.recipient.as_deref().is_some_and(|who| Engine::refers_to_delivery(draft, who)))
+}
+
 pub(super) fn revises_offered_role(scene: &WayfindingScene, draft: &str) -> bool {
     scene.division.as_ref().is_some_and(|role| {
         role.helper == scene.speaker && role.step == "accept" && role.recipient.is_some()
@@ -2029,7 +2035,7 @@ pub(super) fn interpret(
                 }
                 "accept"
                     if r.helper == scene.speaker
-                        && ([
+                        && (refers_to_offer(scene, draft) || [
                             "go ahead",
                             "your turn",
                             "take it from here",
@@ -2261,6 +2267,10 @@ pub(super) fn interpret(
                 ""
             };
             answer_offer(retry > 0, speaker, &record?.answer, motive, &mut generate)
+        } else if next == "accept" && sequential && retry == 0 {
+            let task = own_task?;
+            utter(format!("You are {speaker}. {} Your new part is {}. Tell me in a single short sentence what you will do. Keep that exact action. Leave everyone else's decision open.", scene.disposition, json!(task)), &mut generate)
+                .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
         } else if next == "accept" {
             confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
         } else {

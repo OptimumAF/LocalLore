@@ -689,19 +689,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         &session, &scope, revision, &speaker, &listeners, text, Some(interpretation)
                     )
                 };
-                if let Some((name, task, own, false)) = &scene.suggested_performer {
+                if let Some(plan) = scene.suggested_performer.as_ref().filter(|p| !p.ask_first) {
                     if let Some(line) = division::consider(
-                        &scene.speaker, name, task, own, &draft, |r| attempt.generate(r)
+                        &scene.speaker, &plan.performer, &plan.task, &plan.player, &draft, |r| attempt.generate(r)
                     ) {
-                    let label = "Consider a shared plan";
-                    let wire = json!({"act":"respond","original":draft,"line":line});
-                    let text = format!("Open scene: {wire}");
-                    if current() && matches!(checked(&text, label).as_deref(), Some("Scene conversation" | "In their own words")) {
-                        return CreatorInterpretation::LocalModel {
-                            candidate: CreatorActionCandidate { text, label: label.into() },
-                            model_profile: profile,
-                        };
-                    }
+                        let label = "Consider a shared plan";
+                        let wire = json!({"act":"respond","original":draft,"line":line});
+                        let text = format!("Open scene: {wire}");
+                        if current() && matches!(checked(&text, label).as_deref(), Some("Scene conversation" | "In their own words")) {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() },
+                                model_profile: profile,
+                            };
+                        }
                     }
                 } else if let Some(turn) = division::interpret(
                     &scene, &draft, &profile, None, |r| attempt.generate(r), checked

@@ -175,7 +175,9 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub needs_recipient_in_audience: bool,
     #[serde(skip)]
-    pub suggested_performer: Option<(String, String, String, bool)>,
+    pub suggested_performer: Option<crate::engine::ProposedDivision>,
+    #[serde(skip)]
+    pub carried_job: bool,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -889,6 +891,7 @@ impl Host {
                 .and_then(|slot| origin.accepted.characters.get(slot))
                 .map(|person| bounded(&person.description, 280))
                 .unwrap_or_default(),
+            carried_job: division.as_ref().is_some_and(|r| engine.carried_job(r)),
             division,
             mentioned_tasks,
             needs_recipient_in_audience,

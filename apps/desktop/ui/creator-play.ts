@@ -101,6 +101,7 @@ export function creatorWrittenDestination(
     destinations: readonly CreatorActor[],
     present: readonly CreatorActor[],
     partners: NonNullable<CreatorState["direction"]>["partners"],
+    visit?: { speaker: CreatorActor; exchanges: readonly CreatorExchange[] },
 ): (CreatorActor & { purpose: string; needsConsent?: string; alone?: boolean }) | undefined {
     const normalize = (text: string) =>
         text.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
@@ -117,9 +118,8 @@ export function creatorWrittenDestination(
     const alongside = /^(?:i\s+)?(go|walk|head|move|travel|return|come)\s+with\s+(.+?)\s+(to|into)\s+(.+)$/iu.exec(travel);
     const depart = alongside ? [alongside[1], alongside[3], alongside[4]].join(" ") : pair ? pair[2] : travel;
     const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come|make my way|make our way)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:head for|visit|approach|go see|go find)\s+)(.+)$/iu.exec(depart);
-    if (!intent) return;
-    const target = intent[1];
-    if (/^(?:if|unless|when)\b/iu.test(target)) return;
+    const target = intent?.[1];
+    if (target && /^(?:if|unless|when)\b/iu.test(target)) return;
     const bare = (s: string) => normalize(s).replace(/^the /u, "");
     const matchPlace = (text: string, purpose = "") => {
         const label = bare(text);
@@ -147,6 +147,29 @@ export function creatorWrittenDestination(
             [bare(p.name), called(p)].some(n => subject === n || subject.startsWith(n + " ")));
         return new Set(named.map(p => p.placeId)).size === 1 ? named[0] : undefined;
     };
+    if (!target) {
+        // Resolve "there" only against a witnessed, still-active invitation.
+        // A route in a suggestion, a resident's private task, or a second
+        // outstanding trip cannot supply consent or choose the destination.
+        if (!visit || pair || alongside || following ||
+            !/^(?:(?:okay|ok|yes|right|now)[,\s]+)?(?:let['’]s\s+|we\s+|i\s+)?(?:go|head|walk|travel|move|make our way)(?:\s+over)?\s+there(?:\s+(?:now|together|then))*$/iu.test(travel)) return;
+        const { speaker, exchanges } = visit;
+        const agreement = partners[speaker.id];
+        if (agreement?.role !== "companion" || agreement.location !== speaker.placeId ||
+            Object.values(partners).some(p => p !== agreement && p.location === speaker.placeId &&
+                (p.role === "companion" || p.role === "visiting"))) return;
+        const accepted = exchanges.find(turn => turn.actor.id === speaker.id &&
+            turn.creator?.gameplay?.some(effect => effect.source === agreement.source &&
+                effect.title === "Invitation answered" && effect.kind === "agreed"));
+        if (!accepted || exchanges.some(turn => turn.after > accepted.after && turn.arrival)) return;
+        const terms = normalize(agreement.terms);
+        if (/\b(?:if|unless|until|before|after|or|instead|except|without|not)\b/iu.test(terms)) return;
+        const route = /\b(?:to|into|towards?|visit|meet|see)\s+([^.,;!?]+?)(?=\s+(?:so|to|and|with|for|while)\b|[.,;!?]|$)/giu;
+        const places = [...terms.matchAll(route)].map(part => matchPlace(part[1])).filter(Boolean);
+        if (places.length && new Set(places.map(p => p?.placeId)).size === 1 && places[0])
+            return { ...places[0], purpose: "" };
+        return;
+    }
     const full = matchPlace(target);
     if (full && !pair && !alongside) return { ...full, purpose: following };
     if (/\b(if|unless|when|before|after|or|instead|provided|until)\b/iu.test(target)) return;

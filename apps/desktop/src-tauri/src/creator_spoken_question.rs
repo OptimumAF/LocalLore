@@ -1853,8 +1853,23 @@ pub(super) fn answer_hypothetical(
         return (text.len() <= locallore::contracts::MAX_TEXT_BYTES)
             .then_some((text, "Consider what might happen"));
     }
+    // A visit under discussion is context for a suggestion, never a move.
+    // The helper and everyone listening must have heard the invitation.
+    let destination = lower
+        .split_whitespace()
+        .any(|w| w == "there")
+        .then(|| {
+            scene.shared_cue_context.iter().find_map(|line| {
+                line.strip_prefix("I invite you to help with ")?
+                    .strip_suffix(" [come along]")
+            })
+        })
+        .flatten();
+    let trip = destination.map(|terms| format!(
+        "The proposed visit was {}. Answer what you personally could do there. Keep the other person's answer open.",
+        json!(terms))).unwrap_or_default();
     let prompt = format!(
-        "You are {}, at {}. {}\nWhat you can see: {}.\nThe visitor asks about an action that hasn't happened: {}. Give one practical possibility or limitation in character. Answer using could, might, or would. Do not assign work, agree to a task, or say that anyone did it. Answer in one brief sentence.",
+        "You are {}, at {}. {}\nWhat you can see: {}. {trip}\nThe visitor asks about an action that hasn't happened: {}. Give one practical possibility or limitation in character. Answer using could, might, or would. Do not assign work, agree to a task, or say that anyone did it. Answer in one brief sentence.",
         scene.speaker, scene.here, scene.disposition, json!(scene.evidence), json!(draft),
     );
     let raw = generate(request(

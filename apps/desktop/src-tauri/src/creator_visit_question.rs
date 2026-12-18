@@ -8,15 +8,32 @@ pub(super) fn target<'a>(
     others: impl Iterator<Item = &'a str>,
     draft: &str,
 ) -> Option<(&'a str, String)> {
-    let (address, body) = draft.trim().split_once(',')?;
-    if !speaker.eq_ignore_ascii_case(address.trim())
-        && !speaker
-            .split_whitespace()
-            .next()?
-            .eq_ignore_ascii_case(address.trim())
-    {
-        return None;
-    }
+    let name = |s: &str| {
+        speaker.eq_ignore_ascii_case(s.trim())
+            || speaker
+                .split_whitespace()
+                .next()
+                .is_some_and(|n| n.eq_ignore_ascii_case(s.trim()))
+    };
+    // Both sides of the comma can carry the address. Allow only a
+    // handover of the floor before the name, never arbitrary private prose.
+    let body = match draft.trim().split_once(',') {
+        Some((address, rest)) if name(address) => rest,
+        Some((cue, rest))
+            if matches!(
+                cue.trim().to_lowercase().as_str(),
+                "go ahead" | "over to you" | "your turn" | "go on" | "you first" | "yes" | "please"
+            ) =>
+        {
+            let (address, question) = rest.split_once(['.', '!', ','])?;
+            if !name(address) {
+                return None;
+            }
+            question
+        }
+        None if draft.trim_start().to_ascii_lowercase().starts_with("ask ") => draft,
+        _ => return None,
+    };
     let mut request = body.trim().trim_end_matches(['.', '!', '?']);
     if let Some((cue, rest)) = request.split_once(['.', '!', ',']) {
         if matches!(
@@ -222,20 +239,37 @@ pub(super) fn speak(
             };
         }
     }
-    if let Some(i) = direct
-        .windows(2)
-        .position(|p| p[0] == "we" && matches!(p[1], "should" | "can" | "could" | "would"))
-    {
+    if let Some(i) = direct.windows(2).position(|p| {
+        matches!(p[0], "we" | "you")
+            && matches!(p[1], "should" | "can" | "could" | "would" | "will")
+    }) {
         direct.swap(i, i + 1);
     }
     let offered = preference(&topic);
     let subject = offered.clone().unwrap_or_else(|| direct.join(" "));
     let collective = direct.contains(&"we");
+    // A modal request already supplies the content of the question.
+    // Keep the addressee and conditional intact while letting the visitor
+    // phrase the rest, instead of pulling in an unrelated scene agenda.
+    let modal = match direct.as_slice() {
+        [wh @ ("how" | "where" | "what" | "why" | "which"), verb @ ("can" | "would" | "should" | "could" | "will"), "you", ..] => {
+            Some(format!(
+                "{}{} {verb} you",
+                wh[..1].to_ascii_uppercase(),
+                &wh[1..]
+            ))
+        }
+        _ => None,
+    };
     let question_schema = if let Some(ask) = &offered {
         // The companion can leave room for the listener to decline.
         json!({"enum":[format!("{ask}?"), format!("{ask}, if you feel like choosing?")]})
     } else {
-        json!({"type":"string","maxLength":160})
+        if let Some(prefix) = modal {
+            json!({"type":"string","pattern":format!("^{prefix} [A-Za-z][^.!?\\n]{{2,105}}\\?$")})
+        } else {
+            json!({"type":"string","maxLength":160})
+        }
     };
     let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});
@@ -357,6 +391,47 @@ pub(super) fn respond(
         .unwrap_or(prompt);
     let terms = named_parties::tokens(body);
     let subject = named_parties::tokens(question);
+    // This is the first turn since the visitor's question. The listener
+    // can say what they need now, but has not yet answered the visitor.
+    // Don't reinterpret a question with a different named subject.
+    let pending = body.ends_with('?')
+        && terms.len() <= 9
+        && terms.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "tell" | "reply" | "answer" | "say" | "respond" | "answered" | "replied"
+            )
+        })
+        && terms
+            .iter()
+            .any(|s| matches!(s.as_str(), "did" | "have" | "was"))
+        && terms.iter().all(|s| {
+            matches!(
+                s.as_str(),
+                "so" | "and"
+                    | "how"
+                    | "what"
+                    | "did"
+                    | "have"
+                    | "was"
+                    | "you"
+                    | "your"
+                    | "tell"
+                    | "say"
+                    | "reply"
+                    | "answer"
+                    | "respond"
+                    | "answered"
+                    | "replied"
+                    | "to"
+                    | "him"
+                    | "her"
+                    | "them"
+                    | "yet"
+                    | "just"
+                    | "then"
+            )
+        });
     // A speaker may repeat the actual question after an aside. Don't
     // discard the question or interpret the aside as a fiction prompt.
     let tail = body
@@ -372,7 +447,8 @@ pub(super) fn respond(
         && locallore::engine::Engine::visible_player_action(draft).is_none();
     if !body.ends_with('?')
         || terms.is_empty()
-        || !echoed
+        || !pending
+            && !echoed
             && (terms.len() > 9
                 || !terms.iter().all(|w| {
                     matches!(
@@ -444,14 +520,23 @@ pub(super) fn respond(
         .next()
         .unwrap_or_default();
     let self_name = scene.speaker.split_whitespace().next()?;
+    let (context, wording) = if pending {
+        ("The visitor has just asked. You have not answered yet. Explain what you need to check before you can respond.",
+         r"^(I haven't answered yet|I haven't replied yet|Not yet|I haven't answered that yet)[.] (I |We |The |Could |Let)[^.!?\n]{8,108}\.$")
+    } else {
+        (
+            "The visitor wants your answer to the question you heard.",
+            r"^(I'd try |I'd ask |I would ask |I don't know |I need |I'd rather |We could |I can't tell |Let's )[A-Za-z][^.!?\n]{6,118}\.$",
+        )
+    };
     let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
-        "reply":{"type":"string","pattern":r"^(I'd try |I'd ask |I would ask |I don't know |I need |I'd rather |We could |I can't tell |Let's )[A-Za-z][^.!?\n]{6,118}\.$"}}});
+        "reply":{"type":"string","pattern":wording}}});
     for guide in [
         "Give your opinion or suggest a next step.",
         "Explain what you would need before choosing.",
     ] {
         let prompt = format!(
-            "You play {}. Your outlook: {}. Here is what is in front of you: {}. The visitor wants your answer to the question you heard. {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
+            "You play {}. Your outlook: {}. Here is what is in front of you: {}. {context} {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
             scene.speaker,
             json!(scene.own_persona),
             json!(setting),
@@ -459,6 +544,14 @@ pub(super) fn respond(
             json!(anchors),
             json!(question)
         );
+        let prompt = if pending {
+            format!(
+                "You are {}. A visitor just asked you {}. Someone asks whether you answered. You haven't. Begin with Not yet. Continue with I need or I want. Say what you need to check first. Use the topic word {} in your reply. Give only your spoken words.",
+                scene.speaker, json!(question), json!(anchors)
+            )
+        } else {
+            prompt
+        };
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt,
@@ -545,6 +638,13 @@ pub(super) fn respond(
             0,
             format!("Could we try each {item} in turn? I'd like to compare them first."),
         );
+    }
+    if pending {
+        // Even a grounded alternative must say the answer is outstanding.
+        options = options
+            .into_iter()
+            .map(|line| format!("Not yet. {line}"))
+            .collect();
     }
     let prompt = format!(
         "You are {}. {} Someone asked you {}. Pick your own next step. Keep the decision open. Select one line from {}.",

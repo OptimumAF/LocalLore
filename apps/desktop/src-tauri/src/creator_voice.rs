@@ -766,6 +766,41 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     };
                 }
             }
+            // A follow-up question does not make the preceding movement
+            // hypothetical. Keep both halves, including the player's wording.
+            if let Some((_, _, suggestion)) = scene.personal_words.as_ref()
+                .filter(|(_, who, _)| who == &scene.speaker)
+                .filter(|_| original.as_ref().is_none_or(|p| !p.practical && !p.runs_trial && !p.earns_ending))
+            {
+                if let Some(text) = spoken_question::discuss_suggestion(&scene, &draft, suggestion, |r| attempt.generate(r)) {
+                    let label = "Consider the suggestion";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
+                        &listeners, &text, Some(reading)).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile
+                        };
+                    }
+                }
+                if let Some(motion) = locallore::engine::Engine::suggested_movement(&draft, suggestion) {
+                    let label = "Show the movement and speak";
+                    if let Some(text) = spoken_question::answer_demonstration(&scene, &draft, &motion, |r| attempt.generate(r)) {
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_record(&session, &scope, revision, &speaker,
+                            &listeners, &text, Some(reading)).is_some_and(|e|
+                                e.title == "Scene conversation" || e.demonstration.as_deref() == Some(&motion))
+                        {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile
+                            };
+                        }
+                    }
+                }
+            }
             if let Some(cue) = scene.expressive_cue.as_ref().filter(|c| c.recalled.is_some() || matches!(c.reply,locallore::engine::CueReply::Attempt(..)) || original.as_ref()
                 .is_none_or(|p| !p.runs_trial && !p.practical))
             {

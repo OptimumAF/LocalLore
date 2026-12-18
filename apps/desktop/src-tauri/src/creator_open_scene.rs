@@ -1546,7 +1546,7 @@ pub(super) fn assess_attempt(
     let (lead, question) = text.rsplit_once(['.', '!', ';', '\n'])?;
     if !lead.trim_start().to_ascii_lowercase().starts_with("i ")
         || lead.contains(['?', '"', '“', '”']) || question.trim().is_empty()
-        || improv::played_as(lead).is_some()
+        || improv::played_as(lead).is_some() || improv::rethinking(lead)
         || chooses_time_passage(draft)
     {
         return None;

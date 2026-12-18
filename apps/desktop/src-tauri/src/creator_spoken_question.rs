@@ -856,13 +856,13 @@ pub(super) fn practical_advice(
     let context = scene.advice_context.as_deref()
         .filter(|fact| !names_another_place(scene, draft, fact));
     let player_step_prompt = || {
-        if let Some(boundary) = limit {
+        if let Some(boundary) = limit.filter(|_| companion_part.is_empty()) {
             // Answer from the known limit, not a tool or vantage point
             // the player explicitly says they lack.
             return format!("{boundary} Explain that limitation and suggest asking someone else who can. Reply under 18 words.");
         }
-        if let Some(details) = context {
-            if details.split(|c: char| !c.is_alphabetic())
+        if let Some(details) = context.filter(|_| companion_part.is_empty()) {
+            if placement_question.split(|c: char| !c.is_alphabetic())
                 .any(|w| w.eq_ignore_ascii_case("dark") || w.eq_ignore_ascii_case("darkness"))
             {
                 return format!("Facts: {details}. They ask: {placement_question} Suggest a specific way to tell things apart by touch if they cannot see. Give one reason it might work. 18 words.");
@@ -870,7 +870,7 @@ pub(super) fn practical_advice(
             return format!("Question: {placement_question} Available evidence: {details} Answer with a single suggestion to compensate for the limitation. Address the visitor as you. One short sentence.");
         }
         format!(
-            "You are {}. A visitor asks for your advice: {}. Conditions you both know: {}. Scene: {}. Previous remarks: {}. Answer the visitor in person. Suggest one specific action they could try under those constraints. Say which object to use and how, or explain the obstacle and a way around it. Nobody has tried it yet. Keep it under 20 words.",
+            "You are {}. A visitor asks for your advice: {}. Conditions you both know: {}. Scene: {}. Previous remarks: {}. Answer the visitor in person. Suggest one specific action they could try under those constraints. Say which object to use and how, or explain the obstacle and a way around it. Nobody has tried it yet.{companion_part} Keep it under 20 words.",
             scene.speaker, json!(placement_question),json!(local_evidence),json!(setting),json!(recent),
         )
     };
@@ -1049,6 +1049,7 @@ pub(super) fn practical_advice(
                 .is_none_or(|visible| alternative_uses_local_detail(line, visible));
             let responds_to_limit = player_step != Some(false)
                 || trial.is_some() || evidence.is_some()
+                || !companion_part.is_empty()
                 || limit.is_none_or(|source| alternative_uses_local_detail(line, source));
             addresses_trial
                 && responds_to_limit

@@ -782,10 +782,20 @@ fn changed_plan(
     // against the complete revision, using only the shared exchange.
     let refers_back = question.split(|c: char| !c.is_alphabetic()).any(|word|
         matches!(word.to_ascii_lowercase().as_str(), "it" | "this" | "that" | "they" | "them" | "their" | "she" | "he" | "him" | "her" | "those" | "these"));
+    // Pull forward the prior shared action only when the revised
+    // plan still names something from it. A new topic must stand alone.
+    let previous = scene.shared_cue_context.first()
+        .and_then(|s| s.split(['.', '!', '?']).next())
+        .filter(|s| named_parties::tokens(setup).iter().any(|w| {
+            w.len() > 3 && named_parties::tokens(s).contains(w)
+        }));
     for pass in 0..2 {
         let prompt = if proposal && refers_back && pass == 0 {
-            format!("You are {}. You just said {}. Your partner now says {}. Answer the final question directly. Give one concrete example of what they could do or choose in the new plan. Speak one short sentence. No one else has decided yet.",
-                scene.speaker, json!(scene.shared_previous_reply), json!(draft))
+            if let Some(action) = previous {
+                format!("The situation: {action}. Now: {draft} In one short sentence, suggest one physical action they could take.")
+            } else {
+                format!("Your colleague asks: {}. Offer one concrete suggestion that fits their new plan. Use a detail of the plan. Be brief.",json!(draft))
+            }
         } else if proposal && (refers_back || pass == 1) {
             format!("Someone proposes {}. They ask {}. Answer them with one practical suggestion that fits their idea. Keep other people's decisions open. One sentence.", json!(setup),json!(format!("{}?",question.trim())))
         } else if proposal {

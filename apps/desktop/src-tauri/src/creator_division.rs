@@ -470,16 +470,26 @@ pub(super) fn question_receipt(
             (line, Some(role.source))
         }
         None => {
-            let line = utter(format!("You are {}. {} The player asks {}. You have heard no question from {}. Tell the player just that, mentioning the person by name. Speak in first person, beginning I haven't heard. Do not invent a question or speculate.",scene.speaker, scene.own_persona,json!(draft),visitor), &mut generate)?;
-            if !line.to_lowercase().contains(&name) {
+            let first = visitor.split_whitespace().next()?;
+            let options = [
+                format!("I haven't heard a question from {first} yet."),
+                format!("I don't know what {first} wants to ask me."),
+                format!("I haven't heard from {first}. We could ask together."),
+            ];
+            let line = ask_model(format!("You are {}. {} Reply to {}. No question from {visitor} has reached you in this exchange. Select the line that fits your voice and whether you would volunteer to help from {}.",scene.speaker, scene.own_persona, json!(draft), json!(options)), "account", &[&options[0], &options[1], &options[2]], 80, &mut generate)?;
+            if !options.contains(&line) {
                 return None;
             }
             (line, None)
         }
         _ => return None,
     };
+    let mut division = json!({"step":"recall"});
+    if let Some(id) = source {
+        division["source"] = json!(id);
+    }
     let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
-        "division":{"step":"recall","source":source}});
+        "division":division});
     Some((format!("Open scene: {wire}"), source))
 }
 

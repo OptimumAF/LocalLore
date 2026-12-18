@@ -144,20 +144,37 @@ export function TurnDebugger({
                 >
                     Refresh metadata
                 </button>
-                <label>
-                    Captured base revision
-                    <input
-                        type="number"
-                        min="0"
-                        max={play?.revision}
-                        disabled={!play || t.busy || t.controlBusy}
-                        step="1"
-                        value={currentState ? t.baseRevision : ""}
-                        onChange={(e) =>
-                            void c.traceBasis(e.target.valueAsNumber)
+                <form
+                    className="trace-controls"
+                    key={JSON.stringify([
+                        session?.id, play?.scope.story, play?.scope.branch,
+                        play?.revision, s.view, s.observer, t.baseRevision,
+                    ])}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        const input = event.currentTarget.elements.namedItem("revision");
+                        if (play && !t.busy && !t.controlBusy && input instanceof HTMLInputElement) {
+                            void c.traceBasis(input.valueAsNumber);
                         }
-                    />
-                </label>
+                    }}
+                >
+                    <label>
+                        Captured base revision
+                        <input
+                            name="revision"
+                            type="number"
+                            min="0"
+                            max={play?.revision}
+                            step="1"
+                            required
+                            disabled={!play || t.controlBusy}
+                            defaultValue={currentState ? t.baseRevision : ""}
+                        />
+                    </label>
+                    <button type="submit" disabled={!play || t.busy || t.controlBusy}>
+                        Inspect revision
+                    </button>
+                </form>
                 {currentState && s.view === "lab" && (
                     <label>
                         Trace inspection lens

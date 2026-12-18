@@ -429,7 +429,7 @@ pub(super) fn follow_through(
                 "You have not agreed. Offer a different approach, or explain the condition under which you'd help."
             };
             for prompt in [
-                format!("You said {}. Now a friend asks {}. {instruction} Give one precaution they can try by hand here in {}. Use everyday language. One short spoken sentence, JSON reply.", json!(role.answer), json!(draft), scene.here),
+                format!("Your concern: {}. Suggest one simple step that would reduce that risk before you do anything. What could we use here in {}? Reply directly to a friend in under 20 words. Use first person. JSON reply.", json!(role.answer), scene.here),
                 format!("We are at {}. I asked you {}. You replied {}. My new message is {}. {instruction} Suggest one small practical adjustment that addresses your concern. Talk to me in one sentence as yourself. No stage directions. JSON reply.", scene.here, json!(role.helper_task), json!(role.answer), json!(draft)),
                 format!("Your worry: {}. Your friend says {}. Give a concrete alternative in under 18 words. Use we could or I would. JSON reply.", json!(role.answer), json!(draft)),
             ] {
@@ -438,7 +438,7 @@ pub(super) fn follow_through(
                 // Never display a fragment or speak for another participant.
                 let Some(end) = line.rfind(['.', '!', '?']) else { continue; };
                 let line = &line[..=end];
-                if line.eq_ignore_ascii_case(&role.answer)
+                if line.to_lowercase().contains(&role.answer.to_lowercase())
                     || line.eq_ignore_ascii_case(draft)
                     || scene.assigns_self_as_other(line)
                     || (!shares_subject(line, &role.answer) && !shares_subject(line, &role.helper_task))

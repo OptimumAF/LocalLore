@@ -15,6 +15,7 @@ function visibleText(text: string) {
 
 function consequence(effect: EffectV2, actor: (id: string) => string, place: (id: string) => string): string {
     switch (effect.effect) {
+        case "creator_dialogue": return effect.titles.map(visibleText).join(" · ") || "Recorded exchange";
         case "given": return `${actor(effect.from)} gave ${effect.quantity} × ${effect.item} to ${actor(effect.to)}`;
         case "consumed": return `${actor(effect.actor)} consumed ${effect.item}${effect.healed ? ` · healed ${visibleText(effect.healed)}` : ""}`;
         case "ability_used": return `${actor(effect.actor)} used ${effect.ability} · cost ${effect.cost}`;
@@ -63,7 +64,7 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
                 cursor: position.cursor, limit: 12, search: '"kind":"event"',
             };
             const raw = await creatorHost.call({ op: "inspection_query", session: session.session, query });
-            const checked = checkedPageV2(raw, query, playerId);
+            const checked = checkedPageV2(raw, query, playerId, "player-event-summaries");
             if (checked.next_cursor && (checked.next_cursor === position.cursor || !checked.rows.length))
                 throw new Error("Event page did not advance.");
             const entries = checked.rows.map(row => {

@@ -1326,15 +1326,25 @@ pub(in super::super) fn discuss_terms(
 ) -> Option<(String, &'static str)> {
     let terms = scene.open_course_terms.as_deref()?;
     let advice = draft.contains('?');
-    let (task, punctuation) = if advice {
-        ("Answer their question with one personal reason to consider the invitation or wait. Use 'I' for yourself. They decide.", "[.!]")
+    // The offer often contains a question of its own. Don't ask the
+    // player the old question again. Focus on their proposed change.
+    let prior = named_parties::tokens(terms);
+    let words = named_parties::tokens(draft);
+    let added = words.iter().filter(|w| {
+        w.len() >= 3 && !prior.contains(w)
+            && !matches!(w.as_str(), "for" | "that" | "the" | "can" | "will" | "take" | "with" | "and" | "you")
+    }).collect::<Vec<_>>();
+    let (prompt, pattern) = if advice {
+        (format!("I am deciding whether to accept your invitation: {}. My question: {} Give me one concrete piece of advice in a sentence as my teacher. Leave the choice to me.", json!(terms), json!(draft)),
+            "^(You|If|Try|Consider|It|One|Only|Take|Think|There|We|Your|Before|Have|Ask)[a-zA-Z ,’'—-]{8,112}[.!]$")
     } else {
-        ("Respond with one brief practical question about the condition or activity they just introduced. Name it. No promises.", "[?]")
+        (format!("I say: {}. You are {}. Ask me one short practical follow-up about my new idea, using a word from {}. No decision yet.", json!(draft), scene.speaker, json!(added)),
+            "^[A-Z][a-zA-Z ,’'—-]{8,112}[?]$")
     };
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {}. {} Your open offer: {}. The player has not decided. Player says: {}. {task} Speak directly to them in under 16 words. Return JSON text.",scene.speaker,scene.disposition,json!(terms),json!(draft)),
-        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":format!("^[A-Z][a-zA-Z ,’'—-]{{8,122}}{punctuation}$")}},"required":["text"],"additionalProperties":false})),
+        prompt,
+        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false})),
         max_tokens: 76,
     }).ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;

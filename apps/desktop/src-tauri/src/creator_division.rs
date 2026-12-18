@@ -1225,6 +1225,30 @@ pub(super) fn pending_answer(
             .strip_prefix(p)
             .is_some_and(|s| s == task.trim_end_matches(['.', '!']).to_lowercase())
     });
+    // A temporary pause or a hypothetical about this job is speech.
+    // It neither cancels the agreement nor gives permission to act.
+    let hypothetical = draft.contains('?') && question.split_whitespace().any(|w| w == "if");
+    let pause = !draft.contains('?') && question.split_whitespace().any(|w| matches!(w, "now" | "yet"))
+        && question.split_whitespace().any(|w| matches!(w, "don't" | "not"));
+    if (hypothetical || pause) && !releasing && !cancellation_question
+        && draft.split_whitespace().count() <= 17
+        && !draft.contains([';', '\n', '"', '“'])
+        && !question.split_whitespace().any(|w| matches!(w, "i" | "instead" | "and" | "but"))
+    {
+        let prompt = format!("Conversation so far: {}. Now I say {}. Is this about waiting or discussing your existing duty (duty), or changing subject or arrangement (other)?", json!(role), json!(draft));
+        if ask_model(prompt, "subject", &["duty", "other"], 16, &mut generate).as_deref() == Some("duty") {
+            let request = if pause {
+                "Respect the pause. Say what you will wait for before acting. Do not do it now."
+            } else {
+                "Explain what you could learn or risk if you did that job. Keep this hypothetical."
+            };
+            let prompt = format!("You are {} at {}. {} Your unperformed task is {}. The player says {}. {request} Answer in character in one brief sentence. Do not claim a finding or describe completed work.", scene.speaker, scene.here, scene.disposition, json!(task), json!(draft));
+            let line = utter(prompt, &mut generate)?;
+            if line != Engine::work_completion_line(task, &role.helper) {
+                return agreement_reply(draft, profile, &line, preview);
+            }
+        }
+    }
     let lines = if releasing
         || cancellation_question
         || (open_scene::improv::rethinking(draft) && !draft.contains('?'))

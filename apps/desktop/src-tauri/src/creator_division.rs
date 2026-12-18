@@ -1214,6 +1214,24 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if Engine::pauses_agreed_task(role, draft) {
+        let prompt = format!("Speak as {}. {} Your friend said {}. You are still responsible for {} but have been asked to wait. Acknowledge the delay in your own words. Mention waiting for their cue. One short sentence. No other action.", scene.speaker, scene.disposition, json!(draft), json!(task));
+        let line = utter(prompt, &mut generate)?;
+        let reply = line.to_lowercase().replace('’', "'");
+        if !reply.contains("wait") && !reply.contains("hold off") && !reply.contains("until") {
+            return None;
+        }
+        let label = "Pause the agreed work";
+        let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+            "division":{"source":role.source,"step":"pause"}});
+        let text = format!("Open scene: {wire}");
+        if preview(&text, label).as_deref() == Some("Duty on hold") {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            });
+        }
+    }
     let withdrawn = Engine::stand_down_reply(role, draft);
     let releasing = withdrawn.is_some();
     if let Some((step, lines)) = withdrawn

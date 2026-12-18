@@ -679,7 +679,11 @@ export function Discover({
     const searching = words.length > 0;
     const browsingResults =
         searching || !!activeStyle || !!genre || !!language || source !== "all" || alphabetical;
-    const optionCount = [activeStyle, genre, language, source !== "all", alphabetical].filter(Boolean).length;
+    const optionCount = [activeStyle, genre, language, source !== "all", alphabetical]
+        .filter(Boolean).length;
+    const resetOptions = () => onOptionsChange({
+        genre: "", language: "", playStyle: "", source: "all", alphabetical: false,
+    });
     const sourceLabel =
         source === "included"
             ? "Included with LocalLore"
@@ -908,6 +912,14 @@ export function Discover({
                             <option value="alphabetical">Title A–Z</option>
                         </select>
                     </label>
+                    {optionCount > 0 && (
+                        <button type="button" className="shell-secondary" onClick={() => {
+                            resetOptions();
+                            searchInput.current?.focus();
+                        }}>
+                            Reset filters and order
+                        </button>
+                    )}
                 </div>
             </div>
             <div className="sr-only" role="status">
@@ -992,7 +1004,7 @@ export function Discover({
                     } : undefined}
                     onClearFilters={filtering ? () => {
                         onFilter("all");
-                        onOptionsChange({ genre: "", language: "", playStyle: "", source: "all" });
+                        resetOptions();
                         searchInput.current?.focus();
                     } : undefined}
                 />

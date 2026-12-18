@@ -1635,6 +1635,10 @@
     display: none;
 }
 
+.shell-feature-copy h2 {
+    text-wrap: balance;
+}
+
 .discover-start-hint {
     max-width: 40ch;
     margin: -0.5rem 0 1rem;
@@ -1682,11 +1686,16 @@
         max-width: 64%;
     }
 
+    .shell .shell-feature > img {
+        height: 15rem;
+    }
+
     .shell .shell-feature {
-        padding-top: 5rem;
+        background: #111113;
+        padding-top: 6.5rem;
     }
 
     .shell .shell-feature::before {
-        background: linear-gradient(0deg, #111113fa 10%, #111113db 56%, #11111315 100%);
+        background: linear-gradient(180deg, transparent 2rem, #111113a8 8rem, #111113 15rem);
     }
 }

@@ -39,6 +39,13 @@ impl ActionQuestion {
             || speaker.split_whitespace().next().is_some_and(|first| address.trim().eq_ignore_ascii_case(first));
         let text = input.split_once(',').filter(|(who, _)| names(who))
             .map_or(input, |(_, rest)| rest.trim());
+        // The addressee may follow the question. It is not a subject
+        // that has to occur in the witnessed event.
+        if let Some((body, name)) = text.strip_suffix('?').and_then(|s| s.rsplit_once(',')) {
+            if names(name) {
+                return Self::parse(&format!("{}?", body.trim()));
+            }
+        }
         Self::parse(text)
     }
 
@@ -55,11 +62,13 @@ impl ActionQuestion {
             .collect::<Vec<_>>()
             .as_slice()
         {
-            ["what", "did", "i", verb, tail @ ..]
+            ["what", "did", "i", "do", "with", subject @ ..] => subject.to_vec(),
+            ["where", "did", "i", verb, tail @ ..]
+            | ["what", "did", "i", verb, tail @ ..]
                 // The relation can be expressed many ways. Match the
                 // verb in the witnessed clause instead of requiring a
                 // particular preposition in the player's question.
-                if tail.len() >= 2 && !matches!(
+                if !tail.is_empty() && !matches!(
                     *verb,
                     "tell" | "say" | "ask" | "promise" | "learn" | "think" | "mean"
                 ) =>

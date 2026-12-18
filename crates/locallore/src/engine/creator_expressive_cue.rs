@@ -1239,7 +1239,7 @@ impl Engine {
             || !tokens(&lower).any(|w| {
                 matches!(
                     w,
-                    "what" | "how" | "which" | "remember" | "recall" | "describe"
+                    "what" | "where" | "how" | "which" | "remember" | "recall" | "describe"
                 )
             })
             || tokens(&lower).any(|w| {
@@ -1252,7 +1252,31 @@ impl Engine {
             return None;
         }
         let specific = tokens(&lower).any(motion_part);
-        if !specific
+        // An eyewitness can identify a gesture from the prop or the
+        // action itself. Require the full reference in a single movement.
+        // Do not infer the motion from the character's generated reply.
+        let name = self.state.actors.get(speaker)?.name.to_lowercase();
+        let is_name = |s: &str| name == s.trim() || name.split_whitespace().next() == Some(s.trim());
+        let stem = lower.trim_end_matches('?').trim();
+        let subject = match stem.split_once(',') {
+            Some((who, q)) if is_name(who) => q.trim(),
+            Some((q, who)) if is_name(who) => q.trim(),
+            _ => stem,
+        };
+        let terms: Vec<_> = tokens(subject).collect();
+        let anchor = match terms.as_slice() {
+            ["what" | "where", "did", "i", "do", "with", object @ ..] => object,
+            ["what", "did", "i", verb, "on" | "against" | "with"] => std::slice::from_ref(verb),
+            _ => &[][..],
+        };
+        // Existing gestures identified by body part can include a second
+        // question about the intended image. Replay them by that part
+        // alone, as recorded, without treating the question as a prop.
+        let wanted: Vec<_> = anchor.iter().copied().filter(|_| !specific)
+            .filter(|w| !matches!(*w, "my" | "the" | "that" | "a" | "an" | "this" | "it"))
+            .collect();
+
+        if wanted.is_empty() && !specific
             && !tokens(&lower).any(|w| {
                 matches!(
                     w,
@@ -1296,6 +1320,11 @@ impl Engine {
                 };
                 let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
                 let mut cue = movement_from(wire)?;
+                if !wanted.iter().all(|word| {
+                    tokens(&cue.motion).any(|w| refers_to(word, &w.to_lowercase()))
+                }) {
+                    continue;
+                }
                 if specific
                     && !tokens(&lower)
                         .filter(|w| motion_part(w))

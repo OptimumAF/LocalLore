@@ -296,7 +296,14 @@ impl Engine {
         let matches_subject = shared.split(|c: char| !c.is_alphabetic())
             .any(|term| term.len() > 3 && subject.split_whitespace().skip(1).any(|w| w == term)
                 && !matches!(term, "with" | "from" | "around" | "that" | "into" | "over" | "this" | "under"));
-        matches_subject.then(|| format!("you {motion}"))
+        matches_subject.then(|| Self::as_observed(motion))
+    }
+
+    fn as_observed(motion: &str) -> String {
+        let description = motion.split_whitespace().map(|word|
+            if word.eq_ignore_ascii_case("my") { "your" } else { word }
+        ).collect::<Vec<_>>().join(" ");
+        format!("you {description}")
     }
 
     fn demonstrated_part(original: &str) -> Option<&str> {
@@ -925,7 +932,7 @@ pub(in crate::engine) fn shown_pose(
     let candidate = Engine::recorded_pose(original, recipe).or_else(|| {
         // Only an explicit proposed pose reaches here. The witnessed words
         // and protected resources are checked again at acceptance.
-        recipe.independent_motion().then(|| Engine::demonstrated_part(original).map(|s| format!("you {s}")))?
+        recipe.independent_motion().then(|| Engine::demonstrated_part(original).map(Engine::as_observed))?
     })?;
     (proposal.shown_pose.as_ref() == Some(&candidate)).then_some(candidate)
 }

@@ -1995,10 +1995,14 @@ pub(super) fn answer_demonstration(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let (_, question) = draft.split_once('.')?;
-    let prompt = format!("You are {}. {}. The visitor just demonstrated this movement: {}. Their question is {}. Answer it aloud in one short sentence. Explain how the gesture might work or suggest a change. No one else has acted.",scene.speaker,scene.own_persona,json!(motion),json!(question));
+    let prompt = format!(
+        "You are {}. {} Your friend shows you: {}. They ask {}. Say whether it might work and why. Address your friend as you. Nobody else has acted. One short line.",
+        scene.speaker, scene.own_persona, json!(motion), json!(question.trim())
+    );
     let raw = generate(request(Role::Narrator, prompt,
-        json!({"text":{"type":"string","minLength":8,"maxLength":155}}), &["text"])).ok()?;
-    let line = spoken_reply(&raw, draft, &scene.speaker)?;
+        json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,115}[.!?]$"}}),
+        &["text"])).ok()?;
+    let line = spoken_reply(&raw, draft, &scene.speaker).unwrap_or_default();
     let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
     let text = format!("Open scene: {wire}");
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)

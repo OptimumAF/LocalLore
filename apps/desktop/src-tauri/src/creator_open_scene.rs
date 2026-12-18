@@ -1438,8 +1438,10 @@ fn paired_advice(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let previous = scene.shared_cue_context.first()?;
-    if !lead.split(|c: char| !c.is_alphabetic())
-        .any(|word| matches!(word.to_ascii_lowercase().as_str(), "it" | "these" | "those" | "them"))
+    if !question.split(|c: char| !c.is_alphabetic())
+        .any(|word| matches!(word.to_ascii_lowercase().as_str(), "both" | "these" | "those" | "them"))
+        || !lead.split(|c: char| !c.is_alphabetic())
+            .any(|word| matches!(word.to_ascii_lowercase().as_str(), "it" | "these" | "those" | "them"))
     {
         return None;
     }

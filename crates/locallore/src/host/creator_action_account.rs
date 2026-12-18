@@ -124,7 +124,7 @@ impl ActionQuestion {
         }
         // The reply also needs to mention the player's contribution.
         if !words(clause).skip(2).any(|word| {
-            voice_keyword(word) && !words(previous).any(|w| w == word)
+            voice_keyword(&word) && !words(previous).any(|w| w == word)
                 && words(response).any(|w| w == word)
         }) {
             return None;

@@ -774,6 +774,68 @@ fn imagined_part(casting: &str) -> Option<&str> {
             && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')))
 }
 
+// Recognize the subject of a previous performance, including a change
+// to an existing prop. Only a spoken, shared performance can be a source.
+fn casting_record<'a>(turn: &'a str, speech: &str) -> Option<(&'a str, &'a str)> {
+    if speech.starts_with(OFFER) {
+        let setup = turn.split_once(['.', '!', '\n'])?.0.trim();
+        let part = imagined_part(setup)?;
+        return Some((setup.strip_suffix(part)?, part));
+    }
+    let part = speech.strip_prefix("As ")?.split_once(": “")?.0;
+    let (prop, _) = turn.rsplit_once(part)?;
+    Some((prop, turn.get(prop.len()..prop.len()+part.len())?))
+}
+
+pub(in super::super) fn change_part(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let line = draft.trim().trim_end_matches(['.', '!', '?']);
+    if line.contains(['.', '!', '?', ';', '"', '“', '\n']) { return None; }
+    let words = named_parties::tokens(line);
+    let (prop, previous) = scene.shared_improv.iter().filter_map(|(turn, speech)|
+        casting_record(turn, speech)).find_map(|(prefix, role)| {
+            let subject = named_parties::tokens(prefix).into_iter().rev().find(|s|
+                s.len() > 2 && !matches!(s.as_str(), "the" | "into" | "our" | "for"))?;
+            words.contains(&subject).then_some((subject, role))
+        })?;
+    // Only present contiguous alternatives the player actually named. The
+    // model decides if any is a recast, rather than a literal new task.
+    let lower = line.to_ascii_lowercase();
+    let start = lower.rfind(&prop)? + prop.len();
+    let tail = line.get(start..)?.trim();
+    let tail = tail.strip_suffix(" instead").unwrap_or(tail);
+    let choices = tail.split_whitespace().enumerate().filter_map(|(index, word)| {
+        if !matches!(word, "a" | "an" | "the") { return None; }
+        let rest = tail.split_whitespace().skip(index).collect::<Vec<_>>();
+        ((2..=6).contains(&rest.len()) && rest.iter().all(|w|
+            w.chars().all(|c| c.is_alphabetic() || c == '-'))).then(|| rest.join(" "))
+    }).filter(|s| draft.contains(s)).collect::<Vec<_>>();
+    if choices.is_empty() { return None; }
+    let mut options = vec!["other".to_string()];
+    options.extend(choices);
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt: format!("In a play the {prop} portrayed {previous}. The director says {}. What new character should that same prop portray? Choose other for a real action, question about the past, scenery, invitation or refusal.", json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"character":{"enum":options}},"required":["character"],"additionalProperties":false})),
+        max_tokens: 40,
+    }).ok()?;
+    let choice: Value = serde_json::from_str(&raw).ok()?;
+    let part = choice["character"].as_str()?;
+    if part == "other" || !options.iter().skip(1).any(|s| s == part) {return None;}
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("You are {part}. Speak in first person. In one vivid sentence explain what you want most in life. Say eight to fifteen words."),
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{8,112}[.!?]$"#}},"required":["reply"],"additionalProperties":false})),
+        max_tokens: 65,
+    }).ok()?;
+    let reply = spoken_line(&raw, draft, scene)?;
+    if scene.assigns_self_as_other(&reply) {return None;}
+    wire(draft, &format!("As {part}: “{reply}”"))
+}
+
 /// The host supplies only performances shared by the current audience.
 /// A prop's part belongs to that fiction, not to physical state or consent.
 fn recall_cast(
@@ -787,10 +849,8 @@ fn recall_cast(
         return None;
     }
     for (turn, speech) in &scene.shared_improv {
-        if !speech.starts_with(OFFER) { continue; }
-        let Some((setup, _)) = turn.split_once(['.', '!', '\n']) else { continue; };
-        let Some(part) = imagined_part(setup.trim()) else { continue; };
-        let prop = setup.trim().strip_suffix(part)?;
+        let Some((prop, part)) = casting_record(turn, speech) else { continue; };
+        let setup = turn;
         if !named_parties::tokens(prop).iter().any(|word| {
             word.len() > 2 && !matches!(word.as_str(), "the" | "our" | "play" | "pretend" | "imagine")
                 && terms.contains(word)

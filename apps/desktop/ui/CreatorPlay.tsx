@@ -2841,6 +2841,8 @@ function CreatorConversation({
                     )}
                     {sheet === "relationships" && (
                         <ReaderRelationships
+                            onEarlier={session && session.revision > 0 && !composerLocked
+                                ? () => setSheet("timeline") : undefined}
                             cast={cast}
                             history={history}
                             onOpen={openExchange}

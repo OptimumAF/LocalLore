@@ -745,6 +745,49 @@ fn asks_for_feedback(scene: &WayfindingScene, draft: &str) -> bool {
             }))
 }
 
+// A change of plans can end in a real question even during a
+// performance. A reply must not recruit, move or complete a duty.
+fn changed_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (setup, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    if setup.contains(['?', '"', '“']) || question.trim().is_empty()
+        || scene.shared_previous_reply.is_none()
+        || creative_cue(draft, !scene.shared_improv.is_empty())
+        || played_as(draft).is_some() {
+        return None;
+    }
+    let kind = generate(Generation {
+        role: Role::Director, max_tokens: 20,
+        prompt: format!("A visitor says {} then asks {}. Classify: discussion = they are proposing an alternative or reconsidering a plan and asking for advice or information. other = any performed action, real request to do work, new evidence, imaginary dialogue or unrelated topic.", json!(setup),json!(question.trim())),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"intent":{"enum":["discussion","other"]}},"required":["intent"]})),
+    }).ok()?;
+    if serde_json::from_str::<Value>(&kind).ok()?["intent"] != "discussion" {
+        return None;
+    }
+    let known = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker)
+        .or_else(|| scene.evidence.first().map(String::as_str));
+    for pass in 0..2 {
+        let prompt = if pass == 0 {
+            format!("You are {} at {}. You know {}. The visitor changes course: {}. Answer the last question directly, in your own voice. If it is a suggestion, give your opinion or a better idea. Facts only from the scene; admit what is unknown. One short spoken sentence.",
+                scene.speaker,scene.here,json!(known),json!(draft))
+        } else {
+            format!("Your motive: {}. A change of plan: {}. What would you suggest? Answer {} in one short line of dialogue. No one has acted.", scene.disposition,json!(setup),json!(question.trim()))
+        };
+        let raw = generate(Generation {role:Role::Narrator,prompt,max_tokens:74,
+            schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":185}},
+                "required":["reply"],"additionalProperties":false}))}).ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else {continue};
+        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(draft, &line).is_none() {
+            return wire(draft, &line);
+        }
+    }
+    None
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -753,6 +796,9 @@ pub(in super::super) fn answer(
     if asks_for_feedback(scene, draft) {
         return impression(scene, draft, &mut generate)
             .map(|wire| (wire, "Discuss the performance"));
+    }
+    if let Some(line) = changed_plan(scene, draft, &mut generate) {
+        return Some((line, "Discuss the change of plan"));
     }
     let label = if needs_cue(scene, draft) {
         "Ask for a cue"

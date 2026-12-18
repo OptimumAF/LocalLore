@@ -36,6 +36,9 @@ pub struct WayfindingScene {
     /// Never cross a receipt the whole current audience did not hear.
     #[serde(skip)]
     pub shared_cue_context: Vec<String>,
+    /// Same receipt as the latest cue. Never join separate turns by their text.
+    #[serde(skip)]
+    pub shared_previous_reply: Option<String>,
     /// Count only speech newer than the most recent demonstration. It
     /// must also be present in the uninterrupted shared audience window.
     #[serde(skip)]
@@ -987,6 +990,13 @@ impl Host {
                     && matches!(event.outcome(), Effect::CreatorDialogue(fx)
                         if fx.gameplay.iter().any(|g| g.demonstration.is_some()))))
                 .unwrap_or(0),
+            shared_previous_reply: engine.receipts().last().and_then(|r| {
+                r.events().iter().rev().find_map(|event| {
+                    let Effect::Said(line) = event.outcome() else { return None; };
+                    (shared(event) && line.speaker == speaker && line.audience.contains(&seed.player))
+                        .then(|| bounded(&line.text, 150))
+                })
+            }),
             shared_cue_context: engine
                 .receipts()
                 .iter()

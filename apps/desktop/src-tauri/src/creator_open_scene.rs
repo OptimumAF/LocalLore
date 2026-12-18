@@ -1445,10 +1445,7 @@ fn paired_advice(
     {
         return None;
     }
-    let last = scene.recent.windows(2).rev()
-        .find(|pair| pair[0].strip_prefix("player: ") == Some(previous))
-        .and_then(|pair| pair[1].strip_prefix("character: "))
-        .unwrap_or("");
+    let last = scene.shared_previous_reply.as_deref().unwrap_or("");
     let options = |source: &str| {
         let mut choices = Vec::new();
         for phrase in detail_phrases(source) {
@@ -1485,7 +1482,7 @@ fn paired_advice(
     if old.eq_ignore_ascii_case(new) || !objects.iter().any(|s| s == old) {
         return None;
     }
-    Some(format!("A friend is asking for an idea. {} Supplies: {old}, {new}. Suggest how they could use one WITH the other. Be specific. In one brief sentence tell them what to do, naming both things, no introduction.",json!(format!("{}?",question.trim()))))
+    Some(format!("A friend is asking for an idea. {} Possible materials: {old}, {new}. Suggest how they could use one WITH the other. Be specific. In one brief sentence tell them what to do, naming both things, no introduction.",json!(format!("{}?",question.trim()))))
 }
 
 // A first-person move followed by a question may be asking the

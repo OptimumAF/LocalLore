@@ -21,7 +21,7 @@ fn related(a: &str, b: &str) -> bool {
                 .is_some_and(|extra| extra.len() == 1 && base.ends_with(extra))
     };
     noun_key(a) == noun_key(b)
-        || matches!((a, b), ("make", "made") | ("made", "make"))
+        || matches!((a, b), ("make", "made") | ("made", "make") | ("wind", "wound") | ("wound", "wind"))
         || doubled(a, b)
         || doubled(b, a)
         || (placement(a) && placement(b))
@@ -114,7 +114,10 @@ impl ActionQuestion {
         if !clause.ends_with(" it.") || self.action.is_none() {
             return None;
         }
-        let subject = self.subject();
+        let subject = words(&self.subject())
+            .filter(|term| !words(clause).any(|word| &word == term))
+            .collect::<Vec<_>>()
+            .join(" ");
         if subject.is_empty()
             || !words(&subject).all(|word| {
                 words(previous).any(|w| w == word) && words(response).any(|w| w == word)

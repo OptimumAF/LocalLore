@@ -3286,12 +3286,14 @@ fn shared_character_context(
                     let earlier = engine.receipts().get(index.checked_sub(1)?)?;
                     let previous = earlier.events().iter().find_map(|e| {
                         let Effect::Said(line) = e.outcome() else { return None; };
-                        (visible(e) && &line.speaker == player && line.audience.contains(speaker))
+                        (visible(e) && &line.speaker == player && line.audience.contains(speaker)
+                            && audience.is_none_or(|listeners| listeners.is_subset(&line.audience)))
                             .then_some(line.text.as_str())
                     })?;
                     let response = prior.events().iter().find_map(|e| {
                         let Effect::Said(line) = e.outcome() else { return None; };
-                        (visible(e) && line.speaker == speaker).then_some(line.text.as_str())
+                        (visible(e) && line.speaker == speaker && line.audience.contains(player))
+                            .then_some(line.text.as_str())
                     })?;
                     question.indirect_clause(account, previous, response)
                 })?;

@@ -1250,7 +1250,12 @@ fn improvise(
     {
         return None;
     }
-    if !explicit && !playful && !revision && suggestion.is_none() && (!mixed || real_question) {
+    // A second sentence does not itself create a performance. In a
+    // practical exchange the speaker can answer, including a playful
+    // proposal, without having to invent a line of fictional dialogue.
+    if !explicit && !playful && !revision && suggestion.is_none()
+        && (!mixed || real_question || prior.is_none() && quoted_line(draft).is_none())
+    {
         return None;
     }
     let excerpt = quoted_line(draft);
@@ -1606,6 +1611,9 @@ fn improvise(
             continue;
         }
         return wire(draft, &format!("{OFFER}{line}”"));
+    }
+    if !explicit && !playful && !revision {
+        return None;
     }
     choose_reply(
         scene,

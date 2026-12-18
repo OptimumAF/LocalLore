@@ -746,11 +746,24 @@ pub(super) fn answer(
     // Asking how to use something together is advice, even if the
     // purpose clause contains a decision verb. Keep ownership and
     // permission questions in their own paths.
+    // The thing at hand may itself be the subject of the question. Match
+    // a concrete reference against this audience's scene before treating
+    // "help" as a request to recruit the person being addressed.
+    let visible_subject = |tail: &[&str]| {
+        let [determiner, rest @ ..] = tail else { return false };
+        if !matches!(*determiner, "the" | "this" | "that" | "these" | "those" | "our" | "my") {
+            return false;
+        }
+        let Some(end) = rest.iter().position(|term| *term == "help") else { return false };
+        let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref()).unwrap_or_default();
+        rest[..end].iter().take(3).any(|term| term.len() > 2 &&
+            setting.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case(term)))
+    };
     let advice = question
         && !draft.trim_end_matches(['?', ' ']).contains(['.', '!', '?'])
-        && tokens.windows(3).any(|w| {
+        && tokens.windows(3).enumerate().any(|(index, w)| {
             w[0] == "how" && matches!(w[1], "can" | "could" | "might")
-                && matches!(w[2], "we" | "i")
+                && (matches!(w[2], "we" | "i") || visible_subject(&tokens[index + 2..]))
         })
         && (has("use") || has("help"));
     let perception = question

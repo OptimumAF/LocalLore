@@ -6256,7 +6256,23 @@ pub(super) fn accept(
             ("carry", "accept") if is_helper && visible.recipient_here => {}
             ("choose", "carry") if visible.recipient_here => {}
             ("choose", "choose")
-                if visible.recipient_here && Engine::open_preference(&visible, &actor.name) => {}
+                if visible.recipient_here && Engine::open_preference(&visible, &actor.name) =>
+            {
+                let lead = original.trim().split_inclusive(['.', '!', '?', ';', '\n'])
+                    .next().ok_or(Error::Rule)?.trim();
+                // Only a reply anchored in the player's explanation can
+                // replace the question. Preserve the original as its source.
+                if lead.ends_with('?') || line.contains('?') || r.choice.is_some()
+                    || !words(lead).any(|term| {
+                        term.chars().count() >= 3
+                            && !words(&visible.helper_task).any(|known| known == term)
+                            && !words(&actor.name).any(|name| name == term)
+                            && words(line).any(|spoken| spoken == term)
+                    })
+                {
+                    return Err(Error::Rule);
+                }
+            }
             ("perform", "accept") if is_helper && visible.recipient.is_none() => {}
             ("perform", "choose") if is_helper && visible.choice.as_deref() == Some("accept") => {}
             ("perform", "choose") if recipe.checked_work_execution() => {

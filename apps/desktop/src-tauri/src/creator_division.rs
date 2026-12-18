@@ -1952,11 +1952,24 @@ fn explained_object(
         .then_some(noun)
 }
 
+fn explains_carried_question(scene: &WayfindingScene, draft: &str) -> bool {
+    scene.division.as_ref().is_some_and(|r| {
+        r.step == "carry"
+            && r.recipient.as_ref() == Some(&scene.speaker)
+            && r.answer.ends_with(" it?")
+            && r.answer.split_whitespace().any(|word| matches!(word, "want" | "prefer" | "like"))
+            && draft.contains(['.', ';', '!'])
+            && draft.trim_end().ends_with('?')
+    })
+}
+
 pub(super) fn responding_to_offer(scene: &WayfindingScene, draft: &str) -> bool {
     let Some(r) = scene.division.as_ref() else {
         return false;
     };
-    if Engine::open_preference(r, &scene.speaker) {
+    if Engine::open_preference(r, &scene.speaker)
+        || explains_carried_question(scene, draft)
+    {
         return true;
     }
     if r.step != "carry" || r.recipient.as_ref() != Some(&scene.speaker) {
@@ -2216,7 +2229,12 @@ pub(super) fn interpret(
             }
         }
     }
-    let clarified = if let Some(r) = record.filter(|r| Engine::open_preference(r, &scene.speaker)) {
+    let named_in_question = explains_carried_question(scene, draft);
+    let clarified = if named_in_question && !hazard && !quoted_cue {
+        // A listener might have missed an intervening private exchange.
+        // This explanation must stand on its own for the current audience.
+        Some(explained_object(&scene.speaker, draft, &mut generate)?)
+    } else if let Some(r) = record.filter(|r| Engine::open_preference(r, &scene.speaker)) {
         if hazard || quoted_cue {
             return None;
         }
@@ -2675,6 +2693,18 @@ pub(super) fn interpret(
                 },
                 model_profile: profile.into(),
             });
+        }
+        if named_in_question && clarified.is_some() && stage == "choose" {
+            // Never replay a stale transition. A newly addressed question
+            // can still be answered aloud without amending the agreement.
+            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+            let label = "Discuss the current question";
+            if preview(&text, label).as_deref() == Some("Scene conversation") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { label: label.into(), text },
+                    model_profile: profile.into(),
+                });
+            }
         }
     }
     if checked_execution.is_some() {

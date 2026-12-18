@@ -342,7 +342,7 @@ fn terms(
         if v["kind"] != "divide" || !overlaps(helper, read_helper) || !overlaps(player, read_player) {
             return None;
         }
-        (helper, player)
+        Some((helper, player))
     } else if named {
         model_roles().filter(|(h, p)| h != p).or(roles)
     } else {

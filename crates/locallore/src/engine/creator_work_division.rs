@@ -1929,6 +1929,20 @@ impl Engine {
                 })
     }
 
+    /// An answer asking for clarification leaves the same recipient free
+    /// to answer again. This is never authority to carry out a job.
+    pub fn open_preference(role: &WorkDivisionView, speaker: &str) -> bool {
+        role.step == "choose"
+            && role.speaker == speaker
+            && role.recipient.as_deref() == Some(speaker)
+            && role.choice.is_none()
+            && role.answer.trim_end().ends_with('?')
+            && role.helper_task.trim_end().ends_with(" it?")
+            && role.helper_task.split_whitespace().any(|w| {
+                matches!(w.to_ascii_lowercase().as_str(), "want" | "prefer" | "like")
+            })
+    }
+
     /// Only the person who offered a different way of doing the job can
     /// take it on. A preference alone isn't an agreement or a performance.
     pub fn accepted_revision<'a>(
@@ -6156,6 +6170,7 @@ pub(super) fn accept(
     }
     let (kind, mut title) = stage_meta(&r.step).ok_or(Error::Rule)?;
     let lower = normalized(line);
+    let mut clarified_preference = false;
     let mut rec = if let Some(id) = r.source {
         let mut visible = engine
             .division_for(speaker, audience, separate_roles, recipe.spoken_delivery())
@@ -6163,11 +6178,20 @@ pub(super) fn accept(
             .ok_or(Error::Rule)?;
         // An uninformed witness may recall an old offer but cannot execute a
         // stale transition after its owner has already changed or completed it.
-        if engine
-            .division_history()
+        let (latest, heard) = engine.division_history()
             .find(|(v, _)| v.origin == visible.origin)
-            .is_none_or(|(v, _)| v.source != id)
-        {
+            .ok_or(Error::Rule)?;
+        // The recipient can give a fresh answer in company after privately
+        // asking for clarification. Keep the shared question as the public
+        // source. Never copy the intervening private words or grant a role.
+        clarified_preference = r.step == "choose"
+            && visible.recipient_here
+            && heard.contains(speaker)
+            && Engine::open_preference(latest, &actor.name)
+            && visible.recipient == latest.recipient
+            && visible.helper_task == latest.helper_task
+            && (latest.source == id || visible.step == "carry");
+        if latest.source != id && !clarified_preference {
             return Err(Error::Rule);
         }
         if r.helper_task.is_some() || r.player_task.is_some() || r.recipient.is_some() {
@@ -6240,7 +6264,23 @@ pub(super) fn accept(
                 visible.player_task.clear();
             }
             ("carry", "accept") if is_helper && visible.recipient_here => {}
-            ("choose", "carry") if visible.recipient_here => {}
+            ("choose", "carry") if visible.recipient_here && !clarified_preference => {}
+            ("choose", "choose" | "carry") if clarified_preference => {
+                let lead = original.trim().split_inclusive(['.', '!', '?', ';', '\n'])
+                    .next().ok_or(Error::Rule)?.trim();
+                // Only a reply anchored in the player's explanation can
+                // replace the question. Preserve the original as its source.
+                if lead.ends_with('?') || line.contains('?') || r.choice.is_some()
+                    || !words(lead).any(|term| {
+                        term.chars().count() >= 3
+                            && !words(&visible.helper_task).any(|known| known == term)
+                            && !words(&actor.name).any(|name| name == term)
+                            && words(line).any(|spoken| spoken == term)
+                    })
+                {
+                    return Err(Error::Rule);
+                }
+            }
             ("perform", "accept") if is_helper && visible.recipient.is_none() => {}
             ("perform", "choose") if is_helper && visible.choice.as_deref() == Some("accept") => {}
             ("perform", "choose") if recipe.checked_work_execution() => {
@@ -6527,7 +6567,13 @@ pub(super) fn accept(
                 } else if rec.helper != actor.name {
                     return Err(Error::Rule);
                 }
-                let choice = stance(line, &rec.answer, separate_roles);
+                // A preference clarified after a question does not confer
+                // permission, even if it is voiced as an enthusiastic yes.
+                let choice = if clarified_preference {
+                    None
+                } else {
+                    stance(line, &rec.answer, separate_roles)
+                };
                 if r.choice.as_deref().is_some_and(|c| Some(c) != choice) {
                     return Err(Error::Rule);
                 }

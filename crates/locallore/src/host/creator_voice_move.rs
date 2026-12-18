@@ -581,13 +581,32 @@ impl ConversationMove<'_> {
         }
     }
 
+    // Very short nouns are normally too weak to identify an observation.
+    // Here the same noun must also be part of the speaker's authored aim
+    // and a definite object in the selected source.
+    fn shared_subject(&self, topic: &[String], source: &str) -> usize {
+        let overlap = voice_relevance(topic, source);
+        if overlap != 0 || !self.addressed_request || self.requires_lead() {
+            return overlap;
+        }
+        let Some(motive) = self.motive else { return 0 };
+        let terms = words(source).collect::<Vec<_>>();
+        usize::from(terms.windows(2).any(|pair| {
+            let [article, noun] = pair else { return false; };
+            matches!(article.as_str(), "a" | "an" | "the")
+                && noun.chars().count() == 3
+                && words(motive).any(|word| word == *noun)
+                && topic.contains(noun)
+        }))
+    }
+
     fn counteroffer_context(&self) -> String {
         let Some(motive) = self.motive else { return String::new(); };
         let role = self.character
             .and_then(|s| s.split_inclusive(['.', '!', '?']).next())
             .filter(|s| s.len() <= 150);
         match role {
-            Some(role) => format!("{role} {motive} "),
+            Some(role) => format!("{motive} {role} "),
             None => format!("{motive} "),
         }
     }
@@ -611,7 +630,7 @@ impl ConversationMove<'_> {
                     && words(sentence).any(|word| voice_keyword(&word))
             })
             .max_by_key(|(_, sentence)| (
-                voice_relevance(&topic, sentence), voice_relevance(&motives, sentence),
+                voice_relevance(&topic, sentence), self.shared_subject(&motives, sentence),
             ))
             .map(|(index, sentence)| (index, sentence, self.counteroffer_context()))
     }
@@ -685,7 +704,7 @@ impl ConversationMove<'_> {
         {
             return None;
         }
-        if voice_relevance(&topic, source) == 0
+        if self.shared_subject(&topic, source) == 0
             || (self.addressed_request || self.directed_work)
                 && voice_relevance(&topic, self.player) == 0
         {

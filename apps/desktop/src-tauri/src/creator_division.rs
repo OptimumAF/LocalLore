@@ -2196,13 +2196,7 @@ pub(super) fn interpret(
                 || Engine::explicit_work_cue(draft, task, false)
                 || Engine::explicit_work_cue(draft, task, true)
                 || Engine::explicit_referenced_work_cue(draft, task)
-                || Engine::explicit_brief_work_cue(draft, task)
-                || (Engine::visual_duty_reference(draft, task)
-                    && ask_model(format!(
-                        "Helper's pending duty: {}. Player says {}. Is this a direction to perform that very duty now (cue), or is it about something else (other)?",
-                        json!(task), json!(draft)),
-                        "intent", &["cue", "other"], 16, &mut generate,
-                    ).as_deref() == Some("cue")))
+                || Engine::explicit_brief_work_cue(draft, task))
     });
     if let Some(role) = checked_execution {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
@@ -2418,6 +2412,14 @@ pub(super) fn interpret(
     } else {
         return None;
     };
+    // The conversational reading knows who volunteered. For an
+    // objectless direction, bind its proposed action to that helper
+    // only. The engine also checks for competing witnessed duties.
+    let checked_execution = checked_execution.or_else(|| record.filter(|r| {
+        next == "perform" && !hazard && r.step == "accept"
+            && r.helper == scene.speaker && r.recipient.is_none()
+            && Engine::visual_duty_reference(draft, &r.helper_task)
+    }));
     if next == "ordinary" || next == "perform" && checked_execution.is_none() {
         return None;
     }

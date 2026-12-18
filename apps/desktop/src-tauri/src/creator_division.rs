@@ -2277,8 +2277,22 @@ pub(super) fn interpret(
 ) -> Option<CreatorInterpretation> {
     let plan = if checked == Some("Keeper's decision") {
         let (lead, plan) = replacement_parts(draft)?;
-        let prompt = format!("The player says {}. Does the opening clause {} explicitly discard the old method in favor of a separate new one? Choose replace only if the rest no longer needs the original object. Choose retain if kept, used, referenced indirectly, or uncertain.", json!(draft), json!(lead));
-        if ask_model(prompt, "intent", &["retain", "replace"], 15, &mut generate)?.as_str() != "replace" {
+        // Don't infer a clean switch if the new task still refers back
+        // to an item. A failed action can never authorize its own use.
+        if named_parties::tokens(plan).iter().any(|w|
+            matches!(w.as_str(), "it" | "its" | "them" | "that" | "those" | "this"))
+        {
+            return None;
+        }
+        // Let the director name the intent. A forced enum biased this small
+        // model toward whichever key was listed first, even for opposites.
+        let prompt = format!(r#"Decide what the person means. If they want to take or need something, say keep. For example "I need the pen" = keep, "Leave the pen behind" = drop. {} ="#, json!(lead));
+        let raw = generate(Generation {
+            role: Role::Director, prompt, max_tokens: 57,
+            schema: Some(json!({"type":"object","properties":{"answer":{"type":"string","maxLength":121}},"required":["answer"],"additionalProperties":false})),
+        }).ok()?;
+        let answer: Value = serde_json::from_str(&raw).ok()?;
+        if !answer["answer"].as_str()?.trim().eq_ignore_ascii_case("drop") {
             return None;
         }
         plan

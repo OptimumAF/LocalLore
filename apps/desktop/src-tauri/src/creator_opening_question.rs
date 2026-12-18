@@ -620,49 +620,113 @@ fn own_opening_object<'a>(opening: &'a str, speaker: &str, q: &str) -> Option<Op
     let clause = q.strip_prefix("what did ")?;
     let name = speaker.to_lowercase();
     let first = name.split_whitespace().next()?;
-    let action = ["you", name.as_str(), first].into_iter()
+    let action = ["you", name.as_str(), first]
+        .into_iter()
         .find_map(|who| clause.strip_prefix(who)?.strip_prefix(' '))?;
     let mut request = tokens(action);
     let verb = request.next()?;
-    if !matches!(verb,"hold"|"catch"|"pick"|"carry"|"lift"|"put"|"set"|"place"|"drop"|"raise"|"lower"|"open"|"close"|"touch") {
+    if !matches!(
+        verb,
+        "hold"
+            | "catch"
+            | "pick"
+            | "carry"
+            | "lift"
+            | "put"
+            | "set"
+            | "place"
+            | "drop"
+            | "raise"
+            | "lower"
+            | "open"
+            | "close"
+            | "touch"
+    ) {
         return None;
     }
     let mut terms = request.peekable();
-    if verb=="pick" { terms.next_if_eq(&"up")?; }
-    let terms:Vec<_> = terms.collect();
-    if !terms.is_empty() && (!matches!(terms[0],"in"|"on"|"with"|"by"|"at"|"from"|"under") || terms.len()<2) {
+    if verb == "pick" {
+        terms.next_if_eq(&"up")?;
+    }
+    let terms: Vec<_> = terms.collect();
+    if !terms.is_empty()
+        && (!matches!(
+            terms[0],
+            "in" | "on" | "with" | "by" | "at" | "from" | "under"
+        ) || terms.len() < 2)
+    {
         return None;
     }
-    let mut found=opening_sentences(opening).filter_map(|fact| {
-        let rest = [speaker,speaker.split_whitespace().next()?].into_iter()
-            .find_map(|who|fact.strip_prefix(who)?.strip_prefix(' '))?;
-        let (predicate,object)=rest.split_once(' ')?;
-        let present=match verb {
-            "carry"=>"carries".into(),
-            "catch"|"touch"=>format!("{verb}es"),
-            _=>format!("{verb}s"),
+    let mut found = opening_sentences(opening).filter_map(|fact| {
+        let rest = [speaker, speaker.split_whitespace().next()?]
+            .into_iter()
+            .find_map(|who| fact.strip_prefix(who)?.strip_prefix(' '))?;
+        let (predicate, object) = rest.split_once(' ')?;
+        let present = match verb {
+            "carry" => "carries".into(),
+            "catch" | "touch" => format!("{verb}es"),
+            _ => format!("{verb}s"),
         };
-        if predicate!=present { return None; }
-        let object=if verb=="pick" {object.strip_prefix("up ")?}else{object};
-        let (item,location)=object.trim_end_matches('.').split_once(" in ").map_or_else(
-            || {
-                let at=[" with "," under "," by "," from "," on "," at "].iter().filter_map(|p|object.find(p)).min().unwrap_or(object.len());
-                object.split_at(at)
-            },
-            |(item,_)|object.split_at(item.len()));
-        if !terms.is_empty() {
-            let mut words=tokens(location);
-            if words.next()?!=terms[0] || !terms[1..].iter()
-                .filter(|w|!matches!(**w,"one"|"the"|"your"|"a"|"an"))
-                .all(|w|words.any(|word|word.eq_ignore_ascii_case(w))) {return None;}
+        if predicate != present {
+            return None;
         }
-        let item=item.trim_end_matches('.');
-        if item.is_empty() || item.len()>70 || item.contains([',',';']) || tokens(item).any(|w|matches!(w,"if"|"not"|"and"|"or"|"his"|"her"|"their"|"my")){return None;}
-        let mut chars=item.chars();
-        let response=format!("{}{}.",chars.next()?.to_uppercase(),chars.as_str());
-        Some(OpeningAnswer{fact,options:[response,format!("It was {item}.")]})
+        let object = if verb == "pick" {
+            object.strip_prefix("up ")?
+        } else {
+            object
+        };
+        let at = [
+            " in ", " with ", " under ", " by ", " from ", " on ", " at ",
+        ]
+        .iter()
+        .filter_map(|p| object.find(p))
+        .min()
+        .unwrap_or(object.len());
+        let (item, location) = object.split_at(at);
+        let mut words = tokens(location);
+        let placed = terms.is_empty()
+            || (words.next() == Some(terms[0])
+                && terms[1..]
+                    .iter()
+                    .filter(|w| !matches!(**w, "one" | "the" | "your" | "a" | "an"))
+                    .all(|w| words.any(|word| word.eq_ignore_ascii_case(w))));
+        let item = item.trim_end_matches('.');
+        if item.is_empty()
+            || item.len() > 70
+            || item.contains([',', ';'])
+            || tokens(item).any(|w| {
+                matches!(
+                    w,
+                    "if" | "not" | "and" | "or" | "his" | "her" | "their" | "my"
+                )
+            })
+        {
+            return None;
+        }
+        let mut chars = item.chars();
+        let response = format!("{}{}.", chars.next()?.to_uppercase(), chars.as_str());
+        if !placed {
+            if location.is_empty()
+                || tokens(location)
+                    .any(|w| matches!(w, "her" | "his" | "their" | "and" | "but" | "while" | "if"))
+            {
+                return None;
+            }
+            let observed = object.trim_end_matches('.');
+            return Some(OpeningAnswer {
+                fact,
+                options: [
+                    format!("I can only vouch for {observed}."),
+                    format!("What I remember is {observed}."),
+                ],
+            });
+        }
+        Some(OpeningAnswer {
+            fact,
+            options: [response, format!("I remember {item}.")],
+        })
     });
-    let answer=found.next()?;
+    let answer = found.next()?;
     found.next().is_none().then_some(answer)
 }
 

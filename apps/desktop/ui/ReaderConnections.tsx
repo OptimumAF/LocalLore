@@ -116,7 +116,7 @@ export function ReaderRelationships({
                     .filter(
                         (turn) =>
                             turn.actor.id === actor.id ||
-                            turn.witnesses?.includes(actor.name),
+                            turn.listenerIds?.includes(actor.id),
                     )
                     .flatMap((turn) =>
                         (turn.creator?.gameplay ?? []).filter(

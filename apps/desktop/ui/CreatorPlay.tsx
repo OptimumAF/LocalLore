@@ -570,7 +570,7 @@ function AuthoredTurn({
                                             audience: {
                                                 speaker: actor.id,
                                                 listeners: creatorCast(title).filter(person =>
-                                                    exchange.witnesses?.includes(person.name)
+                                                    person.id !== actor.id && exchange.listenerIds?.includes(person.id)
                                                 ).map(person => person.id),
                                             },
                                             subject:
@@ -626,7 +626,7 @@ function CharacterDetails({
             .filter(
                 (exchange) =>
                     (exchange.actor.id === actor.id ||
-                        exchange.witnesses?.includes(actor.name)) &&
+                        exchange.listenerIds?.includes(actor.id)) &&
                     !exchange.arrival,
             )
             .reverse() ?? [];
@@ -636,7 +636,15 @@ function CharacterDetails({
     const dialogue = exchanges.filter(
         (exchange) => exchange.creator?.input_kind !== "action",
     );
-    // Accepted authored effects are witnessed by the co-located player and listener.
+    // Receiving an account does not make the listener its original observer.
+    const nameOf = (id: string) =>
+        history?.participants?.find((person) => person.id === id)?.name;
+    const accountLabel = (report: { observer: string; listeners: string[] }) => {
+        if (report.observer !== actor.id)
+            return "Heard from " + (nameOf(report.observer) ?? "another witness");
+        const people = report.listeners.map(nameOf).filter(Boolean);
+        return people.length ? "Shared with " + people.join(", ") : "Firsthand account";
+    };
     const records = exchanges.flatMap(({ id, originalScope, creator }) =>
         (creator?.gameplay ?? [])
             .filter(
@@ -647,9 +655,10 @@ function CharacterDetails({
                     kind === "applied" ||
                     kind === "shared",
             )
-            .map(({ kind, title, detail, source }, index) => ({
+            .map(({ kind, title, detail, source, testimony }, index) => ({
                 key: `${id}-${source}-${index}`,
                 shared: kind === "shared",
+                account: testimony ? accountLabel(testimony) : undefined,
                 text: detail || title,
                 source,
                 originalScope,
@@ -716,14 +725,17 @@ function CharacterDetails({
                 return items.length > 0 && <section key={String(shared)} className="sheet-section">
                     <h3>{shared ? "What was shared" : "Witnessed actions"}</h3>
                     <ul className="sheet-records">
-                        {items.map(({ key, text, source, originalScope }) => (
+                        {items.map(({ key, text, source, originalScope, account }) => (
                             <li key={key}>
-                                <span>{text}</span>
+                                <span>
+                                    {account && <><strong>{account}</strong><br /></>}
+                                    {text}
+                                </span>
                                 <CreatorSource
                                     history={history}
                                     source={source}
                                     originalScope={originalScope}
-                                    context={`${shared ? "Shared account" : "Witnessed action"}. ${text}`}
+                                    context={`${account ?? (shared ? "Shared account" : "Witnessed action")}. ${text}`}
                                     onOpen={onOpenExchange}
                                 />
                             </li>

@@ -2196,7 +2196,13 @@ pub(super) fn interpret(
                 || Engine::explicit_work_cue(draft, task, false)
                 || Engine::explicit_work_cue(draft, task, true)
                 || Engine::explicit_referenced_work_cue(draft, task)
-                || Engine::explicit_brief_work_cue(draft, task))
+                || Engine::explicit_brief_work_cue(draft, task)
+                || (Engine::visual_duty_reference(draft, task)
+                    && ask_model(format!(
+                        "Helper's pending duty: {}. Player says {}. Is this a direction to perform that very duty now (cue), or is it about something else (other)?",
+                        json!(task), json!(draft)),
+                        "intent", &["cue", "other"], 16, &mut generate,
+                    ).as_deref() == Some("cue")))
     });
     if let Some(role) = checked_execution {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);

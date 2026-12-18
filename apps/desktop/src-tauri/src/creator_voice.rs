@@ -733,7 +733,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // before open-ended performance or a retrospective work account.
             let revised_job = division::revises_offered_role(&scene, &draft)
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical);
-            if revised_job || division::refers_to_offer(&scene, &draft)
+            let visual_cue = scene.division.as_ref().is_some_and(|role|
+                role.helper == scene.speaker && role.step == "accept" && role.recipient.is_none()
+                    && locallore::engine::Engine::visual_duty_reference(&draft, &role.helper_task));
+            if revised_job || visual_cue || division::refers_to_offer(&scene, &draft)
                 || scene.suggested_performer.is_some() || revision_offer.is_some()
                 || division::responding_to_offer(&scene, &draft)
             {

@@ -381,15 +381,13 @@ impl CreatorState {
                         let signed_off = course.invitation_answer.is_some()
                             && (course.performance_source == Some(source)
                                 || course.invitation_source == Some(source));
-                        let finish = !text.contains('?') && eligibility.as_ref().is_some_and(|eligible| {
-                            let phrase = eligible.join(" ");
-                            let Some(object) = ["i end ", "i finish ", "i close ", "i wrap up ", "let s end "]
-                                .iter().find_map(|verb| phrase.strip_prefix(verb)) else {return false;};
-                            let object = object.strip_suffix(" here").or_else(||object.strip_suffix(" now")).unwrap_or(object);
-                            let object = object.strip_prefix("the ").or_else(||object.strip_prefix("this ")).unwrap_or(object);
-                            matches!(object, "show"|"performance"|"episode"|"story"|"term"|"session"|"assignment"|"course")
-                        });
-                        return signed_off || finish || effects.stats.iter().any(|s|s.id==condition.stat && s.value != s.previous && course.performance_source != Some(source));
+                        let finish = !text.contains('?')
+                            && eligibility.as_ref().is_some_and(|words| ends_course(words));
+                        let new_cost = course.performance_source != Some(source)
+                            && effects.stats.iter().any(|s| {
+                                s.id == condition.stat && s.value != s.previous
+                            });
+                        return signed_off || finish || new_cost;
                     }
                 }
             }
@@ -415,6 +413,33 @@ impl CreatorState {
         }
         Ok((effects, lines))
     }
+}
+
+pub(super) fn ends_course(eligible: &[String]) -> bool {
+    let phrase = eligible.join(" ");
+    let Some(object) = [
+        "i end ",
+        "i finish ",
+        "i close ",
+        "i wrap up ",
+        "let s end ",
+    ]
+    .iter()
+    .find_map(|verb| phrase.strip_prefix(verb)) else {
+        return false;
+    };
+    let object = object
+        .strip_suffix(" here")
+        .or_else(|| object.strip_suffix(" now"))
+        .unwrap_or(object);
+    let object = object
+        .strip_prefix("the ")
+        .or_else(|| object.strip_prefix("this "))
+        .unwrap_or(object);
+    matches!(
+        object,
+        "show" | "performance" | "episode" | "story" | "term" | "session" | "assignment" | "course"
+    )
 }
 
 pub(super) fn condition_met(

@@ -289,15 +289,29 @@ impl Engine {
     pub(crate) fn open_course_terms(&self, speaker: &str, draft: &str) -> Option<String> {
         let course = self.state.creator.as_ref()?.advancement.as_ref()?;
         course.training_source?;
-        let rule = self.seed.initial_world.as_ref()?.creator_rules.as_ref()?.advancement.as_ref()?;
+        let rule = self
+            .seed
+            .initial_world
+            .as_ref()?
+            .creator_rules
+            .as_ref()?
+            .advancement
+            .as_ref()?;
         if course.invitation_answer.is_some() || teacher(self, rule)?.0 != speaker {
             return None;
         }
         let tokens = words(draft).collect::<Vec<_>>();
         let terms = tokens.iter().map(String::as_str).collect::<Vec<_>>();
-        if !refers_to_invitation(&terms, rule)
-            || !(contains(&tokens, "if unless provided assuming")
-                || terms.windows(2).any(|w| matches!(w, ["i", "will" | "ll"])))
+        let asking = draft.contains('?');
+        let offered_work = refers_to_invitation(&terms, rule);
+        let finishing = asking
+            && course.performance_source.is_some()
+            && super::creator_dialogue::ends_course(&tokens);
+        if !finishing
+            && (!offered_work
+                || !(asking
+                    || contains(&tokens, "if unless provided assuming")
+                    || terms.windows(2).any(|w| matches!(w, ["i", "will" | "ll"]))))
         {
             return None;
         }
@@ -305,7 +319,12 @@ impl Engine {
     }
 }
 
-fn explicit_invitation_answer(text: &str, rule: &Rule, name: &str, direct: bool) -> Option<InvitationDecision> {
+fn explicit_invitation_answer(
+    text: &str,
+    rule: &Rule,
+    name: &str,
+    direct: bool,
+) -> Option<InvitationDecision> {
     let instructor = words(name).collect::<Vec<_>>();
     text.split_inclusive(['.', '!', '?', ';', '\n'])
         .find_map(|clause| {
@@ -383,7 +402,8 @@ pub(super) fn pending_invitation_addressed(
         .as_ref()
         .is_some_and(|a| a.training_source.is_some() && a.invitation_answer.is_none())
         && teacher(engine, rule).is_some_and(|(instructor, name)| {
-            instructor == speaker && explicit_invitation_answer(text, rule, &name, recipe.course_closure()).is_some()
+            instructor == speaker
+                && explicit_invitation_answer(text, rule, &name, recipe.course_closure()).is_some()
         })
 }
 

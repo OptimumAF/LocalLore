@@ -1325,16 +1325,21 @@ pub(in super::super) fn discuss_terms(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
     let terms = scene.open_course_terms.as_deref()?;
-    let data = json!({"speaker":scene.speaker, "your invitation":terms,"player":draft});
+    let advice = draft.contains('?');
+    let (task, punctuation) = if advice {
+        ("Answer their question with one personal reason to consider the invitation or wait. Use 'I' for yourself. They decide.", "[.!]")
+    } else {
+        ("Respond with one brief practical question about the condition or activity they just introduced. Name it. No promises.", "[?]")
+    };
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are the instructor in this conversation. {data} The player has not committed. In your own voice ask one concrete question about the player's new idea before deciding. Address them as you. No promises or assumptions about anyone else. Return JSON text."),
-        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":"^[A-Z][a-zA-Z ,’'—-]{8,148}[?]$"}},"required":["text"],"additionalProperties":false})),
-        max_tokens: 84,
+        prompt: format!("You are {}. {} Your open offer: {}. The player has not decided. Player says: {}. {task} Speak directly to them in under 16 words. Return JSON text.",scene.speaker,scene.disposition,json!(terms),json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":format!("^[A-Z][a-zA-Z ,’'—-]{{8,122}}{punctuation}$")}},"required":["text"],"additionalProperties":false})),
+        max_tokens: 76,
     }).ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
     let line = data["text"].as_str()?.trim();
-    if spoken_question::echoes_player(draft, line) || !line.ends_with('?') {
+    if spoken_question::echoes_player(draft, line) || line.chars().any(char::is_control) {
         return None;
     }
     Some((wire(draft, line)?, "Discuss the invitation"))

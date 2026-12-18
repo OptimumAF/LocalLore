@@ -425,11 +425,18 @@ pub(super) fn follow_through(
                 "You have not agreed. Offer a different approach, or explain the condition under which you'd help."
             };
             for prompt in [
-                format!("Speak as {}. {} At {} you were reluctant about {}. Your reason was {}. The visitor asks {}. {instruction} Use new words. No one has acted yet. One brief suggestion, JSON reply.", scene.speaker, scene.own_persona, scene.here, json!(role.helper_task), json!(role.answer), json!(draft)),
-                format!("At {} someone proposes {}. You have this worry: {}. Suggest a precaution that someone here could try instead. Start with We could. One short spoken sentence in JSON reply.", scene.here, json!(draft), json!(role.answer)),
+                format!("We are at {}. I asked you {}. You replied {}. My new message is {}. {instruction} Suggest one small practical adjustment that addresses your concern. Talk to me in one sentence as yourself. No stage directions. JSON reply.", scene.here, json!(role.helper_task), json!(role.answer), json!(draft)),
+                format!("Your worry: {}. Your friend says {}. Give a concrete alternative in under 18 words. Use we could or I would. JSON reply.", json!(role.answer), json!(draft)),
             ] {
                 let Some(line) = utter(prompt, &mut generate) else { continue; };
-                if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {
+                // A generation limit can cut a second thought mid-word.
+                // Never display a fragment or speak for another participant.
+                let Some(end) = line.rfind(['.', '!', '?']) else { continue; };
+                let line = &line[..=end];
+                if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft)
+                    || scene.assigns_self_as_other(line) || !shares_subject(line, &role.answer)
+                        && !shares_subject(line, &role.helper_task)
+                {
                     continue;
                 }
                 let label = "Reconsider the request";

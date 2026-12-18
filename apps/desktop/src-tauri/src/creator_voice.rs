@@ -676,6 +676,20 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             // Asking someone to consult the keeper doesn't borrow their tool.
             // Preview the request itself before a legacy equipment or improv reading.
+            if division::responding_to_offer(&scene, &draft) {
+                if let Some(turn) = division::interpret(
+                    &scene, &draft, &profile, None, |r| attempt.generate(r), |text, label| {
+                        let interpretation = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        host.creator_checked_dialogue_effect(
+                            &session, &scope, revision, &speaker, &listeners, text, Some(interpretation)
+                        )
+                    }
+                ) {
+                    return if current() { turn } else { fallback(Fallback::Stale) };
+                }
+            }
             if let Some((name, task, own, ask)) = &scene.suggested_performer {
                 let checked = |text: &str, label: &str| {
                     let interpretation = locallore::contracts::DialogueInterpretation {

@@ -173,7 +173,15 @@ def validate_content(archive, *, content=None, verified_extraction=None, expecte
     return commit, dict(sorted(files.items()))
 
 
-def verify_extraction(root, files):
+def verify_extraction(root, files, *, allow_player_data=False):
+    if allow_player_data:
+        # Do not traverse a linked ancestor of the supplied installation.
+        root = root.absolute()
+        for parent in reversed(root.parents):
+            info = parent.lstat()
+            if (not stat.S_ISDIR(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise ValueError("expected an ordinary installation directory and ancestors")
     directories = {parent.as_posix() for name in files for parent in Path(name).parents}
     remaining = set(files)
     pending = [root]
@@ -184,6 +192,9 @@ def verify_extraction(root, files):
         if (stat.S_ISLNK(info.st_mode)
                 or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
             raise ValueError(f"linked extraction member: {name}")
+        if allow_player_data and name == "Player Data" and stat.S_ISDIR(info.st_mode):
+            # Portable saves and settings are private. Do not enumerate or hash them.
+            continue
         if name in directories and stat.S_ISDIR(info.st_mode):
             pending.extend(path.iterdir())
         elif name not in remaining or not stat.S_ISREG(info.st_mode):
@@ -217,10 +228,16 @@ def verify_standalone(args):
             vulkan_worker_sha256=args.vulkan_worker_sha256, configurable_workers=configurable.approvals(args))
     if args.verified_extraction is not None:
         verify_extraction(args.verified_extraction, files)
-    print(json.dumps({"format": "locallore-standalone-verify-v1", "edition": "standalone",
-                      "source_commit": commit, "sha256": sha, "files": len(files),
-                      "uncompressed_bytes": sum(file["bytes"] for file in files.values()),
-                      "extraction_verified": args.verified_extraction is not None}, sort_keys=True))
+    played_installation = getattr(args, "played_installation", None)
+    if played_installation is not None:
+        verify_extraction(played_installation, files, allow_player_data=True)
+    receipt = {"format": "locallore-standalone-verify-v1", "edition": "standalone",
+               "source_commit": commit, "sha256": sha, "files": len(files),
+               "uncompressed_bytes": sum(file["bytes"] for file in files.values()),
+               "extraction_verified": args.verified_extraction is not None}
+    if played_installation is not None:
+        receipt["played_installation_payload_verified"] = True
+    print(json.dumps(receipt, sort_keys=True))
 
 
 def write_scripts(directory, app_id, depot_id, has_webview):
@@ -330,8 +347,11 @@ if __name__ == "__main__":
     configurable.add_arguments(parser)
     parser.add_argument("--app-id", type=int)
     parser.add_argument("--depot-id", type=int)
-    parser.add_argument("--verified-extraction", type=Path,
+    extraction = parser.add_mutually_exclusive_group()
+    extraction.add_argument("--verified-extraction", type=Path,
                         help="check a frozen extraction, or hard-link its payload when staging")
+    extraction.add_argument("--played-installation", type=Path,
+                            help="verify a standalone installation without reading its Player Data directory")
     parser.add_argument("--webview-installer", type=Path)
     parser.add_argument("--webview-sha256")
     args = parser.parse_args()
@@ -339,8 +359,8 @@ if __name__ == "__main__":
         if not args.source_commit or any(value is not None for value in
                 (args.output, args.app_id, args.depot_id, args.webview_installer, args.webview_sha256)):
             parser.error("standalone verification requires --source-commit and no staging options")
-    elif args.output is None or args.source_commit is not None:
-        parser.error("staging requires an output directory and no --source-commit")
+    elif args.output is None or args.source_commit is not None or args.played_installation is not None:
+        parser.error("staging requires an output directory and no --source-commit or --played-installation")
     try:
         (verify_standalone if args.verify_standalone else stage)(args)
     except (KeyError, ValueError, OSError, zipfile.BadZipFile) as exc:

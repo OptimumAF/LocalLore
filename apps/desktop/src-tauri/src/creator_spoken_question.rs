@@ -851,7 +851,17 @@ pub(super) fn practical_advice(
     let companion_part = speaker_condition(placement_question).map_or_else(String::new, |condition| {
         format!(" The visitor described YOUR part of the plan: {}. In those words, 'you' and 'your' mean you, the speaker. Leave that part to yourself. Give only the visitor's next step, independently of describing your own part.", json!(condition))
     });
+    let limit = scene.perception_limits.iter()
+        .find(|fact| !names_another_place(scene, draft, fact));
+    let context = scene.advice_context.as_deref()
+        .filter(|fact| !names_another_place(scene, draft, fact));
     let player_step_prompt = || {
+        if let Some(boundary) = limit {
+            return format!("Visitor: {placement_question} {boundary} Suggest a simple way to get a second viewpoint. One short instruction.");
+        }
+        if let Some(details) = context {
+            return format!("Question: {placement_question} Available evidence: {details} Answer with a single suggestion to compensate for the limitation. Address the visitor as you. One short sentence.");
+        }
         format!(
             "You are {}. A visitor asks for your advice: {}. Conditions you both know: {}. Scene: {}. Previous remarks: {}. Answer the visitor in person. Suggest one specific action they could try under those constraints. Say which object to use and how, or explain the obstacle and a way around it. Nobody has tried it yet. Keep it under 20 words.",
             scene.speaker, json!(placement_question),json!(local_evidence),json!(setting),json!(recent),

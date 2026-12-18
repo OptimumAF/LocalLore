@@ -471,13 +471,15 @@ pub(super) fn question_receipt(
         }
         None => {
             let first = visitor.split_whitespace().next()?;
-            let options = [
-                format!("I haven't heard a question from {first} yet."),
-                format!("I don't know what {first} wants to ask me."),
-                format!("I haven't heard from {first}. We could ask together."),
-            ];
-            let line = ask_model(format!("You are {}. {} Reply to {}. No question from {visitor} has reached you in this exchange. Select the line that fits your voice and whether you would volunteer to help from {}.",scene.speaker, scene.own_persona, json!(draft), json!(options)), "account", &[&options[0], &options[1], &options[2]], 80, &mut generate)?;
-            if !options.contains(&line) {
+            // A different kind of spoken question may have reached this listener
+            // outside a work agreement. Never turn that into a blanket denial.
+            if scene.recent.iter().any(|entry| entry.starts_with(visitor) && entry.contains('?')) {
+                return None;
+            }
+            let line = utter(format!("You are {}. {} Reply to {}. No question from {visitor} has reached you in this exchange. In a single short sentence say that you haven't heard a question from {first} yet. Mention {first} and the word question. Begin I haven't heard. Do not infer a decision.",scene.speaker,scene.own_persona,json!(draft)), &mut generate)?;
+            let words = named_parties::tokens(&line);
+            if !words.iter().any(|w| w.eq_ignore_ascii_case(first)) ||
+                !words.iter().any(|w| w == "question") {
                 return None;
             }
             (line, None)

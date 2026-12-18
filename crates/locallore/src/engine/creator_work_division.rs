@@ -2127,6 +2127,46 @@ impl Engine {
                 Some((entry, e.witnesses()))
             })
     }
+    /// A visiting companion can ask a named listener a question without a
+    /// formal division of work. Only the people who heard it may review it.
+    pub fn direct_questions(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+    ) -> Vec<(u64, String, [String; 2])> {
+        let Some(listener) = self.state.actors.get(speaker) else {
+            return vec![];
+        };
+        let Some(first) = listener.name.split_whitespace().next() else {
+            return vec![];
+        };
+        self.receipts()
+            .iter()
+            .rev()
+            .flat_map(|r| r.events().iter().rev())
+            .filter_map(|event| {
+                let Effect::Said(said) = event.outcome() else { return None };
+                if said.speaker == speaker || said.speaker == self.seed.player
+                    || !event.witnesses().contains(speaker) || !audience.is_subset(event.witnesses())
+                    || !said.text.trim_end().ends_with('?') || said.text.chars().count() > 170
+                {
+                    return None;
+                }
+                let address = said.text.split_once(',')?.0.trim();
+                if !address.eq_ignore_ascii_case(first) && !address.eq_ignore_ascii_case(&listener.name) {
+                    return None;
+                }
+                let actor = &self.state.actors.get(&said.speaker)?.name;
+                let short = actor.split_whitespace().next()?;
+                Some((event.sequence(), actor.clone(), [
+                    format!("{short} asked me: “{}”", said.text),
+                    format!("I heard {actor} say: “{}”", said.text),
+                ]))
+            })
+            .take(6)
+            .collect()
+    }
+
     pub fn witnessed_division(
         &self,
         speaker: &str,
@@ -5229,6 +5269,8 @@ fn recall(
     let visible = engine.witnessed_division(speaker, audience);
     let l = normalized(line);
     let valid = match (&visible, r.source) {
+        (None, Some(id)) => engine.direct_questions(speaker, audience).iter()
+            .any(|(source, _, options)| *source == id && options.iter().any(|s| s == line)),
         (None, None) => unknown_account(line),
         (Some(v), Some(id))
             if id == v.source

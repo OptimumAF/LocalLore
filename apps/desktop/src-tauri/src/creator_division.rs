@@ -457,26 +457,36 @@ pub(super) fn question_receipt(
     if candidates.next().is_some() {
         return None;
     }
-    let (line, source) = match &scene.division {
+    let heard = match &scene.division {
         Some(role) if role.step == "carry" && role.speaker == *visitor && role.helper == *visitor
             && role.recipient.as_ref() == Some(&scene.speaker) && !role.answer.is_empty() => {
-            let lead = format!("{} asked me", visitor.split_whitespace().next()?);
-            let quotes = [format!("{lead}: “{}”", role.answer),
-                format!("I heard {visitor} ask: “{}”", role.answer)];
+            let first = visitor.split_whitespace().next()?;
+            Some((role.source, [format!("{first} asked me: “{}”", role.answer),
+                format!("I heard {visitor} say: “{}”", role.answer)]))
+        }
+        None => scene.direct_questions.iter().find(|(_, person, _)| person == visitor)
+            .map(|(id, _, lines)| (*id, lines.clone())),
+        _ => return None,
+    };
+    let (line, source) = match heard {
+        Some((source, quotes)) => {
             let line = ask_model(format!("You are {}. {} Answer {} by identifying the question you heard. Choose the most natural direct quotation from {}. Leave your decision open.",scene.speaker,scene.own_persona,json!(draft),json!(quotes)), "account", &[&quotes[0], &quotes[1]],128,&mut generate)?;
             if !quotes.contains(&line) {
                 return None;
             }
-            (line, Some(role.source))
+            (line, Some(source))
         }
         None => {
+            if !scene.co_listeners.is_empty() {
+                return None;
+            }
             let first = visitor.split_whitespace().next()?;
             // A different kind of spoken question may have reached this listener
             // outside a work agreement. Never turn that into a blanket denial.
             if scene.recent.iter().any(|entry| entry.starts_with(visitor) && entry.contains('?')) {
                 return None;
             }
-            let line = utter(format!("You are {}. {} Reply to {}. No question from {visitor} has reached you in this exchange. In a single short sentence say that you haven't heard a question from {first} yet. Mention {first} and the word question. Begin I haven't heard. Do not infer a decision.",scene.speaker,scene.own_persona,json!(draft)), &mut generate)?;
+            let line = utter(format!("You are {}. {} Reply to {}. No question from {visitor} has reached you in this exchange. In a single short sentence say that you haven't heard a question from {first} yet. Use the phrase 'a question from {first}'. Begin I haven't heard. Do not infer a decision.",scene.speaker,scene.own_persona,json!(draft)), &mut generate)?;
             let words = named_parties::tokens(&line);
             if !words.iter().any(|w| w.eq_ignore_ascii_case(first)) ||
                 !words.iter().any(|w| w == "question") {
@@ -484,7 +494,6 @@ pub(super) fn question_receipt(
             }
             (line, None)
         }
-        _ => return None,
     };
     let mut division = json!({"step":"recall"});
     if let Some(id) = source {

@@ -166,6 +166,9 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
         return None;
     }
     let request = question.get(addressed(question)?.len()..)?.trim();
+    // A courtesy suffix describes the beneficiary, not the job. The
+    // original, including the beneficiary, remains on the exchange.
+    let request = request.strip_suffix(" for me").unwrap_or(request);
     let player = action.strip_prefix("I ").or_else(|| action.strip_prefix("i "))?;
     Some((exact(draft, request)?, exact(draft, player)?))
 }
@@ -2783,6 +2786,11 @@ pub(super) fn interpret(
             _ => line,
         };
         let mut wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+        if action_and_request(draft).is_some() && scene.expressive_cue.as_ref().is_some_and(|cue|
+            cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none())
+            && proposal.is_some() {
+            data["paired_gesture"] = json!(true);
+        }
         if !plain {
             data["step"] = json!(stage);
             if stage == "accept" {

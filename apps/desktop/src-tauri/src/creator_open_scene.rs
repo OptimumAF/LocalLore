@@ -900,6 +900,56 @@ pub(super) fn scoped_offer(
     })
 }
 
+// The subject of a short feasibility question can be the action in the
+// preceding exchange. Keep this model context inside the shared audience.
+pub(super) fn discuss_constraint(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['.', ';', '?', '\n', '!', '"', '“']) {
+        return None;
+    }
+    let words = question.to_lowercase();
+    let words = words.split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty()).collect::<Vec<_>>();
+    let joint = words.windows(2).position(|p| {
+        matches!(p, ["can" | "could" | "would" | "should", "we" | "i"])
+    })?;
+    let action = &words[joint + 2..];
+    let reference = action.iter().position(|w| matches!(*w, "that" | "it" | "this"))?;
+    let limits = &action[reference + 1..];
+    if !matches!(limits.first(), Some(&"with" | &"without" | &"while" | &"using" | &"by" | &"if"))
+        || limits.len() < 2 {
+        return None;
+    }
+    let previous = scene.shared_previous_reply.as_deref()?;
+    let context = scene.shared_cue_context.first()?;
+    let schema = json!({"type":"object","additionalProperties":false,
+        "properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"]});
+    let movement = scene.last_shared_movement.as_deref();
+    for pass in 0..2 {
+        let prompt = if pass == 0 && movement.is_some() {
+            format!("Last time {}. Your friend asks {} about doing this. Suggest a way to adapt the motion. Give one short suggestion in direct speech using the constraints. No need for new objects.",json!(movement),json!(draft))
+        } else if pass == 0 || movement.is_some() {
+            format!("You are {} at {}. I said {}. Your answer was {}. Recent shared action if relevant: {}. Now I ask {}. Can we make that work under this constraint? Give a concrete suggestion or a reason it is difficult. No action has been taken. One short line of dialogue.",
+                scene.speaker,scene.here,json!(context),json!(previous),json!(movement),json!(draft))
+        } else {
+            format!("You said {}. My question: {} Suggest a specific way to adapt that action under this constraint. Give one first-person sentence about the method.",json!(previous),draft)
+        };
+        let raw = generate(Generation { role: Role::Narrator, prompt,
+            schema: Some(schema.clone()), max_tokens: 78 }).ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+        if scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some() {
+            continue;
+        }
+        let wire = json!({"act":"respond","line":line,"original":draft});
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
+}
+
 /// A reported plan followed by a question about relaying it is still talk.
 /// Keep any actual offer, performance, or public delivery a separate turn.
 pub(super) fn discuss_reported_plan(

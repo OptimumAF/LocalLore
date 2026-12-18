@@ -2349,7 +2349,12 @@ pub(super) fn interpret(
         let personal_request = next == "carry" && !plain
             && own_task.is_some_and(|task| task.starts_with("ask ") && task.contains(" to "))
             && opening == "Would you";
-        let prompt = if personal_request {
+        let destination = record.filter(|_| next == "carry" && plain)
+            .and_then(|r| r.recipient_location.as_deref());
+        let prompt = if let Some(place) = destination {
+            let person = record?.recipient.as_deref()?;
+            format!("You are {speaker}. You promised to speak to {person} but they are absent. They are at {place}. In one sentence tell me where we would need to go to ask them. Name the place. No one has gone yet. Do not answer for them.")
+        } else if personal_request {
             let opening = if subject.split_whitespace().count() == 1 {
                 "Would you please"
             } else {
@@ -2418,6 +2423,13 @@ pub(super) fn interpret(
         let Some(line) = line else {
             continue;
         };
+        if let Some(place) = destination {
+            let lower = line.to_lowercase();
+            if !lower.contains(&place.to_lowercase()) || lower.contains("already")
+                || lower.contains("i asked") || lower.contains("i went") {
+                continue;
+            }
+        }
         if personal_request {
             let lower = line.to_lowercase();
             if !["would you ", "will you ", "could you ", "can you "]

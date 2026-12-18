@@ -860,12 +860,12 @@ pub(super) fn answer(
         let prompt = if !grounded {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {}. {} {} I ask you {}. Name one specific action I can take with what's in front of us, in under 15 words.", scene.speaker,scene.own_persona,focus,json!(draft))
+            format!("You are {}. {} {} Answer my question: {}. Suggest one practical way to use what's in front of us right now. Be specific and brief.", scene.speaker,scene.own_persona,focus,json!(draft))
         };
         let pattern = if !grounded {
             r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
         } else {
-            r"^[A-Za-z][^.!?\n]{17,170}[.]$"
+            r"^(You could |Try |Let |We could |Show |I would |Use |Have )[^.!?\n]{14,162}[.]$"
         };
         let raw = generate(Generation {
             role: Role::Narrator,

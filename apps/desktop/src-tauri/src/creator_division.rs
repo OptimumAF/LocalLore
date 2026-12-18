@@ -166,9 +166,6 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
         return None;
     }
     let request = question.get(addressed(question)?.len()..)?.trim();
-    // A courtesy suffix describes the beneficiary, not the job. The
-    // original, including the beneficiary, remains on the exchange.
-    let request = request.strip_suffix(" for me").unwrap_or(request);
     let player = action.strip_prefix("I ").or_else(|| action.strip_prefix("i "))?;
     Some((exact(draft, request)?, exact(draft, player)?))
 }
@@ -2550,6 +2547,11 @@ pub(super) fn interpret(
         .as_ref()
         .map(|p| p.0.as_str())
         .or_else(|| record.map(|r| r.helper_task.as_str()));
+    // Keep the original beneficiary in the agreement. Only the helper's
+    // voicing changes perspective.
+    let addressed_task = own_task.filter(|_| action_and_request(draft).is_some())
+        .and_then(|t| t.strip_suffix(" for me")).map(|job| format!("{job} for you"));
+    let own_task = addressed_task.as_deref().or(own_task);
     for retry in 0..3 {
         let prompt = format!(
             "{personal}\nPlayer: {}\n{instruction} Give only one short, natural spoken reply. {}",
@@ -2677,7 +2679,8 @@ pub(super) fn interpret(
             utter(format!("You are {speaker}. {} Your new part is {}. Tell me in a single short sentence what you will do. Keep that exact action. Leave everyone else's decision open.", scene.disposition, json!(task)), &mut generate)
                 .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
         } else if next == "accept" {
-            confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
+            let task = own_task?;
+            confirm_own_task(speaker, &scene.disposition, task.strip_suffix(" for you").filter(|_| addressed_task.is_some()).unwrap_or(task), &mut generate)
         } else {
             utter(prompt, &mut generate)
         };

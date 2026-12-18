@@ -1451,6 +1451,8 @@ impl Engine {
             {
                 return false;
             }
+            // Politeness can qualify the cue itself as well as the action.
+            let clause = if explicit { clause.strip_prefix("please ").unwrap_or(clause) } else { clause };
             let instruction = [
                 "go ahead",
                 "your turn",
@@ -1493,6 +1495,15 @@ impl Engine {
                 .is_some_and(|word| word == "please" || word == "now")
             {
                 action = &action[1..];
+            }
+            // The player may cue the job without repeating "for me". No
+            // substitution of another beneficiary, object or condition.
+            if explicit && subject.ends_with(&["for".to_owned(), "me".to_owned()]) {
+                let job = &subject[..subject.len() - 2];
+                if job.len() >= 2 && action.strip_prefix(job).is_some_and(|rest|
+                    rest.iter().all(|w| matches!(w.as_str(), "please" | "now"))) {
+                    return !omit_brief;
+                }
             }
             if !shortened {
                 return action.starts_with(&subject);

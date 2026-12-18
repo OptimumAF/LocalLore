@@ -665,6 +665,49 @@ pub(super) fn question_receipt(
     Some((format!("Open scene: {wire}"), source))
 }
 
+/// Do not fabricate an answer for a different listener, or deny a
+/// conversation outside this audience. Confirm the one known recipient.
+pub(super) fn check_addressee(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let role = scene.division.as_ref()?;
+    if role.step != "carry" || role.helper != scene.speaker || role.speaker != role.helper {
+        return None;
+    }
+    let name = role.recipient.as_deref()?.split_whitespace().next()?;
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['?', '!', '.', ';', '"', '“', '\n']) { return None; }
+    let words = named_parties::tokens(question);
+    let has = |word: &str| words.iter().any(|w| w.eq_ignore_ascii_case(word));
+    if !has("you") || !(has("did") || has("have")) || has(name) { return None; }
+    let asked = words.windows(2).find_map(|pair| {
+        matches!(pair[0].as_str(), "ask" | "asked").then_some(pair[1].as_str())
+    })?;
+    let other = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, people)| people))
+        .filter_map(|person| person.split_whitespace().next())
+        .find(|who| who.eq_ignore_ascii_case(asked))?;
+    // Only the question in this audience's evidence is available. Keep
+    // the actor's own answer about that question separate from an action.
+    if other.eq_ignore_ascii_case(name) || !name.chars().all(char::is_alphabetic) { return None; }
+    let prompt = format!("Who did you really ask, and what did you ask them to do? Your words to {name} were {}. Answer briefly and directly. Begin with I asked. Do not say why or add a pronoun.", json!(role.answer));
+    let pattern = format!(r"^I asked {name} to [^*,;.!?\n]{{3,45}}[.]$");
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"],"additionalProperties":false})),
+        max_tokens: 46,
+    }).ok()?;
+    let line = spoken(&raw)?;
+    let task = line.strip_prefix(&format!("I asked {name} to "))?.strip_suffix('.')?;
+    let question = named_parties::tokens(&role.answer);
+    let words = named_parties::tokens(task);
+    let [modal, you, rest @ ..] = question.as_slice() else { return None; };
+    if !matches!(modal.as_str(), "will" | "would" | "can" | "could") || you != "you"
+        || rest.iter().filter(|w| w.as_str() != "please").ne(words.iter()) {return None;}
+    Some(format!("Open scene: {}", json!({"act":"respond", "original":draft, "line":line})))
+}
+
 /// A visitor's question and its recipient's reply are separate receipts.
 /// Use the audience-filtered view, then ask the engine to check the exact source.
 pub(super) fn answer_record(

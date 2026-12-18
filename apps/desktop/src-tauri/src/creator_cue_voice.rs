@@ -343,14 +343,14 @@ fn react_to_move(
         // Use the prior demonstration visible to this audience. A proposal
         // for a comparison is neither a finding nor another performed move.
         let prompt = format!(
-            "While you {motion}, repeat this earlier test: {earlier}. You ask me: {}. Give a practical tip combining both. Start with Try. Fewer than fourteen words.",
+            "First you did this: {earlier}. This time you {motion}. You ask me: {}. Suggest how to compare these two attempts in sequence. Start with Try. Fewer than fourteen words.",
             json!(question)
         );
         speak("suggestion", prompt, generate)
             .filter(relevant)
             .or_else(|| {
                 let prompt = format!(
-                    "Answer {}. If you {motion} while {earlier}, what could change? One sentence. Begin with Look for.",
+                    "Answer {}. First {earlier}, then you {motion}. What could change? One sentence. Begin with Look for.",
                     json!(question)
                 );
                 speak("comparison", prompt, generate).filter(relevant)

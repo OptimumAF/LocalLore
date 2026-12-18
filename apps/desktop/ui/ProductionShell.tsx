@@ -1107,9 +1107,44 @@ export function ProductionShell({
         }
     }
 
+    // Library can render the workspace before the authored catalog finishes
+    // recovering. Resolve the story from the root, but resume the selected
+    // branch and revision. Opening a native session here lands in Story Lab.
+    async function resolveLibraryItem(
+        item: LibraryItem,
+        open: (resolved: LibraryItem) => void,
+    ) {
+        if (!item.save || !/^original-[0-9a-f]{32}$/.test(item.save.scope.story)) {
+            open(item);
+            return;
+        }
+        if (creatorSending || !startOpen()) return;
+        const { scope, revision } = item.save;
+        let title: CreatorTitle | undefined;
+        try {
+            await recoverMissingCreatorTitles([
+                { scope: { story: scope.story, branch: "main" } },
+            ]);
+            title = creatorLibrary.get().titles.find(
+                (entry) => entry.scope.story === scope.story,
+            );
+        } catch {
+            title = undefined;
+        } finally {
+            finishOpen();
+        }
+        if (!title) {
+            setFailure("Couldn’t load this campaign’s title. Try Continue again or restore the original adventure file.");
+            return;
+        }
+        open({ title, branch: scope.branch, revision, recentKey: item.recentKey });
+    }
+
     function resume(item: LibraryItem, back: BrowseRoute) {
-        if (item.save) void playNative(back, item.save.scope);
-        else void resumeTitle(item.title, back, item.branch, item.revision);
+        void resolveLibraryItem(item, (resolved) => {
+            if (resolved.save) void playNative(back, resolved.save.scope);
+            else void resumeTitle(resolved.title, back, resolved.branch, resolved.revision);
+        });
     }
 
     const shortcutTarget = useRef((window as Window & { __LOCALLORE_CONTINUE__?: string }).__LOCALLORE_CONTINUE__);
@@ -1185,25 +1220,27 @@ export function ProductionShell({
                         latest={latest}
                         titles={publishedTitles}
                         onResume={(item) => resume(item, route)}
-                        onDetails={(item, returnFocusId) => {
-                            const back = { ...route, focusId: returnFocusId };
-                            if (item.save) {
-                                navigate({ page: "lantern", back });
-                                return;
-                            }
-                            const member = cast.find(
-                                ({ id }) => item.title.id === `cast-${id}`,
-                            );
-                            navigate(
-                                member
-                                    ? { page: "cast", member, back }
-                                    : {
-                                          page: "title",
-                                          id: item.title.id,
-                                          back: "library",
-                                          returnFocusId,
-                                      },
-                            );
+                        onDetails={(selectedItem, returnFocusId) => {
+                            void resolveLibraryItem(selectedItem, (item) => {
+                                const back = { ...route, focusId: returnFocusId };
+                                if (item.save) {
+                                    navigate({ page: "lantern", back });
+                                    return;
+                                }
+                                const member = cast.find(
+                                    ({ id }) => item.title.id === `cast-${id}`,
+                                );
+                                navigate(
+                                    member
+                                        ? { page: "cast", member, back }
+                                        : {
+                                              page: "title",
+                                              id: item.title.id,
+                                              back: "library",
+                                              returnFocusId,
+                                          },
+                                );
+                            });
                         }}
                         onTitle={(title, options) =>
                             navigate({

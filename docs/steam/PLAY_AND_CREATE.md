@@ -118,6 +118,8 @@ Library’s **Import title file** previews a `.locallore-title` before you add i
 
 The character and byte limits both apply. Use one line per text field with single spaces between words. A secondary speaker at a place already defined by another speaker can leave their opening empty. Correct the named field and select the file again. Existing episodes retain their original starting content when you import a revised edition.
 
+If the title is still loading after an adventure transfer, Continue waits for it and opens the selected branch. If the title cannot be loaded, retry from Library or restore the original adventure file.
+
 **Return to an earlier edition.** Library shows an edition suffix and opening excerpt on each imported title. Choose its title card to start fresh. Use Continue on the named campaign to keep its earlier opening, dialogue and branch. A private adventure carries the saved exchanges and witnesses. Draft text, selection and personal notes live in the original local profile.
 
 **Check a downloaded Workshop title.** Under Library, expand Downloaded Workshop titles and choose Check downloads. Preview a completed download before adding the edition. Once imported, the campaign keeps a local snapshot. A missing or invalid file has its own item-level message. Use **Prepare a report for item** on that row to preview its Workshop ID and the import message, even when the title cannot open. Open an imported title's details to prepare a report with the edition, category and your description. Review the text before sharing it through the applicable support channel. If a download changes while you write, the preview keeps the original details. Copy any notes you want to keep before choosing **Start a new report** for the updated download.

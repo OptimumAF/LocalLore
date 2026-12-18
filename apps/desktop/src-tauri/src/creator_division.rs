@@ -1247,13 +1247,22 @@ pub(super) fn pending_answer(
                 "What could you find out if you did that now? Answer with a possibility about that specific task. You have not done it yet."
             };
             let prompt = format!("You are {} at {}. You agreed to {}. I ask: {request} Only your spoken answer, one short sentence.", scene.speaker, scene.here, json!(task));
-            let line = utter(prompt, &mut generate)?;
-            if !line.to_lowercase().contains("player")
-                && line != Engine::work_completion_line(task, &role.helper)
-                && (pause || shares_subject(&line, task))
-            {
-                return agreement_reply(draft, profile, &line, preview);
-            }
+            let grounded = |line: &String| {
+                !line.to_lowercase().contains("player")
+                    && *line != Engine::work_completion_line(task, &role.helper)
+                    && (pause || shares_subject(line, task))
+            };
+            let line = utter(prompt, &mut generate).filter(grounded).or_else(|| {
+                // Give the reason for the task as well as the object if
+                // the speaker loses the subject of an elliptical question.
+                if pause || role.player_task.is_empty() {
+                    return None;
+                }
+                let prompt = format!("You are helping someone {}. Explain the purpose of your task: {}. One sentence beginning with 'I could'.",
+                    role.player_task.trim_end_matches('.'), task.trim_end_matches('.'));
+                utter(prompt, &mut generate).filter(grounded)
+            })?;
+            return agreement_reply(draft, profile, &line, preview);
         }
     }
     let lines = if releasing

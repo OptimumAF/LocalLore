@@ -762,23 +762,27 @@ fn changed_plan(
     }
     let kind = generate(Generation {
         role: Role::Director, max_tokens: 20,
-        prompt: format!("A visitor says {} then asks {}. Classify their question. alternative = proposing a different plan or seeking new ideas. facts = asking about the situation or people. other = performing, delegating, asking someone to act, sharing news or staging a performance.", json!(setup), json!(question.trim())),
+        prompt: format!("A visitor says {} then asks {}. Classify: discussion = they are proposing an alternative or reconsidering a plan and asking for advice or information. other = any performed action, real request to do work, new evidence, imaginary dialogue or unrelated topic.", json!(setup),json!(question.trim())),
         schema: Some(json!({"type":"object","additionalProperties":false,
-            "properties":{"intent":{"enum":["alternative","facts","other"]}},"required":["intent"]})),
+            "properties":{"intent":{"enum":["discussion","other"]}},"required":["intent"]})),
     }).ok()?;
-    let intent = serde_json::from_str::<Value>(&kind).ok()?;
-    let proposal = match intent["intent"].as_str()? {
-        "alternative" => true,
-        "facts" => false,
-        _ => return None,
-    };
+    if serde_json::from_str::<Value>(&kind).ok()?["intent"] != "discussion" && !rethinking(setup) {
+        return None;
+    }
+    let kind = generate(Generation {
+        role: Role::Director, max_tokens: 20,
+        prompt: format!("Question: {}. Choose facts if they want known information. Choose alternative if they want your ideas or feedback on a plan.", json!(question.trim())),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"intent":{"enum":["alternative","facts"]}},"required":["intent"]})),
+    }).ok()?;
+    let proposal = serde_json::from_str::<Value>(&kind).ok()?["intent"] == "alternative";
     let known = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker)
         .or_else(|| scene.evidence.first().map(String::as_str));
     for pass in 0..2 {
         let prompt = if proposal && pass == 0 {
             format!("My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",question.trim())
         } else if proposal {
-            format!("You are {}. {}. I say {}. Suggest a next step in one sentence. Address me directly; don't claim anything has been done.",scene.speaker,scene.disposition,json!(draft))
+            format!("We are in the {}. My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",scene.here,question.trim())
         } else if pass == 0 {
             format!("You are {} at {}. You know {}. The visitor changes course: {}. Answer the last question directly, in your own voice. If it is a suggestion, give your opinion or a better idea. Facts only from the scene; admit what is unknown. One short spoken sentence.",
                 scene.speaker,scene.here,json!(known),json!(draft))

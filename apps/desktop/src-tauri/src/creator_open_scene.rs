@@ -931,8 +931,8 @@ pub(super) fn discuss_constraint(
     let movement = scene.last_shared_movement.as_deref();
     for pass in 0..2 {
         let prompt = if pass == 0 && movement.is_some() {
-            format!("You are {}. Last time you said {}. The previous action was {}. My question: {} Give a practical suggestion about what to use or what to change as one line of dialogue. Begin with Try.", scene.speaker,json!(previous),json!(movement),draft)
-        } else if pass == 0 {
+            format!("Last time {}. Your friend asks {} about doing this. Suggest a way to adapt the motion. Give one short suggestion in direct speech using the constraints. No need for new objects.",json!(movement),json!(draft))
+        } else if pass == 0 || movement.is_some() {
             format!("You are {} at {}. I said {}. Your answer was {}. Recent shared action if relevant: {}. Now I ask {}. Can we make that work under this constraint? Give a concrete suggestion or a reason it is difficult. No action has been taken. One short line of dialogue.",
                 scene.speaker,scene.here,json!(context),json!(previous),json!(movement),json!(draft))
         } else {

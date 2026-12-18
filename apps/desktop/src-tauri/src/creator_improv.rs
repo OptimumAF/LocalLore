@@ -785,10 +785,17 @@ fn changed_plan(
     // Pull forward the prior shared action only when the revised
     // plan still names something from it. A new topic must stand alone.
     let previous = scene.shared_cue_context.first()
+        .filter(|draft| scene.shared_attempts.iter().any(|(act,_)| act == *draft))
         .and_then(|s| s.split(['.', '!', '?']).next())
         .filter(|s| named_parties::tokens(setup).iter().any(|w| {
             w.len() > 3 && named_parties::tokens(s).contains(w)
         }));
+    // A suggestion can use the setup heard in that attempt. This is
+    // grounding for speech only, never a new object or an accepted task.
+    let context = match previous.filter(|_| proposal && refers_back) {
+        Some(action) => format!("{action}. {draft}"),
+        None => draft.to_owned(),
+    };
     for pass in 0..2 {
         let prompt = if proposal && refers_back && pass == 0 {
             if let Some(action) = previous {
@@ -810,7 +817,7 @@ fn changed_plan(
             schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":185}},
                 "required":["reply"],"additionalProperties":false}))}).ok()?;
         let Some(line) = spoken_line(&raw, draft, scene) else {continue};
-        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(draft, &line).is_none()
+        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(&context, &line).is_none()
             && !line.ends_with('?')
             && !scene.speaker.split_whitespace().next().is_some_and(|first|
                 line.split_whitespace().any(|w| w == first))

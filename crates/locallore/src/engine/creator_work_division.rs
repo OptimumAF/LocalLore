@@ -5859,7 +5859,7 @@ fn public_question(line: &str, requested: &str, name: &str) -> bool {
         if ask == "ask" && who.eq_ignore_ascii_case(target)
             && matches!(wh.as_str(), "how" | "where" | "when") && wh == start
             && matches!(person.as_str(), "he" | "she" | "they") && you == "you"
-            && aux == "do" && verb.trim_end_matches('s') == action
+            && aux == "do" && (verb == action || verb.strip_suffix('s') == Some(action.as_str()))
             && matches!(object.as_str(), "it" | "them") && object == pronoun
         {
             return true;

@@ -592,6 +592,45 @@ pub(in super::super) fn perform(
     )
 }
 
+/// A performed movement can prompt an out-of-character question. Preserve
+/// the player's explanation, but ask for a judgement about its effect.
+/// Only the shared observation is evidence. A possible reaction isn't.
+fn impression(
+    scene: &WayfindingScene,
+    draft: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let gesture = scene.last_shared_movement.as_deref()?;
+    let context = format!(
+        "{} What you actually saw your partner do: {}. You cannot know another person's feelings.",
+        scene.own_persona, json!(gesture)
+    );
+    for instruction in [
+        "Give your opinion about that possibility first, then why. Use a concrete detail of what you saw. A guess, not a report of anyone's reaction.",
+        "Tell them how their gesture could come across. Mention one physical detail that makes it feel that way. Speak as a friend, not a storyteller.",
+    ] {
+        let task = format!(
+            "Answer their question {} in one sentence. {instruction} Do not act it out, write a line, or tell them what they must do.",
+            json!(question)
+        );
+        let Some(line) = free_voice::draft(&scene.speaker, &context, draft, &task, generate) else {
+            continue;
+        };
+        let lower = line.to_lowercase().replace('’', "'");
+        if line.ends_with('?')
+            || spoken_question::echoes_player(draft, &line)
+            || ["i'll ", "we'll ", "i will ", "we will ", "they told", "they said",
+                "they saw", "they felt", "they laughed", "they cried", "i heard ", "your line", "my line"]
+                .iter().any(|s|lower.contains(s))
+        {
+            continue;
+        }
+        return wire(draft, &line);
+    }
+    None
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -744,6 +783,22 @@ pub(in super::super) fn answer(
                 return wire(draft, &line);
             }
         }
+    }
+    // An explanation followed by a question isn't automatically a stage
+    // direction. Let explicit requests for another line keep their route.
+    if !explicit && !revision && suggestion.is_none() && !shared_question
+        && scene.last_shared_movement.is_some()
+        && draft.trim_end().ends_with('?') && draft.matches('?').count() == 1
+        && quoted_line(draft).is_none()
+        && ["would ", "might ", "will ", "could ", "do you think ", "does ",
+            "how would ", "how might ", "how does ", "how do you think ", "is it "]
+            .iter().any(|p| addressed.starts_with(p))
+        && !["would you ", "will you ", "could you ", "could i ", "could we ",
+            "would i ", "would we ", "will i ", "will we "]
+            .iter().any(|p| addressed.starts_with(p))
+        && !addressed.split_whitespace().any(|w|matches!(w, "ask"|"invite"|"sign"|"lend"|"promise"|"offer"|"give"|"tell"|"perform"|"say"|"sing"|"write"|"speak"))
+    {
+        return impression(scene, draft, addressed, &mut generate);
     }
     // Punctuation between consecutive questions is not a request for a
     // fictional line. Keep both clauses for the normal evidence/offer path,

@@ -1709,6 +1709,82 @@ impl Engine {
                 .all(|(report, task)| matches_part(report, task))
     }
 
+    /// The player's own half can be performed in front of someone who
+    /// never heard the original negotiation. Only the new action is public.
+    pub(crate) fn player_pickup(
+        &self,
+        role: &WorkDivisionView,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<String> {
+        let input = draft.trim().trim_end_matches(['.', '!']);
+        if role.step != "perform"
+            || role.speaker != self.state.actors.get(speaker)?.name
+            || input.len() > 160
+            || input.contains(['?', '"', '“', ';', '.', '!', '\n'])
+            || words(input).any(|w| {
+                matches!(
+                    w.as_str(),
+                    "if" | "not"
+                        | "unless"
+                        | "never"
+                        | "instead"
+                        | "would"
+                        | "or"
+                        | "then"
+                        | "and"
+                        | "before"
+                )
+            })
+        {
+            return None;
+        }
+        let mut stages = self.division_history().filter(|(w, _)| w.origin == role.origin);
+        let (performed, witnesses) = stages.next()?;
+        if performed.source != role.source || !witnesses.contains(speaker) || !audience.is_subset(witnesses) {
+            return None;
+        }
+        let (choice, _) = stages.next()?;
+        if choice.step != "choose"
+            || choice.choice.as_deref() != Some("accept")
+            || choice.recipient.as_deref() != Some(&role.speaker)
+        {
+            return None;
+        }
+        let (origin, seen) = stages.find(|(w, _)| w.source == role.origin)?;
+        if !seen.contains(&self.seed.player)
+            || origin.step != "accept"
+            || origin.player_task.is_empty()
+            || origin.condition.is_some()
+        {
+            return None;
+        }
+        let body = input.get(2..)?.trim();
+        if !input.get(..2)?.eq_ignore_ascii_case("I ")
+            || !Self::completed_agreed_work(input, &origin.player_task)
+            || words(body).any(|w| {
+                matches!(
+                    w.as_str(),
+                    "spend"
+                        | "pay"
+                        | "borrow"
+                        | "lend"
+                        | "return"
+                        | "sell"
+                        | "buy"
+                        | "trade"
+                        | "unlock"
+                        | "hand"
+                        | "transfer"
+                )
+            })
+        {
+            return None;
+        }
+        Some(format!("you {body}"))
+    }
+
     /// A messenger's agreement to ask isn't the recipient's consent. Only
     /// promote the task the recipient actually heard and agreed to, on a
     /// separate cue. No private terms from the commission follow it.
@@ -5744,6 +5820,32 @@ pub(super) fn accept(
         .is_none_or(|p| p.location != actor.location)
     {
         return Err(Error::Rule);
+    }
+    if r.step == "player_part" {
+        if !recipe.checked_work_execution() || r.helper_task.is_some() || r.player_task.is_some()
+            || r.recipient.is_some() || r.choice.is_some() || r.reference_from.is_some()
+            || r.reference_trial.is_some() || r.honor_visit_terms || r.confirm_mutual_condition {
+            return Err(Error::Rule);
+        }
+        let mut role = engine.witnessed_division(speaker, audience)
+            .filter(|work| Some(work.source) == r.source).ok_or(Error::Rule)?;
+        let motion = engine.player_pickup(&role, speaker, audience, original).ok_or(Error::Rule)?;
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.input_kind = CreatorInputKind::Mixed;
+        turn.social_reply = true;
+        turn.reply = Some(line.to_owned());
+        turn.record(CreatorGameplayKind::Performed, "Player followed through", &motion, source, r.source);
+        let entry = turn.effects.last_mut().ok_or(Error::Rule)?;
+        entry.demonstration = Some(motion);
+        role.source = source;
+        role.step = r.step.clone();
+        role.answer = line.to_owned();
+        entry.division = Some(role);
+        let direction = state.direction.get_or_insert_with(Default::default);
+        direction.source = source;
+        direction.decision = format!("{} · {line}", actor.name);
+        direction.next.clear();
+        return Ok(turn);
     }
     let full_reply = line;
     let kept_reference = if let Some(source) = r.reference_from {

@@ -708,6 +708,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if let (Some(motion), Some(role)) = (&scene.player_pickup, &scene.division) {
+                let label = "Follow through";
+                let prompt = format!("You are {}. Your voice: {}. Your own part just now: {}. The other person follows up. You see this: {}. Respond to them as you, with one brief reaction to a specific detail or an idea for the next beat. Your line must not take over their action. JSON reply.",scene.speaker,scene.own_persona,json!(role.answer),json!(motion));
+                if let Some(line) = division::utter(prompt, &mut |r| attempt.generate(r)) {
+                    let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+                        "division":{"step":"player_part","source":role.source}});
+                    let text = format!("Open scene: {wire}");
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())};
+                    if current() && host.creator_checked_dialogue_record(&session,&scope,revision,
+                        &speaker,&listeners,&text,Some(reading)).is_some_and(|e|
+                            e.title == "Player followed through" && e.agreement == Some(role.source)) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
+                        };
+                    }
+                }
+            }
             if let (Some(task), Some(role)) = (&scene.recipient_cue, &scene.division) {
                 let label = "Follow through";
                 for instruction in ["Say what you did in your own voice.", "Use I followed by the past tense of the verb and its exact object."] {

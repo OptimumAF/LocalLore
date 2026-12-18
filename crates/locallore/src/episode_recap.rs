@@ -1981,11 +1981,15 @@ pub fn project_with_suggestion(
         // visible instead of asking the player to make the same trip again.
         if let Some((work, _)) = latest_division.filter(|(work, _)| {
             work.source > partner.source && work.origin < partner.source
-                && matches!(work.step.as_str(), "carry" | "choose" | "perform")
+                && matches!(work.step.as_str(), "carry" | "choose" | "perform" | "player_part")
                 && messengers.get(&work.origin).copied() == Some(companion.as_str())
         }) {
             if let Some(part) = player_parts.get(&work.origin) {
-                return Some(format!("Your part: {part}"));
+                return Some(if work.step == "player_part" {
+                    format!("You played your part with {}", work.speaker)
+                } else {
+                    part.to_string()
+                });
             }
         }
         let purpose = partner

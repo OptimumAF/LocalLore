@@ -581,6 +581,28 @@ impl ConversationMove<'_> {
         }
     }
 
+    /// Narrow a failed joint proposal to one piece of shared evidence.
+    /// Return its original index so a generated counteroffer still goes
+    /// through the same grounding, permissions and echo checks.
+    pub fn counteroffer_basis(&self) -> Option<(usize, &str)> {
+        if !self.addressed_request || self.requires_lead() || self.accepted.is_some() {
+            return None;
+        }
+        let topic = words(self.player).collect::<Vec<_>>();
+        let motives = self.motive.into_iter().chain(self.character)
+            .flat_map(words).collect::<Vec<_>>();
+        self.leads.iter().enumerate()
+            .flat_map(|(index, lead)| lead.split_inclusive(['.', '!'])
+                .map(move |sentence| (index + 1, sentence.trim())))
+            .filter(|(_, sentence)| {
+                sentence.ends_with(['.', '!']) && sentence.chars().count() <= 180
+                    && words(sentence).any(|word| voice_keyword(&word))
+            })
+            .max_by_key(|(_, sentence)| (
+                voice_relevance(&topic, sentence), voice_relevance(&motives, sentence),
+            ))
+    }
+
     pub fn fallback_condition(&self) -> Option<String> {
         if !self.addressed_request || self.accepted.is_some() {
             return None;

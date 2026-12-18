@@ -862,6 +862,11 @@ pub(super) fn practical_advice(
             return format!("{boundary} Explain that limitation and suggest asking someone else who can. Reply under 18 words.");
         }
         if let Some(details) = context {
+            if details.split(|c: char| !c.is_alphabetic())
+                .any(|w| w.eq_ignore_ascii_case("dark") || w.eq_ignore_ascii_case("darkness"))
+            {
+                return format!("Facts: {details}. They ask: {placement_question} Suggest a specific way to tell things apart by touch if they cannot see. Give one reason it might work. 18 words.");
+            }
             return format!("Question: {placement_question} Available evidence: {details} Answer with a single suggestion to compensate for the limitation. Address the visitor as you. One short sentence.");
         }
         format!(

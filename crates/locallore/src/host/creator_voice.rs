@@ -898,7 +898,8 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
-                        || (self.character.action_question && (w == "records" || words(&self.player_words).any(|asked| asked == w)))
+                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records")
+                            || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))
                 });
         }

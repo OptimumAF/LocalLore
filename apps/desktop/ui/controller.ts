@@ -1571,6 +1571,7 @@ export class Controller {
         const a = this.traceAttempt();
         if (
             !a ||
+            a.outcome !== "committed" ||
             this.state.view !== "play" ||
             a.identity.observer !== this.state.play?.player.observer
         )

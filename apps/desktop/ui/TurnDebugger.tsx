@@ -458,7 +458,13 @@ export function TurnDebugger({
                                     )}
                                 </dl>
                             </details>
-                            {receipt ? (
+                            {selected.outcome !== "committed" ? (
+                                <p>
+                                    This attempt has no confirmed commit. A retry
+                                    can use the same turn ID. Select a committed
+                                    attempt to check for a matching receipt.
+                                </p>
+                            ) : receipt ? (
                                 <div>
                                     <h3>Separate accepted evidence</h3>
                                     <p>

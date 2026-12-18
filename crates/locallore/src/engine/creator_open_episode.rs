@@ -58,6 +58,8 @@ struct Proposed {
     expressive_cue: Option<String>,
     #[serde(default, rename = "rehearsal")]
     _rehearsal: bool,
+    #[serde(default, rename = "interrupted")]
+    _interrupted: bool,
     #[serde(default)]
     duet: bool,
     audience_play: Option<String>,

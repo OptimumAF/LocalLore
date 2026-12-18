@@ -1428,23 +1428,42 @@ pub(super) fn propose(
     })
 }
 
-// Give deictic follow-ups their conversational subject, without making
-// an earlier suggestion a fact. The host stops at the first exchange
-// that any member of this audience missed.
-fn attempt_context(scene: &WayfindingScene, lead: &str, question: &str) -> String {
-    let Some(previous) = scene.shared_cue_context.first() else {
-        return String::new();
-    };
+// Resolve an implicit object for advice only. Use a consecutive exchange
+// heard by the entire current audience. Never amend the witnessed action,
+// or infer ownership or even existence from a mention in a question.
+fn paired_advice(
+    scene: &WayfindingScene,
+    lead: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let previous = scene.shared_cue_context.first()?;
     if !lead.split(|c: char| !c.is_alphabetic())
-        .chain(question.split(|c: char| !c.is_alphabetic()))
-        .any(|word| matches!(word.to_ascii_lowercase().as_str(), "it" | "these" | "those" | "them" | "both"))
+        .any(|word| matches!(word.to_ascii_lowercase().as_str(), "it" | "these" | "those" | "them"))
     {
-        return String::new();
+        return None;
     }
-    format!(
-        " The friend's preceding words: {}. Your shared conversation: {}. Resolve references to objects from this exchange. If they combine things, name each and suggest how they could work together. Treat ideas as possibilities.",
-        json!(previous), json!(scene.recent)
-    )
+    let last = scene.recent.windows(2).rev()
+        .find(|pair| pair[0].strip_prefix("player: ") == Some(previous))
+        .and_then(|pair| pair[1].strip_prefix("character: "))
+        .unwrap_or("");
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt: format!("Resolve the objects in a conversation. Previous question {}. Reply {}. Now the player says {}. Which physical object does the pronoun in the new action refer to? Copy one noun from the earlier exchange as earlier. Copy the new object noun from the action as added. Use empty strings if these are not two distinct objects.",json!(previous),json!(last),json!(lead)),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"earlier":{"type":"string","maxLength":32},"added":{"type":"string","maxLength":32}},
+            "required":["earlier","added"]})),
+        max_tokens: 38,
+    }).ok()?;
+    let pair = serde_json::from_str::<Value>(&raw).ok()?;
+    let old = pair["earlier"].as_str()?.trim();
+    let new = pair["added"].as_str()?.trim();
+    let quotes = |source: &str, noun: &str| noun.len() >= 3 &&
+        source.split(|c: char| !c.is_alphabetic()).any(|word| word.eq_ignore_ascii_case(noun));
+    if old.eq_ignore_ascii_case(new) || !(quotes(previous, old) || quotes(last, old)) || !quotes(lead, new) {
+        return None;
+    }
+    Some(format!("You are {} at {}. A friend asks for advice: {}. Question: {}? Give one practical suggestion in 15 words using the {old} and the {new} together. Name both in your reply. Leave the decision to your friend.",scene.speaker,scene.here,json!(lead),question.trim()))
 }
 
 // A first-person move followed by a question may be asking the
@@ -1482,7 +1501,6 @@ pub(super) fn assess_attempt(
         matches!(word, "might" | "would" | "could" | "will" | "if" | "unless" | "never" | "not")
             || word.ends_with("n't")
     });
-    let reference = attempt_context(scene, lead, question);
     let stance = if tentative {
         "Discuss the possibility only. They haven't performed it."
     } else {
@@ -1490,9 +1508,10 @@ pub(super) fn assess_attempt(
     };
     let concern = scene.division.as_ref().filter(|role| role.speaker == scene.speaker)
         .map(|role| role.answer.as_str());
+    let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten();
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {} in {}. Your last terms: {}.{reference} A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
+        prompt: advice.unwrap_or_else(|| format!("You are {} in {}. Your last terms: {}. A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim())),
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})),
         max_tokens: 85,
     }).ok()?;
@@ -1518,7 +1537,7 @@ pub(super) fn assess_attempt(
             .collect::<Vec<_>>().join(" ");
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("You are {}.{reference} A friend just did this: {action}. Your friend asks: {}? Give them your practical recommendation in English. Use 15 words. Include a reason or condition.", scene.speaker, question.trim()),
+            prompt: format!("You are {}. A friend just did this: {action}. Your friend asks: {}? Give them your practical recommendation in English. Use 15 words. Include a reason or condition.", scene.speaker, question.trim()),
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

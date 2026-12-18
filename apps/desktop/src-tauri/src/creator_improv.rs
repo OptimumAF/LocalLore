@@ -756,6 +756,15 @@ pub(in super::super) fn answer(
     improvise(scene, draft, generate).map(|wire| (wire, label))
 }
 
+// Casting a prop is not an observation about a real person. Keep the
+// description bounded to the player's own words, including any adjectives.
+pub(super) fn played_as(setup: &str) -> Option<&str> {
+    let setup = setup.trim();
+    let lower = setup.to_ascii_lowercase();
+    let (_, role) = lower.strip_prefix("i play ")?.split_once(" as ")?;
+    Some(&setup[setup.len() - role.len()..])
+}
+
 fn improvise(
     scene: &WayfindingScene,
     draft: &str,
@@ -832,7 +841,7 @@ fn improvise(
     let lower = draft.to_lowercase();
     // A player can assign a role by acting it out, without saying "pretend".
     // This only invites the director to classify a mixed turn.
-    let playful = playful || (mixed && lower.starts_with("i play ") && lower.contains(" as "));
+    let playful = playful || (mixed && played_as(draft).is_some());
     let last_clause = lower
         .trim_end_matches(['?', '.', '!'])
         .rsplit(['.', '!', ';', '\n'])
@@ -1092,6 +1101,10 @@ fn improvise(
     let staged = mixed && playful && excerpt.is_none() && draft.trim_end().ends_with('?');
     let casting = draft.strip_suffix('?').and_then(|turn| turn.strip_suffix(request))
         .unwrap_or(draft).trim_end_matches([' ', '.', '!', '\n']);
+    let part = staged.then(|| {
+        played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
+    }).flatten().filter(|role| role.split_whitespace().count() <= 6
+        && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')));
     let giving_voice = staged || question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
     // A direction assigning a part to someone else benefits from a narrator.
@@ -1223,7 +1236,13 @@ fn improvise(
             );
             (format!("{} Tell one short funny incident about the {}. Keep its unusual trait and show how it copes. Start with its action.",json!(draft),subject),fixed.as_str())
         } else if staged {
-            let task = if retry {
+            let task = if let Some(role) = part {
+                if retry {
+                    format!("In a play you are {role}. Tell us about your worst day. One line of dialogue only.")
+                } else {
+                    format!("You are {role}. Speak in first person. In one vivid sentence explain what you want most in life. Say eight to fifteen words.")
+                }
+            } else if retry {
                 format!("What would this character say on stage? {} Speak one sentence directly from inside the part. Tell us what you want using one detail about yourself.", json!(casting))
             } else {
                 prompt.clone()

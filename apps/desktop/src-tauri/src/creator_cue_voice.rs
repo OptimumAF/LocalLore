@@ -344,6 +344,12 @@ fn rehearsal_voice(
            let words=s.to_lowercase();
            motion.split_whitespace().any(|w|w.len()>3 && w!="your" && words.contains(w.trim_end_matches('s')))
         }))
+        .or_else(|| {
+            // Don't lose a valid pending idea because one rendering of
+            // the question failed a word-overlap check.
+            let task=format!("Your friend might {}. Ask what effect they want that action to have.",motion.replace("your ", "their "));
+            free_voice::follow(speaker,"",motion,&task,generate)
+        })
 }
 
 // Give the model a concrete conversational task instead of treating an

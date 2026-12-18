@@ -422,11 +422,9 @@ pub(super) fn follow_through(
             .and_then(|rest| rest.strip_suffix(" yet"))
             .is_some_and(|task| {
                 !task.is_empty()
-                    && role
-                        .answer
-                        .trim_end_matches(['.', '!'])
-                        .to_lowercase()
-                        .ends_with(&format!(" {task}"))
+                    && role.answer.trim_end_matches(['.', '!'])
+                        .to_lowercase().split(" while ").next()
+                        .is_some_and(|answer| answer.ends_with(&format!(" {task}")))
             });
         if hold || matches!(command, "not yet" | "hold off" | "wait a moment") {
             let prompt = format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft));
@@ -455,8 +453,10 @@ pub(super) fn follow_through(
         ])
     } else {
         let task = scene.recipient_cue.as_ref()?;
-        ("perform","Role carried out",["Say what you did in your own voice.", "Use I followed by the past tense of the verb and its exact object."].map(|instruction|
-            format!("You are {}. You accepted this task and the player just gave you the go-ahead: {}. {instruction} One short sentence, no extra outcomes. JSON reply.", scene.speaker, json!(task))))
+        ("perform", "Role carried out", [
+            format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker),
+            format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply."),
+        ])
     };
     let mut alternative = None;
     for prompt in prompts {

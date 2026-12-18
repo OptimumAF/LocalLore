@@ -2019,7 +2019,7 @@ pub(super) fn discuss_suggestion(
         scene.speaker, json!(suggestion), json!(draft)
     );
     let raw = generate(request(Role::Narrator, prompt,
-        json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,115}[.!?]$"}}),
+        json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,212}[.!?]$"}}),
         &["text"])).ok()?;
     let line = spoken_reply(&raw, draft, &scene.speaker)?;
     let wire = json!({"act":"respond","line":line,"original":draft});
@@ -2038,7 +2038,7 @@ pub(super) fn answer_demonstration(
         scene.speaker, scene.own_persona, json!(motion), json!(question.trim())
     );
     let raw = generate(request(Role::Narrator, prompt,
-        json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,115}[.!?]$"}}),
+        json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,212}[.!?]$"}}),
         &["text"])).ok()?;
     let line = spoken_reply(&raw, draft, &scene.speaker).unwrap_or_default();
     let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});

@@ -252,13 +252,58 @@ function existingTitle(key: string) {
     return creatorLibrary.get().titles.find((title) => title.id === key);
 }
 
-function installedEditions({ definition, key }: SelectedTitle) {
+function relatedTitles({ definition, key }: SelectedTitle) {
     const titleId = definition.publication?.titleId;
     if (!titleId) return [];
-    return creatorLibrary.get().titles.flatMap(({ id, rehearsalFor, publication }) =>
+    return creatorLibrary.get().titles.filter(({ id, rehearsalFor, publication }) =>
         id !== key && !rehearsalFor && publication?.titleId === titleId
-            ? [publication.edition]
-            : []
+    );
+}
+
+function installedEditions(selection: SelectedTitle) {
+    return relatedTitles(selection).map(title => title.publication!.edition);
+}
+
+// Compare only public listing fields. A matching ID is not proof of
+// authorship, save compatibility or equivalence of the underlying rules.
+function EditionComparison({ selection, latest }: {
+    selection: TitleImportReview;
+    latest: number;
+}) {
+    const incoming = selection.definition;
+    const edition = incoming.publication?.edition;
+    if (!edition || !latest) return null;
+    const basis = selection.separateCopy ? edition : latest;
+    const installed = relatedTitles(selection).filter(t => t.publication?.edition === basis);
+    if (installed.length !== 1) {
+        return <p>Several copies of {editionLabel(basis)} are installed. Check the copy references in Library before choosing a starting point.</p>;
+    }
+    const existing = installed[0]!;
+    const labels: string[] = [];
+    if (incoming.title !== existing.title) labels.push("title");
+    if (incoming.description !== existing.description) labels.push("description");
+    if (incoming.opening !== existing.opening) labels.push("opening");
+    if (incoming.place !== existing.place) labels.push("location");
+    if (incoming.characterName !== existing.characterName) labels.push("lead character");
+    if (incoming.publication?.creator !== existing.publication?.creator ||
+        incoming.publication?.creatorId !== existing.publication?.creatorId) labels.push("creator credit");
+    if (incoming.publication?.language !== existing.publication?.language) labels.push("language");
+    if (incoming.publication?.genre !== existing.publication?.genre) labels.push("genre");
+    if (incoming.publication?.advisories !== existing.publication?.advisories) labels.push("content advisories");
+    const relation = edition < basis ? "Earlier edition" : edition > basis ? "Newer edition" : "Same edition number";
+    return (
+        <section className="edition-comparison" aria-label="Edition comparison">
+            <strong>{relation} · {editionLabel(edition)}</strong>
+            <p>{labels.length
+                ? `The ${labels.join(", ")} ${labels.length === 1 ? "differs" : "differ"} from ${editionLabel(basis)}.`
+                : `The main listing and opening match ${editionLabel(basis)}. Rules and other details can still differ.`}</p>
+            {incoming.opening !== existing.opening && (
+                <details>
+                    <summary>Read the installed opening · {editionLabel(basis)}</summary>
+                    <p>{existing.opening}</p>
+                </details>
+            )}
+        </section>
     );
 }
 
@@ -428,6 +473,7 @@ export function PortableTitleImport({
                         heading={reviewHeading}
                         editionNotice={editionNotice ? editionNoticeId : undefined}
                     />
+                    <EditionComparison selection={selection} latest={latestEdition} />
                     {editionNotice && <p id={editionNoticeId}>{editionNotice}</p>}
                     <div className="portable-title-actions">
                         <button

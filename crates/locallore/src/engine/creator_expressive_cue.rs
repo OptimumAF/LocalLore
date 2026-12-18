@@ -8,6 +8,9 @@ const RESPONSE: &str = "Answered the cue";
 #[derive(Clone, PartialEq, Eq)]
 pub enum CueReply {
     React,
+    Explore,
+    Reflect,
+    Attempt(u64, String),
     Discuss,
     RecalledDiscussion,
     Remember,
@@ -236,16 +239,7 @@ fn unscripted(draft: &str) -> Option<(&str, ExpressiveCue)> {
     if !movement_clause(action) {
         return None;
     }
-    let motion = action
-        .split_whitespace()
-        .map(|s| match s {
-            "my" => "your",
-            "myself" => "yourself",
-            "me" => "you",
-            _ => s,
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let motion = to_observer(action);
     Some((
         prefix,
         ExpressiveCue {
@@ -256,6 +250,411 @@ fn unscripted(draft: &str) -> Option<(&str, ExpressiveCue)> {
             stage: None,
         },
     ))
+}
+
+// Keep a proposed gesture separate from a demonstration. Only the engine's
+// validated movement can cross turns. Prose from a voice is never an action.
+const PROPOSAL: &str = "Proposed gesture";
+
+fn idea(draft: &str) -> Option<String> {
+    let rest = [
+        "what if i ",
+        "what happens if i ",
+        "what would happen if i ",
+        "suppose i ",
+        "imagine i ",
+        "if i ",
+        "could i ",
+        "should i ",
+        "what about if i ",
+        "maybe i could ",
+        "i could ",
+        "i might ",
+        "i'm thinking of trying to ",
+        "how about i ",
+        "say i ",
+    ]
+    .into_iter()
+    .find_map(|prefix| draft.strip_prefix(prefix))?;
+    let first = rest.split(['.', '!', '?', ';', '\n']).next()?.trim();
+    let action = first
+        .split_once(',')
+        .filter(|(_, tail)| {
+            matches!(
+                tokens(tail).next(),
+                Some(
+                    "would"
+                        | "could"
+                        | "should"
+                        | "what"
+                        | "how"
+                        | "will"
+                        | "do"
+                        | "does"
+                        | "can"
+                        | "might"
+                )
+            )
+        })
+        .map_or(first, |(head, _)| head)
+        .trim();
+    if action.len() > 125
+        || !action
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ' ' | ',' | '-'))
+    {
+        return None;
+    }
+    // A held pose is allowed. Holding an object needs the ordinary custody path.
+    let body_pose = action
+        .strip_prefix("hold my ")
+        .is_some_and(|s| tokens(s).next().is_some_and(motion_part));
+    let check = if body_pose {
+        action.strip_prefix("hold ")?
+    } else {
+        action
+    };
+    let check = check
+        .split_once(" and leave ")
+        .filter(|(_, ending)| {
+            ending.ends_with(" open")
+                && tokens(ending).all(|w| {
+                    matches!(
+                        w,
+                        "a" | "one"
+                            | "both"
+                            | "the"
+                            | "an"
+                            | "small"
+                            | "wide"
+                            | "end"
+                            | "ends"
+                            | "gap"
+                            | "open"
+                            | "side"
+                    )
+                })
+        })
+        .map_or(check, |(start, _)| start);
+    if !movement_clause(check)
+        || tokens(check).any(|w| {
+            matches!(
+                w,
+                "another" | "someone" | "somebody" | "someones" | "belonging" | "own"
+            )
+        })
+        || tokens(action)
+            .next()
+            .is_some_and(|v| motion_part(v) || matches!(v, "get" | "obtain" | "lock"))
+        || !(action.contains(" my ")
+            || action.contains("in the air")
+            || tokens(action).any(motion_part)
+                && !tokens(action)
+                    .any(|w| matches!(w, "his" | "her" | "your" | "someone" | "the" | "another")))
+        || tokens(action).any(|w| {
+            matches!(
+                w,
+                "tomorrow"
+                    | "later"
+                    | "yesterday"
+                    | "cancel"
+                    | "quit"
+                    | "pass"
+                    | "send"
+                    | "pick"
+                    | "grab"
+                    | "finish"
+                    | "withdraw"
+                    | "reserve"
+                    | "transfer"
+            )
+        })
+    {
+        return None;
+    }
+    Some(to_observer(action))
+}
+
+fn to_observer(action: &str) -> String {
+    action
+        .split_whitespace()
+        .map(|s| match s {
+            "my" => "your",
+            "myself" => "yourself",
+            "me" => "you",
+            _ => s,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// Resolve a short reference only inside the same uninterrupted conversation.
+// Neither an old proposal nor a refusal can trigger an unrelated assignment.
+fn attempt(text: &str, motion: &str) -> Option<String> {
+    let (first, rest) = text.split_once(['.', '!', ';', '\n']).unwrap_or((text, ""));
+    if !rest.trim().is_empty()
+        && (!rest.ends_with('?') || rest.trim().contains(['.', '!', ';', '\n']))
+    {
+        return None;
+    }
+    let first = first.trim();
+    if first.contains('?') {
+        return None;
+    }
+    let first = first.trim_end_matches(" now");
+    let (action, change) = first
+        .split_once(", but ")
+        .or_else(|| first.split_once(" but "))
+        .map_or((first, None), |(a, c)| (a, Some(c)));
+    let action = action
+        .trim_start_matches("so ")
+        .strip_prefix("i ")?
+        .trim_end_matches(" instead");
+    let (verb, reference) = action.split_once(' ')?;
+    let idiom = matches!(
+        (verb, reference),
+        ("give", "it a try" | "that a try" | "it a go" | "that a go")
+            | ("go", "ahead with it" | "through with it")
+    );
+    if !idiom
+        && (!matches!(
+            verb,
+            "do" | "try" | "perform" | "demonstrate" | "show" | "repeat" | "test" | "rehearse"
+        ) || !matches!(
+            reference,
+            "that"
+                | "it"
+                | "just that"
+                | "the gesture"
+                | "that gesture"
+                | "the movement"
+                | "that movement"
+                | "the motion"
+        ))
+    {
+        return None;
+    }
+    let Some(change) = change else {
+        return Some(motion.trim_end_matches(" instead").to_owned());
+    };
+    let change = change.trim_start_matches("i ");
+    if change.len() > 54 || !change.chars().all(|c| c.is_alphabetic() || c == ' ') {
+        return None;
+    }
+    let (stem, adjustment) = match change.split_once(' ') {
+        Some((verb, _))
+            if matches!(
+                verb,
+                "close"
+                    | "open"
+                    | "bend"
+                    | "lift"
+                    | "lower"
+                    | "turn"
+                    | "tilt"
+                    | "spread"
+                    | "curl"
+                    | "straighten"
+                    | "stretch"
+                    | "pause"
+                    | "stop"
+                    | "slow"
+                    | "speed"
+            ) =>
+        {
+            let stem = motion.split_once(" and ").map_or(motion, |(s, _)| s);
+            let related = tokens(change).any(motion_part)
+                || tokens(change).all(|w| {
+                    matches!(
+                        w,
+                        "close"
+                            | "open"
+                            | "both"
+                            | "end"
+                            | "ends"
+                            | "side"
+                            | "sides"
+                            | "them"
+                            | "one"
+                            | "other"
+                            | "the"
+                            | "it"
+                            | "again"
+                            | "together"
+                            | "up"
+                            | "down"
+                            | "pause"
+                            | "stop"
+                            | "there"
+                            | "halfway"
+                            | "slow"
+                            | "speed"
+                            | "turn"
+                            | "tilt"
+                            | "left"
+                            | "right"
+                    )
+                });
+            if !related
+                || !movement_clause(&format!("{} and {change}", stem.replace("your ", "my ")))
+            {
+                return None;
+            }
+            (stem, format!("and {}", to_observer(change)))
+        }
+        _ if tokens(change).all(|w| {
+            matches!(
+                w,
+                "much"
+                    | "a"
+                    | "little"
+                    | "bit"
+                    | "more"
+                    | "less"
+                    | "slowly"
+                    | "softly"
+                    | "slower"
+                    | "quicker"
+                    | "faster"
+                    | "higher"
+                    | "lower"
+                    | "twice"
+                    | "quickly"
+                    | "gently"
+                    | "quietly"
+                    | "louder"
+                    | "softer"
+            )
+        }) =>
+        {
+            (motion, change.to_string())
+        }
+        _ => return None,
+    };
+    let stem = if adjustment.ends_with("slowly") {
+        stem.replace("slowly ", "")
+    } else {
+        stem.to_owned()
+    };
+    Some(format!("{stem} {adjustment}"))
+}
+
+fn movement_from(wire: &str) -> Option<ExpressiveCue> {
+    let p = parse(wire).ok()?;
+    if let Some((_, cue)) = performance(&p.original) {
+        return Some(cue);
+    }
+    // A short acceptance has no movement words of its own. This is the
+    // canonical motion in the accepted receipt, never the generated line.
+    Some(ExpressiveCue {
+        reply: CueReply::React,
+        motion: p.expressive_cue?,
+        image: String::new(),
+        stage: None,
+        recalled: None,
+    })
+}
+
+impl Engine {
+    fn rehearsal(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        lower: &str,
+    ) -> Option<ExpressiveCue> {
+        let cue = |reply, motion| ExpressiveCue {
+            reply,
+            motion,
+            image: String::new(),
+            stage: None,
+            recalled: None,
+        };
+        if ["i think ", "i wish ", "i hope ", "i imagine ", "i wonder "]
+            .iter()
+            .any(|p| lower.starts_with(p))
+            && tokens(lower).any(motion_part)
+            && lower.contains(" like ")
+            && lower.len() < 150
+        {
+            return Some(cue(CueReply::Reflect, String::new()));
+        }
+        if let Some(motion) = idea(lower) {
+            return Some(cue(CueReply::Explore, motion));
+        }
+        let beat = self.state.creator.as_ref()?.open_scenes.last()?;
+        if beat.speaker != speaker
+            || beat.location != self.state.actors.get(speaker)?.location
+            || !audience.is_subset(&beat.audience)
+        {
+            return None;
+        }
+        // A check that we only discussed the gesture can point back to
+        // the proposal. A refusal or an unrelated exchange ends the offer.
+        let mut basis = beat.source;
+        let mut recent = self.receipts().iter().rev();
+        let wire = loop {
+            let receipt = recent.next()?;
+            let event = receipt.events().iter().find(|e| {
+                e.sequence() == basis
+                    && audience.is_subset(e.witnesses())
+                    && e.witnesses().contains(&self.seed.player)
+            })?;
+            let Effect::CreatorDialogue(fx) = event.outcome() else {
+                return None;
+            };
+            if fx.gameplay.iter().any(|g| g.title == PROPOSAL) {
+                break receipt.request().intent.addressed_dialogue()?.0;
+            }
+            if basis != beat.source {
+                return None;
+            }
+            basis = fx
+                .gameplay
+                .iter()
+                .find(|g| g.title == "Discussion only")?
+                .agreement?;
+            if basis >= beat.source {
+                return None;
+            }
+        };
+        let previous = parse(wire).ok()?;
+        let motion = previous.expressive_cue?;
+        if matches!(
+            lower
+                .trim_end_matches(['.', '!'])
+                .trim_start_matches("no, "),
+            "i won't do it"
+                | "i will not do it"
+                | "i won't"
+                | "never mind"
+                | "forget it"
+                | "let's drop it"
+                | "i changed my mind"
+                | "i won't try it"
+                | "i don't do it"
+        ) {
+            return Some(cue(CueReply::Discuss, motion));
+        }
+        if let Some(action) = attempt(lower, &motion) {
+            return Some(cue(CueReply::Attempt(basis, previous.original), action));
+        }
+        if lower.ends_with('?')
+            && [
+                "would that ",
+                "would it ",
+                "could that ",
+                "could it ",
+                "how would that ",
+                "what would that ",
+                "does that ",
+            ]
+            .iter()
+            .any(|p| lower.starts_with(p))
+        {
+            return Some(cue(CueReply::Explore, motion));
+        }
+        None
+    }
 }
 
 fn performance(draft: &str) -> Option<(&str, ExpressiveCue)> {
@@ -397,6 +796,16 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Option<ExpressiveCue> {
+        self.resolve_cue(speaker, audience, draft, true)
+    }
+
+    fn resolve_cue(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+        rehearsal: bool,
+    ) -> Option<ExpressiveCue> {
         if !audience.contains(speaker)
             || self.state.actors.get(speaker)?.location
                 != self.state.actors.get(&self.seed.player)?.location
@@ -404,6 +813,16 @@ impl Engine {
             return None;
         }
         let lower = draft.trim().to_lowercase().replace('’', "'");
+        if rehearsal {
+            if let Some(cue) = self.rehearsal(speaker, audience, &lower) {
+                return Some(cue);
+            }
+            if tokens(&lower).any(|w| matches!(w, "yesterday" | "tomorrow"))
+                && !lower.contains(" now")
+            {
+                return None;
+            }
+        }
         for prefix in [
             "i won't ",
             "i will not ",
@@ -509,7 +928,14 @@ impl Engine {
                 "beat", "gesture", "sound", "it", "that", "rhythm", "motion", "movement",
             ])
             && !has(&["if", "would", "could"]);
-        if asks_for_words || offers_floor || checks_performance {
+        let checks_gesture = rehearsal
+            && lower.ends_with('?')
+            && has(&["see", "saw", "did"])
+            && has(&["my", "me", "i"])
+            && tokens(&lower).any(motion_part);
+        if asks_for_words || offers_floor || checks_performance || (checks_gesture && self.receipts().last()?.events().iter().any(|e| {
+            audience.is_subset(e.witnesses()) && matches!(e.outcome(), Effect::CreatorDialogue(fx) if fx.gameplay.iter().any(|g|matches!(g.title.as_str(), DISCUSSION | PROPOSAL)))
+        })) {
             // Only build on a performance shared in this room with the same
             // speaker. Don't volunteer someone else's private reply.
             let history = self.state.creator.as_ref()?;
@@ -540,14 +966,12 @@ impl Engine {
                 .filter(|g| {
                     matches!(
                         g.title.as_str(),
-                        CUE | "Recalled gesture" | RESPONSE | DISCUSSION
+                        CUE | "Recalled gesture" | RESPONSE | DISCUSSION | PROPOSAL
                     )
                 })
                 .max_by_key(|g| (asks_for_words || offers_floor) && g.title == RESPONSE)?;
-            if effect.title == DISCUSSION {
-                if !checks_performance {
-                    return None;
-                }
+            if effect.title == DISCUSSION || effect.title == PROPOSAL {
+                if !checks_performance && !checks_gesture {return None;}
                 return Some(ExpressiveCue {
                     reply: CueReply::RecalledDiscussion,
                     motion: String::new(),
@@ -563,7 +987,7 @@ impl Engine {
                     .request()
                     .intent
                     .addressed_dialogue()?;
-                let (_, mut cue) = performance(&parse(wire).ok()?.original)?;
+                let mut cue = movement_from(wire)?;
                 cue.reply = CueReply::Remember;
                 cue.recalled = Some(effect.source);
                 return Some(cue);
@@ -626,7 +1050,7 @@ impl Engine {
                     })
                 })?;
                 let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
-                let (_, mut cue) = performance(&parse(wire).ok()?.original)?;
+                let mut cue = movement_from(wire)?;
                 cue.reply = CueReply::Improvise(beat.line.clone());
                 cue.recalled = Some(basis);
                 return Some(cue);
@@ -692,8 +1116,7 @@ impl Engine {
                     continue;
                 };
                 let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
-                let original = parse(wire).ok()?;
-                let (_, mut cue) = performance(&original.original)?;
+                let mut cue = movement_from(wire)?;
                 if specific
                     && !tokens(&lower)
                         .filter(|w| motion_part(w))
@@ -724,6 +1147,9 @@ struct Wire {
     expressive_cue: String,
     #[serde(default)]
     duet: bool,
+    // Unmarked receipts retain the earlier interpretation during replay.
+    #[serde(default)]
+    rehearsal: bool,
     original: String,
     line: String,
 }
@@ -740,7 +1166,7 @@ pub(super) fn accept(
     let p: Wire = serde_json::from_str(text.strip_prefix(PREFIX).ok_or(Error::Rule)?)
         .map_err(|_| Error::Rule)?;
     let cue = engine
-        .expressive_cue(speaker, audience, &p.original)
+        .resolve_cue(speaker, audience, &p.original, p.rehearsal)
         .ok_or(Error::Rule)?;
     let line = p.line.trim();
     if p.act != Act::Respond
@@ -751,7 +1177,14 @@ pub(super) fn accept(
         || (cue.reply == CueReply::RecalledDiscussion
             && !line.starts_with("We only talked about it."))
         || matches!(&cue.reply,CueReply::Quote(prior) if !line.contains(prior))
-        || !(if p.duet { 3 } else { 8 }..=310).contains(&line.chars().count())
+        || !(if p.duet
+            || (cue.reply == CueReply::Explore && p.original.to_lowercase().contains(" or "))
+        {
+            3
+        } else {
+            8
+        }..=310)
+            .contains(&line.chars().count())
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"'])
     {
@@ -771,10 +1204,16 @@ pub(super) fn accept(
             CueReply::RecalledDiscussion => (CreatorGameplayKind::Lead, "Discussion only"),
             CueReply::Quote(_) => (CreatorGameplayKind::Lead, "Recalled own performance"),
             CueReply::Remember => (CreatorGameplayKind::Lead, "Recalled gesture"),
-            CueReply::React | CueReply::Discuss => return Err(Error::Rule),
+            CueReply::React
+            | CueReply::Explore
+            | CueReply::Reflect
+            | CueReply::Attempt(..)
+            | CueReply::Discuss => return Err(Error::Rule),
         };
         turn.record(kind, title, line, source, Some(prior));
-    } else if cue.reply == CueReply::Discuss {
+    } else if cue.reply == CueReply::Explore {
+        turn.record(CreatorGameplayKind::Lead, PROPOSAL, line, source, None);
+    } else if matches!(cue.reply, CueReply::Discuss | CueReply::Reflect) {
         turn.record(CreatorGameplayKind::Lead, DISCUSSION, line, source, None);
     } else {
         turn.input_kind = CreatorInputKind::Mixed;
@@ -783,7 +1222,11 @@ pub(super) fn accept(
         } else {
             format!("You {} to suggest {}.", cue.motion, cue.image)
         };
-        turn.record(CreatorGameplayKind::Performed, CUE, &detail, source, None);
+        let basis = match cue.reply {
+            CueReply::Attempt(s, _) => Some(s),
+            _ => None,
+        };
+        turn.record(CreatorGameplayKind::Performed, CUE, &detail, source, basis);
         turn.effects.last_mut().ok_or(Error::Rule)?.demonstration =
             Some(format!("you {}", cue.motion));
         let dir = state.direction.get_or_insert_with(Default::default);

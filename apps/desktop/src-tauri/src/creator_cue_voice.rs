@@ -12,7 +12,7 @@ fn speak(
     // Bound a practical suggestion to one spoken sentence. A long list can
     // otherwise hit the token limit before the model closes its object.
     let pattern = match field {
-        "suggestion" | "comparison" => r"^[A-Za-z][a-zA-Z ,’'-]{12,99}[.!]$",
+        "suggestion" | "comparison" => r"^[A-Za-z][a-zA-Z ,’'-]{12,164}[.!]$",
         _ => r"^[^?\n]{7,192}[.!]$",
     };
     let raw = generate(Generation {
@@ -154,6 +154,7 @@ fn preference(
         .strip_prefix("would you ")
         .or_else(|| left.strip_prefix("should i "))
         .or_else(|| left.rsplit_once(" as ").map(|(_, s)| s))
+        .or_else(|| left.strip_prefix("would that feel "))
         .or_else(|| left.strip_prefix("is it "))?;
     if [alternatives, right]
         .iter()
@@ -206,12 +207,149 @@ fn preference(
                     "he" | "she" | "his" | "her" | "friend" | "they" | "their"
                 )
             })
+            && !lower.contains("i'm ")
+            && !lower.contains("my ")
             && !lower.starts_with("i ")
     });
     Some(match reason {
         Some(line) => format!("{pick}. {line}"),
         None => format!("{pick}."),
     })
+}
+
+// Keep a hypothetical prediction separate from a reaction to a witnessed attempt.
+fn rehearsal_voice(
+    speaker: &str,
+    style: &str,
+    room: &str,
+    cue: &ExpressiveCue,
+    question: &str,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let motion = &cue.motion;
+    let considering = cue.reply == CueReply::Explore;
+    let question = if question.is_empty() {
+        draft.trim()
+    } else {
+        question
+    };
+    if question.contains(" or ") {
+        if let Some(line) =
+            preference(speaker, motion, question, generate).filter(|s| s.chars().count() >= 3)
+        {
+            return Some(line);
+        }
+    }
+    let practical = [
+        "look for",
+        "missing",
+        "tell which",
+        "compare",
+        "measure",
+        "check",
+        "watch for",
+    ]
+    .iter()
+    .any(|s| draft.to_lowercase().contains(s));
+    let previous = match &cue.reply {
+        CueReply::Attempt(_, previous) => previous.as_str(),
+        _ => "",
+    };
+    if practical {
+        let context = if previous.is_empty() { draft } else { previous };
+        let facts = format!("{draft} {motion} {previous} {room}").to_lowercase();
+        let prompt = if !considering {
+            format!("You are watching this demonstration: {motion}. The original aim was {}. Your partner asks {}. Suggest one visible difference to look for in twelve words. Begin with Watch.",json!(previous),json!(draft))
+        } else {
+            format!("My question: {}. My method: I {}. Tell me one thing to compare with and without it. Say exactly what to look for, in ten words. Begin with Compare.",json!(context),motion.replace("your ","my "))
+        };
+        let grounded = |line: &String| {
+            let l = line.to_lowercase();
+            !l.contains("my ")
+                && l.split(|c: char| !c.is_alphabetic()).any(|w| {
+                    w.len() > 3
+                        && !matches!(
+                            w,
+                            "what"
+                                | "with"
+                                | "your"
+                                | "that"
+                                | "this"
+                                | "could"
+                                | "would"
+                                | "when"
+                                | "look"
+                                | "should"
+                                | "have"
+                        )
+                        && facts.contains(w)
+                })
+        };
+        if let Some(line) = speak("suggestion",prompt,generate).filter(grounded)
+                .or_else(||speak("comparison",format!("A friend asks {}. They propose: {motion}. What difference could they notice? Give a concrete suggestion in twelve words.",json!(context)),generate).filter(grounded)) {
+                return Some(line);
+            }
+    }
+    let owns_action = |line: &str| {
+        let l = line.to_lowercase().replace('’', "'");
+        !l.contains("my ")
+            && !l.starts_with("i ")
+            && !l.starts_with("i'm ")
+            && !l.contains("your friend")
+            && !l.contains("my friend")
+            && !l.contains("could could")
+            && !l.contains("might might")
+    };
+    if !considering {
+        let prompt=format!("The earlier question was {}. Now your friend does this: {motion}. They ask: {}. Tell them what the change makes you think of in ten words. Refer to a concrete detail of this movement. Address them directly.",json!(previous),json!(question));
+        if let Some(line) = speak("impression", prompt, generate).filter(|l| owns_action(l)) {
+            return Some(line);
+        }
+    }
+    let condition = if considering {
+        "This is only an idea. Predict one specific effect of this movement. What might it suggest to a viewer? Use might or could."
+    } else {
+        "Your friend just did it. Interpret what their movement might convey. Answer the question with one visible detail."
+    };
+    let prompt=format!("You are {speaker} at {room}. Movement under discussion: {motion}. Your friend's words: {}. {condition} Speak directly to them in under 16 words.",json!(question));
+    let useful = |line: &String| {
+        let l = line.to_lowercase();
+        owns_action(line)
+            && !l.starts_with("what if")
+            && !l.starts_with("could you")
+            && !l.contains("of life")
+            && !l.contains(motion)
+            && !l.contains("i saw")
+            && !l.contains("i watched")
+            && !l.contains("my friend")
+            && (!considering
+                || ["could", "might", "would", "perhaps", "maybe"]
+                    .iter()
+                    .any(|w| l.contains(w)))
+    };
+    speak("possibility", prompt, generate)
+        .filter(useful)
+        .or_else(|| {
+            speak("impression", format!("If you {motion}, what could it suggest? Give a specific visual impression. Start with It could. Ten words."),generate)
+                .filter(useful)
+        })
+        .or_else(|| {
+            let image = format!(
+                "Imagine this movement: {motion}. Give a concrete comparison based on its speed, shape or sound in one sentence. Begin with It might resemble.",
+            );
+            speak("impression", image, generate).filter(useful)
+        })
+        .or_else(|| free_voice::follow(speaker,style,motion,"Ask which part of the proposed gesture matters most.",generate).filter(|s|{
+           let words=s.to_lowercase();
+           motion.split_whitespace().any(|w|w.len()>3 && w!="your" && words.contains(w.trim_end_matches('s')))
+        }))
+        .or_else(|| {
+            // Don't lose a valid pending idea because one rendering of
+            // the question failed a word-overlap check.
+            let task=format!("Your friend might {}. Ask what effect they want that action to have.",motion.replace("your ", "their "));
+            free_voice::follow(speaker,"",motion,&task,generate)
+        })
 }
 
 // Give the model a concrete conversational task instead of treating an
@@ -240,10 +378,16 @@ fn react_to_move(
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     if cue.reply == CueReply::Remember {
         let prompt=format!("You're {speaker}. {evidence} Ask your friend a question about this specific gesture, such as what it meant to them. Only ask about the gesture.");
-        let follow = free_voice::follow(speaker, "", motion, &prompt, generate)?;
-        return Some(format!("{evidence} {follow}"));
+        let follow = free_voice::follow(speaker, "", motion, &prompt, generate).filter(|s| {
+            let lower = s.to_lowercase();
+            !lower.contains("when i ") && !lower.contains("to me") && !lower.contains("my ")
+        });
+        return Some(follow.map_or_else(|| evidence.clone(), |line| format!("{evidence} {line}")));
     }
     let choice = question.contains(" or ");
+    if matches!(cue.reply, CueReply::Explore | CueReply::Attempt(..)) {
+        return rehearsal_voice(speaker, style, room, cue, question, draft, generate);
+    }
     if choice {
         if let Some(opinion) = preference(speaker, motion, question, generate) {
             return Some(format!("{stage} {opinion}").trim().into());
@@ -416,12 +560,17 @@ pub(super) fn respond(
     let respond = |line: &str| {
         format!(
             "Open scene: {}",
-            json!({"act":"respond","expressive_cue":cue.motion,"original":draft,"line":line})
+            json!({"act":"respond","rehearsal":true,"expressive_cue":cue.motion,"original":draft,"line":line})
         )
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
-    if image.is_empty() && matches!(cue.reply, CueReply::React | CueReply::Remember) {
+    if image.is_empty()
+        && matches!(
+            cue.reply,
+            CueReply::React | CueReply::Remember | CueReply::Explore | CueReply::Attempt(..)
+        )
+    {
         return react_to_move(speaker, style, room, prior, cue, draft, &mut generate)
             .map(|s| respond(&s));
     }
@@ -453,7 +602,7 @@ pub(super) fn respond(
             let line = format!("{stage} {words}").trim().to_owned();
             return Some(format!(
                 "Open scene: {}",
-                json!({"act":"respond","duet":true,"expressive_cue":cue.motion,"original":draft,"line":line})
+                json!({"act":"respond","rehearsal":true,"duet":true,"expressive_cue":cue.motion,"original":draft,"line":line})
             ));
         }
     }
@@ -508,6 +657,25 @@ pub(super) fn respond(
                 &mut generate,
             )?;
             return Some(respond(&format!("We only talked about it. {question}")));
+        }
+        CueReply::Explore | CueReply::Attempt(..) => return None,
+        CueReply::Reflect => {
+            let prompt=format!("You're {speaker}. Your friend is describing an idea, not performing it. They say {}. React to their image with a possible interpretation in twelve words.", json!(draft));
+            speak("possibility", prompt, &mut generate)?
+        }
+        CueReply::Discuss if image.is_empty() => {
+            let prompt = format!("An idea we dropped: {}. We won't do that. As {speaker}, suggest one different gesture. Start with We could. No need to explain.", cue.motion);
+            speak("alternative", prompt, &mut generate)
+                .filter(|s| !s.to_lowercase().contains(&cue.motion))
+                .or_else(|| {
+                    free_voice::follow(
+                        speaker,
+                        style,
+                        draft,
+                        "Ask what to try instead.",
+                        &mut generate,
+                    )
+                })?
         }
         CueReply::Discuss => {
             let prompt=format!("You are {speaker}. Your partner says {}. No gesture happened. Respect their choice. Suggest a different way to suggest {image} in ten words.",json!(draft));

@@ -151,11 +151,47 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Vec<(String, String)> {
-        self.stage_choices(speaker, audience, draft)
+        self.planned_or_played(speaker, audience, draft)
             .unwrap_or_default()
             .into_iter()
             .map(|beat| (beat.key.into(), beat.observation))
             .collect()
+    }
+
+    fn planned_or_played(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<Vec<Beat>> {
+        let choices = self.stage_choices(speaker, audience, draft)?;
+        let words = parts(draft);
+        if choices
+            .iter()
+            .any(|b| matches!(b.key, "left" | "right" | "follow" | "other"))
+            && any(
+                &words,
+                &[
+                    "imagine",
+                    "suppose",
+                    "tomorrow",
+                    "later",
+                    "someday",
+                    "eventually",
+                    "hypothetically",
+                    "plan",
+                    "might",
+                ],
+            )
+        {
+            return Some(vec![Beat {
+                key: "defer",
+                observation: String::new(),
+                motion: None,
+                source: None,
+            }]);
+        }
+        Some(choices)
     }
 
     pub(super) fn stage_followthrough(
@@ -269,7 +305,8 @@ impl Engine {
         let play = words.get(1).is_some_and(|verb| {
             [
                 "guide", "move", "steer", "lead", "send", "take", "follow", "play", "turn",
-                "float", "sail", "carry", "nudge", "swim", "walk", "glide", "escort", "usher", "drift",
+                "float", "sail", "carry", "nudge", "swim", "walk", "glide", "escort", "usher",
+                "drift",
             ]
             .contains(&verb.as_str())
         }) && draft.trim_start().to_ascii_lowercase().starts_with("i ")
@@ -461,17 +498,24 @@ pub(super) fn accept(
 ) -> Result<GameplayTurn, Error> {
     let p: Wire = serde_json::from_str(text.strip_prefix(PREFIX).ok_or(Error::Rule)?)
         .map_err(|_| Error::Rule)?;
-    let beat = engine
-        .stage_choices(speaker, audience, &p.original)
+    let options = if p.audience_play == "defer" {
+        engine.planned_or_played(speaker, audience, &p.original)
+    } else {
+        engine.stage_choices(speaker, audience, &p.original)
+    };
+    let beat = options
         .ok_or(Error::Rule)?
         .into_iter()
         .find(|b| b.key == p.audience_play)
         .ok_or(Error::Rule)?;
-    let question = p
-        .line
-        .strip_prefix(&beat.observation)
-        .and_then(|s| s.strip_prefix(' '))
-        .ok_or(Error::Rule)?;
+    let question = if beat.key == "defer" {
+        p.line.as_str()
+    } else {
+        p.line
+            .strip_prefix(&beat.observation)
+            .and_then(|s| s.strip_prefix(' '))
+            .ok_or(Error::Rule)?
+    };
     if p.act != Act::Respond
         || !question.ends_with('?')
         || !(8..=120).contains(&question.chars().count())
@@ -495,7 +539,7 @@ pub(super) fn accept(
     }
     let mut turn = GameplayTurn::recall(&p.original, recipe);
     turn.social_reply = true;
-    if beat.key == "consider" {
+    if beat.key == "consider" || beat.key == "defer" {
         turn.record(
             CreatorGameplayKind::Lead,
             "Discussed staging",

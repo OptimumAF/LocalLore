@@ -1112,6 +1112,46 @@ pub(super) fn signal_question(
 
 /// A promise that has no later performance is not an eyewitness report.
 /// Only answer for the task the current audience actually heard accepted.
+// Short questions about the helper's part do not give the cue. The
+// engine has already filtered this agreement for the current audience.
+fn asks_for_role(
+    clause: &[&str],
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> bool {
+    if clause.len() > 14
+        || !clause.iter().any(|w| matches!(*w, "you" | "your"))
+        || !matches!(clause.first(), Some(&"what" | &"which" | &"and" | &"your" | &"remind"))
+        || clause.contains(&"if")
+    {
+        return false;
+    }
+    let prompt = format!("Classify this question to a helper. Is the player asking for a reminder of the helper's current assignment or agreement (role), asking about results of an action (outcome), or asking something else (other)? Do not answer. Question: {}", json!(draft));
+    ask_model(prompt, "ask", &["role", "outcome", "other"], 17, generate).as_deref() == Some("role")
+}
+
+fn remind_helper_task(
+    speaker: &str,
+    draft: &str,
+    task: &str,
+    original: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> String {
+    let prompt = format!("You play {speaker}. Your earlier words were {}. A friend asks {}. In the first person, remind them of the job you accepted and still have to do. End with {}. Keep the people and scope unchanged. One short sentence.",json!(original),json!(draft),json!(task));
+    // No new obligations, terms or completed actions. If the narrator
+    // changes the assignment, use the actual acceptance they heard.
+    utter(prompt, generate).filter(|line| {
+        let spoken = line.trim_end_matches(['.', '!']).replace('’', "'").to_lowercase();
+        let task = task.trim_end_matches(['.', '!']).replace('’', "'").to_lowercase();
+        let Some(prefix) = spoken.strip_suffix(&task) else { return false; };
+        prefix.ends_with(' ') && (prefix.starts_with("i ") || prefix.starts_with("i'") || prefix.starts_with("my "))
+            && prefix.split_whitespace().count() <= 7
+            && prefix.split_whitespace().all(|w| matches!(w,
+                "i" | "i'll" | "i've" | "i'm" | "my" | "will" | "agreed" | "promised" | "said"
+                    | "still" | "to" | "going" | "meant" | "supposed" | "part" | "job" | "is" | "was"))
+    }).unwrap_or_else(|| original.to_owned())
+}
+
 pub(super) fn pending_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -1231,11 +1271,9 @@ pub(super) fn pending_answer(
                 | ["what", "s", "your", "part" | "job" | "role"]
                 | ["what", "is" | "was", "your", "part" | "job" | "role"]
                 | ["what", "are", "you", "going" | "supposed", "to", "do"]
-        ) {
-            [
-                format!("I agreed to {part} I haven't done it yet."),
-                format!("My part is to {part} That's still on me."),
-            ]
+        ) || asks_for_role(&clause, draft, &mut generate) {
+            let line = remind_helper_task(&role.helper, draft, task, &role.answer, &mut generate);
+            return agreement_reply(draft, profile, &line, preview);
         } else {
             let asked = question
                 .strip_prefix("did you ")
@@ -1263,6 +1301,15 @@ pub(super) fn pending_answer(
         "second" => &lines[1],
         _ => return None,
     };
+    agreement_reply(draft, profile, line, preview)
+}
+
+fn agreement_reply(
+    draft: &str,
+    profile: &str,
+    line: &str,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
     let text = format!(
         "Open scene: {}",
         json!({"act":"respond","original":draft,"line":line})

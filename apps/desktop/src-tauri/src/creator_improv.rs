@@ -814,6 +814,9 @@ pub(in super::super) fn change_part(
             w.chars().all(|c| c.is_alphabetic() || c == '-'))).then(|| rest.join(" "))
     }).filter(|s| draft.contains(s)).collect::<Vec<_>>();
     if choices.is_empty() { return None; }
+    if words.iter().any(|word| matches!(word.as_str(), "not" | "never" | "don")) {
+        return None;
+    }
     let mut options = vec!["other".to_string()];
     options.extend(choices);
     let raw = generate(Generation {
@@ -827,7 +830,7 @@ pub(in super::super) fn change_part(
     if part == "other" || !options.iter().skip(1).any(|s| s == part) {return None;}
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {part}. Speak in first person. In one vivid sentence explain what you want most in life. Say eight to fifteen words."),
+        prompt: format!("You are {part} in a puppet show. Your prop is a {prop}. Tell us in one sentence about a funny mishap with this prop. In first person."),
         schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{8,112}[.!?]$"#}},"required":["reply"],"additionalProperties":false})),
         max_tokens: 65,
     }).ok()?;
@@ -850,11 +853,17 @@ fn recall_cast(
     }
     for (turn, speech) in &scene.shared_improv {
         let Some((prop, part)) = casting_record(turn, speech) else { continue; };
-        let setup = turn;
-        if !named_parties::tokens(prop).iter().any(|word| {
-            word.len() > 2 && !matches!(word.as_str(), "the" | "our" | "play" | "pretend" | "imagine")
+        let Some(subject) = named_parties::tokens(prop).into_iter().rev().find(|word| {
+            word.len() > 2 && !matches!(word.as_str(), "the" | "our" | "play" | "pretend" | "imagine" | "into" | "for")
                 && terms.contains(word)
-        }) { continue; }
+        }) else { continue; };
+        // A revised direction is a question or request. Give the small
+        // model its settled casting, not a question to repeat.
+        let setup = if speech.starts_with(OFFER) {
+            turn.split_once(['.', '!', '\n'])?.0.to_owned()
+        } else {
+            format!("The {subject} is {part}")
+        };
         let raw = generate(Generation {
             role: Role::Director,
             prompt: format!("The player cast a prop in a make-believe scene: {}. Now: {}. Is this asking to recall the role in that scene? Choose role for that alone and other for a new part, a request, or real events.", json!(setup), json!(draft)),

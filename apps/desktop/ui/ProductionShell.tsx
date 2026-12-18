@@ -1289,8 +1289,14 @@ export function ProductionShell({
                         <CreatorStudio
                             rehearsalReturn={route.rehearsalReturn}
                             onPlay={(title) => playTitle(title, { page: "create" })}
-                            onRehearse={(title, rehearsalReturn) =>
-                                void newTitleSession(title, { page: "create", rehearsalReturn })
+                            onRehearse={(title, rehearsalReturn, openingId) =>
+                                newTitleSession(
+                                    title,
+                                    { page: "create", rehearsalReturn },
+                                    openingId
+                                        ? { boundary: 0, kind: "session", opening: openingId }
+                                        : undefined,
+                                )
                             }
                             onViewTitle={(title) =>
                                 navigate({

@@ -207,6 +207,8 @@ fn preference(
                     "he" | "she" | "his" | "her" | "friend" | "they" | "their"
                 )
             })
+            && !lower.contains("i\'m ")
+            && !lower.contains("my ")
             && !lower.starts_with("i ")
     });
     Some(match reason {
@@ -245,7 +247,7 @@ fn react_to_move(
         return Some(format!("{evidence} {follow}"));
     }
     let choice = question.contains(" or ");
-    if cue.reply == CueReply::Explore || matches!(cue.reply, CueReply::Attempt(_)) {
+    if cue.reply == CueReply::Explore || matches!(cue.reply, CueReply::Attempt(..)) {
         let considering = cue.reply == CueReply::Explore;
         let question = if question.is_empty() {
             draft.trim()
@@ -270,11 +272,45 @@ fn react_to_move(
         ]
         .iter()
         .any(|s| draft.to_lowercase().contains(s));
+        let previous = match &cue.reply {
+            CueReply::Attempt(_, previous) => previous.as_str(),
+            _ => "",
+        };
         if practical {
-            let prompt=format!("A friend asks {}. The method is to {}. Suggest one specific detail they could compare or look for. No reported outcome. Begin with Look. Under fourteen words.",json!(draft),motion);
-            if let Some(line) = speak("suggestion", prompt, generate)
-                .filter(|s| !s.contains(" or Look") && !s.contains(" or look"))
-            {
+            let prompt=format!("We are in {room}. Original question: {}. Method: you {motion}. Now you ask {}. Suggest what to compare with and without this movement. Give one concrete observation to look for. One short sentence.",json!(previous),json!(draft));
+            if let Some(line) = speak("suggestion", prompt, generate).filter(|line| {
+                let facts = format!("{draft} {motion} {previous} {room}").to_lowercase();
+                line.to_lowercase()
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|w| {
+                        w.len() > 3
+                            && !matches!(
+                                w,
+                                "what"
+                                    | "with"
+                                    | "your"
+                                    | "that"
+                                    | "this"
+                                    | "could"
+                                    | "would"
+                                    | "when"
+                                    | "look"
+                                    | "should"
+                                    | "have"
+                            )
+                            && facts.contains(w)
+                    })
+            }) {
+                return Some(line);
+            }
+        }
+        if !considering {
+            let prompt=format!("The earlier question was {}. Now your friend does this: {motion}. They ask: {}. Tell them what the change makes you think of in ten words. Refer to a concrete detail of this movement. Address them directly.",json!(previous),json!(question));
+            if let Some(line) = speak("impression", prompt, generate).filter(|l| {
+                !l.to_lowercase().starts_with("i saw")
+                    && !l.contains("my friend")
+                    && !l.contains("your friend")
+            }) {
                 return Some(line);
             }
         }
@@ -483,7 +519,7 @@ pub(super) fn respond(
     if image.is_empty()
         && matches!(
             cue.reply,
-            CueReply::React | CueReply::Remember | CueReply::Explore | CueReply::Attempt(_)
+            CueReply::React | CueReply::Remember | CueReply::Explore | CueReply::Attempt(..)
         )
     {
         return react_to_move(speaker, style, room, prior, cue, draft, &mut generate)
@@ -573,7 +609,7 @@ pub(super) fn respond(
             )?;
             return Some(respond(&format!("We only talked about it. {question}")));
         }
-        CueReply::Explore | CueReply::Attempt(_) => return None,
+        CueReply::Explore | CueReply::Attempt(..) => return None,
         CueReply::Reflect => {
             let prompt=format!("You're {speaker}. Your friend is describing an idea, not performing it. They say {}. React to their image with a possible interpretation in twelve words.", json!(draft));
             speak("possibility", prompt, &mut generate)?

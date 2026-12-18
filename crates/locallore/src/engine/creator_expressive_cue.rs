@@ -10,7 +10,7 @@ pub enum CueReply {
     React,
     Explore,
     Reflect,
-    Attempt(u64),
+    Attempt(u64, String),
     Discuss,
     RecalledDiscussion,
     Remember,
@@ -382,7 +382,13 @@ fn to_observer(action: &str) -> String {
 // Resolve a short reference only inside the same uninterrupted conversation.
 // Neither an old proposal nor a refusal can trigger an unrelated assignment.
 fn attempt(text: &str, motion: &str) -> Option<String> {
-    let first = text.split(['.', '!', ';', '\n']).next()?.trim();
+    let (first, rest) = text.split_once(['.', '!', ';', '\n']).unwrap_or((text, ""));
+    if !rest.trim().is_empty()
+        && (!rest.ends_with('?') || rest.trim().contains(['.', '!', ';', '\n']))
+    {
+        return None;
+    }
+    let first = first.trim();
     if first.contains('?') {
         return None;
     }
@@ -391,38 +397,36 @@ fn attempt(text: &str, motion: &str) -> Option<String> {
         .split_once(", but ")
         .or_else(|| first.split_once(" but "))
         .map_or((first, None), |(a, c)| (a, Some(c)));
-    let action = action.strip_prefix("i ")?.trim_end_matches(" instead");
+    let action = action
+        .trim_start_matches("so ")
+        .strip_prefix("i ")?
+        .trim_end_matches(" instead");
     let (verb, reference) = action.split_once(' ')?;
-    if !matches!(
-        verb,
-        "do" | "try"
-            | "perform"
-            | "demonstrate"
-            | "show"
-            | "repeat"
-            | "test"
-            | "rehearse"
-            | "give"
-            | "go"
-    ) || !matches!(
-        reference,
-        "that"
-            | "it"
-            | "just that"
-            | "the gesture"
-            | "that gesture"
-            | "the movement"
-            | "that movement"
-            | "the motion"
-            | "it a try"
-            | "that a try"
-            | "ahead with it"
-            | "through with it"
-    ) {
+    let idiom = matches!(
+        (verb, reference),
+        ("give", "it a try" | "that a try" | "it a go" | "that a go")
+            | ("go", "ahead with it" | "through with it")
+    );
+    if !idiom
+        && (!matches!(
+            verb,
+            "do" | "try" | "perform" | "demonstrate" | "show" | "repeat" | "test" | "rehearse"
+        ) || !matches!(
+            reference,
+            "that"
+                | "it"
+                | "just that"
+                | "the gesture"
+                | "that gesture"
+                | "the movement"
+                | "that movement"
+                | "the motion"
+        ))
+    {
         return None;
     }
     let Some(change) = change else {
-        return Some(motion.to_owned());
+        return Some(motion.trim_end_matches(" instead").to_owned());
     };
     let change = change.trim_start_matches("i ");
     if change.len() > 54 || !change.chars().all(|c| c.is_alphabetic() || c == ' ') {
@@ -450,7 +454,41 @@ fn attempt(text: &str, motion: &str) -> Option<String> {
             ) =>
         {
             let stem = motion.split_once(" and ").map_or(motion, |(s, _)| s);
-            if !movement_clause(&format!("{} and {change}", stem.replace("your ", "my "))) {
+            let related = tokens(change).any(motion_part)
+                || tokens(change).all(|w| {
+                    matches!(
+                        w,
+                        "close"
+                            | "open"
+                            | "both"
+                            | "end"
+                            | "ends"
+                            | "side"
+                            | "sides"
+                            | "them"
+                            | "one"
+                            | "other"
+                            | "the"
+                            | "it"
+                            | "again"
+                            | "together"
+                            | "up"
+                            | "down"
+                            | "pause"
+                            | "stop"
+                            | "there"
+                            | "halfway"
+                            | "slow"
+                            | "speed"
+                            | "turn"
+                            | "tilt"
+                            | "left"
+                            | "right"
+                    )
+                });
+            if !related
+                || !movement_clause(&format!("{} and {change}", stem.replace("your ", "my ")))
+            {
                 return None;
             }
             (stem, format!("and {}", to_observer(change)))
@@ -549,7 +587,8 @@ impl Engine {
             return None;
         }
         let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
-        let motion = parse(wire).ok()?.expressive_cue?;
+        let previous = parse(wire).ok()?;
+        let motion = previous.expressive_cue?;
         if matches!(
             lower
                 .trim_end_matches(['.', '!'])
@@ -567,7 +606,10 @@ impl Engine {
             return Some(cue(CueReply::Discuss, motion));
         }
         if let Some(action) = attempt(lower, &motion) {
-            return Some(cue(CueReply::Attempt(beat.source), action));
+            return Some(cue(
+                CueReply::Attempt(beat.source, previous.original),
+                action,
+            ));
         }
         if lower.ends_with('?')
             && [
@@ -1132,7 +1174,7 @@ pub(super) fn accept(
             CueReply::React
             | CueReply::Explore
             | CueReply::Reflect
-            | CueReply::Attempt(_)
+            | CueReply::Attempt(..)
             | CueReply::Discuss => return Err(Error::Rule),
         };
         turn.record(kind, title, line, source, Some(prior));
@@ -1148,7 +1190,7 @@ pub(super) fn accept(
             format!("You {} to suggest {}.", cue.motion, cue.image)
         };
         let basis = match cue.reply {
-            CueReply::Attempt(s) => Some(s),
+            CueReply::Attempt(s, _) => Some(s),
             _ => None,
         };
         turn.record(CreatorGameplayKind::Performed, CUE, &detail, source, basis);

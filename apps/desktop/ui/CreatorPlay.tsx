@@ -261,8 +261,6 @@ type SheetKind =
     | "openings"
     | "abilities";
 
-// If the player quit after committing a decision but before hearing it,
-// recover the voice on that receipt. Never resubmit the signed action.
 // The archive carries the exchange, but local drafts and audience preferences
 // stay on the original device. Only infer a reply to one present visitor.
 function arrivalSpeaker(history: CreatorHistory) {
@@ -275,6 +273,8 @@ function arrivalSpeaker(history: CreatorHistory) {
     }
 }
 
+// If the player quit after committing a decision but before hearing it,
+// recover the voice on that receipt. Never resubmit the signed action.
 function decisionReply(exchange: CreatorExchange | undefined) {
     const outcome = exchange?.creator;
     if (outcome?.ending) {

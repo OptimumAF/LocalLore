@@ -1427,3 +1427,41 @@ pub(super) fn propose(
         }),
     })
 }
+
+// A first-person move followed by a question may be asking the
+// listener to judge a physical attempt, not to invent a line of fiction.
+pub(super) fn assess_attempt(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let text = draft.trim().strip_suffix('?')?;
+    let (lead, question) = text.rsplit_once(['.', '!', ';', '\n'])?;
+    if !lead.trim_start().to_ascii_lowercase().starts_with("i ")
+        || lead.contains(['?', '"', '“', '”']) || question.trim().is_empty()
+        || chooses_time_passage(draft)
+    {
+        return None;
+    }
+    let intent = generate(Generation {
+        role: Role::Director,
+        prompt: format!("Classify the full turn {}. physical means the player describes a visible attempt now AND asks what you think of it. Other cases including a request to perform, a promise, future, fictional scene, asking for a line, movement to another place, borrowing or using equipment are other.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["physical","other"]}},"required":["kind"]})),
+        max_tokens: 16,
+    }).ok()?;
+    if serde_json::from_str::<Value>(&intent).ok()?["kind"] != "physical" {
+        return None;
+    }
+    let concern = scene.division.as_ref().filter(|role| role.speaker == scene.speaker)
+        .map(|role| role.answer.as_str());
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("You are {} in {}. Your last terms: {}. A friend describes an attempt: {}. They ask {}? Answer that question directly. Mention something they just did. Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})),
+        max_tokens: 85,
+    }).ok()?;
+    let line = spoken_line(&raw, draft, scene)?;
+    if scene.assigns_self_as_other(&line) { return None; }
+    let wire = json!({"act":"observe","original":draft,"basis":draft,"line":line});
+    Some(format!("Open scene: {wire}"))
+}

@@ -1233,13 +1233,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()
             {
-                if let Some((text, label)) = open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r)) {
+                let assessment = open_scene::assess_attempt(&scene, &draft, |r| attempt.generate(r))
+                    .map(|text| (text, "Discuss the attempt"));
+                let effect = if assessment.is_some() { "Shared observation" } else { "Scene conversation" };
+                if let Some((text, label)) = assessment.or_else(|| open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r))) {
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };
                     if current() && host.creator_checked_dialogue_effect(
                         &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation),
-                    ).as_deref() == Some("Scene conversation") {
+                    ).as_deref() == Some(effect) {
                         return CreatorInterpretation::LocalModel {
                             candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile,
                         };

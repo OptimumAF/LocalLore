@@ -32,6 +32,14 @@ pub(super) struct ActionQuestion {
 }
 
 impl ActionQuestion {
+    pub(super) fn addressed(input: &str, speaker: &str) -> Option<Self> {
+        let names = |address: &str| address.trim().eq_ignore_ascii_case(speaker)
+            || speaker.split_whitespace().next().is_some_and(|first| address.trim().eq_ignore_ascii_case(first));
+        let text = input.split_once(',').filter(|(who, _)| names(who))
+            .map_or(input, |(_, rest)| rest.trim());
+        Self::parse(text)
+    }
+
     pub(super) fn parse(input: &str) -> Option<Self> {
         let line = input.trim().strip_suffix('?')?;
         if line.contains(['?', '.', '!', ';', '"', '“', '”']) {
@@ -48,7 +56,7 @@ impl ActionQuestion {
                 if tail.iter().any(|term| {
                     matches!(
                         *term,
-                        "on" | "with"
+                        "on" | "with" | "between" | "from"
                             | "onto"
                             | "at"
                             | "into"

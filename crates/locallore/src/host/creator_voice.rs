@@ -3240,7 +3240,7 @@ fn shared_character_context(
             })
         })
     });
-    let action_question = action_account::ActionQuestion::parse(draft);
+    let action_question = action_account::ActionQuestion::addressed(draft, &actor.name);
     let action_result = action_question.as_ref().and_then(|question| {
         let visible = |event: &crate::contracts::AcceptedEvent| {
             event.witnesses().contains(player)

@@ -236,19 +236,26 @@ fn react_to_move(
             return Some(format!("{stage} {opinion}").trim().into());
         }
     }
-    let practical = question.to_lowercase().split_whitespace().any(|w| {
-        matches!(
-            w,
-            "tell"
-                | "reveal"
-                | "prove"
-                | "establish"
-                | "learn"
-                | "test"
-                | "compare"
-                | "demonstrate"
-        )
-    });
+    let practical = question
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| {
+            matches!(
+                w,
+                "tell"
+                    | "reveal"
+                    | "prove"
+                    | "establish"
+                    | "learn"
+                    | "test"
+                    | "compare"
+                    | "demonstrate"
+                    | "comparison"
+                    | "difference"
+                    | "different"
+                    | "check"
+            )
+        });
     let task = if choice {
         "Choose between those options with a concrete reason. Start with I'd and include because."
     } else if practical {
@@ -276,8 +283,10 @@ fn react_to_move(
     };
     let earlier = prior.filter(|_| practical).unwrap_or("");
     let anchors = words(&format!("{motion} {stage} {earlier} {question}"));
+    let movement = words(motion);
     let relevant = |reply: &String| {
         let lower = reply.to_lowercase().replace('’', "'");
+        let terms = words(reply);
         ![
             "how about this line",
             "as an ai",
@@ -311,16 +320,28 @@ fn react_to_move(
                 || lower.contains("because")
                 || lower.contains("so ")
                 || lower.contains(" to "))
-            && !words(motion)
-                .windows(3)
-                .any(|triple| words(reply).windows(3).any(|w| w == triple))
-            && (words(reply).iter().any(|w| anchors.contains(w))
+            && !movement.windows(4).any(|part| terms.starts_with(part))
+            && (terms.iter().any(|w| anchors.contains(w))
                 || choice && lower.starts_with("i'd")
                 || (question.contains("next") && lower.starts_with("i'd")))
     };
     let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
     let line = if practical && !earlier.is_empty() {
-        speak("test",format!("Your partner is at {room}. Earlier: {earlier}. Now: {evidence} They ask: {}. Suggest how the two actions could work together. Name a detail from each. Address them directly.",json!(question)),generate).filter(relevant)
+        // Use the prior demonstration visible to this audience. A proposal
+        // for a comparison is neither a finding nor another performed move.
+        let prompt = format!(
+            "First, {earlier}. Now you {motion}. You ask me: {}. Suggest one short experiment combining the two movements. Tell me exactly what to watch for. Just one practical sentence, beginning with Try.",
+            json!(question)
+        );
+        speak("suggestion", prompt, generate)
+            .filter(relevant)
+            .or_else(|| {
+                let prompt = format!(
+                    "A friend asks {}. They just did this: {motion}. Before that: {earlier}. Name one visible difference to look for between attempts. Include one detail from each action. Under 18 words.",
+                    json!(question)
+                );
+                speak("comparison", prompt, generate).filter(relevant)
+            })
     } else if choice || practical {
         speak(
             "opinion",

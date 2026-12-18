@@ -59,3 +59,25 @@
 .portable-title-cast {
     color: var(--shell-muted, #c1b7cb);
 }
+
+.edition-comparison {
+    display: grid;
+    gap: 0.5rem;
+    box-sizing: border-box;
+    width: min(100%, 40rem);
+    padding: 0.9rem 1rem;
+    border-inline-start: 3px solid var(--shell-gold, #f5ce84);
+    background: var(--shell-panel, #201d28);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.edition-comparison p {
+    margin: 0;
+}
+
+.edition-comparison summary {
+    cursor: pointer;
+    color: var(--shell-gold, #f5ce84);
+    padding-block: 0.4rem;
+}

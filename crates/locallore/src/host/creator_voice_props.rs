@@ -10,7 +10,9 @@ fn in_list(word: &str, list: &str) -> bool {
 const SPATIAL: &str = "in at on onto inside into beneath under underneath behind beside against across above below through near from between around atop within along";
 const HANDLE: &str = "use using take hold holding place put set lift carry move push pull roll turn tilt adjust attach fasten rest lay slide bring open close hand touch grasp pick lean mount hang prop support lower raise aim point angle rotate";
 const SUBJECT_VERB: &str = "reach fit collapse bend catch contain blocks obstructs affects changes falls casts makes shows meets stays stops gets would should could can may might will seems looks hangs appears";
-const BOUNDARY: &str = "a an the this that these those my your our its their and or as if when while then so before after in out up down back there here for by at of to with without which who whose where how can could may might would should will does do did is are was were be being been has have had s flat upright steady together apart";
+// A subject starts a new clause. In "with that, I'd help" the contraction
+// isn't an object, and in "with that pulley, I'd help" the pulley still is.
+const BOUNDARY: &str = "i you we they she he it but a an the this that these those my your our its their and or as if when while then so before after in out up down back there here for by at of to with without which who whose where how can could may might would should will does do did is are was were be being been has have had s flat upright steady together apart";
 const ABSTRACT: &str = "setup setups width size outline shape sides center centre middle top bottom first second original changed difference amount length interval reading readings comparison comparisons spacing range way time meantime end beginning start moment point way case basis result results response question answers answer permission credit difference distance height position location angle curvature pressure weight direction observation evidence account report condition trial procedure measurement work idea view chance path cue sign choice voice pause sound rhythm movement tempo nod gesture hand finger step look side meaning change detail part space option consequences possibility outcome";
 const INTRODUCE: &str = "make making build building create creating construct constructing assemble assembling bring bringing supply supplying provide providing find finding locate locating borrow borrowing fetch fetching offer offering draw drawing improvise improvising";
 const EXISTENCE: &str = "have had found obtain obtained get got available find bring make build supply provide fetch borrow";
@@ -83,13 +85,6 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         // In "make the X more/less Y", Y describes the change. It isn't
         // the thing being changed. Still check X (including any modifiers).
         let tail = &tokens[at + 1..];
-        // "With that, I'd be happy to help" ends the reference at
-        // "that". A subject pronoun starts a clause, not an object name.
-        if definite && pair[1] != "the"
-            && tail.first().is_some_and(|w| in_list(w, "i you we they she he it"))
-        {
-            continue;
-        }
         let noun = if matches!(pair[0].as_str(), "make" | "makes" | "made" | "making") {
             tail.iter()
                 .position(|w| matches!(w.as_str(), "more" | "less"))

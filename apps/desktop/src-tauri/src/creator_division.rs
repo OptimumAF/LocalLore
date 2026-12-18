@@ -399,9 +399,10 @@ pub(super) fn follow_through(
         && super::opening_question::question_for_speaker(&scene.speaker, draft)
             .is_some_and(|q| recent_action_question(&q.to_lowercase()))
     {
-        let prompt = format!("You are {}. The player asks {}. Quote your own exact words {} in first person. Introduce the quotation with I said. One JSON reply, no additions.",scene.speaker,json!(draft),json!(role.answer));
-        if let Some(line) = utter(prompt, &mut generate)
-            .filter(|line| line.contains(&role.answer))
+        let options = [format!("I said, “{}”", role.answer), format!("My words were “{}”", role.answer)];
+        let prompt = format!("As {} answer {} by recalling your own words. Select the account that fits your voice from {}.", scene.speaker, json!(draft), json!(options));
+        if let Some(line) = ask_model(prompt, "account", &[&options[0], &options[1]], 128, &mut generate)
+            .filter(|line| options.contains(line))
         {
             let label = "Ask what they heard";
             let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
@@ -447,20 +448,20 @@ pub(super) fn follow_through(
                         .is_some_and(|answer| answer.ends_with(&format!(" {task}")))
             });
         if hold || matches!(command, "not yet" | "hold off" | "wait a moment") {
-            let prompt = format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft));
-            for prompt in [prompt, format!("The other person said {}. Tell them you will wait. Begin with I'll wait. Short JSON reply.",json!(draft))] {
-            if let Some(line) = utter(prompt, &mut generate).filter(|line| {
+            for prompt in [
+                format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft)),
+                format!("The other person said {}. Tell them you will wait. Begin with I'll wait. Short JSON reply.",json!(draft)),
+            ] {
+                let Some(line) = utter(prompt, &mut generate) else { continue; };
                 let l = line.to_lowercase().replace('’', "'");
-                (l.starts_with("i'll wait") || l.starts_with("i'll hold off") || l.starts_with("i will wait"))
-                    && !l.contains("already")
-            }) {
-                let label = "Hold the question";
-                let wire = json!({"act":"respond","original":draft,"line":line});
-                let text = format!("Open scene: {wire}");
-                if check(&text, label, "Scene conversation", None) {
-                    return Some((text, label));
+                if !l.contains("already") && (l.contains("wait") || l.contains("hold off")) {
+                    let label = "Hold the question";
+                    let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+                    let text = format!("Open scene: {wire}");
+                    if check(&text, label, "Scene conversation", None) {
+                        return Some((text, label));
+                    }
                 }
-            }
             }
             return None;
         }

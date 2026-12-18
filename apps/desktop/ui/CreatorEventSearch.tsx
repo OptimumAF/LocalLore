@@ -89,9 +89,12 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
             <p role="alert">The accepted event page could not be read at the current revision.</p>
             <button type="button" onClick={() => setRetry(value => value + 1)}>Retry event search</button>
         </> : !page ? <p role="status">Reading accepted events…</p> : <>
-            <p role="status" className="sheet-dim" style={{ overflowWrap: "anywhere" }}>Searching for “{words}”. Checked {page.scanned} of {page.total} events.
-                {` ${page.entries.length} matching events in this batch.`}
-                {page.next ? " More events remain." : " End of accepted event record."}
+            <p role="status" className="sheet-dim" style={{ overflowWrap: "anywhere" }}>
+                {/^#\d+$/.test(words)
+                    ? page.entries.length ? "Event found." : "No visible event with that number."
+                    : <>Searching for “{words}”. Checked {page.scanned} of {page.total} events.
+                        {" Matches in this batch: "}{page.entries.length}.
+                        {page.next ? " More events remain." : " End of accepted event record."}</>}
             </p>
             {!!page.entries.length && <ol className="sheet-records">
                 {page.entries.map(({ event, fields }) => <li key={event.sequence} style={{ overflowWrap: "anywhere" }}>
@@ -100,11 +103,11 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
                 </li>)}
             </ol>}
         </>}
-        <button type="button" disabled={failed || !page?.next}
+        {!/^#\d+$/.test(words) && <button type="button" aria-disabled={failed || !page?.next}
             style={failed || !page?.next ? { opacity: 0.55 } : undefined}
             onClick={() => { if (!failed && page?.next) setPosition({ cursor: page.next, scanned: page.scanned }); }}>
             Continue event search
-        </button>
+        </button>}
     </>;
 }
 

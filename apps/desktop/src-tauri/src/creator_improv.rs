@@ -756,6 +756,15 @@ pub(in super::super) fn answer(
     improvise(scene, draft, generate).map(|wire| (wire, label))
 }
 
+// Casting a prop is not an observation about a real person. Keep the
+// description bounded to the player's own words, including any adjectives.
+pub(super) fn played_as(setup: &str) -> Option<&str> {
+    let setup = setup.trim();
+    let lower = setup.to_ascii_lowercase();
+    let (_, role) = lower.strip_prefix("i play ")?.split_once(" as ")?;
+    Some(&setup[setup.len() - role.len()..])
+}
+
 fn improvise(
     scene: &WayfindingScene,
     draft: &str,
@@ -830,6 +839,9 @@ fn improvise(
             )
         });
     let lower = draft.to_lowercase();
+    // A player can assign a role by acting it out, without saying "pretend".
+    // This only invites the director to classify a mixed turn.
+    let playful = playful || (mixed && played_as(draft).is_some());
     let last_clause = lower
         .trim_end_matches(['?', '.', '!'])
         .rsplit(['.', '!', ';', '\n'])
@@ -1084,7 +1096,29 @@ fn improvise(
             .map(str::trim)
             .unwrap_or(draft)
     });
-    let giving_voice = question.is_some()
+    // Keep a pronoun's antecedent in the same model request. Classification
+    // already established that the player wants a contribution to the fiction.
+    let staged = mixed && playful && excerpt.is_none() && draft.trim_end().ends_with('?');
+    let casting = draft.trim_end().strip_suffix('?').and_then(|turn| turn.strip_suffix(request))
+        .unwrap_or(draft).trim_end_matches([' ', '.', '!', '\n']);
+    let part = staged.then(|| {
+        played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
+    }).flatten().filter(|role| role.split_whitespace().count() <= 6
+        && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')));
+    // Determine whether the player wants any line, or gave the performer
+    // further directions. Keep the complete cue if classification is uncertain.
+    // An explicit addressee can change the meaning even when the
+    // director thinks the content of the line is up to the actor.
+    let addressed_line = request.split_whitespace().any(|word| word.eq_ignore_ascii_case("to"));
+    let free_line = part.is_some() && !addressed_line && generate(Generation {
+        role: Role::Director,
+        prompt: format!("This is a cue for an imaginary speaker: {}. Choose free if asked for any line in character. Choose specific if given a topic, an addressee, a question to answer or something to accomplish.", json!(request)),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"cue":{"enum":["specific","free"]}},"required":["cue"]})),
+        max_tokens: 20,
+    }).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .is_some_and(|v| v["cue"] == "free");
+    let giving_voice = staged || question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
     // A direction assigning a part to someone else benefits from a narrator.
     // Keep ordinary additions (a destination, a new line) in the performer’s voice.
@@ -1161,7 +1195,9 @@ fn improvise(
             &mut generate,
         );
     }
-    let prompt = if giving_voice {
+    let prompt = if staged {
+        format!("Play the imaginary character in this scene: {}. Direction: {}. Speak as that character in first person. One surprising sentence of eight to fifteen words about your life. No stage directions.", json!(casting), json!(request))
+    } else if giving_voice {
         // Give the worker the role without the player's lead-in. In a
         // quoted question the lead-in can be an action in the first person.
         format!("Question: {} First name the thing that gets to speak in role. Then in reply, BE that thing and answer the question with your own surprising line. Use an image from its world. Just dialogue.", json!(request))
@@ -1212,6 +1248,21 @@ fn improvise(
                 r#"^(The|A|An|Once the|Even the|Then the) {subject} [^“”"*.!?\n]{{6,108}}[.!]$"#
             );
             (format!("{} Tell one short funny incident about the {}. Keep its unusual trait and show how it copes. Start with its action.",json!(draft),subject),fixed.as_str())
+        } else if staged {
+            let task = if let Some(role) = part {
+                if free_line && !retry {
+                    format!("You are {role}. Speak in first person. In one vivid sentence explain what you want most in life. Say eight to fifteen words.")
+                } else if retry {
+                    format!("You are {role}. Perform this direction: {}. Just your dialogue. Tell us what you need or fear with an image from your world.", json!(request))
+                } else {
+                    format!("Acting cue: {} You are {role}. Speak in first person. In one vivid sentence express what you want in this moment. Say eight to fifteen words.", json!(format!("{request}?")))
+                }
+            } else if retry {
+                format!("What would this character say on stage? {} Speak one sentence directly from inside the part. Tell us what you want using one detail about yourself.", json!(draft))
+            } else {
+                prompt.clone()
+            };
+            (task, r#"^[^“”"*.!?\n]{6,112}[.!?]$"#)
         } else if !retry && giving_voice {
             (
                 prompt.clone(),
@@ -1229,13 +1280,13 @@ fn improvise(
                 (format!("Act out a witty one-liner. {} Give the audience a startling fact about yourself. Only character dialogue.", json!(request)),
                  r#"^(I'm |I’m |My |Even |Every |If |Look |Tonight |Let |Just |Watch |Come |Here |Oops)[^“”"*.!?\n]{6,98}[.!]$"#)
             } else {
-                (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(request)),
+                (format!("Write the punchline. {} Use a surprising image or a funny mishap. Start directly with the new action. No names or instructions.", json!(draft)),
              r#"^(Suddenly |Instead |Then |My |Look |We |Even |Imagine |Right |The |Out |What |Welcome |Here |Oops)[^“”"*.!?\n]{6,94}[.!?]$"#)
             }
         } else {
             (prompt.clone(), r#"^[^“”"*.!?\n]{6,122}[.!?]$"#)
         };
-        let schema = if giving_voice && !retry {
+        let schema = if giving_voice && !staged && !retry {
             // Binding the role first lets a small model answer in character.
             // Only the proposed speech ever reaches the transcript.
             json!({"type":"object","additionalProperties":false,

@@ -15,6 +15,9 @@ pub(in super::super) fn credit(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let question = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if let Some(answer) = recall_cast(scene, draft, &question, &mut generate) {
+        return Some(answer);
+    }
     let topic = [
         "whose idea was it to ",
         "whose idea was ",
@@ -765,6 +768,56 @@ pub(super) fn played_as(setup: &str) -> Option<&str> {
     Some(&setup[setup.len() - role.len()..])
 }
 
+fn imagined_part(casting: &str) -> Option<&str> {
+    played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
+        .filter(|role| role.split_whitespace().count() <= 6
+        && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')))
+}
+
+/// The host supplies only performances shared by the current audience.
+/// A prop's part belongs to that fiction, not to physical state or consent.
+fn recall_cast(
+    scene: &WayfindingScene,
+    draft: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let terms = named_parties::tokens(question);
+    if !terms.iter().any(|s| matches!(s.as_str(), "did" | "was" | "were" | "remember" | "played")) {
+        return None;
+    }
+    for (turn, speech) in &scene.shared_improv {
+        if !speech.starts_with(OFFER) { continue; }
+        let Some((setup, _)) = turn.split_once(['.', '!', '\n']) else { continue; };
+        let Some(part) = imagined_part(setup.trim()) else { continue; };
+        let prop = setup.trim().strip_suffix(part)?;
+        if !named_parties::tokens(prop).iter().any(|word| {
+            word.len() > 2 && !matches!(word.as_str(), "the" | "our" | "play" | "pretend" | "imagine")
+                && terms.contains(word)
+        }) { continue; }
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt: format!("The player cast a prop in a make-believe scene: {}. Now: {}. Is this asking to recall the role in that scene? Choose role for that alone and other for a new part, a request, or real events.", json!(setup), json!(draft)),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["role","other"]}},"required":["kind"]})),
+            max_tokens: 16,
+        }).ok()?;
+        if serde_json::from_str::<Value>(&raw).ok()?["kind"] != "role" {return None;}
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("Your partner said {}. The imaginary part was {}. Answer {} with one brief sentence in past tense. Name the part exactly, as pretend play. Do not invent a result.", json!(setup), json!(part), json!(question)),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{8,112}[.!]$"#}},"required":["reply"]})),
+            max_tokens: 55,
+        }).ok()?;
+        let line = spoken_line(&raw, draft, scene)?;
+        let lower = line.to_lowercase();
+        if !lower.contains(&part.to_lowercase()) || lower.contains(" not ") || scene.assigns_self_as_other(&line) {
+            return None;
+        }
+        return wire(draft, &line);
+    }
+    None
+}
+
 fn improvise(
     scene: &WayfindingScene,
     draft: &str,
@@ -1101,10 +1154,7 @@ fn improvise(
     let staged = mixed && playful && excerpt.is_none() && draft.trim_end().ends_with('?');
     let casting = draft.trim_end().strip_suffix('?').and_then(|turn| turn.strip_suffix(request))
         .unwrap_or(draft).trim_end_matches([' ', '.', '!', '\n']);
-    let part = staged.then(|| {
-        played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
-    }).flatten().filter(|role| role.split_whitespace().count() <= 6
-        && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')));
+    let part = staged.then(|| imagined_part(casting)).flatten();
     // Determine whether the player wants any line, or gave the performer
     // further directions. Keep the complete cue if classification is uncertain.
     // An explicit addressee can change the meaning even when the

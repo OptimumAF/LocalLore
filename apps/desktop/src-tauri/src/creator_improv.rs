@@ -787,6 +787,101 @@ fn casting_record<'a>(turn: &'a str, speech: &str) -> Option<(&'a str, &'a str)>
     Some((prop, turn.get(prop.len()..prop.len()+part.len())?))
 }
 
+fn shared_prop<'a>(scene: &'a WayfindingScene, words: &[String]) -> Option<(String, &'a str)> {
+    scene.shared_improv.iter().filter_map(|(turn, speech)|
+        casting_record(turn, speech)).find_map(|(prefix, role)| {
+            let subject = named_parties::tokens(prefix).into_iter().rev().find(|s|
+                s.len() > 2 && !matches!(s.as_str(), "the" | "into" | "our" | "for"))?;
+            words.contains(&subject).then_some((subject, role))
+        })
+}
+
+// Keep stage directions in the shared fiction. An offstage change or
+// another person's agreement must still go through ordinary validation.
+pub(super) fn continue_part(
+    scene: &WayfindingScene,
+    draft: &str,
+    lead: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let terms = named_parties::tokens(draft);
+    let (subject, role) = scene.shared_improv.iter().find_map(|(turn, speech)| {
+        let (prefix, part) = casting_record(turn, speech)?;
+        let name = named_parties::tokens(part).pop()?;
+        let subject = shared_prop(scene, &named_parties::tokens(prefix))?;
+        (terms.contains(&name) && part == subject.1).then_some(subject)
+    })?;
+    let result = generate(Generation {
+        role: Role::Director,
+        prompt: format!("In our imaginary play the {subject} plays {role}. Line: {}. Is the player asking what happens next to this imaginary character? Choose story only for this, other for advice or real work.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"topic":{"enum":["story","other"]}},"required":["topic"]})),
+        max_tokens: 16,
+    }).ok()?;
+    if serde_json::from_str::<Value>(&result).ok()?["topic"] != "story" { return None; }
+    let name = named_parties::tokens(role).pop()?;
+    let ask = format!("Improvise the next beat for {role} in our little play. My action: {}. My question: {}? Answer with a specific new action by {role}, in third person, present tense. Name the character. Leave my next move to me. Under 22 words.", json!(lead), question.trim());
+    for prompt in [ask, format!("Story about {role}. {}. {}? Describe what the {name} does next in one short third-person sentence. Focus only on the {name}.", lead, question.trim())] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":158}},"required":["reply"]})),
+            max_tokens: 75,
+        }).ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+        let reply = named_parties::tokens(&line);
+        if !reply.iter().any(|w| matches!(w.as_str(), "i" | "my" | "me"))
+            && (reply.contains(&name) || reply.first().is_some_and(|w| w == "it")) {
+            return wire(draft, &line);
+        }
+    }
+    None
+}
+
+// The player can step out of character to discuss the physical prop. Use
+// the performance only to resolve the reference, never to infer custody.
+pub(in super::super) fn discuss_prop(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['?', '.', '!', ';', '\n']) { return None; }
+    let words = named_parties::tokens(question);
+    if !words.iter().take(3).any(|w| w == "i") { return None; }
+    let (prop, _) = shared_prop(scene, &words)?;
+    // Constrain the small model's noun choices to a spatial complement.
+    // A recipient or new imaginary role isn't a storage location.
+    let tail = words.get(words.iter().position(|w| w == &prop)? + 1..)?;
+    let (relation, objects) = tail.split_first()?;
+    if !matches!(relation.as_str(), "in" | "on" | "inside" | "under" | "behind" | "beside" | "near" | "by" | "above" | "below")
+        || words.iter().any(|w| matches!(w.as_str(), "and" | "or" | "while")) {
+        return None;
+    }
+    let mut places = vec![String::from("none")];
+    places.extend(objects.iter()
+        .filter(|w| w.len() > 2 && w.as_str() != "the").cloned());
+    if !(2..=14).contains(&places.len()) { return None; }
+    let decision = generate(Generation {
+        role: Role::Director,
+        prompt: format!("The player asks {}. Which physical place do they propose for the {prop}? Extract the place noun. Pick none for a transaction, performance or no proposed place.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"place":{"enum":places}},"required":["place"]})),
+        max_tokens: 18,
+    }).ok()?;
+    let choice: Value = serde_json::from_str(&decision).ok()?;
+    let place = choice.get("place")?.as_str()?;
+    if place == "none" || !places.iter().any(|p| p == place) { return None; }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("Your friend asks {}. Give practical advice to them about keeping the {prop} {relation} the {place}. Mention the {place} and how to prevent damage in under 17 words.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"]})),
+        max_tokens: 85,
+    }).ok()?;
+    let reply = spoken_line(&raw, draft, scene)?;
+    if !named_parties::tokens(&reply).iter().any(|w| w == place) { return None; }
+    wire(draft, &reply)
+}
+
 pub(in super::super) fn change_part(
     scene: &WayfindingScene,
     draft: &str,
@@ -797,12 +892,7 @@ pub(in super::super) fn change_part(
     let words = named_parties::tokens(line);
     let negated = words.iter().any(|w| matches!(w.as_str(), "not" | "never" | "don"));
     if !after.trim().is_empty() && !negated { return None; }
-    let (prop, previous) = scene.shared_improv.iter().filter_map(|(turn, speech)|
-        casting_record(turn, speech)).find_map(|(prefix, role)| {
-            let subject = named_parties::tokens(prefix).into_iter().rev().find(|s|
-                s.len() > 2 && !matches!(s.as_str(), "the" | "into" | "our" | "for"))?;
-            words.contains(&subject).then_some((subject, role))
-        })?;
+    let (prop, previous) = shared_prop(scene, &words)?;
     // Only present contiguous alternatives the player actually named. The
     // model decides if any is a recast, rather than a literal new task.
     let lower = line.to_ascii_lowercase();

@@ -1444,6 +1444,9 @@ pub(super) fn assess_attempt(
     {
         return None;
     }
+    if let Some(text) = improv::continue_part(scene, draft, lead, question, &mut generate) {
+        return Some((text, Act::Respond.effect()));
+    }
     let intent = generate(Generation {
         role: Role::Director,
         prompt: format!("Classify the full turn {}. physical means the player describes a visible attempt now AND asks what you think of it. Other cases including a request to perform, a promise, future, fictional scene, asking for a line, movement to another place, borrowing or using equipment are other.", json!(draft)),
@@ -1469,7 +1472,7 @@ pub(super) fn assess_attempt(
         .map(|role| role.answer.as_str());
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {} in {}. Your last terms: {}. A friend describes an attempt: {}. They ask {}? Answer that question directly. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
+        prompt: format!("You are {} in {}. Your last terms: {}. A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})),
         max_tokens: 85,
     }).ok()?;

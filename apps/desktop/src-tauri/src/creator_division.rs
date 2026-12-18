@@ -408,8 +408,12 @@ pub(super) fn follow_through(
     // A renewed request isn't a new observation. Only the proposed
     // recipient can speak to this choice. Give the model the question
     // that reached them, never the player's private terms with a helper.
+    // Never collapse an action followed by a question into the negotiation.
+    let single = draft.trim().trim_end_matches(['?', '!', '.']);
     if role.step == "choose"
         && role.choice.as_deref().is_some_and(|choice| choice != "accept")
+        && !single.contains(['?', '!', '.', ';', '\n'])
+        && !single.split_whitespace().any(|word| word.eq_ignore_ascii_case("I"))
         && role.speaker == scene.speaker
         && role.recipient.as_deref() == Some(scene.speaker.as_str())
         && (shares_subject(draft, &role.helper_task) || shares_subject(draft, &role.answer))
@@ -425,6 +429,7 @@ pub(super) fn follow_through(
                 "You have not agreed. Offer a different approach, or explain the condition under which you'd help."
             };
             for prompt in [
+                format!("You objected to a plan: {}. The other person is asking you again. What precaution would address your worry? Name a concrete change that would make it safer, in your own words. JSON reply.", json!(role.answer)),
                 format!("We are at {}. I asked you {}. You replied {}. My new message is {}. {instruction} Suggest one small practical adjustment that addresses your concern. Talk to me in one sentence as yourself. No stage directions. JSON reply.", scene.here, json!(role.helper_task), json!(role.answer), json!(draft)),
                 format!("Your worry: {}. Your friend says {}. Give a concrete alternative in under 18 words. Use we could or I would. JSON reply.", json!(role.answer), json!(draft)),
             ] {
@@ -433,9 +438,10 @@ pub(super) fn follow_through(
                 // Never display a fragment or speak for another participant.
                 let Some(end) = line.rfind(['.', '!', '?']) else { continue; };
                 let line = &line[..=end];
-                if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft)
-                    || scene.assigns_self_as_other(line) || !shares_subject(line, &role.answer)
-                        && !shares_subject(line, &role.helper_task)
+                if line.eq_ignore_ascii_case(&role.answer)
+                    || line.eq_ignore_ascii_case(draft)
+                    || scene.assigns_self_as_other(line)
+                    || (!shares_subject(line, &role.answer) && !shares_subject(line, &role.helper_task))
                 {
                     continue;
                 }

@@ -405,6 +405,30 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     let role = scene.division.as_ref()?;
+    if role.step == "choose" && role.speaker != scene.speaker && !role.answer.is_empty()
+        && draft.trim().ends_with('?') && !draft.trim_end_matches('?').contains(['?', '.', ';', '!'])
+    {
+        let words = named_parties::tokens(draft);
+        let name = role.speaker.split_whitespace().next()?;
+        if words.iter().any(|w| w.eq_ignore_ascii_case(name))
+            && words.iter().any(|w| matches!(w.as_str(), "did" | "was" | "has"))
+        {
+            let intent = ask_model(
+                format!("Someone asks you {}. You heard {name} say {}. Choose account if asked to report their response or decision. Choose other for an unrelated subject, a new request or an action.",json!(draft),json!(role.answer)),
+                "intent", &["account","other"], 16, &mut generate,
+            );
+            if intent.as_deref() == Some("account") {
+                // The name and quotation are part of the evidence. A
+                // generated introduction could itself change their meaning.
+                let line = format!("{} said, “{}”", role.speaker, role.answer);
+                let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"basis":draft,"line":line,"division":{"step":"recall","source":role.source}}));
+                let label = "Ask what they heard";
+                if check(&text, label, "Work account", Some(role.source)) {
+                    return Some((text, label));
+                }
+            }
+        }
+    }
     // A renewed request isn't a new observation. Only the proposed
     // recipient can speak to this choice. Give the model the question
     // that reached them, never the player's private terms with a helper.
@@ -1905,6 +1929,13 @@ pub(super) fn responding_to_offer(scene: &WayfindingScene, draft: &str) -> bool 
     }
     let low = draft.to_lowercase();
     let short = low.split_whitespace().count() < 12;
+    if short && draft.trim().ends_with('?') && shares_subject(draft, &r.helper_task)
+        && !low.contains(" instead") && !low.contains(" about ")
+        && low.split_whitespace().any(|word| word == "you")
+        && low.split_whitespace().any(|word| matches!(word, "would" | "want" | "prefer"))
+    {
+        return true;
+    }
     short
         && [
             "your decision",
@@ -2351,7 +2382,21 @@ pub(super) fn interpret(
             && opening == "Would you";
         let destination = record.filter(|_| next == "carry" && plain)
             .and_then(|r| r.recipient_location.as_deref());
-        let prompt = if let Some(place) = destination {
+        // Ask the recipient directly when the embedded subject refers to
+        // them. Leave questions about named third parties intact.
+        let indirect = next == "carry" && !plain
+            && subject.strip_prefix(opening).and_then(|s| s.split_whitespace().next())
+                .is_some_and(|p| matches!(p, "she" | "he" | "they"));
+        let asks_preference = next == "choose" && record.is_some_and(|r| {
+            let text = r.answer.to_lowercase();
+            text.split_whitespace().any(|w| w == "you")
+                && text.split_whitespace().any(|w| matches!(w, "want" | "prefer" | "like"))
+        });
+        let prompt = if indirect && (retry > 0 || subject.ends_with(" it")) {
+            format!(r#"Rewrite dialogue in second person. Example: "how she likes it" becomes "How do you like it?" Now: "{subject}". Write just the question."#)
+        } else if indirect {
+            format!("You are speaking to one person about their own preference. Ask them directly {subject}. Rewrite that indirect question in second person, using you. Only the question.")
+        } else if let Some(place) = destination {
             let person = record?.recipient.as_deref()?;
             format!("You are {speaker}. You promised to speak to {person} but they are absent. They are at {place}. In one sentence tell me where we would need to go to ask them. Name the place. No one has gone yet. Do not answer for them.")
         } else if personal_request {
@@ -2367,6 +2412,12 @@ pub(super) fn interpret(
             } else {
                 format!("{} is speaking directly to {}. Their question concerns {:?}. Write what they ask, beginning {:?}. Address this person as you. Keep the actual subject of the question.",scene.speaker,json!(record?.recipient),subject,opening)
             }
+        } else if asks_preference && record?.answer.ends_with(" it?") {
+            format!(r#"A friend asks "{}" without naming the object. Ask your friend what "it" refers to, in one short question. Don't guess."#, record?.answer)
+        } else if asks_preference && retry > 0 {
+            format!(r#"Speak for yourself, not the person asking. They asked you: "{}". Give your own preference, you can also suggest a different idea or hold off. Include the object in your answer. One short spoken sentence, no narration."#, record?.answer)
+        } else if asks_preference {
+            format!("You are {speaker}. {} Someone asks you {}. Reply in the first person with your own preference, a different idea or a reason to wait. Mention the object or choice. Nothing has been done yet. One short spoken sentence.", if speaker == &scene.speaker { &scene.disposition } else { "" }, json!(record?.answer))
         } else if next == "choose" {
             let q = &record?.answer;
             if retry > 0 && opening != "Would you like" && opening != "Would you" {
@@ -2423,6 +2474,9 @@ pub(super) fn interpret(
         let Some(line) = line else {
             continue;
         };
+        if indirect && !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you")) {
+            continue;
+        }
         if let Some(place) = destination {
             let lower = line.to_lowercase();
             if !lower.contains(&place.to_lowercase()) || lower.contains("already")
@@ -2458,7 +2512,8 @@ pub(super) fn interpret(
                 continue;
             }
             if opening != "Would you like" && opening != "Would you" {
-                if !uncertain(&line) && !shares_subject(&line, subject) {
+                let clarification = asks_preference && record?.answer.ends_with(" it?") && line.ends_with('?');
+                if !clarification && (asks_preference || !uncertain(&line)) && !shares_subject(&line, subject) {
                     continue;
                 }
                 let known = scene.evidence.join(" ").to_lowercase();

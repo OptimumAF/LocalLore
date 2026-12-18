@@ -256,19 +256,28 @@ fn terms(
     {
         return None;
     }
-    let schema = json!({"type":"object","properties":{"kind":{"enum":["divide","other"]},"helper":{"type":"string"},"player":{"type":"string"},"recipient":{"type":"string"}},"required":["kind","helper","player","recipient"],"additionalProperties":false});
-    let mut prompt=format!("Read the player's words: {}. Are they offering a division of work? In divide, copy only {}'s specific task and the PLAYER'S task exactly from the message (short verb phrases). A different named person's task remains separately open. If your helper must speak to someone else, copy the listener's name as recipient. The helper is never the recipient. Otherwise recipient is empty. A discussion of an earlier event is other.",json!(draft),speaker);
-    if let Some((helper, player)) = sequential {
-        prompt.push_str(&format!(" The first clause asks the addressed person to do a new job. Its positive task is {}. The second states the commitment of the player, including any timing or condition: {}. Copy those distinct spans, keeping the recipient of the new request independent. Do not retain a superseded comparison from the earlier clause.", json!(helper), json!(player)));
-    }
-    let raw = generate(Generation {
-        role: Role::Director,
-        prompt,
-        schema: Some(schema),
-        max_tokens: 128,
-    })
-    .ok()?;
-    let v: Value = serde_json::from_str(&raw).ok()?;
+    // The syntax already separates two spans. Let the model decide
+    // whether this is a proposal, without asking it to retype both
+    // sides, swap pronouns or shorten a timing condition.
+    let v: Value = if let Some((helper, player)) = sequential {
+        let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player));
+        if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
+            return None;
+        }
+        Value::Null
+    } else {
+        let schema = json!({"type":"object","properties":{"kind":{"enum":["divide","other"]},"helper":{"type":"string"},"player":{"type":"string"},"recipient":{"type":"string"}},"required":["kind","helper","player","recipient"],"additionalProperties":false});
+        let prompt=format!("Read the player's words: {}. Are they offering a division of work? In divide, copy only {}'s specific task and the PLAYER'S task exactly from the message (short verb phrases). A different named person's task remains separately open. If your helper must speak to someone else, copy the listener's name as recipient. The helper is never the recipient. Otherwise recipient is empty. A discussion of an earlier event is other.",json!(draft),speaker);
+
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt,
+            schema: Some(schema),
+            max_tokens: 128,
+        })
+        .ok()?;
+        serde_json::from_str(&raw).ok()?
+    };
     let roles = sequential.or_else(|| concurrent_roles(draft)).or_else(|| {
         split.and_then(|(i, b)| {
             let left = draft[..i].trim().trim_end_matches([',', '?', '.', ';']);
@@ -330,19 +339,8 @@ fn terms(
         ))
     };
     let named = Engine::named_work_actor(draft, std::iter::once(speaker)).is_some();
-    let (helper, player) = if let Some((helper, player)) = sequential {
-        // The model can choose a shorter exact span. Expand only within the
-        // same grammatically assigned clause so a timing condition survives.
-        let (read_helper, read_player) = model_roles()?;
-        let overlaps = |full: &str, read: &str| {
-            let full = full.to_ascii_lowercase();
-            let read = read.to_ascii_lowercase();
-            full.contains(&read) || read.contains(&full)
-        };
-        if v["kind"] != "divide" || !overlaps(helper, read_helper) || !overlaps(player, read_player) {
-            return None;
-        }
-        Some((helper, player))
+    let (helper, player) = if sequential.is_some() {
+        sequential
     } else if named {
         model_roles().filter(|(h, p)| h != p).or(roles)
     } else {

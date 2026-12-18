@@ -86,7 +86,10 @@ function RecordedSpeech({ session, playerId, title, revision, turn }: {
                 };
                 try {
                     const raw = await creatorHost.call({ op: "inspection_query", session: session.session, query });
-                    const checked = checkedPageV2(raw, query, playerId);
+                    // A turn can include a validated gameplay event between
+                    // its input and spoken line. Inspect its public summary
+                    // with the same player-only boundary as event search.
+                    const checked = checkedPageV2(raw, query, playerId, "player-event-summaries");
                     if (checked.total !== 1 || checked.rows.length !== 1 || checked.next_cursor !== null) {
                         unavailable = true;
                         continue;

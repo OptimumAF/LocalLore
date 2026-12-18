@@ -686,7 +686,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // Answer from the witnessed clause during voice generation.
             // Reinterpreting the query as someone's choice would commit a
             // different, unrelated answer before dialogue even runs.
-            if scene.recalls_player_action {
+            if scene.recalls_player_action && !scene.expressive_cue.as_ref()
+                .is_some_and(|cue| cue.reply == locallore::engine::CueReply::Remember) {
                 return fallback(Fallback::Grounded);
             }
             // A private invitation answer is already a binding choice, even

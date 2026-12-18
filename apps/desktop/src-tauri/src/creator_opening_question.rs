@@ -1760,6 +1760,15 @@ fn named_opening_placement<'a>(
     target: &str,
     asked_place: Option<&str>,
 ) -> Option<(&'a str, &'static str, &'a str)> {
+    let (actor, past, _, location) = placement_parts(sentence, Some(target), asked_place)?;
+    Some((actor, past, location))
+}
+
+fn placement_parts<'a>(
+    sentence: &'a str,
+    target: Option<&str>,
+    asked_place: Option<&str>,
+) -> Option<(&'a str, &'static str, &'a str, &'a str)> {
     sentence.match_indices(' ').take(3).find_map(|(split, _)| {
         let actor = &sentence[..split];
         let (verb, rest) = sentence[split + 1..].split_once(' ')?;
@@ -1782,8 +1791,8 @@ fn named_opening_placement<'a>(
         {
             return None;
         }
-        let location = rest.match_indices(' ').find_map(|(split, _)| {
-            if !placement_phrase_matches(&rest[..split], target) {
+        let (object, location) = rest.match_indices(' ').find_map(|(split, _)| {
+            if target.is_some_and(|asked| !placement_phrase_matches(&rest[..split], asked)) {
                 return None;
             }
             let query = &rest[split + 1..];
@@ -1792,13 +1801,88 @@ fn named_opening_placement<'a>(
                 .filter_map(|tail| query.find(tail))
                 .min()
                 .map_or(query, |end| &query[..end]);
-            bounded_placement(location)
+            Some((&rest[..split], bounded_placement(location)?))
         })?;
         if asked_place.is_some_and(|asked| !placement_matches(location, asked)) {
             return None;
         }
-        Some((actor, past, location))
+        Some((actor, past, object, location))
     })
+}
+
+// Resolve either end of a single relation. The player need not repeat
+// every adjective. Only the source's words can describe the actual object.
+pub(super) fn placed_detail(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let (who, what, place) = if let Some(rest) = question.strip_prefix("what did ") {
+        let (actor, action) = named_placement_clause(rest, placement_infinitive)?;
+        (Some(actor), None, bounded_placement(action.split_once(' ')?.1)?)
+    } else {
+        let (object, Some(place), PlacementQuestionKind::Actor) = placement_question(&question)? else {
+            return None;
+        };
+        (None, Some(object), place)
+    };
+    let mut candidates = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
+        let (actor, past, object, _) = placement_parts(fact.strip_suffix('.')?, None, Some(place))?;
+        if !bounded_location_target(without_determiner(object)) || object.contains([':', ';', ',']) {
+            return None;
+        }
+        if let Some(target) = what {
+            let mut modifiers = tokens(target).collect::<Vec<_>>();
+            let noun = modifiers.pop()?;
+            if !tokens(object).last()?.eq_ignore_ascii_case(noun) {
+                return None;
+            }
+            // Leave simple questions to the existing attribution path.
+            if !modifiers.iter().any(|word| {
+                !connective(word) && tokens(object).any(|known| known.eq_ignore_ascii_case(word))
+            }) {
+                return None;
+            }
+        }
+        Some((fact, actor, past, object))
+    });
+    let (fact, actor, past, object) = candidates.next()?;
+    if candidates.next().is_some() || what.is_some_and(|target| placement_phrase_matches(object, target)) {
+        return None;
+    }
+
+    // Pose the resolved question, not a possibly mistaken name supplied
+    // by the visitor. Never detach an object from the person who placed it.
+    let direction = if who.is_some() {
+        format!("What did {actor} put there? Answer in one short spoken sentence using the person's name and the object.")
+    } else {
+        "Who put the object there? Answer just the person's name.".to_owned()
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("You observed this: {}. {direction}", json!(fact)),
+        max_tokens: 62,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":145}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let data = serde_json::from_str::<Value>(&raw).ok()?;
+    let line = data["reply"].as_str()?.trim();
+    let statement = line.trim_end_matches('.');
+    let grounded = if what.is_some() {
+        statement.eq_ignore_ascii_case(actor)
+    } else {
+        // Reuse the placement parser on the reply. Word overlap alone
+        // cannot check reversed roles, a different relation or lost detail.
+        placement_parts(statement, None, Some(place)).is_some_and(|(name, verb, item, location)| {
+            name == actor && (verb == past || verb == "put")
+                && without_determiner(item) == without_determiner(object)
+                && fact.trim_end_matches('.').ends_with(location)
+        })
+    };
+    let line = if grounded { line } else { fact };
+    let wire = json!({"act":"respond","basis":fact,"line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), "Ask about the opening"))
 }
 
 fn placement_matches(known: &str, asked: &str) -> bool {

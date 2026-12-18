@@ -787,7 +787,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 if let Some((_, rest)) = division::replacement_parts(&draft) {
                     let active = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, rest, None);
-                    if active.as_ref().is_some_and(|p| !p.runs_trial && !p.practical && !p.earns_ending) {
+                    if active.as_ref().is_some_and(|p| !p.runs_trial && !p.practical && !p.earns_ending
+                        && p.last_effect.as_ref().is_none_or(|(event, _)|
+                            event.kind == locallore::engine::CreatorGameplayKind::Lead)) {
                         if let Some(answer) = division::interpret(&scene, &draft, &profile, Some("Keeper's decision"),
                             |r| attempt.generate(r), |text, label| {
                                 let reading = locallore::contracts::DialogueInterpretation {

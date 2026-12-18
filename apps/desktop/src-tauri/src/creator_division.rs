@@ -2284,8 +2284,8 @@ pub(super) fn interpret(
         {
             return None;
         }
-        // Let the director name the intent. A forced enum biased this small
-        // model toward whichever key was listed first, even for opposites.
+        // The plain classification prompt returned the same intent for
+        // opposite requests. Give contrasting examples before extracting spans.
         let prompt = format!(r#"Decide what the person means. If they want to take or need something, say keep. For example "I need the pen" = keep, "Leave the pen behind" = drop. {} ="#, json!(lead));
         let raw = generate(Generation {
             role: Role::Director, prompt, max_tokens: 57,

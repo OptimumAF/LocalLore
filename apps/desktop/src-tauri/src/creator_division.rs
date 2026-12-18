@@ -486,7 +486,10 @@ pub(super) fn question_receipt(
             if scene.recent.iter().any(|entry| entry.starts_with(visitor) && entry.contains('?')) {
                 return None;
             }
-            let line = utter(format!("You are {}. {} Reply to {}. No question from {visitor} has reached you in this exchange. In a single short sentence say that you haven't heard a question from {first} yet. Use the phrase 'a question from {first}'. Begin I haven't heard. Do not infer a decision.",scene.speaker,scene.own_persona,json!(draft)), &mut generate)?;
+            let line = utter(format!("You are {}. {} Reply to {}. No question from {visitor} has reached you in this exchange. In a single short sentence say that you haven't heard a question from {first} yet. Mention {first} and the word question. Begin I haven't heard. Do not infer a decision.",scene.speaker,scene.own_persona,json!(draft)), &mut generate)?;
+            // The small model sometimes drops a possessive or an article.
+            let line = line.replace(&format!("{first} question"), &format!("{first}'s question"))
+                .replace("heard question from ", "heard a question from ");
             let words = named_parties::tokens(&line);
             if !words.iter().any(|w| w.eq_ignore_ascii_case(first)) ||
                 !words.iter().any(|w| w == "question") {

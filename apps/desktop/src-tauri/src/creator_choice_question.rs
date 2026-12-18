@@ -743,6 +743,16 @@ pub(super) fn answer(
         .iter()
         .any(|s| lower.contains(s))
         && !(has("me") && (has("tell") || has("show") || has("stand")));
+    // Asking how to use something together is advice, even if the
+    // purpose clause contains a decision verb. Keep ownership and
+    // permission questions in their own paths.
+    let advice = question
+        && !draft.trim_end_matches(['?', ' ']).contains(['.', '!', '?'])
+        && tokens.windows(3).any(|w| {
+            w[0] == "how" && matches!(w[1], "can" | "could" | "might")
+                && matches!(w[2], "we" | "i")
+        })
+        && (has("use") || has("help"));
     let perception = question
         && (scene.marking_observation
             || [
@@ -801,7 +811,7 @@ pub(super) fn answer(
             "Scene conversation",
             basis,
         )
-    } else if preference {
+    } else if preference || advice {
         let alternatives = normalized.split_once(" or ").map(|(first, second)| {
             let first = first.rsplit(['.', '!', '?']).next().unwrap_or(first).trim();
             (first, second.trim().trim_end_matches('?'))
@@ -814,30 +824,53 @@ pub(super) fn answer(
             let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref());
             // Preserve the surrounding clause for matched objects. A short
             // prompt keeps other characters' dialogue from becoming instructions.
-            let relevant = setting.unwrap_or_default().split_inclusive(['.', '!', '?'])
+            let setting = setting.unwrap_or_default();
+            let topic = normalized.trim_end_matches('?').rsplit(['.', '!', '?']).next()?
+                .to_lowercase();
+            let topic = topic.split(|c: char| !c.is_alphanumeric()).collect::<Vec<_>>();
+            let relevant = setting.split_inclusive(['.', '!', '?'])
                 .filter(|line| line.split(|c: char| !c.is_alphanumeric()).any(|term| {
                     let word = term.to_lowercase();
-                    word.len() > 3 && has(&word) && !matches!(word.as_str(),
-                        "would" | "could" | "like" | "this" | "that" | "with" | "want" | "have" | "which" | "what" | "about" | "your")
+                    word.len() > 3 && topic.contains(&word.as_str()) && !matches!(word.as_str(),
+                        "would" | "could" | "like" | "this" | "that" | "with" | "want" | "have" | "which" | "what" | "about" | "your"
+                        | "here" | "already" | "where" | "should" | "help" | "rather")
                 }))
                 .take(2)
                 .collect::<String>();
+            if relevant.is_empty() && !preference {
+                return None;
+            }
             if relevant.is_empty() {
                 ("Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned(), false)
             } else {
                 let recent = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
-                (format!("Scene: {}. Recent conversation: {}.", json!(relevant), json!(recent)), true)
+                // The next sentence may supply the most useful detail without
+                // naming its subject again. Keep it with the matched sentence.
+                let opening = setting.split('“').next().unwrap_or_default().trim();
+                let context = if opening.chars().count() <= 520
+                    && relevant.trim().split_inclusive(['.', '!', '?'])
+                        .all(|sentence| opening.contains(sentence.trim()))
+                {
+                    opening
+                } else {
+                    relevant.trim()
+                };
+                let mut focus = format!("Visible scene: {}.", json!(context));
+                if !recent.is_empty() {
+                    focus.push_str(&format!(" Recent conversation: {}.", json!(recent)));
+                }
+                (focus, true)
             }
         };
         let prompt = if !grounded {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} The player asks: {}. In one sentence describe a simple action with the object itself, no extra tools. Name the object.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {}. {} {} Answer my question: {}. Suggest one practical way to use what's in front of us right now. Be specific and brief.", scene.speaker,scene.own_persona,focus,json!(draft))
         };
         let pattern = if !grounded {
             r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
         } else {
-            r"^(Let |Have |Ask |Try |I'd |Could |What if |We could |Would you |I need |I prefer |I wouldn't )[A-Za-z][^.!?\n]{6,116}[.!?]$"
+            r"^(You could |Try |Let |We could |Show |I would |Use |Have )[^.!?\n]{14,162}[.]$"
         };
         let raw = generate(Generation {
             role: Role::Narrator,

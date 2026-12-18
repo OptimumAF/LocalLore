@@ -1428,6 +1428,25 @@ pub(super) fn propose(
     })
 }
 
+// Give deictic follow-ups their conversational subject, without making
+// an earlier suggestion a fact. The host stops at the first exchange
+// that any member of this audience missed.
+fn attempt_context(scene: &WayfindingScene, lead: &str, question: &str) -> String {
+    let Some(previous) = scene.shared_cue_context.first() else {
+        return String::new();
+    };
+    if !lead.split(|c: char| !c.is_alphabetic())
+        .chain(question.split(|c: char| !c.is_alphabetic()))
+        .any(|word| matches!(word.to_ascii_lowercase().as_str(), "it" | "these" | "those" | "them" | "both"))
+    {
+        return String::new();
+    }
+    format!(
+        " The friend's preceding words: {}. Your shared conversation: {}. Resolve references to objects from this exchange. If they combine things, name each and suggest how they could work together. Treat ideas as possibilities.",
+        json!(previous), json!(scene.recent)
+    )
+}
+
 // A first-person move followed by a question may be asking the
 // listener to judge a physical attempt, not to invent a line of fiction.
 pub(super) fn assess_attempt(
@@ -1463,6 +1482,7 @@ pub(super) fn assess_attempt(
         matches!(word, "might" | "would" | "could" | "will" | "if" | "unless" | "never" | "not")
             || word.ends_with("n't")
     });
+    let reference = attempt_context(scene, lead, question);
     let stance = if tentative {
         "Discuss the possibility only. They haven't performed it."
     } else {
@@ -1472,7 +1492,7 @@ pub(super) fn assess_attempt(
         .map(|role| role.answer.as_str());
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {} in {}. Your last terms: {}. A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
+        prompt: format!("You are {} in {}. Your last terms: {}.{reference} A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim()),
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})),
         max_tokens: 85,
     }).ok()?;
@@ -1498,7 +1518,7 @@ pub(super) fn assess_attempt(
             .collect::<Vec<_>>().join(" ");
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("You are {}. A friend just did this: {action}. Your friend asks: {}? Give them your practical recommendation in English. Use 15 words. Include a reason or condition.", scene.speaker, question.trim()),
+            prompt: format!("You are {}.{reference} A friend just did this: {action}. Your friend asks: {}? Give them your practical recommendation in English. Use 15 words. Include a reason or condition.", scene.speaker, question.trim()),
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

@@ -1988,6 +1988,22 @@ pub(super) fn checks_shown_motion(draft: &str) -> bool {
     }) && locallore::engine::Engine::visible_player_action(draft).is_some()
 }
 
+pub(super) fn answer_demonstration(
+    scene: &WayfindingScene,
+    draft: &str,
+    motion: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (_, question) = draft.split_once(". ")?;
+    let prompt = format!("You are {}. {}. The visitor just demonstrated this movement: {}. Their question is {}. Answer it aloud in one short sentence. Explain how the gesture might work or suggest a change. No one else has acted.",scene.speaker,scene.own_persona,json!(motion),json!(question));
+    let raw = generate(request(Role::Narrator, prompt,
+        json!({"text":{"type":"string","minLength":8,"maxLength":155}}), &["text"])).ok()?;
+    let line = spoken_reply(&raw, draft, &scene.speaker)?;
+    let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
+    let text = format!("Open scene: {wire}");
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
+}
+
 pub(super) fn respond_to_motion(
     scene: &WayfindingScene,
     draft: &str,

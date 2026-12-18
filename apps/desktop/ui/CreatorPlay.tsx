@@ -608,6 +608,7 @@ function AuthoredTurn({
 }
 
 function CharacterDetails({
+    onEarlier,
     actor,
     history,
     knowledge,
@@ -617,7 +618,9 @@ function CharacterDetails({
     history: CreatorHistory | null;
     knowledge: CreatorKnowledge | null;
     onOpenExchange: (boundary: number) => void;
+    onEarlier?: () => void;
 }) {
+    const older = history?.earlier ?? 0;
     const exchanges =
         history?.exchanges
             .filter(
@@ -693,6 +696,21 @@ function CharacterDetails({
                     />
                 </section>
             )}
+            {older > 0 && (
+                <section className="sheet-section">
+                    <h3>Recent exchanges</h3>
+                    <p className="sheet-dim">
+                        This profile shows recent interactions only. Your story record
+                        includes {older === 1 ? "one earlier turn" : `${older} earlier turns`},
+                        including conversations this character may have missed.
+                    </p>
+                    {onEarlier && (
+                        <button type="button" onClick={onEarlier}>
+                            See earlier turns in Timeline
+                        </button>
+                    )}
+                </section>
+            )}
             {[false, true].map((shared) => {
                 const items = records.filter((record) => record.shared === shared);
                 return items.length > 0 && <section key={String(shared)} className="sheet-section">
@@ -734,7 +752,7 @@ function CharacterDetails({
                         })}
                     </ul>
                 ) : (
-                    <p className="sheet-dim">No accepted dialogue yet.</p>
+                    <p className="sheet-dim">{older ? "No dialogue witnessed in recent turns." : "No accepted dialogue yet."}</p>
                 )}
             </section>
         </>
@@ -2716,6 +2734,7 @@ function CreatorConversation({
             </StoryReader>
             {sheet && (
                 <CreatorSheet
+                    key={sheet}
                     heading={heading[sheet]}
                     quickView={
                         sheet === "character" ||
@@ -2750,6 +2769,8 @@ function CreatorConversation({
                         ))}
                     {sheet === "character" && (
                         <CharacterDetails
+                            onEarlier={session && session.revision > 0 && !composerLocked
+                                ? () => setSheet("timeline") : undefined}
                             actor={character}
                             history={history}
                             knowledge={knowledge}

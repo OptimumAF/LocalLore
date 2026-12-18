@@ -778,11 +778,39 @@ fn changed_plan(
     let proposal = serde_json::from_str::<Value>(&kind).ok()?["intent"] == "alternative";
     let known = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker)
         .or_else(|| scene.evidence.first().map(String::as_str));
+    // Resolve references to another participant or to the last idea
+    // against the complete revision, using only the shared exchange.
+    let refers_back = question.split(|c: char| !c.is_alphabetic()).any(|word|
+        matches!(word.to_ascii_lowercase().as_str(), "it" | "this" | "that" | "they" | "them" | "their" | "she" | "he" | "him" | "her" | "those" | "these"));
+    // Pull forward the prior shared action only when the revised
+    // plan still names something from it. A new topic must stand alone.
+    let previous = scene.shared_cue_context.first()
+        .filter(|draft| scene.shared_attempts.iter().any(|(act,_)| act == *draft))
+        .and_then(|s| s.split(['.', '!', '?']).next())
+        .filter(|s| named_parties::tokens(setup).iter().any(|w| {
+            w.len() > 3 && named_parties::tokens(s).contains(w)
+        }));
+    // A suggestion can use the setup heard in that attempt. This is
+    // grounding for speech only, never a new object or an accepted task.
+    let context = match previous.filter(|_| proposal && refers_back) {
+        Some(action) => format!("{action}. {draft}"),
+        None => draft.to_owned(),
+    };
     for pass in 0..2 {
-        let prompt = if proposal && pass == 0 {
-            format!("My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",question.trim())
-        } else if proposal {
+        let prompt = if proposal && refers_back && pass == 0 {
+            if let Some(action) = previous {
+                format!("The situation: {action}. Now: {draft} In one short sentence, suggest one physical action they could take.")
+            } else {
+                format!("Your colleague asks: {}. Offer one concrete suggestion that fits their new plan. Use a detail of the plan. Be brief.",json!(draft))
+            }
+        } else if !proposal && refers_back && pass == 1 {
+            format!("Your colleague asks: {}. Offer one concrete suggestion that fits their new plan. Use a detail of the plan. If the answer needs information you lack, say what is missing. Be brief.", json!(draft))
+        } else if proposal && refers_back {
+            format!("Someone proposes {}. They ask {}. Answer them with one practical suggestion that fits their idea. Keep other people's decisions open. One sentence.", json!(setup),json!(format!("{}?",question.trim())))
+        } else if proposal && pass == 1 {
             format!("We are in the {}. My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",scene.here,question.trim())
+        } else if proposal {
+            format!("My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",question.trim())
         } else if pass == 0 {
             format!("You are {} at {}. You know {}. The visitor changes course: {}. Answer the last question directly, in your own voice. If it is a suggestion, give your opinion or a better idea. Facts only from the scene; admit what is unknown. One short spoken sentence.",
                 scene.speaker,scene.here,json!(known),json!(draft))
@@ -793,7 +821,7 @@ fn changed_plan(
             schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":185}},
                 "required":["reply"],"additionalProperties":false}))}).ok()?;
         let Some(line) = spoken_line(&raw, draft, scene) else {continue};
-        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(draft, &line).is_none()
+        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(&context, &line).is_none()
             && !line.ends_with('?')
             && !scene.speaker.split_whitespace().next().is_some_and(|first|
                 line.split_whitespace().any(|w| w == first))

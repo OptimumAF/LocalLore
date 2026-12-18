@@ -6,16 +6,20 @@ mod inspection_voice;
 mod return_place_voice;
 use locallore::{engine::Engine, host::creator_voice::WayfindingScene};
 
-fn spoken(raw: &str) -> Option<String> {
+fn spoken_with_minimum(raw: &str, words: usize) -> Option<String> {
     let parsed: Value = serde_json::from_str(raw).ok()?;
     let line = parsed["reply"]
         .as_str()?
         .trim()
         .trim_matches(['"', '“', '”']);
-    (line.split_whitespace().count() >= 4
+    (line.split_whitespace().count() >= words
         && line.len() <= 300
         && !line.chars().any(char::is_control))
     .then(|| line.to_owned())
+}
+
+fn spoken(raw: &str) -> Option<String> {
+    spoken_with_minimum(raw, 4)
 }
 
 fn ask_model(
@@ -43,8 +47,16 @@ fn utter(
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    utter_with_minimum(prompt, 4, generate)
+}
+
+fn utter_with_minimum(
+    prompt: String,
+    minimum: usize,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
     let schema = json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false});
-    spoken(
+    spoken_with_minimum(
         &generate(Generation {
             role: Role::Narrator,
             prompt,
@@ -52,6 +64,7 @@ fn utter(
             max_tokens: 94,
         })
         .ok()?,
+        minimum,
     )
 }
 
@@ -392,6 +405,27 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     let role = scene.division.as_ref()?;
+    // An immediate deictic question can refer to any completed job, even
+    // when it isn't the authored demonstration. Quote the scoped receipt;
+    // don't ask a second narrator to infer a new result or perform again.
+    if role.step == "perform" && role.helper == scene.speaker && role.speaker == scene.speaker
+        && super::opening_question::question_for_speaker(&scene.speaker, draft)
+            .is_some_and(|q| recent_action_question(&q.to_lowercase()))
+    {
+        let options = [format!("I said, “{}”", role.answer), format!("My words were “{}”", role.answer)];
+        let prompt = format!("As {} answer {} by recalling your own words. Select the account that fits your voice from {}.", scene.speaker, json!(draft), json!(options));
+        if let Some(line) = ask_model(prompt, "account", &[&options[0], &options[1]], 128, &mut generate)
+            .filter(|line| options.contains(line))
+        {
+            let label = "Ask what they heard";
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"step":"recall","source":role.source}});
+            let text = format!("Open scene: {wire}");
+            if check(&text, label, "Work account", Some(role.source)) {
+                return Some((text, label));
+            }
+        }
+    }
     if role.step == "choose"
         && role.choice.as_deref() == Some("accept")
         && role.speaker == scene.speaker
@@ -422,24 +456,28 @@ pub(super) fn follow_through(
             .and_then(|rest| rest.strip_suffix(" yet"))
             .is_some_and(|task| {
                 !task.is_empty()
-                    && role
-                        .answer
-                        .trim_end_matches(['.', '!'])
-                        .to_lowercase()
-                        .ends_with(&format!(" {task}"))
+                    && role.answer.trim_end_matches(['.', '!'])
+                        .to_lowercase().split(" while ").next()
+                        .is_some_and(|answer| answer.ends_with(&format!(" {task}")))
             });
         if hold || matches!(command, "not yet" | "hold off" | "wait a moment") {
-            let prompt = format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft));
-            if let Some(line) = utter(prompt, &mut generate).filter(|line| {
+            for prompt in [
+                format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft)),
+                String::from("Someone asks you to pause. Say you will wait for their signal in five to ten words. JSON reply."),
+            ] {
+                let Some(line) = utter_with_minimum(prompt, 2, &mut generate) else { continue; };
                 let l = line.to_lowercase().replace('’', "'");
-                (l.starts_with("i'll wait") || l.starts_with("i'll hold off"))
+                if ["i'll wait", "i will wait", "i'll hold off", "i will hold off"]
+                    .iter()
+                    .any(|prefix| l.starts_with(prefix))
                     && !l.contains("already")
-            }) {
-                let label = "Hold the question";
-                let wire = json!({"act":"respond","original":draft,"line":line});
-                let text = format!("Open scene: {wire}");
-                if check(&text, label, "Scene conversation", None) {
-                    return Some((text, label));
+                {
+                    let label = "Hold the question";
+                    let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+                    let text = format!("Open scene: {wire}");
+                    if check(&text, label, "Scene conversation", None) {
+                        return Some((text, label));
+                    }
                 }
             }
             return None;
@@ -455,12 +493,14 @@ pub(super) fn follow_through(
         ])
     } else {
         let task = scene.recipient_cue.as_ref()?;
-        ("perform","Role carried out",["Say what you did in your own voice.", "Use I followed by the past tense of the verb and its exact object."].map(|instruction|
-            format!("You are {}. You accepted this task and the player just gave you the go-ahead: {}. {instruction} One short sentence, no extra outcomes. JSON reply.", scene.speaker, json!(task))))
+        ("perform", "Role carried out", [
+            format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker),
+            format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply."),
+        ])
     };
     let mut alternative = None;
     for prompt in prompts {
-        let Some(line) = utter(prompt, &mut generate) else {
+        let Some(line) = utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate) else {
             continue;
         };
         if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {
@@ -817,6 +857,11 @@ fn question_subject<'a>(task: &'a str, name: &str) -> (&'a str, &'static str) {
     };
     (subject, opening)
 }
+fn recent_action_question(question: &str) -> bool {
+    let Some(rest) = question.strip_prefix("what did you ") else { return false; };
+    matches!(rest, "do" | "just do" | "do just now")
+}
+
 // Answer only from the latest agreement visible to this audience. A
 // proposal, a demonstration and a refusal have distinct sources.
 pub(super) fn signal_question(
@@ -836,14 +881,8 @@ pub(super) fn signal_question(
         .as_ref()
         .filter(|r| Engine::signal_choice(&r.helper_task));
     let lines = if let Some(r) = own.filter(|r| r.helper == scene.speaker) {
-        let past = matches!(
-            q.as_str(),
-            "what did you do"
-                | "what did you show me"
-                | "what did you just do"
-                | "what did you do just now"
-                | "what did you demonstrate"
-        ) || mentions
+        let past = recent_action_question(&q)
+            || matches!(q.as_str(), "what did you show me" | "what did you demonstrate") || mentions
             && q.contains("did you ")
             && (q.contains("show") || q.contains("use") || q.contains("demonstrate"));
         match r.step.as_str() {

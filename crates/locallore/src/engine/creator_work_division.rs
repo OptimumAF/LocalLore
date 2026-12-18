@@ -1666,7 +1666,13 @@ impl Engine {
             let same_verb = *completed == verb
                 || completed
                     .strip_suffix("ed")
-                    .is_some_and(|stem| stem == verb || stem == verb.trim_end_matches('e'))
+                    .is_some_and(|stem| {
+                        stem == verb || stem == verb.trim_end_matches('e')
+                            || stem.strip_prefix(verb.as_str()).is_some_and(|tail| {
+                                tail.len() == 1 && tail.as_bytes()[0].is_ascii_alphabetic() && !"aeiou".contains(tail)
+                                    && verb.ends_with(tail)
+                            })
+                    })
                 || matches!(
                     (completed.as_str(), verb.as_str()),
                     ("held", "hold")
@@ -1828,11 +1834,25 @@ impl Engine {
                 .eq_ignore_ascii_case(prefix)
                 .then(|| question[prefix.len()..].trim())
         })?;
+        // A carried question is speech. Courtesy belongs to the question,
+        // never to the action the recipient must agree to perform.
+        let task = task.strip_prefix("please ").unwrap_or(task).trim();
         let consent = normalized(&role.answer);
         let yes = consent.trim_end_matches(['.', '!']);
         let agreed = ["yes, i can ", "yes, i will ", "yes, i'll ", "yes, i'd ", "yes, i could "]
             .iter()
             .find_map(|prefix| yes.strip_prefix(prefix))?;
+        // Preserve the complete answer in history. A concurrent manner
+        // ("while keeping ...") can qualify a yes, but a contingent
+        // promise ("while you ...", "if ...") cannot authorize execution.
+        let agreed = match agreed.split_once(" while ") {
+            Some((core, manner))
+                if manner.split_whitespace().next().is_some_and(|w| w.ends_with("ing"))
+                    && !manner.contains([',', '.', ';', '!'])
+                    && !words(manner).any(|w| matches!(w.as_str(),
+                        "if" | "unless" | "until" | "and" | "or" | "not" | "never" | "without")) => core,
+            _ => agreed,
+        };
         // Agreement alone cannot commit a transfer, resource spend, travel
         // or a locked practical trial. Keep these under their own rules.
         if words(task).any(|w| {
@@ -1859,7 +1879,7 @@ impl Engine {
                 .split_whitespace()
                 .any(|s| matches!(s, "cue" | "signal" | "sign" | "nod" | "wave" | "warning" | "call"))
             || !task.eq_ignore_ascii_case(agreed)
-            || task.split_whitespace().count() < 2
+            || work_terms(task).is_empty()
             || Self::agreed_work_action(task) != task
             || words(task).any(|w| {
                 matches!(

@@ -1865,8 +1865,17 @@ function CreatorConversation({
             }
             if (traveling) setInvited([]);
             setSourceReturn(null);
-            // A vocative changes this turn's speaker. The next draft retains
-            // the audience the player selected before addressing someone by name.
+            // A name normally changes only one turn. When a companion
+            // handed over the floor and we privately asked the recipient
+            // for a decision, keep that conversation open for follow-ups.
+            const answered = !traveling && !listeners.length && newest?.id === request.turn &&
+                newest.listenerIds?.length === 1 && newest.actor.id !== actor.id &&
+                newest.listenerIds[0] === newest.actor.id &&
+                creatorActorHere(newest.actor, accepted.actor.placeId, accepted.scheduledActorPresence) &&
+                newest.creator?.gameplay?.some(({ division }) =>
+                    division?.step === "choose" && division.helper === actor.name &&
+                    division.speaker === newest.actor.name && division.recipient === newest.actor.name)
+                ? newest.actor : undefined;
             // An arriving companion just spoke to the player. Reply privately
             // to that person, unless a prepared handoff belongs at the destination.
             const arrival = traveling && !work.arrivalDraft && newest?.id === request.turn &&
@@ -1874,11 +1883,11 @@ function CreatorConversation({
             const replyTo = arrival?.id === actor.id && accepted.creator?.direction?.partners[actor.id]?.role === "visiting"
                 && creatorActorHere(arrival, accepted.actor.placeId, accepted.scheduledActorPresence)
                 ? arrival : accepted.actor;
-            const nextSpeaker = traveling ? replyTo : actor;
+            const nextSpeaker = traveling ? replyTo : answered ?? actor;
             setHistory({...accepted, actor: nextSpeaker});
             setSession(latest);
             const nextDraft =
-                traveling && draftKey.current
+                (traveling || answered) && draftKey.current
                     ? savedDraftFor(
                           nextSpeaker,
                           readLocalDraft(draftKey.current),

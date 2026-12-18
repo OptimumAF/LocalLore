@@ -709,6 +709,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { turn } else { fallback(Fallback::Stale) };
                 }
             }
+            if let Some((text, source)) = division::answer_record(&scene, &draft, |r| attempt.generate(r)) {
+                let label = "Ask what they heard";
+                let reading = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                if current() && host.creator_checked_dialogue_record(
+                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                ).is_some_and(|e| e.title == "Work account" && e.agreement == Some(source)) {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                    };
+                }
+            }
             let conversational = original.as_ref().is_some_and(|preview|
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
                     && !preview.witnessed_reply && preview.last_effect.is_none())

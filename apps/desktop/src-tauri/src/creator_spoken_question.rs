@@ -1994,7 +1994,7 @@ pub(super) fn answer_demonstration(
     motion: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (_, question) = draft.split_once(". ")?;
+    let (_, question) = draft.split_once('.')?;
     let prompt = format!("You are {}. {}. The visitor just demonstrated this movement: {}. Their question is {}. Answer it aloud in one short sentence. Explain how the gesture might work or suggest a change. No one else has acted.",scene.speaker,scene.own_persona,json!(motion),json!(question));
     let raw = generate(request(Role::Narrator, prompt,
         json!({"text":{"type":"string","minLength":8,"maxLength":155}}), &["text"])).ok()?;

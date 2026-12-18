@@ -287,6 +287,49 @@ impl Engine {
             .is_some_and(|(event, rest)| noun(event) && rest == object)
     }
 
+    /// Describe only the observed part of trying a speaker's suggestion.
+    /// No agreement, object state, or success follows from a demonstration.
+    pub fn suggested_movement(original: &str, suggestion: &str) -> Option<String> {
+        let motion = Self::demonstrated_part(original)?;
+        let subject = motion.split(" and ").next()?.to_lowercase();
+        let shared = suggestion.to_lowercase();
+        let matches_subject = shared.split(|c: char| !c.is_alphabetic())
+            .any(|term| term.len() > 3 && subject.split_whitespace().skip(1).any(|w| w == term)
+                && !matches!(term, "with" | "from" | "around" | "that" | "into" | "over" | "this" | "under"));
+        matches_subject.then(|| format!("you {motion}"))
+    }
+
+    fn demonstrated_part(original: &str) -> Option<&str> {
+        let (action, question) = original.trim().split_once('.')?;
+        let question = question.trim();
+        let motion = action.strip_prefix("I ").or_else(|| action.strip_prefix("i "))?;
+        if !question.ends_with('?') || question[..question.len()-1].contains(['.', '?', '!', ';', '\n'])
+            || !motion.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-'))
+        {
+            return None;
+        }
+        let lower = motion.to_lowercase();
+        let parts: Vec<_> = lower.split_whitespace().collect();
+        let [verb, rest @ ..] = parts.as_slice() else { return None };
+        if !matches!(*verb, "cup" | "spread" | "curl" | "shape" | "frame" | "fold" |
+            "loop" | "bend" | "turn" | "tilt" | "angle" | "guide" | "trace" | "point" | "mime" | "wave")
+            || !(2..=20).contains(&rest.len())
+            || rest.iter().any(|w| matches!(*w, "if" | "unless" | "not" | "when" | "once" |
+                "through" | "then" | "until" | "before" | "after" | "while" | "will" | "secretly" |
+                "hidden" | "locked" | "pretend" | "imagine" | "their" | "his" | "her" | "your"))
+        {
+            return None;
+        }
+        let words = rest.split(|w| *w == "and").next()?;
+        // A gap or opening describes the shape, not a second action.
+        let tail = &rest[words.len()..];
+        if !tail.is_empty() && !matches!(tail, ["and", "leave", "a", "gap", ..]
+            | ["and", "leave", "an", "opening", ..]) {
+            return None;
+        }
+        Some(motion)
+    }
+
     pub(crate) fn shared_personal_words(
         &self,
         audience: &BTreeSet<String>,
@@ -879,7 +922,11 @@ pub(in crate::engine) fn shown_pose(
             }
         }
     }
-    let candidate = Engine::recorded_pose(original, recipe)?;
+    let candidate = Engine::recorded_pose(original, recipe).or_else(|| {
+        // Only an explicit proposed pose reaches here. The witnessed words
+        // and protected resources are checked again at acceptance.
+        recipe.independent_motion().then(|| Engine::demonstrated_part(original).map(|s| format!("you {s}")))?
+    })?;
     (proposal.shown_pose.as_ref() == Some(&candidate)).then_some(candidate)
 }
 
@@ -1520,6 +1567,17 @@ pub(in crate::engine) fn accept(
         // A separate untyped beat must not grant a permission, adopt a job or speak for
         // a witness when the player is negotiating delivery of a particular account.
         return Err(Error::Rule);
+    }
+    if p.shown_pose.is_some()
+        && Engine::recorded_pose(&p.original, recipe).is_none()
+        && Engine::recorded_player_motion(&p.original, recipe).is_none()
+    {
+        let (_, who, suggestion) = engine.shared_personal_words(audience).ok_or(Error::Rule)?;
+        let motion = Engine::suggested_movement(&p.original, &suggestion).ok_or(Error::Rule)?;
+        let lower = motion.to_lowercase();
+        if actor.name != who || engine.state.items.keys().any(|item| lower.contains(&item.to_lowercase())) {
+            return Err(Error::Rule);
+        }
     }
     if p.shown_pose.is_some()
         && (!recipe.observed_action() || shown_pose(text, &p.original, recipe).is_none())

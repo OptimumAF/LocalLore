@@ -137,6 +137,9 @@ fn viewed_surface(question: &str) -> Option<&str> {
     });
     let surface = indirect_detail.or_else(|| {
         [
+            "what is on ",
+            "what’s on ",
+            "what's on ",
             "what can you read on ",
             "what can you see on ",
             "what do you see on ",
@@ -234,6 +237,11 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
         })
         .or(visible_medium)
         .or(knowledge.and_then(|(_, medium)| medium));
+    let side = depicted_on.and_then(|medium| {
+        let (face, rest) = medium.split_once(" of ")?;
+        matches!(face, "front" | "back").then_some((face, rest.strip_prefix("the ").unwrap_or(rest)))
+    });
+    let depicted_on = side.map(|(_,medium)|medium).or(depicted_on);
     let forms: &[&str] = if let Some((forms, _)) = knowledge {
         forms
     } else if visible_medium.is_some() {
@@ -295,6 +303,13 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
     let mut matches = opening_sentences(opening).filter_map(|line| {
         let before = previous.replace(line);
         if let Some(medium) = depicted_on {
+            if let Some((face, _)) = side {
+                let lower = line.to_lowercase();
+                if ![format!("on the {face} "),format!("on its {face} ")]
+                    .iter().any(|p|lower.contains(p)) {
+                    return None;
+                }
+            }
             let names_medium = |text: &str| {
                 let parts = tokens(medium).collect::<Vec<_>>();
                 !parts.is_empty()
@@ -617,8 +632,8 @@ fn sender_question(q: &str) -> bool {
     if matches!((words.next(),words.next()), (Some("what"), Some("did"|"has"|"have"))) {
         return words.take(6).any(|w| matches!(w, "leave"|"left"|"send"|"sent"|"deliver"|"delivered"|"bring"|"brought"|"drop"|"dropped"));
     }
-    let q = q.strip_prefix("do we know ").or_else(||q.strip_prefix("do you know ")).unwrap_or(q);
-    matches!(tokens(q).collect::<Vec<_>>().as_slice(),["who", "sent"|"left"|"delivered"|"brought"|"dropped", ..])
+    let q = ["do we know ", "do you know ", "can you tell "].iter().find_map(|p|q.strip_prefix(p)).unwrap_or(q);
+    matches!(tokens(q).collect::<Vec<_>>().as_slice(),["who", "sent"|"left"|"delivered"|"brought"|"dropped"|"slipped"|"slid", ..])
 }
 
 fn attributed_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
@@ -641,7 +656,7 @@ fn attributed_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAns
         let object=subject.join(" ");
         let route=opening_arrival(fact,&format!("how did {object} arrive here"))?;
         let object_in_question = tokens(question).any(|w|w==subject.last().unwrap());
-        if question.contains("who ") && !object_in_question && !question.ends_with(" it") {
+        if question.contains("who ") && !object_in_question && !tokens(question).any(|w|w=="it") {
             return None;
         }
         let item = fact.split_whitespace().take(subject.len()).collect::<Vec<_>>().join(" ");
@@ -932,6 +947,23 @@ pub(super) fn orientation<'a>(
                 format!("Right here — {}.", scene.here),
             ],
         });
+    }
+    if let Some(opening) = scene.opening_evidence.as_deref() {
+        // Speak only about the explicitly named side of an observed object.
+        // Do not turn an unknown front into a description of the back.
+        if viewed_surface(&question).is_some_and(|surface|surface.starts_with("back of ") || surface.starts_with("front of ")) {
+            let (fact, object) = opening_object(opening, &question)?;
+            return Some(OpeningAnswer {fact,options:[
+                format!("It shows {object}."),format!("{object}.")
+            ]});
+        }
+        if !scene.recent.is_empty() && sender_question(&question)
+            && scene.recent.iter().any(|line| {
+                let line = line.split_once(": ").map_or(line.as_str(), |(_, s)| s);
+                sender_question(&line.to_lowercase())
+            }) {
+            return attributed_arrival(opening, &question);
+        }
     }
     let quantity = question.strip_prefix("how many ")?;
     let object = [

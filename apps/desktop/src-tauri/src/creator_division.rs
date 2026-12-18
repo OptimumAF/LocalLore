@@ -1110,16 +1110,13 @@ pub(super) fn signal_question(
     })
 }
 
-/// A promise that has no later performance is not an eyewitness report.
-/// Only answer for the task the current audience actually heard accepted.
-// Short questions about the helper's part do not give the cue. The
-// engine has already filtered this agreement for the current audience.
+// Distinguish a short discussion of timing from doing the work.
 pub(super) fn discussion_of_duty(draft: &str) -> Option<bool> {
     let question = draft.to_lowercase().replace('’', "'");
     let tokens = question.split(|c: char| !c.is_alphabetic() && c != '\'')
         .filter(|w| !w.is_empty()).collect::<Vec<_>>();
-    let hypothetical = draft.contains('?') && tokens.iter().copied().any(|w| w == "if");
-    let pause = !draft.contains('?') && tokens.iter().copied().any(|w| matches!(w, "now" | "yet"))
+    let hypothetical = draft.contains('?') && tokens.contains(&"if") && tokens.contains(&"you");
+    let pause = !draft.contains('?') && tokens.contains(&"now") && !tokens.contains(&"yet")
         && tokens.iter().copied().any(|w| matches!(w, "don't" | "not"));
     ((hypothetical || pause) && tokens.len() <= 17
         && !draft.contains([';', '\n', '"', '“'])
@@ -1164,6 +1161,8 @@ fn remind_helper_task(
     }).unwrap_or_else(|| original.to_owned())
 }
 
+/// A promise that has no later performance is not an eyewitness report.
+/// Only answer for the task the current audience actually heard accepted.
 pub(super) fn pending_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -1243,13 +1242,16 @@ pub(super) fn pending_answer(
         let prompt = format!("Conversation so far: {}. Now I say {}. Is this about waiting or discussing your existing duty (duty), or changing subject or arrangement (other)?", json!(role), json!(draft));
         if ask_model(prompt, "subject", &["duty", "other"], 16, &mut generate).as_deref() == Some("duty") {
             let request = if pause {
-                "Respect the pause. Wait for the player to give the go-ahead. Do not do it now."
+                "I want you to wait. Tell me in first person whose cue you will wait for, before you begin."
             } else {
-                "Explain what you could learn or risk if you did that job. Keep this hypothetical."
+                "What could you find out if you did that now? Answer with a possibility about that specific task. You have not done it yet."
             };
-            let prompt = format!("You are {} at {}. {} Your unperformed task is {}. The player says {}. {request} Answer in character in one brief sentence. Do not claim a finding or describe completed work.", scene.speaker, scene.here, scene.disposition, json!(task), json!(draft));
+            let prompt = format!("You are {} at {}. You agreed to {}. I ask: {request} Only your spoken answer, one short sentence.", scene.speaker, scene.here, json!(task));
             let line = utter(prompt, &mut generate)?;
-            if line != Engine::work_completion_line(task, &role.helper) {
+            if !line.to_lowercase().contains("player")
+                && line != Engine::work_completion_line(task, &role.helper)
+                && (pause || shares_subject(&line, task))
+            {
                 return agreement_reply(draft, profile, &line, preview);
             }
         }

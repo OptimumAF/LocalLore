@@ -819,18 +819,23 @@ pub(super) fn continue_part(
         max_tokens: 16,
     }).ok()?;
     if serde_json::from_str::<Value>(&result).ok()?["topic"] != "story" { return None; }
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt: format!("Improvise the next beat for {role} in our little play. My action: {}. My question: {}? Answer with a specific new action by {role}, in third person, present tense. Name the character. Leave my next move to me. Under 22 words.", json!(lead), question.trim()),
-        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":158}},"required":["reply"]})),
-        max_tokens: 75,
-    }).ok()?;
-    let line = spoken_line(&raw, draft, scene)?;
-    let reply = named_parties::tokens(&line);
-    if reply.iter().any(|w| w == "i") || !reply.contains(&named_parties::tokens(role).pop()?) {
-        return None;
+    let name = named_parties::tokens(role).pop()?;
+    let ask = format!("Improvise the next beat for {role} in our little play. My action: {}. My question: {}? Answer with a specific new action by {role}, in third person, present tense. Name the character. Leave my next move to me. Under 22 words.", json!(lead), question.trim());
+    for prompt in [ask, format!("Story about {role}. {}. {}? Describe what the {name} does next in one short third-person sentence. Focus only on the {name}.", lead, question.trim())] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":158}},"required":["reply"]})),
+            max_tokens: 75,
+        }).ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+        let reply = named_parties::tokens(&line);
+        if !reply.iter().any(|w| matches!(w.as_str(), "i" | "my" | "me"))
+            && (reply.contains(&name) || reply.first().is_some_and(|w| w == "it")) {
+            return wire(draft, &line);
+        }
     }
-    wire(draft, &line)
+    None
 }
 
 // The player can step out of character to discuss the physical prop. Use

@@ -770,8 +770,8 @@ pub(super) fn played_as(setup: &str) -> Option<&str> {
 
 fn imagined_part(casting: &str) -> Option<&str> {
     played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
-        .filter(|role| role.split_whitespace().count() <= 6
-        && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')))
+        .filter(|role| (1..=6).contains(&role.split_whitespace().count())
+            && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')))
 }
 
 /// The host supplies only performances shared by the current audience.
@@ -809,11 +809,18 @@ fn recall_cast(
             max_tokens: 55,
         }).ok()?;
         let line = spoken_line(&raw, draft, scene)?;
+        // Allow "the" in a recollection of "a" role, but keep the
+        // identifying description and never strengthen it into a new act.
+        let description = part.split_once(' ').filter(|(article, _)| {
+            matches!(article.to_ascii_lowercase().as_str(), "a" | "an" | "the")
+        }).map_or(part, |(_, rest)| rest);
         let lower = line.to_lowercase();
-        if !lower.contains(&part.to_lowercase()) || lower.contains(" not ") || scene.assigns_self_as_other(&line) {
+        if !lower.contains(&description.to_lowercase()) || lower.contains(" not ") || scene.assigns_self_as_other(&line) {
             return None;
         }
-        return wire(draft, &line);
+        let mut letters = line.chars();
+        let initial = letters.next()?.to_uppercase();
+        return wire(draft, &format!("{initial}{}", letters.as_str()));
     }
     None
 }

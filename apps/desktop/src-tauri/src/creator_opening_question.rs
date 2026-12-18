@@ -834,6 +834,47 @@ pub(super) fn answer(
     Some((format!("Open scene: {wire}"), "Ask about the opening"))
 }
 
+// Direct orientation questions can arrive in the middle of a rehearsal.
+// Answer from the current room or a single count in its shared opening,
+// never by treating a previous motion as the answer or claiming inventory.
+pub(super) fn orientation<'a>(
+    scene: &'a WayfindingScene,
+    draft: &str,
+) -> Option<OpeningAnswer<'a>> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let place = question.trim_end_matches(" right now").trim_end_matches(" now");
+    if matches!(place, "where are we" | "where am i" | "what room are we in" | "where are we standing") {
+        return Some(OpeningAnswer {
+            fact: &scene.here,
+            options: [format!("We're at {}.", scene.here),format!("{}. We're here together.", scene.here)]
+        });
+    }
+    let quantity = question.strip_prefix("how many ")?;
+    let object = [" do we have"," are there"," were there"," can you see"," did we start with"]
+        .iter().find_map(|suffix| quantity.strip_suffix(suffix))?;
+    let noun = tokens(object).last()?;
+    if noun.len()<3 || tokens(object).count()>3 {return None;}
+    let mut matches = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|line| {
+        let lower = line.to_lowercase();
+        let words = tokens(&lower).collect::<Vec<_>>();
+        let pos = words.iter().position(|w| *w == noun)?;
+        let mut counts=words.iter().enumerate().filter(|(_,w)|
+            matches!(**w,"one"|"two"|"three"|"four"|"five"|"six"|"seven"|"eight"|"nine"|"ten"|"eleven"|"twelve") || w.parse::<u16>().is_ok());
+        let (start,_) = counts.next()?;
+        if counts.next().is_some() || start>=pos || pos-start>3
+            || !tokens(object).all(|w| words[start+1..=pos].contains(&w))
+            || words[start+1..pos].iter().any(|w|connective(w)||matches!(*w,"and"|"or"|"with"|"from"|"for"|"without"))
+            || words.iter().any(|w|matches!(*w,"no"|"not"|"never"|"if"|"only"|"maybe"|"about"|"than"|"least"|"almost"))
+        {return None;}
+        Some((line,words[start..=pos].join(" ")))
+    });
+    let (fact, count) = matches.next()?;
+    matches.next().is_none().then(||OpeningAnswer {
+        fact,
+        options:[format!("We started with {count}."), format!("At the start, there were {count}.")]
+    })
+}
+
 pub(super) fn scene_choices<'a>(
     scene: &'a WayfindingScene,
     draft: &str,

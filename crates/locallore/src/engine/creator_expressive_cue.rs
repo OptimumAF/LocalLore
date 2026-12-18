@@ -669,7 +669,11 @@ impl Engine {
                     !matches!(g.kind, CreatorGameplayKind::Lead)
                         || matches!(g.title.as_str(), DISCUSSION | "Discussed staging")
                 })
-                || !aside(intent.original_input()?)
+                || !(fx
+                    .gameplay
+                    .iter()
+                    .any(|g| g.title == "Discussion only" && g.agreement.is_some())
+                    || aside(intent.original_input()?))
             {
                 return None;
             }
@@ -765,7 +769,22 @@ impl Engine {
         ) {
             return Some(cue(CueReply::Discuss, motion));
         }
-        if let Some(action) = attempt(lower, &motion) {
+        let action_text = if interrupted {
+            [
+                "anyway, ",
+                "all right, ",
+                "okay, ",
+                "ok, ",
+                "back to it. ",
+                "back to the gesture. ",
+            ]
+            .iter()
+            .find_map(|prefix| lower.strip_prefix(prefix))
+            .unwrap_or(lower)
+        } else {
+            lower
+        };
+        if let Some(action) = attempt(action_text, &motion) {
             return Some(cue(CueReply::Attempt(basis, previous.original), action));
         }
         if lower.ends_with('?')

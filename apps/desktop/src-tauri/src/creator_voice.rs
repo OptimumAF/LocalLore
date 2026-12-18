@@ -668,6 +668,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if let Some(answer) = opening_question::orientation(&scene, &draft) {
+                if let Ok(line) = answer.speak(&scene.speaker, &draft, |r| attempt.generate(r)) {
+                    let label = "Ask about the scene";
+                    let wire = json!({"act":"respond","basis":answer.fact,"line":line,"original":draft});
+                    let text = format!("Open scene: {wire}");
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session,&scope,revision,&speaker,&listeners,&text,Some(interpretation)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                        };
+                    }
+                }
+            }
             if let Some(cue) = scene.expressive_cue.as_ref().filter(|c| c.recalled.is_some() || matches!(c.reply,locallore::engine::CueReply::Attempt(..)) || original.as_ref()
                 .is_none_or(|p| !p.runs_trial && !p.practical))
             {

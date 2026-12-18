@@ -1215,10 +1215,12 @@ pub(super) fn pending_answer(
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
     if Engine::pauses_agreed_task(role, draft) {
-        let prompt = format!("Speak as {}. {} Your friend said {}. You are still responsible for {} but have been asked to wait. Acknowledge the delay in your own words. Mention waiting for their cue. One short sentence. No other action.", scene.speaker, scene.disposition, json!(draft), json!(task));
+        // The player vetoed immediate execution. Repeating the name of
+        // the deed in the prompt led the narrator to perform it instead.
+        let prompt = format!("Speak as {} at {}. Your friend wants more time before you start. Reassure them in the first person that you will wait for their cue. One sentence under twelve words.", scene.speaker, scene.here);
         let line = utter(prompt, &mut generate)?;
         let reply = line.to_lowercase().replace('’', "'");
-        if !reply.contains("wait") && !reply.contains("hold off") && !reply.contains("until") {
+        if !reply.contains("wait") && !reply.contains("hold off") {
             return None;
         }
         let label = "Pause the agreed work";

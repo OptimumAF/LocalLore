@@ -713,7 +713,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            if scene.division.is_some() && division::discussion_of_duty(&draft).is_some() {
+            if scene.division.as_ref().is_some_and(|role| {
+                division::discussion_of_duty(&draft).is_some()
+                    || locallore::engine::Engine::pauses_agreed_task(role, &draft)
+            }) {
                 if let Some(answer) = division::pending_answer(&scene, &draft, &profile,
                     |r| attempt.generate(r), |text,label| {
                         let reading = locallore::contracts::DialogueInterpretation {

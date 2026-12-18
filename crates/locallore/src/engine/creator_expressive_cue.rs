@@ -555,12 +555,136 @@ fn movement_from(wire: &str) -> Option<ExpressiveCue> {
     })
 }
 
+// A question can interrupt rehearsal without replacing it. Only step past
+// informational dialogue heard in this conversation. A new action, offer,
+// refusal, change of speaker, or audience expansion cuts the link.
+fn aside(original: &str) -> bool {
+    let text = original.trim().to_lowercase().replace('’', "'");
+    let Some(question) = text.strip_suffix('?') else {
+        return false;
+    };
+    if question.contains(['.', '!', '?', ';', '\n']) {
+        return false;
+    }
+    let mut words = tokens(question);
+    if words.clone().any(|w| {
+        matches!(
+            w,
+            "instead"
+                | "never"
+                | "rather"
+                | "cancel"
+                | "forget"
+                | "stop"
+                | "abandon"
+                | "drop"
+                | "quit"
+                | "refuse"
+                | "promise"
+                | "agree"
+                | "try"
+                | "plan"
+                | "suppose"
+                | "imagine"
+                | "if"
+                | "should"
+                | "could"
+                | "would"
+                | "shall"
+                | "let"
+        )
+    }) {
+        return false;
+    }
+    words.any(|w| {
+        matches!(
+            w,
+            "who"
+                | "whose"
+                | "what"
+                | "where"
+                | "why"
+                | "when"
+                | "which"
+                | "how"
+                | "is"
+                | "are"
+                | "does"
+                | "did"
+                | "has"
+                | "have"
+                | "was"
+                | "were"
+        )
+    })
+}
+
+impl Engine {
+    fn interrupted_proposal(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+    ) -> Option<(u64, Proposed)> {
+        let here = &self.state.actors.get(speaker)?.location;
+        let scenes = &self.state.creator.as_ref()?.open_scenes;
+        // Bound lookup by the same shared window as conversational recall.
+        for receipt in self.receipts().iter().rev().take(6) {
+            let intent = &receipt.request().intent;
+            let (wire, who, heard) = intent.addressed_dialogue()?;
+            if who != speaker || !audience.is_subset(heard) {
+                return None;
+            }
+            let mut events = receipt
+                .events()
+                .iter()
+                .filter(|e| matches!(e.outcome(), Effect::CreatorDialogue(_)));
+            let event = events.next()?;
+            if events.next().is_some()
+                || !event.witnesses().contains(&self.seed.player)
+                || !audience.is_subset(event.witnesses())
+            {
+                return None;
+            }
+            let Effect::CreatorDialogue(fx) = event.outcome() else {
+                return None;
+            };
+            if fx.gameplay.iter().any(|g| g.title == PROPOSAL) {
+                let beat = scenes.iter().find(|beat| beat.source == event.sequence())?;
+                if &beat.location != here
+                    || beat.speaker != speaker
+                    || !audience.is_subset(&beat.audience)
+                {
+                    return None;
+                }
+                return Some((beat.source, parse(wire).ok()?));
+            }
+            if fx.practical
+                || fx.comparison
+                || fx.checked_action.is_some()
+                || fx.ending.is_some()
+                || !fx.stats.is_empty()
+                || !fx.scenes.is_empty()
+                || fx.input_kind != Some(CreatorInputKind::Dialogue)
+                || fx.gameplay.iter().any(|g| {
+                    !matches!(g.kind, CreatorGameplayKind::Lead)
+                        || matches!(g.title.as_str(), DISCUSSION | "Discussed staging")
+                })
+                || !aside(intent.original_input()?)
+            {
+                return None;
+            }
+        }
+        None
+    }
+}
+
 impl Engine {
     fn rehearsal(
         &self,
         speaker: &str,
         audience: &BTreeSet<String>,
         lower: &str,
+        interrupted: bool,
     ) -> Option<ExpressiveCue> {
         let cue = |reply, motion| ExpressiveCue {
             reply,
@@ -581,43 +705,49 @@ impl Engine {
         if let Some(motion) = idea(lower) {
             return Some(cue(CueReply::Explore, motion));
         }
-        let beat = self.state.creator.as_ref()?.open_scenes.last()?;
-        if beat.speaker != speaker
-            || beat.location != self.state.actors.get(speaker)?.location
-            || !audience.is_subset(&beat.audience)
-        {
-            return None;
-        }
-        // A check that we only discussed the gesture can point back to
-        // the proposal. A refusal or an unrelated exchange ends the offer.
-        let mut basis = beat.source;
-        let mut recent = self.receipts().iter().rev();
-        let wire = loop {
-            let receipt = recent.next()?;
-            let event = receipt.events().iter().find(|e| {
-                e.sequence() == basis
-                    && audience.is_subset(e.witnesses())
-                    && e.witnesses().contains(&self.seed.player)
-            })?;
-            let Effect::CreatorDialogue(fx) = event.outcome() else {
+        let (basis, previous) = if interrupted {
+            self.interrupted_proposal(speaker, audience)?
+        } else {
+            let beat = self.state.creator.as_ref()?.open_scenes.last()?;
+            if beat.speaker != speaker
+                || beat.location != self.state.actors.get(speaker)?.location
+                || !audience.is_subset(&beat.audience)
+            {
                 return None;
+            }
+            // A check that we only discussed the gesture can point back to
+            // the proposal. Preserve the original single-exchange rule on replay.
+            let mut basis = beat.source;
+            let mut recent = self.receipts().iter().rev();
+            let wire = loop {
+                let receipt = recent.next()?;
+                let event = receipt.events().iter().find(|e| {
+                    e.sequence() == basis
+                        && audience.is_subset(e.witnesses())
+                        && e.witnesses().contains(&self.seed.player)
+                })?;
+                let Effect::CreatorDialogue(fx) = event.outcome() else {
+                    return None;
+                };
+                if fx.gameplay.iter().any(|g| g.title == PROPOSAL) {
+                    break receipt.request().intent.addressed_dialogue()?.0;
+                }
+                if basis != beat.source {
+                    return None;
+                }
+                basis = fx
+                    .gameplay
+                    .iter()
+                    .find(|g| g.title == "Discussion only")?
+                    .agreement?;
+                if basis >= beat.source {
+                    return None;
+                }
             };
-            if fx.gameplay.iter().any(|g| g.title == PROPOSAL) {
-                break receipt.request().intent.addressed_dialogue()?.0;
-            }
-            if basis != beat.source {
-                return None;
-            }
-            basis = fx
-                .gameplay
-                .iter()
-                .find(|g| g.title == "Discussion only")?
-                .agreement?;
-            if basis >= beat.source {
-                return None;
-            }
+            let previous = parse(wire).ok()?;
+
+            (basis, previous)
         };
-        let previous = parse(wire).ok()?;
         let motion = previous.expressive_cue?;
         if matches!(
             lower
@@ -796,7 +926,7 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Option<ExpressiveCue> {
-        self.resolve_cue(speaker, audience, draft, true)
+        self.resolve_cue(speaker, audience, draft, true, true)
     }
 
     fn resolve_cue(
@@ -805,6 +935,7 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
         rehearsal: bool,
+        interrupted: bool,
     ) -> Option<ExpressiveCue> {
         if !audience.contains(speaker)
             || self.state.actors.get(speaker)?.location
@@ -814,7 +945,7 @@ impl Engine {
         }
         let lower = draft.trim().to_lowercase().replace('’', "'");
         if rehearsal {
-            if let Some(cue) = self.rehearsal(speaker, audience, &lower) {
+            if let Some(cue) = self.rehearsal(speaker, audience, &lower, interrupted) {
                 return Some(cue);
             }
             if tokens(&lower).any(|w| matches!(w, "yesterday" | "tomorrow"))
@@ -1150,6 +1281,8 @@ struct Wire {
     // Unmarked receipts retain the earlier interpretation during replay.
     #[serde(default)]
     rehearsal: bool,
+    #[serde(default)]
+    interrupted: bool,
     original: String,
     line: String,
 }
@@ -1166,7 +1299,7 @@ pub(super) fn accept(
     let p: Wire = serde_json::from_str(text.strip_prefix(PREFIX).ok_or(Error::Rule)?)
         .map_err(|_| Error::Rule)?;
     let cue = engine
-        .resolve_cue(speaker, audience, &p.original, p.rehearsal)
+        .resolve_cue(speaker, audience, &p.original, p.rehearsal, p.interrupted)
         .ok_or(Error::Rule)?;
     let line = p.line.trim();
     if p.act != Act::Respond

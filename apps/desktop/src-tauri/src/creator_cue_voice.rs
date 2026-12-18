@@ -560,7 +560,7 @@ pub(super) fn respond(
     let respond = |line: &str| {
         format!(
             "Open scene: {}",
-            json!({"act":"respond","rehearsal":true,"expressive_cue":cue.motion,"original":draft,"line":line})
+            json!({"act":"respond","rehearsal":true,"interrupted":true,"expressive_cue":cue.motion,"original":draft,"line":line})
         )
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());

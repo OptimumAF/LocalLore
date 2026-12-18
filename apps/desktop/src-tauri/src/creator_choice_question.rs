@@ -761,16 +761,14 @@ pub(super) fn answer(
         let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref())?;
         let words = setting.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty())
             .map(str::to_lowercase).collect::<Vec<_>>();
-        // Attributes can be separated by an omitted modifier. Keep the
-        // head noun even when the player abbreviates the description.
-        let mut name = Vec::new();
-        for term in rest[..end].iter().take(4) {
-            if term.len() < 3 || !words.iter().any(|w| w == term) {
-                break;
-            }
-            name.push(*term);
-        }
-        (!name.is_empty()).then(|| name.join(" "))
+        // Stop before a relative clause ("the card we found"). Matching
+        // only an adjective could imply a different object was present.
+        let name = rest[..end].iter().take_while(|w| {
+            !matches!(**w, "i" | "we" | "they" | "you" | "she" | "he" | "which" | "that")
+        }).copied().collect::<Vec<_>>();
+        let mut remaining = words.iter();
+        (!name.is_empty() && name.iter().all(|term| remaining.any(|word| word == term)))
+            .then(|| name.join(" "))
     });
     let advice = single && (subject.is_some()
         || how.is_some_and(|tail| matches!(tail.first(), Some(&"we" | &"i")))

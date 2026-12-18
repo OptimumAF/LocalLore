@@ -699,6 +699,22 @@ fn sender_question(q: &str) -> bool {
     )
 }
 
+// A short reference can omit an adjective while retaining the path and
+// destination. Every stated word must still occur in order.
+fn names_route(question: &str, evidence: &str) -> bool {
+    let Some((_, route)) = question.split_once(" it ") else {
+        return false;
+    };
+    let mut seen = tokens(evidence);
+    tokens(route).count() >= 2
+        && tokens(route).last().is_some_and(|last| {
+            tokens(evidence)
+                .last()
+                .is_some_and(|end| end.eq_ignore_ascii_case(last))
+        })
+        && tokens(route).all(|term| seen.any(|word| word.eq_ignore_ascii_case(term)))
+}
+
 fn attributed_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
     if !sender_question(question)
         || tokens(question).any(|w| {
@@ -752,7 +768,7 @@ fn attributed_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAns
     if question.contains("who ")
         && !tokens(question).any(|word| word == object)
         && !question.ends_with(" it")
-        && !question.ends_with(&format!(" it {}", path.to_lowercase()))
+        && !names_route(question, path)
     {
         return None;
     }
@@ -841,61 +857,11 @@ impl OpeningAnswer<'_> {
             .iter()
             .any(|w| lower.contains(w))
                 || !tokens(&lower).any(|w| matches!(w, "who" | "sender" | "whose" | "source"))
-                || tokens(&lower).any(|word| {
-                    !matches!(
-                        word,
-                        "i" | "m"
-                            | "do"
-                            | "don"
-                            | "t"
-                            | "not"
-                            | "know"
-                            | "who"
-                            | "whose"
-                            | "the"
-                            | "sender"
-                            | "source"
-                            | "of"
-                            | "this"
-                            | "that"
-                            | "it"
-                            | "is"
-                            | "was"
-                            | "has"
-                            | "had"
-                            | "itself"
-                            | "they"
-                            | "were"
-                            | "am"
-                            | "can"
-                            | "cannot"
-                            | "tell"
-                            | "sure"
-                            | "certain"
-                            | "unsure"
-                            | "could"
-                            | "couldn"
-                            | "didn"
-                            | "see"
-                            | "have"
-                            | "no"
-                            | "idea"
-                            | "sent"
-                            | "delivered"
-                            | "brought"
-                            | "left"
-                            | "dropped"
-                            | "slipped"
-                            | "slid"
-                            | "here"
-                            | "to"
-                            | "me"
-                            | "us"
-                            | "you"
-                            | "exactly"
-                            | "really"
-                            | "actually"
-                    ) && !tokens(visible).any(|seen| seen.eq_ignore_ascii_case(word))
+                || lower.contains([',', ';'])
+                || tokens(&lower).any(|word| matches!(word, "but" | "although" | "because" | "probably" | "maybe"))
+                || tokens(line).skip(1).any(|word| {
+                    word.chars().next().is_some_and(char::is_uppercase)
+                        && !tokens(visible).any(|seen| seen.eq_ignore_ascii_case(word))
                 })
             {
                 return Err(Fallback::WordingRejected);
@@ -1101,16 +1067,7 @@ pub(super) fn orientation<'a>(
                 let line = line.split_once(": ").map_or(line.as_str(), |(_, s)| s);
                 sender_question(&line.to_lowercase())
             });
-            if linked
-                || question.split_once(" it ").is_some_and(|(_, path)| {
-                    path.split_whitespace().count() >= 2
-                        && answer
-                            .fact
-                            .to_lowercase()
-                            .trim_end_matches('.')
-                            .ends_with(path)
-                })
-            {
+            if linked || names_route(&question, answer.fact) {
                 return Some(answer);
             }
         }

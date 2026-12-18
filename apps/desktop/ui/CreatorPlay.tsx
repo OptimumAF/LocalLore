@@ -5,6 +5,7 @@ import {
     ReaderTimeline,
 } from "./ReaderConnections";
 import { CastDirectory } from "./CastDirectory";
+import { CreatorHistoryRecord } from "./CreatorHistoryRecord";
 import { CharacterStatus } from "./CharacterStatus";
 import {
     useEffect,
@@ -2791,11 +2792,20 @@ function CreatorConversation({
                         />
                     )}
                     {sheet === "timeline" && (
-                        <ReaderTimeline
-                            scope={{ story: title.scope.story, branch }}
-                            history={history}
-                            onOpen={openExchange}
-                        />
+                        <>
+                            {history && history.earlier > 0 && session && !composerLocked && (
+                                <CreatorHistoryRecord
+                                    key={JSON.stringify([session.session, session.scope, session.revision, history.playerId])}
+                                    session={session}
+                                    playerId={history.playerId}
+                                />
+                            )}
+                            <ReaderTimeline
+                                scope={{ story: title.scope.story, branch }}
+                                history={history}
+                                onOpen={openExchange}
+                            />
+                        </>
                     )}
                     {sheet === "inventory" && (
                         <ReaderInventory

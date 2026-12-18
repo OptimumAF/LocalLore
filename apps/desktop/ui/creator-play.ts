@@ -234,7 +234,10 @@ export type CreatorExchange = {
     interpretation?: CreatorInputOrigin;
     creator?: CreatorDialogueEffects;
 };
-export function playerWords(exchange: CreatorExchange) {
+export function playerWords(
+    exchange: Pick<CreatorExchange, "input" | "interpretation">,
+    unavailable = "Open the exchange to review this turn.",
+) {
     if (exchange.interpretation?.original) return exchange.interpretation.original;
     if (!exchange.input.startsWith("Open scene: {")) return exchange.input;
     try {
@@ -243,7 +246,7 @@ export function playerWords(exchange: CreatorExchange) {
     } catch {
         // Earlier records may not contain a recoverable player quotation.
     }
-    return "Open the exchange to review this turn.";
+    return unavailable;
 }
 
 export type CreatorSession = {
@@ -927,6 +930,40 @@ export async function readCreatorHistory(
         scheduledActorPresence,
         creator,
     };
+}
+
+/** The existing bounded Query2 history view applies player and branch visibility
+ * before filtering its serialized rows. Select recorded messages only; the
+ * fixed presentation window and its voice reconstruction remain independent. */
+export async function readCreatorRecordPage(
+    session: CreatorSession,
+    playerId: string,
+    cursor: string | null,
+) {
+    const query: InspectionQueryV2 = {
+        version: 2,
+        scope: session.scope,
+        expected_head: session.revision,
+        at_revision: null,
+        observer: { kind: "player" },
+        view: "history",
+        cursor,
+        limit: 12,
+        search: '"kind":"scoped_message"',
+    };
+    const page = checkedPageV2(
+        await creatorHost.call({
+            op: "inspection_query",
+            session: session.session,
+            query,
+        }),
+        query,
+        playerId,
+    );
+    const rows = page.rows.filter(row => row.kind === "scoped_message");
+    if (rows.length !== page.rows.length)
+        throw new Error("Unexpected story record row.");
+    return { rows, total: page.total, next: page.next_cursor };
 }
 
 export async function readCreatorKnowledge(

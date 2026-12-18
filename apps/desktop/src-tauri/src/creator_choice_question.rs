@@ -839,28 +839,33 @@ pub(super) fn answer(
                 ("Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned(), false)
             } else {
                 let recent = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
-                // Keep adjacent evidence (e.g. what is on the reverse)
-                // even if the subject isn't repeated in that sentence.
+                // The next sentence may supply the most useful detail without
+                // naming its subject again. Keep it with the matched sentence.
                 let opening = setting.split('“').next().unwrap_or_default().trim();
-                let context = if !opening.is_empty() && opening.chars().count() <= 520
-                    && opening.contains(relevant.trim().split_inclusive(['.', '!', '?']).next()?)
+                let context = if opening.chars().count() <= 520
+                    && relevant.trim().split_inclusive(['.', '!', '?'])
+                        .all(|sentence| opening.contains(sentence.trim()))
                 {
                     opening
                 } else {
                     relevant.trim()
                 };
-                (format!("Scene: {}. Recent conversation: {}.", json!(context), json!(recent)), true)
+                let mut focus = format!("Visible scene: {}.", json!(context));
+                if !recent.is_empty() {
+                    focus.push_str(&format!(" Recent conversation: {}.", json!(recent)));
+                }
+                (focus, true)
             }
         };
         let prompt = if !grounded {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} The player asks: {}. Use what is already here. Suggest a practical way to help with this object and explain what to check. Give one step they can try now.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {}. {} {} I ask you {}. Name one specific action I can take with what's in front of us, in under 15 words.", scene.speaker,scene.own_persona,focus,json!(draft))
         };
         let pattern = if !grounded {
             r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
         } else {
-            r"^(Let |Have |Show |Try |Use |I'd |Could |What if |We could |You could |Would you |I need |I prefer |I wouldn't )[A-Za-z][^.!?\n]{6,175}[.!?]$"
+            r"^[A-Za-z][^.!?\n]{17,170}[.]$"
         };
         let raw = generate(Generation {
             role: Role::Narrator,

@@ -831,12 +831,12 @@ pub(super) fn answer(
         let prompt = if alternatives.is_some() {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} Your friend asks: {}. Reply aloud with a concrete idea. Mention the object by name and how to use it in your scene. Give one practical example.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {} at {}. {} {} The player asks: {}. Give them one specific action to try, using the object in the question. Say exactly what to do with it in a single short sentence.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
         };
         let pattern = if alternatives.is_some() {
             r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
         } else {
-            r"^[A-Za-z][^.!?\n]{9,138}[.!?]$"
+            r"^(Let |Have |Ask |Try |I'd |Could |What if |We could |Would you |I need |I prefer |I wouldn't )[A-Za-z][^.!?\n]{6,116}[.!?]$"
         };
         let raw = generate(Generation {
             role: Role::Narrator,

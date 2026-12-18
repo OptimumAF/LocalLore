@@ -1105,6 +1105,16 @@ fn improvise(
         played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
     }).flatten().filter(|role| role.split_whitespace().count() <= 6
         && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')));
+    // Determine whether the player wants any line, or gave the performer
+    // further directions. Keep the complete cue if classification is uncertain.
+    let free_line = part.is_some() && generate(Generation {
+        role: Role::Director,
+        prompt: format!("This is a cue for an imaginary speaker: {}. Choose free if asked for any line in character. Choose specific if given a topic, an addressee, a question to answer or something to accomplish.", json!(request)),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"cue":{"enum":["specific","free"]}},"required":["cue"]})),
+        max_tokens: 20,
+    }).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .is_some_and(|v| v["cue"] == "free");
     let giving_voice = staged || question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
     // A direction assigning a part to someone else benefits from a narrator.
@@ -1237,13 +1247,15 @@ fn improvise(
             (format!("{} Tell one short funny incident about the {}. Keep its unusual trait and show how it copes. Start with its action.",json!(draft),subject),fixed.as_str())
         } else if staged {
             let task = if let Some(role) = part {
-                if retry {
-                    format!("In a play you are {role}. Tell us about your worst day. One line of dialogue only.")
-                } else {
+                if free_line && !retry {
                     format!("You are {role}. Speak in first person. In one vivid sentence explain what you want most in life. Say eight to fifteen words.")
+                } else if retry {
+                    format!("You are {role}. Perform this direction: {}. Just your dialogue. Tell us what you need or fear with an image from your world.", json!(request))
+                } else {
+                    format!("Acting cue: {} You are {role}. Speak in first person. In one vivid sentence express what you want in this moment. Say eight to fifteen words.", json!(format!("{request}?")))
                 }
             } else if retry {
-                format!("What would this character say on stage? {} Speak one sentence directly from inside the part. Tell us what you want using one detail about yourself.", json!(casting))
+                format!("What would this character say on stage? {} Speak one sentence directly from inside the part. Tell us what you want using one detail about yourself.", json!(draft))
             } else {
                 prompt.clone()
             };

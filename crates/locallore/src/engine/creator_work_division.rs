@@ -79,11 +79,13 @@ pub(super) struct Reading {
     reference_from: Option<u64>,
     #[serde(default)]
     records_player_motion: bool,
+    #[serde(default)]
+    paired_gesture: bool,
 }
 
 impl Reading {
     pub(super) fn records_player_motion(&self) -> bool {
-        self.records_player_motion && self.observation.is_some()
+        self.paired_gesture || self.records_player_motion && self.observation.is_some()
     }
 }
 
@@ -1449,6 +1451,8 @@ impl Engine {
             {
                 return false;
             }
+            // Politeness can qualify the cue itself as well as the action.
+            let clause = if explicit { clause.strip_prefix("please ").unwrap_or(clause) } else { clause };
             let instruction = [
                 "go ahead",
                 "your turn",
@@ -5681,6 +5685,7 @@ pub(in crate::engine) fn raw_recall(
         reference_trial: None,
         reference_from: None,
         records_player_motion: false,
+        paired_gesture: false,
         helper_task: None,
         player_task: None,
         recipient: None,
@@ -5945,7 +5950,7 @@ pub(super) fn accept(
         return Err(Error::Rule);
     }
     if r.observation.is_some() && (r.step != "perform" || r.source.is_none())
-        || r.records_player_motion && !r.records_player_motion()
+        || r.records_player_motion && r.observation.is_none()
         || r.observation_prompt && (r.step != "perform" || r.observation.is_some())
         || r.helper_observation
             && (r.step != "perform" || r.observation_prompt || r.observation.is_some())
@@ -6674,6 +6679,19 @@ pub(super) fn accept(
             source,
             Some(reference.proposed_at),
         );
+    }
+    if r.paired_gesture {
+        if r.source.is_some() || !matches!(r.step.as_str(), "accept" | "decline" | "counter") {
+            return Err(Error::Rule);
+        }
+        // Recompute this from the original turn and actual audience. The
+        // agreement cannot turn a proposal or a recollection into a deed.
+        let cue = engine.expressive_cue(speaker, audience, original)
+            .filter(|c| c.reply == CueReply::React && c.recalled.is_none() && c.stage.is_none())
+            .ok_or(Error::Rule)?;
+        turn.input_kind = CreatorInputKind::Mixed;
+        turn.record(CreatorGameplayKind::Performed, "Expressive gesture", &format!("You {}.", cue.motion), source, None);
+        turn.effects.last_mut().ok_or(Error::Rule)?.demonstration = Some(format!("you {}", cue.motion));
     }
     turn.record(kind, title, &description, source, r.source);
     turn.effects.last_mut().ok_or(Error::Rule)?.division = Some(rec.clone());

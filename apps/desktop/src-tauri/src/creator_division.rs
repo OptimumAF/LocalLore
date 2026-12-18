@@ -149,18 +149,38 @@ pub(super) fn spoken_work_counteroffer(draft: &str, line: &str) -> Option<Value>
         .then(|| json!({"step":"counter","helper_task":helper,"player_task":player}))
 }
 
+fn addressed(clause: &str) -> Option<&'static str> {
+    let lower = clause.to_ascii_lowercase();
+    ["could you ", "would you ", "can you ", "will you "]
+        .into_iter()
+        .find(|prefix| lower.starts_with(prefix))
+}
+
+/// A first-person action can accompany a request. Keep the two spans
+/// verbatim. This proposes no physical effect: the engine independently
+/// checks the demonstration on the full, original input.
+pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
+    let (action, question) = draft.trim().strip_suffix('?')?.split_once(['.', '!', ';', '\n'])?;
+    let question = question.trim();
+    if question.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) {
+        return None;
+    }
+    let request = question.get(addressed(question)?.len()..)?.trim();
+    // A courtesy suffix describes the beneficiary, not the job. The
+    // original, including the beneficiary, remains on the exchange.
+    let request = request.strip_suffix(" for me")
+        .filter(|task| task.split_whitespace().count() >= 2)
+        .unwrap_or(request);
+    let player = action.strip_prefix("I ").or_else(|| action.strip_prefix("i "))?;
+    Some((exact(draft, request)?, exact(draft, player)?))
+}
+
 /// A prospective addressed question and the player's own following commitment
 /// form two independent clauses. Preserve the whole positive job and the
 /// player's conditions, rather than copying the superseded alternative.
 fn sequential_roles(draft: &str) -> Option<(&str, &str)> {
     let (question, commitment) = draft.trim().split_once('?')?;
     let question = question.trim();
-    let addressed = |clause: &str| {
-        let lower = clause.to_ascii_lowercase();
-        ["could you ", "would you ", "can you ", "will you "]
-            .into_iter()
-            .find(|prefix| lower.starts_with(prefix))
-    };
     let question = if addressed(question).is_some() {
         question
     } else {
@@ -213,7 +233,8 @@ fn terms(
     {
         return None;
     }
-    let sequential = sequential_roles(draft);
+    let action_first = action_and_request(draft);
+    let sequential = sequential_roles(draft).or(action_first);
     let low = draft.to_ascii_lowercase();
     let boundaries = [
         " while i",
@@ -279,9 +300,22 @@ fn terms(
     // whether this is a proposal, without asking it to retype both
     // sides, swap pronouns or shorten a timing condition.
     let v: Value = if let Some((helper, player)) = sequential {
-        let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player));
-        if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
-            return None;
+        if action_first.is_some() {
+            // Classify the request separately: the preceding action is
+            // evidence about the player and can swamp a short question.
+            // Normalize the modal only here, never in the saved utterance.
+            if helper.split_whitespace().any(|word| word.eq_ignore_ascii_case("if")) {
+                return None;
+            }
+            let prompt = format!(r#"In "Could you {helper}?", what response does the speaker want? Choose action for asking a person to take on a task, answer for information or an opinion."#);
+            if ask_model(prompt, "intent", &["action", "answer"], 14, generate)? != "action" {
+                return None;
+            }
+        } else {
+            let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player));
+            if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
+                return None;
+            }
         }
         Value::Null
     } else {
@@ -2406,7 +2440,7 @@ pub(super) fn interpret(
                 .as_deref()
                 .is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line))
     });
-    let sequential = sequential_roles(draft).is_some();
+    let sequential = sequential_roles(draft).is_some() || action_and_request(draft).is_some();
     let proposal =
         if sequential {
             Some(terms(draft, &scene.speaker, &mut generate)?)
@@ -2754,6 +2788,11 @@ pub(super) fn interpret(
             _ => line,
         };
         let mut wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+        if action_and_request(draft).is_some() && scene.expressive_cue.as_ref().is_some_and(|cue|
+            cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none())
+            && proposal.is_some() {
+            data["paired_gesture"] = json!(true);
+        }
         if !plain {
             data["step"] = json!(stage);
             if stage == "accept" {

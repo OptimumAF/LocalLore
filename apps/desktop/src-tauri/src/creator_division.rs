@@ -412,15 +412,26 @@ pub(super) fn follow_through(
         && role.choice.as_deref().is_some_and(|choice| choice != "accept")
         && role.speaker == scene.speaker
         && role.recipient.as_deref() == Some(scene.speaker.as_str())
-        && shares_subject(draft, &role.helper_task)
+        && (shares_subject(draft, &role.helper_task) || shares_subject(draft, &role.answer))
     {
         let request = ask_model(
-            format!("Someone asked {}. You replied {}. Now the visitor says {}. Classify ONLY their new message. request = they are pressing you to do that work or asking if you would reconsider it. other = asking about the past, changing the plan, or doing or showing something themselves.",json!(role.helper_task),json!(role.answer),json!(draft)),
-            "intent", &["request", "other"], 14, &mut generate,
+            format!("Someone asked {}. You replied {}. Now the visitor says {}. Classify ONLY their new message. request = pressing you to do that work. advice = asking how to work around your concern. other = asking about the past, changing the plan, or doing or showing something themselves.", json!(role.helper_task), json!(role.answer), json!(draft)),
+            "intent", &["request", "advice", "other"], 14, &mut generate,
         );
-        if request.as_deref() == Some("request") {
-            let prompt = format!("Speak as {}. You care about {}. Someone asked you {} and you replied {}. The visitor asks again: {}. Give your own reason, objection or safer terms for helping. Nobody has acted. Make it personal and brief in the JSON reply field.",scene.speaker,json!(scene.disposition),json!(role.helper_task),json!(role.answer),json!(draft));
-            if let Some(line) = utter(prompt, &mut generate) {
+        if matches!(request.as_deref(), Some("request" | "advice")) {
+            let instruction = if request.as_deref() == Some("advice") {
+                "Answer how to address your concern. Give a practical change to try."
+            } else {
+                "You have not agreed. Offer a different approach, or explain the condition under which you'd help."
+            };
+            for prompt in [
+                format!("Speak as {}. {} At {} you were reluctant about {}. Your reason was {}. The visitor asks {}. {instruction} Use new words. No one has acted yet. One brief suggestion, JSON reply.", scene.speaker, scene.own_persona, scene.here, json!(role.helper_task), json!(role.answer), json!(draft)),
+                format!("At {} someone proposes {}. You have this worry: {}. Suggest a precaution that someone here could try instead. Start with We could. One short spoken sentence in JSON reply.", scene.here, json!(draft), json!(role.answer)),
+            ] {
+                let Some(line) = utter(prompt, &mut generate) else { continue; };
+                if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {
+                    continue;
+                }
                 let label = "Reconsider the request";
                 let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
                 let text = format!("Open scene: {wire}");

@@ -857,7 +857,9 @@ pub(super) fn practical_advice(
         .filter(|fact| !names_another_place(scene, draft, fact));
     let player_step_prompt = || {
         if let Some(boundary) = limit {
-            return format!("Visitor: {placement_question} {boundary} Suggest a simple way to get a second viewpoint. One short instruction.");
+            // Answer from the known limit, not a tool or vantage point
+            // the player explicitly says they lack.
+            return format!("{boundary} Explain that limitation and suggest asking someone else who can. Reply under 18 words.");
         }
         if let Some(details) = context {
             return format!("Question: {placement_question} Available evidence: {details} Answer with a single suggestion to compensate for the limitation. Address the visitor as you. One short sentence.");
@@ -1040,7 +1042,11 @@ pub(super) fn practical_advice(
             let uses_local_detail = alternative_evidence
                 .as_ref()
                 .is_none_or(|visible| alternative_uses_local_detail(line, visible));
+            let responds_to_limit = player_step != Some(false)
+                || trial.is_some() || evidence.is_some()
+                || limit.is_none_or(|source| alternative_uses_local_detail(line, source));
             addresses_trial
+                && responds_to_limit
                 && names_source
                 && uses_local_detail
                 && advice_supported(scene, draft, setting, line, kind)

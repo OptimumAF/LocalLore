@@ -423,7 +423,8 @@ pub(crate) async fn creator_named_parties_for_player(
                 .copied()
                 .filter(|p| direct_name.iter().all(|other| other.id == p.id));
             let selected = people.iter().find(|p| p.id == speaker)?;
-            if let Some(visitor) = vocative.filter(|_| !indirect) {
+            if !indirect {
+                let visitor = vocative.unwrap_or(selected);
                 if let Some((listener, _)) = super::visit_question::target(
                     &visitor.name,
                     people

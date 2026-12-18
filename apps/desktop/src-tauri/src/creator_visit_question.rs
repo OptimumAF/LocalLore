@@ -8,15 +8,32 @@ pub(super) fn target<'a>(
     others: impl Iterator<Item = &'a str>,
     draft: &str,
 ) -> Option<(&'a str, String)> {
-    let (address, body) = draft.trim().split_once(',')?;
-    if !speaker.eq_ignore_ascii_case(address.trim())
-        && !speaker
-            .split_whitespace()
-            .next()?
-            .eq_ignore_ascii_case(address.trim())
-    {
-        return None;
-    }
+    let name = |s: &str| {
+        speaker.eq_ignore_ascii_case(s.trim())
+            || speaker
+                .split_whitespace()
+                .next()
+                .is_some_and(|n| n.eq_ignore_ascii_case(s.trim()))
+    };
+    // Both sides of the comma can carry the address. Allow only a
+    // handover of the floor before the name, never arbitrary private prose.
+    let body = match draft.trim().split_once(',') {
+        Some((address, rest)) if name(address) => rest,
+        Some((cue, rest))
+            if matches!(
+                cue.trim().to_lowercase().as_str(),
+                "go ahead" | "over to you" | "your turn" | "go on" | "you first" | "yes" | "please"
+            ) =>
+        {
+            let (address, question) = rest.split_once(['.', '!', ','])?;
+            if !name(address) {
+                return None;
+            }
+            question
+        }
+        None if draft.trim_start().to_ascii_lowercase().starts_with("ask ") => draft,
+        _ => return None,
+    };
     let mut request = body.trim().trim_end_matches(['.', '!', '?']);
     if let Some((cue, rest)) = request.split_once(['.', '!', ',']) {
         if matches!(

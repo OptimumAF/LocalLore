@@ -138,6 +138,8 @@ Legacy and edition-only files retain format versions 1 and 2. Files with a publi
 
 You can tell a companion who you want to help and ask them to try a method in the same message. A suggestion leaves the result open. Ask what they actually tried or offer a different approach. When the visit was your only goal, Library can use your stated purpose or the question you asked while demonstrating a cue. An independently chosen goal stays in place.
 
+If a companion agrees to join you at one specific place, you can say “Let’s head there.” You arrive together. Their offer to speak is still private. Ask them to put a question to someone by name and check the audience below the draft before sending. The other person can answer for themselves.
+
 ### Let an audience help direct a performance
 
 In River, you can spread the two ribbons and ask the children which stream the otter should follow in the same turn. Look for the movement and a spectator’s response under **Changes**. A single pointing finger tells you what one person wants. You can follow that path or send the otter the other way. Fern’s invitation is a separate decision. After the field assignment, you can keep trying ideas before you answer. You can also end the show without promising to return.

@@ -485,6 +485,27 @@ pub(crate) async fn creator_turn_voice_for_player(
                 context.use_player_appearance(&description);
             }
         }
+        // The saved outcome is authoritative, including when recovering a
+        // reply. Ask about the selected priority or a rejected tactic without
+        // asserting a new observation or volunteering the player's next move.
+        let decision_question = context.new_priority().map(|goal| {
+            (goal, "What specific part of this goal could you help the visitor with? Offer to help by asking them a question about their plan.")
+        }).or_else(|| (context.is_plain_discussion() && wayfinding::declined_movement(context.player_words()))
+            .then_some((context.player_words(), "They are avoiding that gesture. Ask what alternative they would prefer, taking their reason into account.")));
+        if let (Some((subject, task)), Some(profile)) = (decision_question, attempt.profile()) {
+            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+            if let Some(text) = free_voice::follow(context.speaker(), &context.speaking_style(), subject,
+                task, &mut |r| attempt.generate(r))
+                .filter(|s| !context.addresses_self(s) && context.ungrounded_prop(s).is_none()
+                    && !spoken_question::echoes_player(context.player_words(), s))
+            {
+                if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                    return fallback(Fallback::Stale, None);
+                }
+                return CreatorVoice::LocalModel { text, model_profile: profile, presentation: None,
+                    suggested_lead: None, witnessed_event: context.remembered_event() };
+            }
+        }
         let next_move = context.conversation_move();
         if context.fixed_gameplay_reply && next_move.is_none() && context.observation_gap().is_none() {
             if lease.valid(epoch)

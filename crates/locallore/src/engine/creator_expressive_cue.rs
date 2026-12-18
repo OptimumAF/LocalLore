@@ -128,6 +128,78 @@ impl ExpressiveCue {
     }
 }
 
+// Match a witness's description at either the general or specific level.
+// A hand can refer to a palm. A question about a thumb cannot identify a wrist.
+fn refers_to(part: &str, observed: &str) -> bool {
+    let asked = part.trim_end_matches('s');
+    let seen = observed.trim_end_matches('s');
+    asked == seen
+        || matches!(
+            (asked, seen),
+            (
+                "hand",
+                "palm" | "finger" | "fingertip" | "thumb" | "knuckle" | "fist" | "nail"
+            ) | ("finger", "fingertip" | "knuckle" | "nail")
+                | ("arm", "elbow" | "sleeve")
+                | ("foot" | "feet", "heel" | "toe" | "foot" | "feet")
+        )
+}
+
+fn motion_part(w: &str) -> bool {
+    body(w)
+        || [
+            "eye",
+            "fist",
+            "pupil",
+            "forehead",
+            "brow",
+            "head",
+            "fingerpad",
+            "nose",
+            "pinky",
+            "teeth",
+            "chest",
+            "ankle",
+            "eyelid",
+            "eyebrow",
+            "ear",
+            "neck",
+            "waist",
+            "hip",
+        ]
+        .contains(&w.trim_end_matches('s'))
+}
+
+fn movement_clause(action: &str) -> bool {
+    let Some(verb) = tokens(action).next() else {
+        return false;
+    };
+    let air = action.contains("in the air")
+        || action.contains("in midair")
+        || action.contains("in mid-air");
+    // Leave plans, claims and actions involving someone else's authority
+    // to the ordinary intent resolver. This path has no object effects.
+    let mental = [
+        "am", "have", "see", "watch", "feel", "hear", "like", "think", "know", "guess", "wonder",
+        "remember", "need", "say", "tell", "want", "hope", "wish", "ask", "mean", "imagine",
+        "pretend", "plan", "offer", "agree", "promise", "try", "refuse", "expect", "saw", "had",
+        "dream", "wish", "forget", "decide", "love", "hate",
+    ];
+    let other = [
+        "if", "unless", "not", "never", "would", "should", "could", "can", "will", "might", "did",
+        "without", "before", "after", "you", "your", "his", "hers", "her", "their", "him", "them",
+        "she", "he", "they", "we", "our", "borrow", "lend", "handed", "give", "take", "return",
+        "buy", "offer", "trade", "release", "drop", "keep", "steal", "hold", "ask", "tell", "sign",
+        "teach", "learn", "spend", "pay", "cast", "use", "accept", "agree", "unlock", "break",
+        "cut", "hurt", "hit", "punch", "kill", "leave", "enter", "promise", "prove", "win",
+        "claim", "read", "check", "inspect", "measure",
+    ];
+    !verb.ends_with("ed")
+        && !mental.contains(&verb)
+        && !tokens(action).any(|w| other.contains(&w))
+        && (tokens(action).any(motion_part) || air)
+}
+
 // A comparison is optional. Separate the performed clause from the
 // question, retaining the player's own words for unusual movements.
 // Never infer a new prop, change to an object, or another person's action.
@@ -153,163 +225,7 @@ fn unscripted(draft: &str) -> Option<(&str, ExpressiveCue)> {
     {
         return None;
     }
-    let mut words = tokens(action);
-    let verb = words.next()?;
-    if verb.ends_with("ed")
-        || matches!(
-            verb,
-            "am" | "have"
-                | "see"
-                | "watch"
-                | "feel"
-                | "hear"
-                | "like"
-                | "think"
-                | "know"
-                | "guess"
-                | "wonder"
-                | "remember"
-                | "need"
-                | "say"
-                | "tell"
-                | "want"
-                | "hope"
-                | "wish"
-                | "ask"
-                | "mean"
-                | "imagine"
-                | "pretend"
-                | "plan"
-                | "offer"
-                | "agree"
-                | "promise"
-                | "try"
-                | "refuse"
-                | "expect"
-                | "saw"
-                | "had"
-        )
-    {
-        return None;
-    }
-    let surface = tokens(action).any(|w| {
-        body(w)
-            || matches!(
-                w.trim_end_matches('s'),
-                "eye"
-                    | "fist"
-                    | "pupil"
-                    | "forehead"
-                    | "brow"
-                    | "head"
-                    | "fingerpad"
-                    | "nose"
-                    | "pinky"
-                    | "palm"
-                    | "teeth"
-                    | "heel"
-                    | "chest"
-                    | "ankle"
-                    | "eyelid"
-                    | "eyebrow"
-                    | "ear"
-                    | "neck"
-                    | "breath"
-                    | "waist"
-                    | "hip"
-            )
-    });
-    let expressive = matches!(
-        verb,
-        "mime"
-            | "gesture"
-            | "trace"
-            | "sketch"
-            | "draw"
-            | "outline"
-            | "paint"
-            | "shape"
-            | "spell"
-            | "write"
-            | "carve"
-    ) && (action.contains("in the air")
-        || action.contains("in midair")
-        || action.contains("in mid-air"));
-    if !(surface || expressive)
-        || tokens(action).any(|w| {
-            matches!(
-                w,
-                "if" | "unless"
-                    | "not"
-                    | "never"
-                    | "would"
-                    | "should"
-                    | "could"
-                    | "can"
-                    | "will"
-                    | "might"
-                    | "did"
-                    | "without"
-                    | "before"
-                    | "after"
-                    | "you"
-                    | "your"
-                    | "his"
-                    | "hers"
-                    | "her"
-                    | "their"
-                    | "him"
-                    | "them"
-                    | "she"
-                    | "he"
-                    | "they"
-                    | "we"
-                    | "our"
-                    | "borrow"
-                    | "lend"
-                    | "handed"
-                    | "give"
-                    | "take"
-                    | "return"
-                    | "buy"
-                    | "offer"
-                    | "trade"
-                    | "release"
-                    | "drop"
-                    | "keep"
-                    | "steal"
-                    | "hold"
-                    | "ask"
-                    | "tell"
-                    | "sign"
-                    | "teach"
-                    | "learn"
-                    | "spend"
-                    | "pay"
-                    | "cast"
-                    | "use"
-                    | "accept"
-                    | "agree"
-                    | "unlock"
-                    | "break"
-                    | "cut"
-                    | "hurt"
-                    | "hit"
-                    | "punch"
-                    | "kill"
-                    | "leave"
-                    | "enter"
-                    | "promise"
-                    | "prove"
-                    | "win"
-                    | "claim"
-                    | "read"
-                    | "check"
-                    | "inspect"
-                    | "measure"
-            )
-        })
-    {
+    if !movement_clause(action) {
         return None;
     }
     let motion = action
@@ -724,7 +640,7 @@ impl Engine {
         {
             return None;
         }
-        let specific = tokens(&lower).any(body);
+        let specific = tokens(&lower).any(motion_part);
         if !specific
             && !tokens(&lower).any(|w| {
                 matches!(
@@ -774,10 +690,9 @@ impl Engine {
                 let original = parse(wire).ok()?;
                 let (_, mut cue) = performance(&original.original)?;
                 if specific
-                    && !tokens(&lower).filter(|w| body(w)).any(|term| {
-                        tokens(&cue.motion)
-                            .any(|w| w.trim_end_matches('s') == term.trim_end_matches('s'))
-                    })
+                    && !tokens(&lower)
+                        .filter(|w| motion_part(w))
+                        .any(|term| tokens(&cue.motion).any(|w| refers_to(term, w)))
                 {
                     continue;
                 }

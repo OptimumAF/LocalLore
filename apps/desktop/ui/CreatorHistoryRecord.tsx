@@ -55,7 +55,7 @@ function RecordRows({ entries, session, playerId, title }: Context & { entries: 
                                 {open ? "Hide turn comparison" : "Compare this recorded turn"}
                             </button>
                             {open && <CreatorTurnComparison key={row.key} session={session} playerId={playerId}
-                                title={title} revision={revision} />}
+                                title={title} revision={revision} turn={row} />}
                         </>}
                     </li>
                 );

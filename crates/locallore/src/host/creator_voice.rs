@@ -3260,9 +3260,7 @@ fn shared_character_context(
             })
         })
     });
-    let relevant_result = if action_question.is_some() {
-        action_result
-    } else { witnessed(skip_receipts)
+    let relevant_result = action_result.or_else(|| witnessed(skip_receipts)
         .filter_map(|event| match event.outcome() {
             Effect::CreatorDialogue(effects) => Some(effects.gameplay.iter().rev()),
             _ => None,
@@ -3278,6 +3276,7 @@ fn shared_character_context(
                     | CreatorGameplayKind::Fulfilled
             )
         })
+        .filter(|effect| action_question.is_none() || effect.title != "In their own words")
         .filter_map(|effect| {
             let result = effect
                 .practical
@@ -3298,7 +3297,7 @@ fn shared_character_context(
             (score > 0).then_some((score, result))
         })
         .max_by_key(|(score, result)| (*score, result.practical, result.source))
-        .map(|(_, result)| result) };
+        .map(|(_, result)| result));
     let mut witnessed_work: Vec<_> = witnessed(skip_receipts)
         .filter_map(|event| match event.outcome() {
             Effect::CreatorDialogue(effects) => Some(effects.gameplay.iter().rev()),

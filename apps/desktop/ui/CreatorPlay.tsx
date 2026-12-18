@@ -743,15 +743,27 @@ function CharacterDetails({
 
 function WorldDetails({
     actor,
+    cast,
     history,
     knowledge,
     onOpenExchange,
 }: {
     actor: CreatorActor;
+    cast: CreatorActor[];
     history: CreatorHistory | null;
     knowledge: CreatorKnowledge | null;
     onOpenExchange: (boundary: number) => void;
 }) {
+    // Compare only facts the player has actually observed. A confidence
+    // is shared with the player, not necessarily with the rest of the cast.
+    function origin(text: string) {
+        const sources = cast
+            .filter((member) => member.confidence === text)
+            .map((member) => member.name);
+        return sources.length
+            ? `Private at the start · ${sources.join(", ")}`
+            : "Starting story information";
+    }
     const notes = history?.creator?.notes;
     const stats = history?.creator?.stats;
     return (
@@ -764,7 +776,7 @@ function WorldDetails({
                             <li key={id}>
                                 <span>{text}</span>
                                 {fromSeed && (
-                                    <small className="sheet-dim">Starting story information</small>
+                                    <small className="sheet-dim">{origin(text)}</small>
                                 )}
                                 <CreatorSource
                                     history={history}
@@ -2764,6 +2776,7 @@ function CreatorConversation({
                     {sheet === "world" && (
                         <WorldDetails
                             actor={actor}
+                            cast={cast}
                             history={history}
                             knowledge={knowledge}
                             onOpenExchange={openExchange}

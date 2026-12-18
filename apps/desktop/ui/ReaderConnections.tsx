@@ -102,9 +102,24 @@ export function ReaderRelationships({
     cast,
     history,
     onOpen,
-}: Props & { cast: CreatorActor[] }) {
+    onEarlier,
+}: Props & { cast: CreatorActor[]; onEarlier?: () => void }) {
+    const older = history?.earlier ?? 0;
     return (
         <>
+            {older > 0 && (
+                <section className="sheet-section">
+                    <p className="sheet-dim">
+                        Current commitments and recent exchanges. The story record includes{" "}
+                        {older === 1 ? "one earlier turn" : `${older} earlier turns`}.
+                    </p>
+                    {onEarlier && (
+                        <button type="button" onClick={onEarlier}>
+                            See earlier turns in Timeline
+                        </button>
+                    )}
+                </section>
+            )}
             {cast.map((actor) => {
                 const agreements = (history?.creator?.agreements ?? []).filter(
                     (item) => item.partner === actor.name,
@@ -112,12 +127,17 @@ export function ReaderRelationships({
                 const custody = (history?.creator?.custody ?? []).filter(
                     (item) => item.holder === actor.name,
                 );
-                const decisions = (history?.exchanges ?? [])
+                const involved = (history?.exchanges ?? [])
                     .filter(
                         (turn) =>
                             turn.actor.id === actor.id ||
                             turn.listenerIds?.includes(actor.id),
-                    )
+                    );
+                const last = involved.filter(turn => !turn.arrival).at(-1);
+                const participation = last?.actor.id === actor.id
+                    ? "You addressed " + actor.name
+                    : actor.name + " was present for your exchange with " + last?.actor.name;
+                const decisions = involved
                     .flatMap((turn) =>
                         (turn.creator?.gameplay ?? []).filter(
                             (e) => e.trust?.observer === actor.id,
@@ -130,6 +150,18 @@ export function ReaderRelationships({
                 return (
                     <section className="sheet-section" key={actor.id}>
                         <h3>{actor.name}</h3>
+                        {last && (
+                            <p>
+                                {participation}.{" "}
+                                <CreatorSource
+                                    history={history}
+                                    source={last.after}
+                                    originalScope={last.originalScope}
+                                    context={participation}
+                                    onOpen={onOpen}
+                                />
+                            </p>
+                        )}
                         {agreements.length +
                         custody.length +
                         practice.length +
@@ -204,9 +236,9 @@ export function ReaderRelationships({
                                     </li>
                                 ))}
                             </ul>
-                        ) : (
+                        ) : last ? null : (
                             <p className="sheet-dim">
-                                No shared commitments or exchanges recorded yet.
+                                {older ? "No current commitments or recent exchanges shown." : "No shared commitments or exchanges recorded yet."}
                             </p>
                         )}
                     </section>

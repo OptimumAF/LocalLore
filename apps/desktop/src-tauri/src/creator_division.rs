@@ -39,7 +39,7 @@ fn ask_model(
         .map(str::to_owned)
 }
 
-pub(super) fn utter(
+fn utter(
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
@@ -313,6 +313,112 @@ fn terms(
             && (!named || Engine::named_work_recipient(helper, name))
     });
     Some((helper.into(), player.into(), recipient))
+}
+
+/// Direct the next beat from receipts, keeping the player's half and
+/// the accepted recipient's half independent and separately witnessed.
+pub(super) fn follow_through(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
+) -> Option<(String, &'static str)> {
+    let role = scene.division.as_ref()?;
+    if role.step == "choose"
+        && role.choice.as_deref() == Some("accept")
+        && role.speaker == scene.speaker
+        && role.recipient.as_deref() == Some(scene.speaker.as_str())
+    {
+        let lower = draft
+            .trim()
+            .trim_end_matches(['.', '!'])
+            .to_lowercase()
+            .replace('’', "'");
+        let command = lower
+            .split_once(',')
+            .filter(|(who, _)| {
+                scene
+                    .speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| {
+                        who.trim().eq_ignore_ascii_case(first)
+                            || who.trim().eq_ignore_ascii_case(&scene.speaker)
+                    })
+            })
+            .map_or(lower.as_str(), |(_, rest)| rest.trim());
+        let command = command.strip_prefix("please ").unwrap_or(command);
+        let hold = command
+            .strip_prefix("don't ")
+            .or_else(|| command.strip_prefix("do not "))
+            .and_then(|rest| rest.strip_suffix(" yet"))
+            .is_some_and(|task| {
+                !task.is_empty()
+                    && role
+                        .answer
+                        .trim_end_matches(['.', '!'])
+                        .to_lowercase()
+                        .ends_with(&format!(" {task}"))
+            });
+        if hold || matches!(command, "not yet" | "hold off" | "wait a moment") {
+            let prompt = format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft));
+            if let Some(line) = utter(prompt, &mut generate).filter(|line| {
+                let l = line.to_lowercase().replace('’', "'");
+                (l.starts_with("i'll wait") || l.starts_with("i'll hold off"))
+                    && !l.contains("already")
+            }) {
+                let label = "Hold the question";
+                let wire = json!({"act":"respond","original":draft,"line":line});
+                let text = format!("Open scene: {wire}");
+                if check(&text, label, "Scene conversation", None) {
+                    return Some((text, label));
+                }
+            }
+            return None;
+        }
+    }
+    let label = "Follow through";
+    let (step, effect, prompts) = if let Some(motion) = &scene.player_pickup {
+        // Don't feed the previous reply back as a sample for the next one.
+        let action = motion.strip_prefix("you ")?;
+        ("player_part","Player followed through",[
+            format!("You are {} watching a friend. Your friend says: I {action}. React in one spoken sentence to how they did it. Refer to a detail of their movement. Speak to the friend as you. JSON reply.",scene.speaker),
+            format!("You just watched someone {action}. In a brief line of dialogue as {}, offer one surprising change to their movement or say which detail you liked. JSON reply.",scene.speaker),
+        ])
+    } else {
+        let task = scene.recipient_cue.as_ref()?;
+        ("perform","Role carried out",["Say what you did in your own voice.", "Use I followed by the past tense of the verb and its exact object."].map(|instruction|
+            format!("You are {}. You accepted this task and the player just gave you the go-ahead: {}. {instruction} One short sentence, no extra outcomes. JSON reply.", scene.speaker, json!(task))))
+    };
+    let mut alternative = None;
+    for prompt in prompts {
+        let Some(line) = utter(prompt, &mut generate) else {
+            continue;
+        };
+        if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {
+            continue;
+        }
+        let text = format!(
+            "Open scene: {}",
+            json!({
+                "act":"respond","original":draft,"basis":draft,"line":line,
+                "division":{"step":step,"source":role.source}
+            })
+        );
+        if !check(&text, label, effect, Some(role.source)) {
+            continue;
+        }
+        if scene
+            .player_pickup
+            .as_ref()
+            .is_some_and(|motion| !shares_subject(&line, motion))
+        {
+            alternative = Some((text, label));
+            continue;
+        }
+        return Some((text, label));
+    }
+    alternative
 }
 
 /// A visitor's question and its recipient's reply are separate receipts.

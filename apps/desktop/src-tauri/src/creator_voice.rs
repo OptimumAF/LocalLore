@@ -674,78 +674,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 .is_some_and(|(effect, _)| effect.title == "Invitation answered")) {
                 return fallback(Fallback::Grounded);
             }
+            if let Some((text,label)) = division::follow_through(&scene, &draft, |r| attempt.generate(r),
+                |text, label, title, source| {
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    host.creator_checked_dialogue_record(&session,&scope,revision,&speaker,&listeners,
+                        text,Some(reading)).is_some_and(|e| e.title == title && e.agreement == source)
+                }) {
+                if !current() {return fallback(Fallback::Stale);}
+                return CreatorInterpretation::LocalModel {
+                    candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
+                };
+            }
             // Asking someone to consult the keeper doesn't borrow their tool.
             // Preview the request itself before a legacy equipment or improv reading.
-            if let Some(role) = scene.division.as_ref().filter(|role|
-                role.step == "choose" && role.choice.as_deref() == Some("accept")
-                && role.speaker == scene.speaker && role.recipient.as_deref() == Some(scene.speaker.as_str()))
-            {
-                let lower = draft.trim().trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
-                let command = lower.split_once(',').filter(|(who, _)| scene.speaker.split_whitespace()
-                    .next().is_some_and(|first| who.trim().eq_ignore_ascii_case(first) || who.trim().eq_ignore_ascii_case(&scene.speaker)))
-                    .map_or(lower.as_str(), |(_, rest)| rest.trim());
-                let command = command.strip_prefix("please ").unwrap_or(command);
-                let hold = command.strip_prefix("don't ").or_else(||command.strip_prefix("do not "))
-                    .and_then(|rest| rest.strip_suffix(" yet"))
-                    .is_some_and(|task| !task.is_empty() && role.answer.trim_end_matches(['.', '!']).to_lowercase().ends_with(&format!(" {task}")));
-                if hold || matches!(command,"not yet"|"hold off"|"wait a moment") {
-                    let prompt = format!("You are {}. You previously said {}. Player says {}. You haven't acted. Answer by agreeing to wait for their signal. Begin I'll wait or I'll hold off. One sentence, JSON reply.",scene.speaker,json!(role.answer),json!(draft));
-                    if let Some(line) = division::utter(prompt, &mut |r| attempt.generate(r)).filter(|line| {
-                        let l=line.to_lowercase().replace('’', "'");
-                        (l.starts_with("i'll wait") || l.starts_with("i'll hold off")) && !l.contains("already")
-                    }) {
-                        let label = "Hold the question";
-                        let wire = json!({"act":"respond","original":draft,"line":line});
-                        let text = format!("Open scene: {wire}");
-                        let reading = locallore::contracts::DialogueInterpretation {
-                            original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())};
-                        if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
-                            &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation") {
-                            return CreatorInterpretation::LocalModel {
-                                candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
-                            };
-                        }
-                    }
-                }
-            }
-            if let (Some(motion), Some(role)) = (&scene.player_pickup, &scene.division) {
-                let label = "Follow through";
-                let prompt = format!("You are {}. Your voice: {}. Your own part just now: {}. The other person follows up. You see this: {}. Respond to them as you, with one brief reaction to a specific detail or an idea for the next beat. Your line must not take over their action. JSON reply.",scene.speaker,scene.own_persona,json!(role.answer),json!(motion));
-                if let Some(line) = division::utter(prompt, &mut |r| attempt.generate(r)) {
-                    let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
-                        "division":{"step":"player_part","source":role.source}});
-                    let text = format!("Open scene: {wire}");
-                    let reading = locallore::contracts::DialogueInterpretation {
-                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())};
-                    if current() && host.creator_checked_dialogue_record(&session,&scope,revision,
-                        &speaker,&listeners,&text,Some(reading)).is_some_and(|e|
-                            e.title == "Player followed through" && e.agreement == Some(role.source)) {
-                        return CreatorInterpretation::LocalModel {
-                            candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
-                        };
-                    }
-                }
-            }
-            if let (Some(task), Some(role)) = (&scene.recipient_cue, &scene.division) {
-                let label = "Follow through";
-                for instruction in ["Say what you did in your own voice.", "Use I followed by the past tense of the verb and its exact object."] {
-                    let prompt = format!("You are {}. You accepted this task and the player just gave you the go-ahead: {}. {instruction} One short sentence, no extra outcomes. JSON reply.", scene.speaker, json!(task));
-                    let Some(line) = division::utter(prompt, &mut |r| attempt.generate(r)) else { continue; };
-                    let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
-                        "division":{"step":"perform","source":role.source}});
-                    let text = format!("Open scene: {wire}");
-                    let reading = locallore::contracts::DialogueInterpretation {
-                        original:draft.clone(),label:label.into(),model_profile:Some(profile.clone())
-                    };
-                    if current() && host.creator_checked_dialogue_record(&session,&scope,revision,
-                        &speaker,&listeners,&text,Some(reading)).is_some_and(|e|
-                            e.title == "Role carried out" && e.agreement == Some(role.source)) {
-                        return CreatorInterpretation::LocalModel {
-                            candidate:CreatorActionCandidate {text,label:label.into()},model_profile:profile
-                        };
-                    }
-                }
-            }
             let revision_offer = scene.division.as_ref().and_then(|role|
                 locallore::engine::Engine::accepted_revision(role, &scene.speaker, &draft));
             if scene.suggested_performer.is_some() || revision_offer.is_some()

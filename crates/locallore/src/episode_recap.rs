@@ -1063,7 +1063,11 @@ pub fn project_with_suggestion(
                                 Some((last, others)) => format!("{} and {last}", others.join(", ")),
                                 None => continue,
                             };
-                            format!("{names} saw that {movement}.")
+                            if effect.title == "Player followed through" {
+                                format!("{names} saw {movement}.")
+                            } else {
+                                format!("{names} saw that {movement}.")
+                            }
                         } else if let Some(account) = &effect.testimony {
                             let listeners: Vec<_> = account
                                 .listeners

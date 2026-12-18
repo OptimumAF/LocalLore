@@ -138,7 +138,7 @@ Legacy and edition-only files retain format versions 1 and 2. Files with a publi
 
 You can tell a companion who you want to help and ask them to try a method in the same message. A suggestion leaves the result open. Ask what they actually tried or offer a different approach. When the visit was your only goal, Library can use your stated purpose or the question you asked while demonstrating a cue. An independently chosen goal stays in place.
 
-If a companion agrees to join you at one specific place, you can say “Let’s head there.” You arrive together. Their offer to speak is still private. Ask them to put a question to someone by name and check the audience below the draft before sending. The other person can answer for themselves. If you ask them for their decision privately, your next line stays with them. You can ask what they decided or switch back to the companion to find out what they heard.
+If a companion agrees to join you at one specific place, you can say “Let’s head there.” You arrive together. Their offer to speak is still private. Ask them to put a question to someone by name and check the audience below the draft before sending. The other person can answer for themselves. If you ask them for their decision privately, your next line stays with them. You can ask what they decided or switch back to the companion to find out what they heard. A yes is only an agreement. You can ask them to wait, give them the go-ahead, then describe your own part in your own words. Check **Changes** for who saw each part.
 
 ### Let an audience help direct a performance
 

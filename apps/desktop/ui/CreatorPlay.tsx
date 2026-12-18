@@ -662,6 +662,9 @@ function CharacterDetails({
                 {knowledge?.persona && (
                     <div>
                         <p>{knowledge.persona.text}</p>
+                        {knowledge.persona.fromSeed && (
+                            <small className="sheet-dim">Starting character profile</small>
+                        )}
                         <CreatorSource
                             history={history}
                             source={knowledge.persona.source?.sequence}
@@ -678,6 +681,9 @@ function CharacterDetails({
                 <section className="sheet-section">
                     <h3>Shared privately with you</h3>
                     <p>{confidence.text}</p>
+                    {confidence.fromSeed && (
+                        <small className="sheet-dim">Starting private information</small>
+                    )}
                     <CreatorSource
                         history={history}
                         source={confidence.source?.sequence}
@@ -737,15 +743,27 @@ function CharacterDetails({
 
 function WorldDetails({
     actor,
+    cast,
     history,
     knowledge,
     onOpenExchange,
 }: {
     actor: CreatorActor;
+    cast: CreatorActor[];
     history: CreatorHistory | null;
     knowledge: CreatorKnowledge | null;
     onOpenExchange: (boundary: number) => void;
 }) {
+    // Compare only facts the player has actually observed. A confidence
+    // is shared with the player, not necessarily with the rest of the cast.
+    function origin(text: string) {
+        const sources = cast
+            .filter((member) => member.confidence === text)
+            .map((member) => member.name);
+        return sources.length
+            ? `Private at the start · ${sources.join(", ")}`
+            : "Starting story information";
+    }
     const notes = history?.creator?.notes;
     const stats = history?.creator?.stats;
     return (
@@ -754,9 +772,12 @@ function WorldDetails({
                 <h3>{actor.place}</h3>
                 {knowledge?.facts.length ? (
                     <ul className="sheet-records">
-                        {knowledge.facts.map(({ id, text, source }) => (
+                        {knowledge.facts.map(({ id, text, source, fromSeed }) => (
                             <li key={id}>
                                 <span>{text}</span>
+                                {fromSeed && (
+                                    <small className="sheet-dim">{origin(text)}</small>
+                                )}
                                 <CreatorSource
                                     history={history}
                                     source={source?.sequence}
@@ -2755,6 +2776,7 @@ function CreatorConversation({
                     {sheet === "world" && (
                         <WorldDetails
                             actor={actor}
+                            cast={cast}
                             history={history}
                             knowledge={knowledge}
                             onOpenExchange={openExchange}

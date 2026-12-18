@@ -270,6 +270,7 @@ export type CreatorHistory = {
 type ObservedDetail = {
     text: string;
     source?: Extract<SourceV2, { kind: "scoped_event" }>["value"];
+    fromSeed: boolean;
 };
 
 export type CreatorKnowledge = {
@@ -1023,15 +1024,17 @@ export async function readCreatorKnowledge(
             const source = row.sources.find(
                 (entry) => entry.kind === "scoped_event",
             )?.value;
+            const fromSeed = !source && row.sources.some((entry) => entry.kind === "seed");
             if (row.id === characterFact)
                 persona = {
                     text: row.text.startsWith(characterPrefix)
                         ? row.text.slice(characterPrefix.length)
                         : row.text,
                     source,
+                    fromSeed,
                 };
             else if (worldFact && row.id.startsWith(worldFact))
-                facts.push({ id: row.id, text: row.text, source });
+                facts.push({ id: row.id, text: row.text, source, fromSeed });
         }
         query.cursor = next;
     } while (query.cursor !== null);

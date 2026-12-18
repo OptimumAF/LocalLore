@@ -32,6 +32,8 @@ mod props;
 
 #[path = "creator_voice_move.rs"]
 mod next_move;
+#[path = "creator_action_account.rs"]
+mod action_account;
 pub use next_move::{ConversationMove, PersonalHistory, WitnessedResult};
 
 #[path = "creator_voice_evidence.rs"]
@@ -854,6 +856,14 @@ impl CreatorVoiceContext {
         })
     }
 
+    pub fn missing_action_subject(&self) -> Option<String> {
+        if !self.character.action_question || self.character.relevant_result.is_some()
+            || self.observation_gap.is_none() {
+            return None;
+        }
+        Some(action_account::ActionQuestion::parse(&self.player_words)?.subject())
+    }
+
     pub fn observation_gap(&self) -> Option<&str> {
         self.observation_gap.as_deref()
     }
@@ -888,11 +898,16 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
+                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records")
+                            || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))
                 });
         }
         if self.fixed_gameplay_reply {
             return false;
+        }
+        if let Some(result) = self.witnessed_result().filter(|result| result.player_account) {
+            return result.supports(reply);
         }
         if let Some(description) = &self.player_self_description {
             // The profile is a player's self-description, never evidence of inventory or skill.
@@ -1192,6 +1207,9 @@ impl CreatorVoiceContext {
     pub fn deterministic_reply(&self) -> Option<String> {
         if let Some(limit) = self.observation_gap() {
             return Some(limit.into());
+        }
+        if let Some(result) = self.witnessed_result().filter(|result| result.player_account) {
+            return Some(result.grounded_fallback());
         }
         if self.fixed_gameplay_reply || self.field_method.is_some() || self.open_method.is_some() {
             return None;
@@ -1544,6 +1562,8 @@ struct SharedCharacterContext {
     witnessed_work: Vec<String>,
     #[serde(skip)]
     relevant_result: Option<WitnessedResult>,
+    #[serde(skip)]
+    action_question: bool,
     #[serde(skip)]
     personal_history: Option<PersonalHistory>,
 }
@@ -2910,6 +2930,12 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     if let Some(DecisionVoice::Recall { source, .. }) = &decision {
         observer_account_source = Some(Some(*source));
     }
+    if character.action_question && character.relevant_result.is_none()
+        && observation_gap.is_none() && !protected && !authored_response
+        && !includes_authored_answer && !directed_work && !scene_answer
+        && accepted_outcomes.is_empty() {
+        observation_gap = Some("I can’t tell what you did from what I heard.".into());
+    }
     let trial_words = learned_skill.is_some() || trial_setup.is_some();
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),
@@ -3214,7 +3240,36 @@ fn shared_character_context(
             })
         })
     });
-    let relevant_result = witnessed(skip_receipts)
+    let action_question = action_account::ActionQuestion::parse(draft);
+    let action_result = action_question.as_ref().and_then(|question| {
+        let visible = |event: &crate::contracts::AcceptedEvent| {
+            event.witnesses().contains(player)
+                && event.witnesses().contains(speaker)
+                && audience.is_none_or(|listeners| listeners.is_subset(event.witnesses()))
+        };
+        engine.receipts().iter().rev().skip(skip_receipts).find_map(|prior| {
+            let observed = prior.events().iter().any(|event| {
+                visible(event) && matches!(event.outcome(), Effect::CreatorDialogue(effects)
+                    if effects.gameplay.iter().any(|effect| effect.kind == CreatorGameplayKind::Lead
+                        && matches!(effect.title.as_str(), "Shared observation" | "Player claim")
+                        && effect.source == event.sequence()))
+            });
+            if !observed { return None; }
+            prior.events().iter().find_map(|event| {
+                let Effect::Said(claim) = event.outcome() else { return None; };
+                if !visible(event) || &claim.speaker != player || !claim.audience.contains(speaker)
+                    || audience.is_some_and(|listeners| !listeners.is_subset(&claim.audience)) {
+                    return None;
+                }
+                let clause = question.clause(&claim.text)?;
+                Some(WitnessedResult {
+                    source: event.sequence(), detail: clause.to_owned(), practical: false,
+                    demonstration: None, player_account: true,
+                })
+            })
+        })
+    });
+    let relevant_result = action_result.or_else(|| witnessed(skip_receipts)
         .filter_map(|event| match event.outcome() {
             Effect::CreatorDialogue(effects) => Some(effects.gameplay.iter().rev()),
             _ => None,
@@ -3230,6 +3285,7 @@ fn shared_character_context(
                     | CreatorGameplayKind::Fulfilled
             )
         })
+        .filter(|effect| action_question.is_none() || effect.title != "In their own words")
         .filter_map(|effect| {
             let result = effect
                 .practical
@@ -3242,6 +3298,7 @@ fn shared_character_context(
                 detail,
                 practical: effect.practical.is_some(),
                 demonstration: effect.demonstration.clone(),
+                player_account: false,
             })
         })
         .filter_map(|result| {
@@ -3249,7 +3306,7 @@ fn shared_character_context(
             (score > 0).then_some((score, result))
         })
         .max_by_key(|(score, result)| (*score, result.practical, result.source))
-        .map(|(_, result)| result);
+        .map(|(_, result)| result));
     let mut witnessed_work: Vec<_> = witnessed(skip_receipts)
         .filter_map(|event| match event.outcome() {
             Effect::CreatorDialogue(effects) => Some(effects.gameplay.iter().rev()),
@@ -3400,6 +3457,7 @@ fn shared_character_context(
         witnessed_dialogue,
         witnessed_work,
         relevant_result,
+        action_question: action_question.is_some(),
         personal_history,
     })
 }

@@ -668,6 +668,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // Answer from the witnessed clause during voice generation.
+            // Reinterpreting the query as someone's choice would commit a
+            // different, unrelated answer before dialogue even runs.
+            if scene.recalls_player_action {
+                return fallback(Fallback::Grounded);
+            }
             // A private invitation answer is already a binding choice, even
             // when a second sentence sounds like a direction for a play.
             if original.as_ref().is_some_and(|p| p.last_effect.as_ref()
@@ -2418,9 +2424,23 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         _ => "",
     };
     let focus = context.example_voice_direction(focus);
-    let prompt = if let Some(limit) = context.observation_gap() {
+    let prompt = if let Some(subject) = context.missing_action_subject() {
+        format!("You are {}. Someone wants to know what happened to the {}. You have no record of this. Answer briefly in the first person. Mention the {}.", context.speaker(), subject, subject)
+    } else if let Some(limit) = context.observation_gap() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
+    } else if let Some(result) = context.witnessed_result().filter(|result| result.player_account) {
+        let prompt = format!("You are {}. The visitor told you: {}. Now they ask: {}. Tell them what they said they did. Change I to you and my to your. Put all actions in past tense. No added details.", context.speaker(),json!(result.detail),json!(context.player_words()));
+        return Some(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({
+                "type":"object","additionalProperties":false,
+                "properties":{"text":{"type":"string","pattern":r"^(You said you |I heard you say you |You told me you )[^.?!\n]{7,195}[.]$"}},
+                "required":["text"]
+            })),
+            max_tokens: 105,
+        });
     } else if let Some(history) = context.personal_checkin() {
         let data = json!({"speaker":context.speaker(),"question":context.player_words(),"feeling":history.stance});
         format!("Write the speaker's reply in this exchange: {data}. Put this specific feeling into first person. Address the person asking as you. Name only the kind of exchange that affected you. Do not invent other events or give new permissions. Keep it to one short spoken sentence. {focus} Return JSON with one field named text.")

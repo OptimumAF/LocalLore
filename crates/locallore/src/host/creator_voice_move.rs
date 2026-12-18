@@ -42,10 +42,17 @@ pub struct WitnessedResult {
     pub practical: bool,
     #[serde(skip)]
     pub demonstration: Option<String>,
+    #[serde(skip)]
+    pub player_account: bool,
 }
 
 impl WitnessedResult {
+    pub fn grounded_fallback(&self) -> String {
+        if self.player_account { format!("You said, “{}”", self.detail) } else { self.detail.clone() }
+    }
+
     pub fn supports(&self, answer: &str) -> bool {
+        if self.player_account { return super::action_account::supports(&self.detail, answer); }
         let topic: Vec<_> = words(answer).collect();
         let source = self.detail.to_lowercase();
         let line = answer.to_lowercase().replace('’', "'");
@@ -281,6 +288,9 @@ impl CreatorVoiceContext {
     }
 
     pub fn remembered_event(&self) -> Option<u64> {
+        if let Some(result) = self.witnessed_result().filter(|result| result.player_account) {
+            return Some(result.source);
+        }
         if let Some(source) = self.observer_account_source {
             return source;
         }
@@ -335,7 +345,14 @@ impl CreatorVoiceContext {
             || self.fixed_gameplay_reply
             || !self.player_words.contains('?')
             || self.player_self_description.is_some()
-            || self.limiting_fact().is_some()
+            || self.observation_gap().is_some()
+        {
+            return None;
+        }
+        if self.character.relevant_result.as_ref().is_some_and(|result| result.player_account) {
+            return self.character.relevant_result.as_ref();
+        }
+        if self.limiting_fact().is_some()
             || self.personal_checkin().is_some()
             || self.priority_answer().is_some()
             || self.aside_brief().is_some()
@@ -393,7 +410,7 @@ impl CreatorVoiceContext {
     }
 
     pub fn conversation_move(&self) -> Option<ConversationMove<'_>> {
-        if self.observation_gap().is_some() {
+        if self.observation_gap().is_some() || self.witnessed_result().is_some_and(|result| result.player_account) {
             return None;
         }
         // A location greeting can be the engine's original reply to an open

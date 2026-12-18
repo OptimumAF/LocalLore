@@ -1,0 +1,184 @@
+//! Attribute a remembered physical action to the player's witnessed words.
+//! This is evidence of their account, never proof of a new physical state.
+use super::{noun_key, voice_keyword, words};
+
+// Match ordinary tense changes in recalled words without maintaining a
+// dictionary of permitted physical actions.
+fn related(a: &str, b: &str) -> bool {
+    let stem = |s: &str| s.trim_end_matches("ed").trim_end_matches('e').to_owned();
+    let placement = |s: &str| {
+        matches!(
+            s,
+            "rest" | "rested" | "place" | "placed" | "put" | "lay" | "laid" | "set"
+        )
+    };
+    let doubled = |base: &str, past: &str| {
+        base.len() >= 3
+            && base.is_ascii()
+            && past
+                .strip_suffix("ed")
+                .and_then(|word| word.strip_prefix(base))
+                .is_some_and(|extra| extra.len() == 1 && base.ends_with(extra))
+    };
+    noun_key(a) == noun_key(b)
+        || doubled(a, b)
+        || doubled(b, a)
+        || (placement(a) && placement(b))
+        || (a.len().min(b.len()) > 3 && stem(a) == stem(b))
+}
+
+pub(super) struct ActionQuestion {
+    anchors: Vec<String>,
+}
+
+impl ActionQuestion {
+    pub(super) fn parse(input: &str) -> Option<Self> {
+        let line = input.trim().strip_suffix('?')?;
+        if line.contains(['?', '.', '!', ';', '"', '“', '”']) {
+            return None;
+        }
+        let terms: Vec<_> = words(line).collect();
+        let tail = match terms
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["what", "did", "i", verb, tail @ ..]
+                if tail.iter().any(|term| {
+                    matches!(
+                        *term,
+                        "on" | "with"
+                            | "onto"
+                            | "at"
+                            | "into"
+                            | "under"
+                            | "against"
+                            | "beside"
+                            | "over"
+                            | "to"
+                    )
+                }) && !matches!(
+                    *verb,
+                    "tell" | "say" | "ask" | "promise" | "learn" | "think" | "mean"
+                ) =>
+            {
+                tail.to_vec()
+            }
+            ["what", "did", "you", "see" | "watch", "me", "do", tail @ ..]
+            | ["do", "you", "remember", "what", "i", "did", "with", tail @ ..] => tail.to_vec(),
+            _ => return None,
+        };
+        let anchors: Vec<_> = tail
+            .into_iter()
+            .filter(|word| {
+                voice_keyword(word)
+                    || (word.len() == 3
+                        && !matches!(
+                            *word,
+                            "the" | "you" | "her" | "his" | "our" | "for" | "and" | "was" | "did"
+                        ))
+            })
+            .map(str::to_owned)
+            .collect();
+        (!anchors.is_empty()).then_some(Self { anchors })
+    }
+
+    pub(super) fn subject(&self) -> String {
+        self.anchors.join(" ")
+    }
+
+    pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {
+        text.split_inclusive(['.', '!', '?'])
+            .map(str::trim)
+            .find(|clause| {
+                if clause.is_empty()
+                    || clause.ends_with('?')
+                    || clause.chars().count() > 230
+                    || clause.contains(['"', '“', '”', ';'])
+                {
+                    return false;
+                }
+                let terms: Vec<_> = words(clause).collect();
+                let [actor, verb, ..] = terms.as_slice() else {
+                    return false;
+                };
+                actor == "i"
+                    && !matches!(
+                        verb.as_str(),
+                        "said"
+                            | "told"
+                            | "ask"
+                            | "asked"
+                            | "think"
+                            | "say"
+                            | "promise"
+                            | "am"
+                            | "want"
+                            | "can"
+                            | "should"
+                    )
+                    && !terms.iter().any(|word| {
+                        matches!(
+                            word.as_str(),
+                            "if" | "would"
+                                | "could"
+                                | "might"
+                                | "will"
+                                | "not"
+                                | "never"
+                                | "pretend"
+                                | "imagine"
+                                | "wish"
+                                | "hope"
+                                | "planned"
+                                | "plan"
+                        )
+                    })
+                    && self
+                        .anchors
+                        .iter()
+                        .all(|anchor| terms.iter().any(|word| noun_key(word) == noun_key(anchor)))
+            })
+    }
+}
+
+pub(super) fn supports(source: &str, answer: &str) -> bool {
+    let line = answer.to_lowercase();
+    let Some(account) = [
+        "you said ",
+        "you told me ",
+        "you described ",
+        "you mentioned ",
+        "i heard you say ",
+        "i remember you saying ",
+        "i remember you telling me ",
+    ]
+    .into_iter()
+    .find_map(|prefix| line.strip_prefix(prefix)) else {
+        return false;
+    };
+    if !answer.ends_with('.')
+        || !account.starts_with("you ")
+        || words(account).any(|word| matches!(word.as_str(), "i" | "me" | "my" | "we" | "our"))
+    {
+        return false;
+    }
+    let source: Vec<_> = words(source).collect();
+    let answer: Vec<_> = words(answer).collect();
+    // Permit tense and person changes, but no added object, actor or new deed.
+    let common = "i you your my it the a an into on to with and in at of me heard remember saying said say told telling described describe mentioned that was were had have";
+    let grounded = |word: &str| source.iter().any(|term| related(term, word));
+    let evidence: Vec<_> = answer
+        .iter()
+        .filter(|word| !common.split_whitespace().any(|known| known == *word))
+        .collect();
+    evidence.iter().all(|word| grounded(word))
+        && evidence
+            .iter()
+            .filter(|word| voice_keyword(word))
+            .map(|word| noun_key(word))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            >= 2
+}

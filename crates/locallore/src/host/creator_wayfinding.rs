@@ -29,6 +29,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub opening_belongs_to_speaker: bool,
     #[serde(skip)]
+    pub recalls_player_action: bool,
+    #[serde(skip)]
     pub last_shared_movement: Option<String>,
     /// Consecutive player lines, newest first, for short cue follow-ups.
     /// Never cross a receipt the whole current audience did not hear.
@@ -930,6 +932,8 @@ impl Host {
                 .filter(|goal| goal.status == crate::engine::CreatorGoalStatus::Active)
                 .map(|goal| goal.title.clone()),
             current_place: character.current_place,
+            recalls_player_action: character.action_question
+                && character.relevant_result.as_ref().is_none_or(|r| r.player_account),
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,

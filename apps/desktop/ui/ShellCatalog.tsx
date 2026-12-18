@@ -745,6 +745,11 @@ export function Discover({
     );
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
     const feature = installedFeature ?? featuredStory;
+    // Match Library's identity even when one of two same-name editions
+    // is represented by a bundled card rather than a local TitleCard.
+    const bundledCategory = (category: string, entry: CreatorDraft | CreatorTitle) =>
+        [category, entry.publication && editionLabel(entry.publication.edition),
+            titleCopyLabel(entry, titles)].filter(Boolean).join(" · ");
     const featuredFocusId = "catalog-featured-title";
     const openFeature = () =>
         installedFeature
@@ -756,7 +761,7 @@ export function Discover({
         !shelfTitles.some(({ id }) => id === feature.id) &&
         matchesStyle(feature) &&
         matchesPublication(feature, options) &&
-        matchesTitle(words, feature);
+        matchesTitle(words, feature, titleCopyLabel(feature, titles));
     const lanternCard = (
         <CatalogCard
             key="lantern-quay"
@@ -773,7 +778,7 @@ export function Discover({
             key={feature.id}
             id={featuredFocusId}
             title={feature.title}
-            category="Featured in this edition"
+            category={bundledCategory("Featured in this edition", feature)}
             status={bundledStatus(Boolean(installedFeature))}
             description={feature.description}
             image={titleCover(feature)}
@@ -788,7 +793,7 @@ export function Discover({
                     (filter === "stories") === (entry.kind === "story")) &&
                 matchesStyle(entry) &&
                 matchesPublication(entry, options) &&
-                matchesTitle(words, entry),
+                matchesTitle(words, entry, titleCopyLabel(entry, titles)),
         )
         .map((entry) => {
             const installed = titles.find((title) => title.id === entry.id);
@@ -803,11 +808,10 @@ export function Discover({
                         description={entry.description}
                         image={titleCover(entry)}
                         status={bundledStatus(Boolean(installed))}
-                        category={
-                            entry.kind === "character"
-                                ? "Included character chat"
-                                : "Included story"
-                        }
+                        category={bundledCategory(
+                            entry.kind === "character" ? "Included character chat" : "Included story",
+                            installed ?? entry,
+                        )}
                         onClick={() =>
                             installed
                                 ? onTitle(installed, returnFocusId)

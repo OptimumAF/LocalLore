@@ -2798,6 +2798,7 @@ function CreatorConversation({
                                     key={JSON.stringify([session.session, session.scope, session.revision, history.playerId])}
                                     session={session}
                                     playerId={history.playerId}
+                                    title={title}
                                 />
                             )}
                             <ReaderTimeline

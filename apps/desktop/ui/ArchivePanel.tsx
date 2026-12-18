@@ -6,7 +6,7 @@ import type { Scope } from "./model";
 function playerArchiveError(error: string) {
     switch (error) {
         case "Conflict":
-            return "This story is already in your library. Your existing save was kept.";
+            return "This campaign is already in your library. Your existing save was kept. Choose another file or open this one in a different library.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";
@@ -48,8 +48,9 @@ export function ArchivePanel({
     allowed: boolean;
     onOpenImportedStory?: (scope: Scope) => void;
 }) {
+    const current = useSyncExternalStore(c.subscribe, c.get, c.get);
     const s = useSyncExternalStore(a.subscribe, a.get, a.get),
-        play = c.get().play ?? c.get().playV2,
+        play = current.play ?? current.playV2,
         session = c.selected();
     const player = !!onOpenImportedStory || !!exportStory;
     if (!allowed || !a.matchesContext(context)) return null;
@@ -64,6 +65,10 @@ export function ArchivePanel({
             </button>
         );
     const p = s.preview?.preview;
+    // Local preview only. A later commit in another window can still
+    // introduce a conflict, so native import remains authoritative.
+    const collision = s.preview?.kind === "import" &&
+        current.workspace?.stories.some(story => story.scope.story === p?.story_id);
     const currentPanel = () => a.matchesContext(context) && a.get().shown;
     const currentPreview = () =>
         currentPanel() && !a.get().busy && a.get().preview === s.preview;
@@ -77,8 +82,8 @@ export function ArchivePanel({
                     <h3 id="archive-title">{exportStory.title}</h3>
                     <p>
                         Take your named episodes, conversations and private
-                        story facts to another local library. Opening the file
-                        resumes this episode.
+                        story facts to another local library. This is a snapshot.
+                        Later changes stay in the library where you play.
                     </p>
                 </>
             ) : player ? (
@@ -319,44 +324,54 @@ export function ArchivePanel({
                     <p>{p.privacy_warning}</p>
                     <p>
                         {exportStory
-                            ? "Import into a library that has never opened this title. Notes, draft messages and custom artwork live in your Player Data folder."
+                            ? "Import into a library without this campaign. Other campaigns of the same title can coexist. Notes, drafts and custom artwork stay in Player Data."
                             : player
-                              ? "Import adds a story only if it is new to this library. Your existing saves stay as they are."
+                              ? "This private snapshot does not sync later changes. Existing saves stay as they are."
                               : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
                     </p>
-                    {player && <p>Confirm within ten minutes of previewing.</p>}
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={s.consent}
-                            disabled={s.busy}
-                            onChange={(e) => {
-                                if (currentPreview())
-                                    a.consent(e.target.checked);
-                            }}
-                        />{" "}
-                        {exportStory
-                            ? "I reviewed this private save and want to export all timelines."
-                            : player
-                              ? "I reviewed this archive and want to import the full private story."
-                              : "I reviewed this full-private snapshot and understand its identity and exclusions."}
-                    </label>
-                    <button
-                        type="button"
-                        className={player ? "shell-primary" : undefined}
-                        disabled={!s.consent || s.busy}
-                        onClick={() => {
-                            if (currentPreview() && s.consent) void a.confirm();
-                        }}
-                    >
-                        {exportStory
-                            ? "Choose folder and save adventure"
-                            : player
-                              ? "Import story"
-                              : s.preview!.kind === "export"
-                                ? "Choose folder and export exact snapshot"
-                                : "Confirm staged import"}
-                    </button>
+                    {collision ? (
+                        <p role="status">
+                            This library already has this campaign. Your current
+                            save will stay as it is. Choose another file above,
+                            or use a different library to play this snapshot.
+                        </p>
+                    ) : (
+                        <>
+                            {player && <p>Confirm within ten minutes of previewing.</p>}
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={s.consent}
+                                    disabled={s.busy}
+                                    onChange={(e) => {
+                                        if (currentPreview())
+                                            a.consent(e.target.checked);
+                                    }}
+                                />{" "}
+                                {exportStory
+                                    ? "I reviewed this private save and want to export all timelines."
+                                    : player
+                                      ? "I reviewed this archive and want to import the full private story."
+                                      : "I reviewed this full-private snapshot and understand its identity and exclusions."}
+                            </label>
+                            <button
+                                type="button"
+                                className={player ? "shell-primary" : undefined}
+                                disabled={!s.consent || s.busy}
+                                onClick={() => {
+                                    if (currentPreview() && s.consent) void a.confirm();
+                                }}
+                            >
+                                {exportStory
+                                    ? "Choose folder and save adventure"
+                                    : player
+                                      ? "Import story"
+                                      : s.preview!.kind === "export"
+                                        ? "Choose folder and export exact snapshot"
+                                        : "Confirm staged import"}
+                            </button>
+                        </>
+                    )}
                 </div>
             )}
             {s.error && (

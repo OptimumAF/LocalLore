@@ -328,21 +328,15 @@ fn rehearsal_voice(
                     .iter()
                     .any(|w| l.contains(w)))
     };
-    if considering {
-        let image = format!(
-            "A performer asks {}. Imagine the movement: {motion}. What animal, everyday object or sound could it resemble? Make one vivid comparison. Start with It might look like. Keep it short.",
-            json!(question)
-        );
-        if let Some(line) = speak("image", image, generate)
-            .filter(useful)
-            .filter(|s| !s.to_lowercase().contains("it might look like a hand"))
-        {
-            return Some(line);
-        }
-    }
-    speak("possibility",prompt,generate).filter(useful).or_else(||{
-            speak("impression", format!("If you {motion}, what could it suggest? Give a specific visual impression. Start with It could. Ten words."),generate).filter(useful)
-        }).or_else(||free_voice::follow(speaker,style,motion,"Ask about a detail of this proposed gesture.",generate))
+    speak("possibility", prompt, generate)
+        .filter(useful)
+        .or_else(|| {
+            let image = format!(
+                "Imagine this proposed movement: {motion}. What might the speed, sound or shape suggest? Give a specific image that explains one of these details. One short sentence.",
+            );
+            speak("impression", image, generate).filter(useful)
+        })
+        .or_else(|| free_voice::follow(speaker,style,motion,"Ask about a detail of this proposed gesture.",generate))
 }
 
 // Give the model a concrete conversational task instead of treating an

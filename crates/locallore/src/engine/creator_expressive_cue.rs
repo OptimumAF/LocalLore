@@ -345,7 +345,7 @@ fn idea(draft: &str) -> Option<String> {
         })
         || tokens(action)
             .next()
-            .is_some_and(|v| motion_part(v) || matches!(v, "get" | "obtain" | "lock" | "openly"))
+            .is_some_and(|v| motion_part(v) || matches!(v, "get" | "obtain" | "lock"))
         || !(action.contains(" my ")
             || action.contains("in the air")
             || tokens(action).any(motion_part)
@@ -366,7 +366,7 @@ fn idea(draft: &str) -> Option<String> {
                     | "finish"
                     | "withdraw"
                     | "reserve"
-                    | "openly"
+                    | "transfer"
             )
         })
     {

@@ -3271,9 +3271,9 @@ fn shared_character_context(
                 let account = if observed {
                     claim.text.as_str()
                 } else {
-                    // Only complete statements before the request. Never
+                    // Restrict this to the opening statement. Never
                     // promote an assigned task or a proposed action to history.
-                    let end = claim.text.trim_end_matches(['.', '!']).rfind(['.', '!'])?;
+                    let end = claim.text.find(['.', '!', '?'])?;
                     if claim.text[end + 1..].trim().is_empty() { return None; }
                     &claim.text[..=end]
                 };

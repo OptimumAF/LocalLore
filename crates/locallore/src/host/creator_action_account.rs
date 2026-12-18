@@ -148,7 +148,13 @@ impl ActionQuestion {
                                 | "plan"
                         )
                     })
-                    && self.action.as_ref().is_none_or(|v| terms.iter().skip(1).any(|term| related(v, term)))
+                    // A purpose or an attempt ("I try to ...") is not
+                    // the action itself. Keep coordinated player actions.
+                    && self.action.as_ref().is_none_or(|v| {
+                        related(v, verb) || terms.windows(2).any(|pair| {
+                            pair[0] == "and" && related(v, &pair[1])
+                        })
+                    })
                     && self.matches_subject(clause)
             })
     }

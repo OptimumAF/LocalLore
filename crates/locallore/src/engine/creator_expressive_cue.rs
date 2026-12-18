@@ -337,6 +337,7 @@ fn idea(draft: &str) -> Option<String> {
         })
         .map_or(check, |(start, _)| start);
     if !movement_clause(check)
+        || tokens(check).any(|w| matches!(w, "another" | "someone" | "somebody" | "someone's"))
         || !(action.contains(" my ")
             || action.contains("in the air")
             || tokens(action).any(motion_part)
@@ -790,7 +791,7 @@ impl Engine {
             if let Some(cue) = self.rehearsal(speaker, audience, &lower) {
                 return Some(cue);
             }
-            if tokens(&lower).any(|w| matches!(w, "yesterday" | "tomorrow" | "previously"))
+            if tokens(&lower).any(|w| matches!(w, "yesterday" | "tomorrow"))
                 && !lower.contains(" now")
             {
                 return None;
@@ -1151,7 +1152,14 @@ pub(super) fn accept(
         || (cue.reply == CueReply::RecalledDiscussion
             && !line.starts_with("We only talked about it."))
         || matches!(&cue.reply,CueReply::Quote(prior) if !line.contains(prior))
-        || !(if p.duet { 3 } else { 8 }..=310).contains(&line.chars().count())
+        || !(if p.duet
+            || (cue.reply == CueReply::Explore && p.original.to_lowercase().contains(" or "))
+        {
+            3
+        } else {
+            8
+        }..=310)
+            .contains(&line.chars().count())
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"'])
     {

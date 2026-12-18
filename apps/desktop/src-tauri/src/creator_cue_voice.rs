@@ -12,7 +12,7 @@ fn speak(
     // Bound a practical suggestion to one spoken sentence. A long list can
     // otherwise hit the token limit before the model closes its object.
     let pattern = match field {
-        "suggestion" | "comparison" => r"^[A-Za-z][a-zA-Z ,’'-]{12,99}[.!]$",
+        "suggestion" | "comparison" => r"^[A-Za-z][a-zA-Z ,’'-]{12,164}[.!]$",
         _ => r"^[^?\n]{7,192}[.!]$",
     };
     let raw = generate(Generation {
@@ -243,8 +243,11 @@ fn react_to_move(
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     if cue.reply == CueReply::Remember {
         let prompt=format!("You're {speaker}. {evidence} Ask your friend a question about this specific gesture, such as what it meant to them. Only ask about the gesture.");
-        let follow = free_voice::follow(speaker, "", motion, &prompt, generate)?;
-        return Some(format!("{evidence} {follow}"));
+        let follow = free_voice::follow(speaker, "", motion, &prompt, generate).filter(|s| {
+            let lower = s.to_lowercase();
+            !lower.contains("when i ") && !lower.contains("to me") && !lower.contains("my ")
+        });
+        return Some(follow.map_or_else(|| evidence.clone(), |line| format!("{evidence} {line}")));
     }
     let choice = question.contains(" or ");
     if cue.reply == CueReply::Explore || matches!(cue.reply, CueReply::Attempt(..)) {
@@ -256,7 +259,7 @@ fn react_to_move(
         };
         if choice {
             if let Some(line) =
-                preference(speaker, motion, question, generate).filter(|s| s.len() >= 8)
+                preference(speaker, motion, question, generate).filter(|s| s.chars().count() >= 3)
             {
                 return Some(line);
             }
@@ -277,12 +280,13 @@ fn react_to_move(
             _ => "",
         };
         if practical {
-            let prompt=format!("We are in {room}. Original question: {}. Method: you {motion}. Now you ask {}. Suggest what to compare with and without this movement. Give one concrete observation to look for. One short sentence.",json!(previous),json!(draft));
-            if let Some(line) = speak("suggestion", prompt, generate).filter(|line| {
-                let facts = format!("{draft} {motion} {previous} {room}").to_lowercase();
-                line.to_lowercase()
-                    .split(|c: char| !c.is_alphabetic())
-                    .any(|w| {
+            let context = if previous.is_empty() { draft } else { previous };
+            let facts = format!("{draft} {motion} {previous} {room}").to_lowercase();
+            let prompt=format!("My question: {}. My method: I {}. Tell me one thing to compare with and without it. Say exactly what to look for, in ten words. Begin with Compare.",json!(context),motion.replace("your ","my "));
+            let grounded = |line: &String| {
+                let l = line.to_lowercase();
+                !l.contains("my ")
+                    && l.split(|c: char| !c.is_alphabetic()).any(|w| {
                         w.len() > 3
                             && !matches!(
                                 w,
@@ -300,7 +304,9 @@ fn react_to_move(
                             )
                             && facts.contains(w)
                     })
-            }) {
+            };
+            if let Some(line) = speak("suggestion",prompt,generate).filter(grounded)
+                .or_else(||speak("comparison",format!("A friend asks {}. They propose: {motion}. What difference could they notice? Give a concrete suggestion in twelve words.",json!(context)),generate).filter(grounded)) {
                 return Some(line);
             }
         }

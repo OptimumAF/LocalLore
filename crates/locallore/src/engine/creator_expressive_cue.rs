@@ -1269,7 +1269,10 @@ impl Engine {
             ["what", "did", "i", verb, "on" | "against" | "with"] => std::slice::from_ref(verb),
             _ => &[][..],
         };
-        let wanted: Vec<_> = anchor.iter().copied()
+        // Existing gestures identified by body part can include a second
+        // question about the intended image. Replay them by that part
+        // alone, as recorded, without treating the question as a prop.
+        let wanted: Vec<_> = anchor.iter().copied().filter(|_| !specific)
             .filter(|w| !matches!(*w, "my" | "the" | "that" | "a" | "an" | "this" | "it"))
             .collect();
 
@@ -1317,7 +1320,9 @@ impl Engine {
                 };
                 let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
                 let mut cue = movement_from(wire)?;
-                if !wanted.iter().all(|word| tokens(&cue.motion.to_lowercase()).any(|w| refers_to(word, w))) {
+                if !wanted.iter().all(|word| {
+                    tokens(&cue.motion).any(|w| refers_to(word, &w.to_lowercase()))
+                }) {
                     continue;
                 }
                 if specific

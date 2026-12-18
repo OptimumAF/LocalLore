@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CreatorTurnComparison } from "./CreatorTurnComparison";
+import type { CreatorTitle } from "./creator-library";
 import {
     playerWords,
     readCreatorRecordPage,
     type CreatorSession,
 } from "./creator-play";
 
+type Context = { session: CreatorSession; playerId: string; title: CreatorTitle };
 type Cursor = { cursor: string | null; offset: number };
 type RecordPage = Awaited<ReturnType<typeof readCreatorRecordPage>>;
 type RecordRow = RecordPage["rows"][number];
@@ -21,26 +24,42 @@ function records(page: RecordPage, offset: number): IndexedRow[] {
     }));
 }
 
-function RecordRows({ entries, session }: {
-    entries: IndexedRow[];
-    session: CreatorSession;
-}) {
+function RecordRows({ entries, session, playerId, title }: Context & { entries: IndexedRow[] }) {
+    const [selected, setSelected] = useState<string>();
+    function committedBoundary(row: RecordRow) {
+        if (row.message_kind !== "narration" || row.original_scope.story !== session.scope.story
+            || !row.event_ids.length || !row.event_ids.every((id, index, ids) =>
+                Number.isSafeInteger(id) && id > 0 && id <= session.revision
+                && (index === 0 || id === ids[index - 1] + 1))) return undefined;
+        return row.event_ids[row.event_ids.length - 1];
+    }
     return (
         <ol className="sheet-records" start={entries[0]?.number}>
-            {entries.map(({ row, number, text }) => (
-                <li key={row.key} value={number} style={{ overflowWrap: "anywhere" }}>
-                    <strong>{row.message_kind === "original_input" ? "Your recorded input" : "Recorded narration"}</strong>
-                    <p>{row.message_kind === "original_input" && !text ? unavailableQuotation : text}</p>
-                    <small className="sheet-dim">
-                        Events {row.event_ids.map(id => `#${id}`).join(", ")}
-                        {row.original_scope.branch !== session.scope.branch && " · Inherited from an earlier branch"}
-                    </small>
-                    <details>
-                        <summary>Recorded turn reference</summary>
-                        <p>{row.turn}</p>
-                    </details>
-                </li>
-            ))}
+            {entries.map(({ row, number, text }) => {
+                const revision = committedBoundary(row);
+                const open = selected === row.key;
+                return (
+                    <li key={row.key} value={number} style={{ overflowWrap: "anywhere" }}>
+                        <strong>{row.message_kind === "original_input" ? "Your recorded input" : "Recorded narration"}</strong>
+                        <p>{row.message_kind === "original_input" && !text ? unavailableQuotation : text}</p>
+                        <small className="sheet-dim">
+                            Events {row.event_ids.map(id => `#${id}`).join(", ")}
+                            {row.original_scope.branch !== session.scope.branch && " · Inherited from an earlier branch"}
+                        </small>
+                        <details>
+                            <summary>Recorded turn reference</summary>
+                            <p>{row.turn}</p>
+                        </details>
+                        {revision !== undefined && <>
+                            <button type="button" aria-expanded={open} onClick={() => setSelected(open ? undefined : row.key)}>
+                                {open ? "Hide turn comparison" : "Compare this recorded turn"}
+                            </button>
+                            {open && <CreatorTurnComparison key={row.key} session={session} playerId={playerId}
+                                title={title} revision={revision} />}
+                        </>}
+                    </li>
+                );
+            })}
         </ol>
     );
 }
@@ -61,10 +80,7 @@ function PageButton({ inactive, onClick, children }: {
     );
 }
 
-function HistoryPages({ session, playerId }: {
-    session: CreatorSession;
-    playerId: string;
-}) {
+function HistoryPages({ session, playerId, title }: Context) {
     const [positions, setPositions] = useState<Cursor[]>([first]);
     const [retry, setRetry] = useState(0);
     const [result, setResult] = useState<{ position: Cursor; page: RecordPage }>();
@@ -102,7 +118,7 @@ function HistoryPages({ session, playerId }: {
                     ? `Messages ${position.offset + 1}–${position.offset + page.rows.length} of ${page.total}`
                     : "No recorded messages."}
             </p>
-            <RecordRows entries={records(page, position.offset)} session={session} />
+            <RecordRows entries={records(page, position.offset)} session={session} playerId={playerId} title={title} />
         </>}
         <div className="sheet-actions">
             <PageButton inactive={positions.length === 1 || (!page && !failed)}
@@ -130,11 +146,7 @@ type SearchProgress = {
     complete: boolean;
 };
 
-function MessageSearch({ session, playerId, query }: {
-    session: CreatorSession;
-    playerId: string;
-    query: string;
-}) {
+function MessageSearch({ session, playerId, title, query }: Context & { query: string }) {
     const [position, setPosition] = useState<SearchCursor>({ ...first, found: false });
     const [progress, setProgress] = useState<SearchProgress>();
     const [failed, setFailed] = useState(false);
@@ -183,7 +195,7 @@ function MessageSearch({ session, playerId, query }: {
                 setRetry(value => value + 1);
             }}>Retry message search</button>
         </>}
-        {!failed && !!result?.entries.length && <RecordRows entries={result.entries} session={session} />}
+        {!failed && !!result?.entries.length && <RecordRows entries={result.entries} session={session} playerId={playerId} title={title} />}
         <div className="sheet-actions">
             <PageButton inactive={failed || !result?.complete || !result.next} onClick={() => {
                 if (result?.next) setPosition({ cursor: result.next, offset: result.scanned, found: result.found });
@@ -192,10 +204,7 @@ function MessageSearch({ session, playerId, query }: {
     </>;
 }
 
-function HistoryRecord({ session, playerId }: {
-    session: CreatorSession;
-    playerId: string;
-}) {
+function HistoryRecord({ session, playerId, title }: Context) {
     const [draft, setDraft] = useState("");
     const [search, setSearch] = useState<{ query: string; attempt: number }>();
     const input = useRef<HTMLInputElement>(null);
@@ -225,23 +234,20 @@ function HistoryRecord({ session, playerId }: {
             </div>
         </form>
         <div hidden={!!search}>
-            <HistoryPages session={session} playerId={playerId} />
+            <HistoryPages session={session} playerId={playerId} title={title} />
         </div>
-        {search && <MessageSearch key={search.attempt} session={session} playerId={playerId} query={search.query} />}
+        {search && <MessageSearch key={search.attempt} session={session} playerId={playerId} title={title} query={search.query} />}
     </>;
 }
 
-export function CreatorHistoryRecord({ session, playerId }: {
-    session: CreatorSession;
-    playerId: string;
-}) {
+export function CreatorHistoryRecord({ session, playerId, title }: Context) {
     const [open, setOpen] = useState(false);
     return (
         <section className="sheet-section" aria-label="Full story record">
             <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
                 {open ? "Hide full story record" : "Browse full story record"}
             </button>
-            {open && <HistoryRecord session={session} playerId={playerId} />}
+            {open && <HistoryRecord session={session} playerId={playerId} title={title} />}
         </section>
     );
 }

@@ -1203,6 +1203,45 @@ fn remind_helper_task(
     }).unwrap_or_else(|| original.to_owned())
 }
 
+/// A question about terms after a blocked request must not reinterpret
+/// earlier advice or a character's occupation as an accepted assignment.
+fn blocked_terms(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (owner, item) = scene.shared_permission_block.as_ref()?;
+    let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let words = named_parties::tokens(&question);
+    if words.len() > 14 || !words.iter().any(|w| w == "you")
+        || !words.iter().any(|w| matches!(w.as_str(), "did" | "have" | "had"))
+        || !words.iter().any(|w| matches!(w.as_str(),
+            "agree" | "agreed" | "promise" | "promised" | "commit" | "committed"))
+        || words.iter().any(|w| matches!(w.as_str(), "if" | "before" | "earlier"))
+    {
+        return None;
+    }
+    let prompt = format!(
+        "You are {}. {owner} controls the {item}. The player asks {} You did not agree to anything because you need permission from {owner}. Explain in your own words. One short sentence.",
+        scene.speaker, json!(draft)
+    );
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt, max_tokens: 80,
+        schema: Some(json!({"type":"object","additionalProperties":false,"required":["text"],
+            "properties":{"text":{"type":"string","pattern":r"^(I|We) (didn't|haven't|couldn't|did not|have not|could not) [^.!?\n]{7,120}[.]$"}}})),
+    }).ok()?;
+    let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    let lower = line.to_lowercase();
+    if !lower.contains("agree") || !lower.contains("permission")
+        || !lower.contains(&owner.to_lowercase()) || lower.contains("contract")
+    {
+        return None;
+    }
+    agreement_reply(draft, profile, &line, preview)
+}
+
 /// A promise that has no later performance is not an eyewitness report.
 /// Only answer for the task the current audience actually heard accepted.
 pub(super) fn pending_answer(
@@ -1212,7 +1251,9 @@ pub(super) fn pending_answer(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     preview: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let role = scene.division.as_ref()?;
+    let Some(role) = scene.division.as_ref() else {
+        return blocked_terms(scene, draft, profile, &mut generate, preview);
+    };
     if role.step != "accept"
         || role.helper != scene.speaker
         || role.answer.is_empty()

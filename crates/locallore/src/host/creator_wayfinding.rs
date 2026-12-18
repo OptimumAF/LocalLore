@@ -39,6 +39,10 @@ pub struct WayfindingScene {
     /// Same receipt as the latest cue. Never join separate turns by their text.
     #[serde(skip)]
     pub shared_previous_reply: Option<String>,
+    /// A blocked request is not an acceptance. Link the response and
+    /// the failed attempt only inside the same witnessed exchange.
+    #[serde(skip)]
+    pub shared_permission_block: Option<(String, String)>,
     /// Count only speech newer than the most recent demonstration. It
     /// must also be present in the uninterrupted shared audience window.
     #[serde(skip)]
@@ -993,6 +997,32 @@ impl Host {
                     && matches!(event.outcome(), Effect::CreatorDialogue(fx)
                         if fx.gameplay.iter().any(|g| g.demonstration.is_some()))))
                 .unwrap_or(0),
+            shared_permission_block: engine.receipts().last().and_then(|r| {
+                let said = r.events().iter().any(|event| shared(event)
+                    && matches!(event.outcome(), Effect::Said(line)
+                        if line.speaker == speaker && line.audience.contains(&seed.player)));
+                if !said {
+                    return None;
+                }
+                r.events().iter().find_map(|event| {
+                    let Effect::CreatorDialogue(fx) = event.outcome() else { return None; };
+                    let [result] = fx.gameplay.as_slice() else { return None; };
+                    if !shared(event) || result.kind != CreatorGameplayKind::Setback
+                        || result.title != "Keeper's decision"
+                        || result.agreement.is_some() || result.accord.is_some()
+                    {
+                        return None;
+                    }
+                    // Only resolve names present in this exact engine receipt.
+                    // Do not expose invisible rules or infer a holder from location.
+                    let objects = &origin.creator_rules.as_ref()?.practical_objects;
+                    engine.state().actors.values().find_map(|owner| {
+                        objects.iter().find(|tool| result.detail.starts_with(&format!(
+                            "{} controls the {}.", owner.name, tool.name
+                        ))).map(|tool| (owner.name.clone(), tool.name.clone()))
+                    })
+                })
+            }),
             shared_previous_reply: engine.receipts().last().and_then(|r| {
                 r.events().iter().rev().find_map(|event| {
                     let Effect::Said(line) = event.outcome() else { return None; };

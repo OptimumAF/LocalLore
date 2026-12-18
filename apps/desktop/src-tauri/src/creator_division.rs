@@ -1924,6 +1924,9 @@ pub(super) fn responding_to_offer(scene: &WayfindingScene, draft: &str) -> bool 
     let Some(r) = scene.division.as_ref() else {
         return false;
     };
+    if Engine::open_preference(r, &scene.speaker) {
+        return true;
+    }
     if r.step != "carry" || r.recipient.as_ref() != Some(&scene.speaker) {
         return false;
     }
@@ -2181,9 +2184,22 @@ pub(super) fn interpret(
             }
         }
     }
+    let clarified = record.filter(|r| Engine::open_preference(r, &scene.speaker))
+        .filter(|_| !hazard && !quoted_cue);
+    if let Some(r) = clarified {
+        let intent = ask_model(
+            format!("You were asked {}. You asked for clarification: {}. The player says {}. Does this supply the missing detail? Choose clarify when they name or describe the thing you were discussing. Choose other for a new topic, action, or different question.",
+                json!(r.helper_task), json!(r.answer), json!(draft)),
+            "intent", &["clarify", "other"], 16, &mut generate,
+        )?;
+        if intent != "clarify" {
+            return None;
+        }
+    }
     let cue = (!hazard && !quoted_cue)
         .then(|| {
             record.and_then(|r| match r.step.as_str() {
+                "choose" if clarified.is_some() => Some("choose"),
                 "carry"
                     if (addressed || r.recipient.as_deref() == Some(scene.speaker.as_str()))
                         && (responding_to_offer(scene, draft) || shares_subject(draft, &r.helper_task)
@@ -2412,6 +2428,8 @@ pub(super) fn interpret(
             } else {
                 format!("{} is speaking directly to {}. Their question concerns {:?}. Write what they ask, beginning {:?}. Address this person as you. Keep the actual subject of the question.",scene.speaker,json!(record?.recipient),subject,opening)
             }
+        } else if let Some(r) = clarified {
+            format!("You are {speaker}. {} Your friend asked {}. You asked what they meant and they clarified: {}. Answer the original question in one short spoken sentence in first person, naming the object they just specified. State your own preference or hesitation. Nothing has been moved.", scene.disposition, json!(r.helper_task), json!(draft))
         } else if asks_preference && record?.answer.ends_with(" it?") {
             format!(r#"A friend asks "{}" without naming the object. Ask your friend what "it" refers to, in one short question. Don't guess."#, record?.answer)
         } else if asks_preference && retry > 0 {
@@ -2513,7 +2531,11 @@ pub(super) fn interpret(
             }
             if opening != "Would you like" && opening != "Would you" {
                 let clarification = asks_preference && record?.answer.ends_with(" it?") && line.ends_with('?');
-                if !clarification && (asks_preference || !uncertain(&line)) && !shares_subject(&line, subject) {
+                if clarified.is_some() {
+                    if !shares_subject(&line, draft) {
+                        continue;
+                    }
+                } else if !clarification && (asks_preference || !uncertain(&line)) && !shares_subject(&line, subject) {
                     continue;
                 }
                 let known = scene.evidence.join(" ").to_lowercase();

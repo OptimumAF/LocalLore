@@ -1929,6 +1929,20 @@ impl Engine {
                 })
     }
 
+    /// An answer asking for clarification leaves the same recipient free
+    /// to answer again. This is never authority to carry out a job.
+    pub fn open_preference(role: &WorkDivisionView, speaker: &str) -> bool {
+        role.step == "choose"
+            && role.speaker == speaker
+            && role.recipient.as_deref() == Some(speaker)
+            && role.choice.is_none()
+            && role.answer.trim_end().ends_with('?')
+            && role.helper_task.trim_end().ends_with('?')
+            && role.helper_task.split_whitespace().any(|w| {
+                matches!(w.to_ascii_lowercase().as_str(), "want" | "prefer" | "like")
+            })
+    }
+
     /// Only the person who offered a different way of doing the job can
     /// take it on. A preference alone isn't an agreement or a performance.
     pub fn accepted_revision<'a>(
@@ -6241,6 +6255,8 @@ pub(super) fn accept(
             }
             ("carry", "accept") if is_helper && visible.recipient_here => {}
             ("choose", "carry") if visible.recipient_here => {}
+            ("choose", "choose")
+                if visible.recipient_here && Engine::open_preference(&visible, &actor.name) => {}
             ("perform", "accept") if is_helper && visible.recipient.is_none() => {}
             ("perform", "choose") if is_helper && visible.choice.as_deref() == Some("accept") => {}
             ("perform", "choose") if recipe.checked_work_execution() => {
@@ -6527,7 +6543,13 @@ pub(super) fn accept(
                 } else if rec.helper != actor.name {
                     return Err(Error::Rule);
                 }
-                let choice = stance(line, &rec.answer, separate_roles);
+                // A preference clarified after a question does not confer
+                // permission, even if it is voiced as an enthusiastic yes.
+                let choice = if rec.step == "choose" {
+                    None
+                } else {
+                    stance(line, &rec.answer, separate_roles)
+                };
                 if r.choice.as_deref().is_some_and(|c| Some(c) != choice) {
                     return Err(Error::Rule);
                 }

@@ -2085,7 +2085,31 @@ pub(super) fn respond_to_motion(
     proposed_pose: bool,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str, &'static str)> {
-    if proposed_pose {
+    if proposed_pose
+        && locallore::engine::Engine::proposed_body_gesture(draft).as_deref() == Some(motion)
+    {
+        // A short definition helps the small model separate movement from
+        // feeling. Never publish the definition, infer a purpose or promote
+        // the visitor's quoted words to a witnessed action.
+        let phrase = json!(motion);
+        for prompt in [
+            format!("In the phrase {phrase}, define the verb for a learner of English. Then classify the action as a personal opinion (thought), harm to the body (injury), a plan (proposal), a simple motion made with the body (gesture) or other."),
+            format!("You watch someone. They write {} What does the action {phrase} mean in plain English? Describe it then classify the action. A harmless visible body movement is a gesture. A feeling is a thought. Harm is an injury. An idea for later is a proposal.", json!(draft)),
+        ] {
+            let raw = generate(request(
+                Role::Director,
+                prompt,
+                json!({
+                    "meaning":{"type":"string","maxLength":95},
+                    "mode":{"enum":["injury","thought","proposal","other","gesture"]}
+                }),
+                &["meaning", "mode"],
+            )).ok()?;
+            if serde_json::from_str::<Value>(&raw).ok()?["mode"] != "gesture" {
+                return None;
+            }
+        }
+    } else if proposed_pose {
         let prompt=format!("Did the player actually make a simple, immediately visible movement with their own body or clothing? Full message: {}. Proposed physical observation: {}. Choose performed only for a harmless gesture the player actually performs; choose other for a hypothesis, a recollection, pretend dialogue, a plan, an inability, injury or a change that requires equipment or permission.",json!(draft),json!(motion));
         let raw = generate(request(
             Role::Director,
@@ -2276,6 +2300,23 @@ pub(super) fn respond_to_motion(
         let line = format!("I saw that {motion}. {question}");
         let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
         return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
+    }
+    // A short quoted cue can ask for attention without creating a job.
+    // Let the witness ask for direction, leaving the visitor's choice open.
+    if proposed_pose && speech != draft && !speech.contains('?') {
+        let prompt = format!("You are {}. A visitor speaks to you while making a gesture. Their words: {} Ask them a question using one of their words. Offer an action you might take to help. Leave the choice to them.", scene.speaker, json!(speech));
+        let question = generate(request(
+            Role::Narrator, prompt,
+            json!({"text":{"type":"string","pattern":"^[^?!.]{8,100}[?]$"}}),
+            &["text"],
+        )).ok().and_then(|raw| spoken_reply(&raw, draft, &scene.speaker));
+        if let Some(line) = question.filter(|s| scene.unsupported_object(draft, s).is_none()) {
+            let wire = json!({"act":"respond","basis":motion,"shown_pose":motion,"line":line,"original":draft});
+            let text = format!("Open scene: {wire}");
+            if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                return Some((text, "Show the movement and speak", "Scene conversation"));
+            }
+        }
     }
     let mut prompt = if speech.contains('?') {
         format!(

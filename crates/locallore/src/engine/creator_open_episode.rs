@@ -929,6 +929,15 @@ pub(in crate::engine) fn shown_pose(
             }
         }
     }
+    // Preserve previously accepted pose and demonstration readings. Only
+    // the exact new proposal can add a simple personal gesture.
+    if recipe.positioned_motion() {
+        if let Some(action) = Engine::proposed_body_gesture(original) {
+            if proposal.shown_pose.as_ref() == Some(&action) {
+                return Some(action);
+            }
+        }
+    }
     let candidate = Engine::recorded_pose(original, recipe).or_else(|| {
         // Only an explicit proposed pose reaches here. The witnessed words
         // and protected resources are checked again at acceptance.
@@ -1576,6 +1585,7 @@ pub(in crate::engine) fn accept(
         return Err(Error::Rule);
     }
     if p.shown_pose.is_some()
+        && !(recipe.positioned_motion() && Engine::proposed_body_gesture(&p.original).as_ref() == p.shown_pose.as_ref())
         && Engine::recorded_pose(&p.original, recipe).is_none()
         && Engine::recorded_player_motion(&p.original, recipe).is_none()
     {

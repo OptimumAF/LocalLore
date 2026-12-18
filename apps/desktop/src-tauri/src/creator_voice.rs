@@ -817,10 +817,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     };
                 }
             }
+            // A quote alongside a possible physical gesture is not automatically
+            // a request for a new line of dialogue. Let the director assess
+            // the whole turn before a speech-only interpretation consumes it.
+            let literal_motion = locallore::engine::Engine::visible_player_action(&draft);
+            let proposed_motion = locallore::engine::Engine::proposed_player_pose(&draft);
+            let speech_only = literal_motion.is_none() && proposed_motion.is_none();
             let conversational = original.as_ref().is_some_and(|preview|
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
                     && !preview.witnessed_reply && preview.last_effect.is_none())
-                && locallore::engine::Engine::visible_player_action(&draft).is_none();
+                && speech_only;
             let orientation = opening_question::orientation(&scene, &draft).or_else(|| {
                 if !conversational || draft.matches('?').count() != 1 {
                     return None;
@@ -918,7 +924,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            if locallore::engine::Engine::visible_player_action(&draft).is_none()
+            if speech_only
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.runs_trial && !p.practical
                 && (!p.witnessed_reply || free_voice::recent_explanation(&scene).is_some())
                 && p.last_effect.as_ref().is_none_or(|(e,_)|e.kind == locallore::engine::CreatorGameplayKind::Lead))
@@ -1146,7 +1152,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // Rehearsing a fictional scene does not perform pending practical work.
             let performance = open_scene::improv::duet::performance(&scene, &draft);
             let safe_to_direct = original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply)
-                && locallore::engine::Engine::visible_player_action(&draft).is_none();
+                && speech_only;
             // An explicit request to accompany the player belongs to the
             // companion decision even if someone has just offered a part.
             let recruit = wayfinding::invites_companion(&scene, &draft);
@@ -1209,7 +1215,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && p.last_effect.as_ref().is_none_or(|(e,checked)| !checked && (
                     e.title == "Answered a witnessed choice" ||
                     (e.title == "Offer declined" && personal_voice::conditional_pause(&e.detail, &draft)))))
-                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+                && speech_only
             {
                 let cue = personal_voice::signal_answer(&scene, &draft, |r| attempt.generate(r))
                     .or_else(|| original.as_ref().filter(|p| p.last_effect.is_none())
@@ -1298,7 +1304,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if scene.pending_suggestion && scene.division.is_none()
                 && scene.inquiry.is_none() && scene.position_question.is_none()
                 && original.as_ref().is_some_and(|p|p.last_effect.is_none() && !p.earns_ending && !p.practical && !p.witnessed_reply)
-                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+                && speech_only
             {
                 if let Some(answer) = personal_voice::follow_offer(&scene, &draft, &profile,
                     |r|attempt.generate(r), |text, label| host.creator_checked_dialogue_record(
@@ -1316,7 +1322,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if !recruit && scene.suggested_performer.is_none() && scene.inquiry.is_none() && scene.position_question.is_none()
                 && scene.report_reply.is_none() && scene.surface_contact.is_none()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
-                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+                && speech_only
             {
                 let assessment = open_scene::assess_attempt(&scene, &draft, |r| attempt.generate(r))
                     .map(|(text, effect)| (text, "Discuss the attempt", effect));
@@ -1350,7 +1356,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                             !checked && matches!(effect.title.as_str(), "Supervised trial offered" | "Available uses")
                         }))
                 })
-                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+                && speech_only
             {
                 let checked = |text: &str, label: &str| host.creator_checked_dialogue_record(
                     &session, &scope, revision, &speaker, &listeners, text,
@@ -1427,8 +1433,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             let player_moves = || scene.surface_contact.is_some() || scene.agreed_player_attempt
-                || locallore::engine::Engine::visible_player_action(&draft).is_some()
-                || locallore::engine::Engine::proposed_player_pose(&draft).is_some();
+                || !speech_only;
             let checked_answer = |text: &str, label: &str| host.creator_checked_dialogue_record(
                 &session, &scope, revision, &speaker, &listeners, text,
                 Some(locallore::contracts::DialogueInterpretation {
@@ -1918,8 +1923,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             if current_record.as_ref().is_none_or(|r|matches!(r.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
                 && !invites_companion && scene.division.as_ref().is_none_or(|role|role.relay_intent.is_none())
-                && locallore::engine::Engine::proposed_player_pose(&draft).is_none()
-                && locallore::engine::Engine::visible_player_action(&draft).is_none() {
+                && speech_only {
                 if let Some(reading) = personal_voice::interpret(&scene,&draft,&profile,
                     |r| attempt.generate(r),checked_work) {
                     return if current() {reading} else {fallback(Fallback::Stale)};
@@ -1954,9 +1958,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 return fallback(Fallback::Grounded);
             }
             let known_motion=scene.surface_contact.clone()
-                .or_else(||locallore::engine::Engine::visible_player_action(&draft));
+                .or(literal_motion);
             let needs_reading=known_motion.is_none();
-            if let Some(movement) = known_motion.or_else(||locallore::engine::Engine::proposed_player_pose(&draft)) {
+            if let Some(movement) = known_motion.or(proposed_motion) {
                 // Honour a validated loan, award or other material act in the same turn.
                 // Otherwise keep both the demonstration and the spoken part. An NPC's
                 // answer cannot withdraw the player's goal or enlist another actor.

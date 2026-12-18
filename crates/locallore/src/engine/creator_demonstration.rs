@@ -564,6 +564,20 @@ fn owned_surface(tokens: &[String]) -> Option<String> {
     }
 }
 
+// Keep an unfamiliar verb verbatim. This proposal conveys only a movement
+// of one's own body, never an implied outcome, tool use or a listener's consent.
+fn proposed_body_motion(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = &tokens[..] else {
+        return None;
+    };
+    if excluded_pose_verb(verb) || !verb.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    let part = owned_surface(rest)?;
+    Some(format!("you {verb} your {part}"))
+}
+
 fn positioned_motion(sentence: &str) -> Option<String> {
     positioned_parts(&action_tokens(sentence)?)
 }
@@ -1375,7 +1389,7 @@ impl Engine {
     /// this does not advance the turn or authorize a change to another entity.
     pub(in crate::engine) fn recorded_pose(text: &str, recipe: CreatorRecipe) -> Option<String> {
         if recipe.positioned_motion() {
-            Self::proposed_player_pose(text)
+            Self::positioned_pose(text)
         } else if recipe.paired_motion() {
             physical_clauses(text, pose).or_else(|| physical_clauses(text, proposed_pair))
         } else if recipe.witnessed_motion() {
@@ -1385,11 +1399,25 @@ impl Engine {
         }
     }
 
-    pub fn proposed_player_pose(text: &str) -> Option<String> {
+    fn positioned_pose(text: &str) -> Option<String> {
         physical_clauses(text, pose)
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
             .or_else(|| physical_clauses(text, situated_gesture))
+    }
+
+    pub fn proposed_player_pose(text: &str) -> Option<String> {
+        Self::positioned_pose(text).or_else(|| {
+            // Preserve the established literal reading first. Only the
+            // director can propose a new, performed personal motion.
+            if Self::visible_player_action(text).is_some() {
+                return None;
+            }
+            Self::proposed_body_gesture(text)
+        })
+    }
+    pub fn proposed_body_gesture(text: &str) -> Option<String> {
+        physical_clauses(text, proposed_body_motion)
     }
     fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)

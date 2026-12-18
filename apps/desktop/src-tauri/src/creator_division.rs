@@ -136,6 +136,53 @@ pub(super) fn spoken_work_counteroffer(draft: &str, line: &str) -> Option<Value>
         .then(|| json!({"step":"counter","helper_task":helper,"player_task":player}))
 }
 
+/// A prospective addressed question and the player's own following commitment
+/// form two independent clauses. Preserve the whole positive job and the
+/// player's conditions, rather than copying the superseded alternative.
+fn sequential_roles(draft: &str) -> Option<(&str, &str)> {
+    let (question, commitment) = draft.trim().split_once('?')?;
+    let question = question.trim();
+    let addressed = |clause: &str| {
+        let lower = clause.to_ascii_lowercase();
+        ["could you ", "would you ", "can you ", "will you "]
+            .into_iter()
+            .find(|prefix| lower.starts_with(prefix))
+    };
+    let question = if addressed(question).is_some() {
+        question
+    } else {
+        let (lead, remainder) = question.split_once(',')?;
+        if lead.split_whitespace().count() > 3 || lead.to_ascii_lowercase().starts_with("if ") {
+            return None;
+        }
+        remainder.trim()
+    };
+    if question.contains(['?', '.', '!', ';', '\n', '"', '“', '”']) {
+        return None;
+    }
+    let helper = question.get(addressed(question)?.len()..)?.trim();
+    let lower = helper.to_ascii_lowercase();
+    let end = [" instead of ", " rather than "]
+        .into_iter().filter_map(|marker| lower.find(marker)).min().unwrap_or(helper.len());
+    let helper = helper.get(..end)?.trim();
+    let commitment = commitment.trim().trim_end_matches(['.', '!']);
+    if commitment.contains(['?', '.', '!', ';', '\n', '"', '“', '”']) {
+        return None;
+    }
+    let lower = commitment.to_ascii_lowercase();
+    let prefix = ["i'll ", "i’ll ", "i will ", "i can "]
+        .into_iter().find(|prefix| lower.starts_with(prefix))?;
+    let player = commitment.get(prefix.len()..)?.trim();
+    Some((exact(draft, helper)?, exact(draft, player)?))
+}
+
+pub(super) fn revises_offered_role(scene: &WayfindingScene, draft: &str) -> bool {
+    scene.division.as_ref().is_some_and(|role| {
+        role.helper == scene.speaker && role.step == "accept" && role.recipient.is_some()
+            && role.relay.is_none()
+    }) && sequential_roles(draft).is_some()
+}
+
 fn terms(
     draft: &str,
     speaker: &str,
@@ -147,6 +194,7 @@ fn terms(
     {
         return None;
     }
+    let sequential = sequential_roles(draft);
     let low = draft.to_ascii_lowercase();
     let boundaries = [
         " while i",
@@ -193,7 +241,7 @@ fn terms(
     {
         return None;
     }
-    if split.is_none()
+    if split.is_none() && sequential.is_none()
         && ![
             ", ",
             "; ",
@@ -209,7 +257,10 @@ fn terms(
         return None;
     }
     let schema = json!({"type":"object","properties":{"kind":{"enum":["divide","other"]},"helper":{"type":"string"},"player":{"type":"string"},"recipient":{"type":"string"}},"required":["kind","helper","player","recipient"],"additionalProperties":false});
-    let prompt=format!("Read the player's words: {}. Are they offering a division of work? In divide, copy only {}'s specific task and the PLAYER'S task exactly from the message (short verb phrases). A different named person's task remains separately open. If your helper must speak to someone else, copy the listener's name as recipient. The helper is never the recipient. Otherwise recipient is empty. A discussion of an earlier event is other.",json!(draft),speaker);
+    let mut prompt=format!("Read the player's words: {}. Are they offering a division of work? In divide, copy only {}'s specific task and the PLAYER'S task exactly from the message (short verb phrases). A different named person's task remains separately open. If your helper must speak to someone else, copy the listener's name as recipient. The helper is never the recipient. Otherwise recipient is empty. A discussion of an earlier event is other.",json!(draft),speaker);
+    if let Some((helper, player)) = sequential {
+        prompt.push_str(&format!(" The first clause asks the addressed person to do a new job. Its positive task is {}. The second states the commitment of the player, including any timing or condition: {}. Copy those distinct spans, keeping the recipient of the new request independent. Do not retain a superseded comparison from the earlier clause.", json!(helper), json!(player)));
+    }
     let raw = generate(Generation {
         role: Role::Director,
         prompt,
@@ -218,7 +269,7 @@ fn terms(
     })
     .ok()?;
     let v: Value = serde_json::from_str(&raw).ok()?;
-    let roles = concurrent_roles(draft).or_else(|| {
+    let roles = sequential.or_else(|| concurrent_roles(draft)).or_else(|| {
         split.and_then(|(i, b)| {
             let left = draft[..i].trim().trim_end_matches([',', '?', '.', ';']);
             let boundary = i;
@@ -279,7 +330,20 @@ fn terms(
         ))
     };
     let named = Engine::named_work_actor(draft, std::iter::once(speaker)).is_some();
-    let (helper, player) = if named {
+    let (helper, player) = if let Some((helper, player)) = sequential {
+        // The model can choose a shorter exact span. Expand only within the
+        // same grammatically assigned clause so a timing condition survives.
+        let (read_helper, read_player) = model_roles()?;
+        let overlaps = |full: &str, read: &str| {
+            let full = full.to_ascii_lowercase();
+            let read = read.to_ascii_lowercase();
+            full.contains(&read) || read.contains(&full)
+        };
+        if v["kind"] != "divide" || !overlaps(helper, read_helper) || !overlaps(player, read_player) {
+            return None;
+        }
+        (helper, player)
+    } else if named {
         model_roles().filter(|(h, p)| h != p).or(roles)
     } else {
         roles.or_else(model_roles)
@@ -2011,15 +2075,20 @@ pub(super) fn interpret(
                 .as_deref()
                 .is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line))
     });
+    let sequential = sequential_roles(draft).is_some();
     let proposal =
-        if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
+        if sequential {
+            Some(terms(draft, &scene.speaker, &mut generate)?)
+        } else if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
             None
         } else if let Some(plan) = &scene.suggested_performer {
             Some((plan.request()?, plan.player.clone(), Some(plan.performer.clone())))
         } else {
             terms(draft, &scene.speaker, &mut generate)
         };
-    let mut next = if accepts_terms {
+    let mut next = if sequential {
+        "negotiate".to_owned()
+    } else if accepts_terms {
         "accept".to_owned()
     } else if checked_execution.is_some() {
         "perform".to_owned()
@@ -2138,7 +2207,12 @@ pub(super) fn interpret(
             && own_task.is_some_and(|task| task.starts_with("ask ") && task.contains(" to "))
             && opening == "Would you";
         let prompt = if personal_request {
-            format!("You are asking someone else to do a job. Put this exact task after 'Would you' and add a question mark: {}. One simple question, no extra tasks.", json!(subject))
+            let opening = if subject.split_whitespace().count() == 1 {
+                "Would you please"
+            } else {
+                "Would you"
+            };
+            format!("You are asking someone else to do a job. Put this exact task after {opening:?} and add a question mark: {}. One simple question, no extra tasks.", json!(subject))
         } else if next == "carry" && !plain {
             if retry == 0 {
                 format!("Dialogue-writing exercise. Write a short natural spoken question about {:?} using the opening {:?}. Speak directly to the person who can answer. Output the whole question and end with a question mark.",subject,opening)

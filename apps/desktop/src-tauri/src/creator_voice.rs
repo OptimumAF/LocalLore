@@ -1596,6 +1596,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 Some(spoken.title)
             };
+            // A revised prospective job with two independently assigned clauses
+            // must reach negotiation before interpreting it as ordinary speech.
+            if division::revises_offered_role(&scene, &draft)
+                && current_record.as_ref().is_none_or(|effect| matches!(effect.kind,
+                    locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
+            {
+                let reading = division::interpret(
+                    &scene, &draft, &profile, current_record.as_ref().map(|record| record.title.as_str()),
+                    |request| attempt.generate(request), checked_work,
+                );
+                return if current() {
+                    reading.unwrap_or(CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None })
+                } else {
+                    fallback(Fallback::Stale)
+                };
+            }
             if let Some((text, label)) = open_scene::discuss_reported_plan(
                 &scene, &draft, |request| attempt.generate(request),
             ) {

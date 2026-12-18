@@ -98,7 +98,13 @@ impl ActionQuestion {
     }
 
     pub(super) fn subject(&self) -> String {
-        self.anchors.join(" ")
+        // Keep spatial relationships for matching but don't render a
+        // preposition as part of a noun in a missing-witness answer.
+        self.anchors.iter()
+            .filter(|word| !matches!(word.as_str(), "between" | "beside" | "against" | "under" | "onto" | "over" | "from" | "into"))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {

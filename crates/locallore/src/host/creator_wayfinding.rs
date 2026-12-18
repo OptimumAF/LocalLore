@@ -142,6 +142,10 @@ pub struct WayfindingScene {
     /// Recent story seeds and lines from this speaker witnessed by everyone listening, newest first.
     #[serde(skip)]
     pub shared_improv: Vec<(String, String)>,
+    /// (Player setup, speaker answer) under the same witness fence.
+    /// Kept apart from casting so it cannot be mistaken for a new role.
+    #[serde(skip)]
+    pub shared_attempts: Vec<(String, String)>,
     #[serde(skip)]
     pub open_course_terms: Option<String>,
     #[serde(skip)]
@@ -810,6 +814,7 @@ impl Host {
         });
         let mut rehearsal = Vec::new();
         let mut shared_improv = Vec::new();
+        let mut shared_attempts = Vec::new();
         for beat in engine
             .state()
             .creator
@@ -844,6 +849,11 @@ impl Host {
             else {
                 continue;
             };
+            if mine && i.label == "Discuss the attempt" && i.model_profile.is_some()
+                && shared_attempts.len() < 4
+            {
+                shared_attempts.push((bounded(&i.original, 320), beat.line.clone()));
+            }
             let revision = i.label == "Revise the rehearsal";
             if (!revision && i.label != "Improvise together") || i.model_profile.is_none() {
                 continue;
@@ -913,6 +923,7 @@ impl Host {
                 None
             },
             shared_improv,
+            shared_attempts,
             rehearsal,
             open_threads: engine
                 .state()

@@ -49,11 +49,118 @@ function sourceLabels(row: RowV2 | null, branch: string): string[] {
     });
 }
 
-export function CreatorTurnComparison({ session, playerId, title, revision }: {
+type RecordedTurn = Pick<Extract<RowV2, { kind: "scoped_message" }>, "turn" | "original_scope" | "event_ids">;
+type RecordedEvent = Extract<RowV2, { kind: "event" }>["event"];
+type Said = Extract<RecordedEvent["consequence"], { effect: "said" }>;
+type Speech = { event: RecordedEvent; said: Said };
+const speechBatch = 8;
+
+function RecordedSpeech({ session, playerId, title, revision, turn }: {
     session: CreatorSession;
     playerId: string;
     title: CreatorTitle;
     revision: number;
+    turn: RecordedTurn;
+}) {
+    const cast = creatorCast(title);
+    const name = (id: string) => id === playerId ? "You" : cast.find(person => person.id === id)?.name ?? "Another character";
+    const [offset, setOffset] = useState(0);
+    const [result, setResult] = useState<{ offset: number; lines: Speech[]; unavailable: boolean }>();
+    const page = result?.offset === offset ? result : undefined;
+    const end = Math.min(offset + speechBatch, turn.event_ids.length);
+
+    useEffect(() => {
+        let current = true;
+        setResult(undefined);
+        async function read() {
+            const lines: Speech[] = [];
+            let unavailable = false;
+            for (const sequence of turn.event_ids.slice(offset, end)) {
+                if (!current) return;
+                // Query the native event key, never a user-entered search term.
+                const key = JSON.stringify(["history", String(sequence).padStart(20, "0"), "event"]);
+                const query: InspectionQueryV2 = {
+                    version: 2, scope: session.scope, expected_head: session.revision,
+                    at_revision: revision, observer: { kind: "player" }, view: "history",
+                    cursor: null, limit: 1, search: '"key":' + JSON.stringify(key),
+                };
+                try {
+                    const raw = await creatorHost.call({ op: "inspection_query", session: session.session, query });
+                    const checked = checkedPageV2(raw, query, playerId);
+                    if (checked.total !== 1 || checked.rows.length !== 1 || checked.next_cursor !== null) {
+                        unavailable = true;
+                        continue;
+                    }
+                    const row = checked.rows[0];
+                    if (row.kind !== "event" || row.event.sequence !== sequence || row.event.turn !== turn.turn
+                        || row.event.scope.story !== turn.original_scope.story || row.event.scope.branch !== turn.original_scope.branch
+                        || !row.event.witnesses.includes(playerId)) {
+                        unavailable = true;
+                        continue;
+                    }
+                    const said = row.event.consequence;
+                    if (said.effect !== "said" || said.speaker === playerId) continue;
+                    if (said.source !== sequence || !row.event.witnesses.includes(said.speaker)) {
+                        unavailable = true;
+                        continue;
+                    }
+                    // Accepted player commands and structured proposal strings
+                    // are not character speech, even if a legacy event carries one.
+                    const text = said.text.trimStart();
+                    if (/Open scene:\s*[\[{]/i.test(text) || /^[\s"“'‘]*[\[{]/.test(text)) continue;
+                    lines.push({ event: row.event, said });
+                } catch {
+                    // Newer native event kinds can be unsupported by the strict
+                    // Query2 renderer. Never substitute an unchecked payload.
+                    unavailable = true;
+                }
+            }
+            if (current) setResult({ offset, lines, unavailable });
+        }
+        void read();
+        return () => { current = false; };
+    }, [session, playerId, revision, turn, offset, end]);
+
+    return <section className="sheet-section" aria-label="Recorded character speech">
+        <h3>Recorded character speech</h3>
+        {!page ? <p role="status">Reading character speech from the turn’s source events…</p> : <>
+            {page.lines.length ? <ul className="sheet-records">
+                {page.lines.map(({ event, said }) => <li key={event.sequence}>
+                    <strong>{name(said.speaker)}</strong>
+                    <p>{said.text}</p>
+                    <small className="sheet-dim">Event #{event.sequence}
+                        {event.scope.branch !== session.scope.branch && " · Inherited from an earlier branch"}
+                        {" · Witnesses: "}{event.witnesses.map(name).join(", ")}
+                    </small>
+                </li>)}
+            </ul> : <p role="status">No displayable character speech in these source events.</p>}
+            <p className="sheet-dim">The accepted spoken event may differ from the narration or saved model reply.
+                {page.unavailable && " Some source events are unavailable in this view."}
+            </p>
+        </>}
+        {turn.event_ids.length > speechBatch && <>
+            <p role="status" className="sheet-dim">Source events {offset + 1}–{end} of {turn.event_ids.length}</p>
+            <div className="sheet-actions">
+                <button type="button" aria-disabled={!page || offset === 0}
+                    style={!page || offset === 0 ? { opacity: 0.55 } : undefined}
+                    onClick={() => { if (page && offset > 0) setOffset(value => Math.max(0, value - speechBatch)); }}>
+                    Previous speech sources
+                </button>
+                <button type="button" aria-disabled={!page || end === turn.event_ids.length}
+                    style={!page || end === turn.event_ids.length ? { opacity: 0.55 } : undefined}
+                    onClick={() => { if (page && end < turn.event_ids.length) setOffset(end); }}>
+                    Next speech sources
+                </button>
+            </div>
+        </>}
+    </section>;
+}
+export function CreatorTurnComparison({ session, playerId, title, revision, turn }: {
+    session: CreatorSession;
+    playerId: string;
+    title: CreatorTitle;
+    revision: number;
+    turn: RecordedTurn;
 }) {
     const cast = creatorCast(title);
     const names: Labels = {
@@ -130,6 +237,7 @@ export function CreatorTurnComparison({ session, playerId, title, revision }: {
                     Next changes
                 </button>
             </div>
+            <RecordedSpeech session={session} playerId={playerId} title={title} revision={revision} turn={turn} />
         </section>
     );
 }

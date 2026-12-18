@@ -272,7 +272,7 @@ fn react_to_move(
         .any(|s| draft.to_lowercase().contains(s));
         if practical {
             let prompt=format!("A friend asks {}. The method is to {}. Suggest one specific detail they could compare or look for. No reported outcome. Begin with Look. Under fourteen words.",json!(draft),motion);
-            if let Some(line) = speak("suggestion", prompt, &mut generate)
+            if let Some(line) = speak("suggestion", prompt, generate)
                 .filter(|s| !s.contains(" or Look") && !s.contains(" or look"))
             {
                 return Some(line);

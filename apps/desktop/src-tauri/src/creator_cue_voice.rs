@@ -157,12 +157,13 @@ fn react_to_move(
         let follow = free_voice::follow(speaker, "", motion, &prompt, generate)?;
         return Some(format!("{evidence} {follow}"));
     }
-    let task = if question.contains(" or ") {
-        "Pick one of the two options and tell me why you prefer it. Start with I'd."
+    let choice = question.contains(" or ");
+    let task = if choice {
+        "Choose between those options with a concrete reason. Start with I'd and include because."
     } else if question.to_lowercase().contains("next") {
-        "Describe one new move you'd add, using a concrete detail from mine. Start with I'd."
+        "Invent a DIFFERENT movement in response to what they did. Describe the next action you'd like to try, starting with I'd."
     } else {
-        "Tell me what this suggests to you, with a specific reason. Refer to a concrete detail of my movement."
+        "What could this gesture reveal or suggest? Give a specific possible interpretation in direct reply."
     };
     let words = |s: &str| {
         s.to_lowercase()
@@ -193,16 +194,69 @@ fn react_to_move(
             "i didn't see",
             "i suggest you rephrase",
             "i'm not sure if i should",
+            "my movement",
+            "your intention is",
+            "you're trying",
+            "you were trying",
+            "as a language",
+            "my gesture",
+            "your perspective",
+            "communicate effectively",
+            "i'm looking",
+            "your own perspective",
+            "i see through",
+            "i just saw",
+            "i'd start by",
+            "i think you",
         ]
         .iter()
         .any(|p| lower.contains(p))
-            && words(reply).iter().any(|w| anchors.contains(w))
+            && reply.split_whitespace().count() >= 5
+            && reply.chars().count() <= 148
+            && (!choice
+                || lower.contains("because")
+                || lower.contains("so ")
+                || lower.contains(" to "))
+            && !words(motion)
+                .windows(3)
+                .any(|triple| words(reply).windows(3).any(|w| w == triple))
+            && (words(reply).iter().any(|w| anchors.contains(w))
+                || (question.contains("next") && lower.starts_with("i'd")))
     };
-    let prompt=format!("We are at {room}. {stage} You are {speaker}. I {}. I ask you: {} {task} Give me a short spoken answer under 20 words.",motion.replace("your ","my "),json!(question));
-    let line=speak("answer",prompt,generate).filter(relevant)
-        .or_else(||speak("reply",format!("{style} {evidence} Your friend asks {}. {task} One sentence in your own voice.",json!(question)),generate).filter(relevant))
-        .or_else(||free_voice::draft(speaker,&evidence,question,"Answer in your own voice with a concrete idea about what you just saw.",generate).filter(relevant))
-        .or_else(||free_voice::follow(speaker,style,&evidence,"Ask about the purpose of this specific movement.",generate))?;
+    let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
+    let line = speak("answer", prompt, generate)
+        .filter(relevant)
+        .or_else(|| {
+            speak(
+                "reply",
+                format!(
+                    "{} My question: {}. {task} Respond to me with one concrete idea in 12 words.",
+                    evidence,
+                    json!(question)
+                ),
+                generate,
+            )
+            .filter(relevant)
+        })
+        .or_else(|| {
+            free_voice::draft(
+                speaker,
+                &evidence,
+                question,
+                &format!("{task} Start with a detail about what you saw. One sentence."),
+                generate,
+            )
+            .filter(relevant)
+        })
+        .or_else(|| {
+            free_voice::follow(
+                speaker,
+                style,
+                &evidence,
+                "Ask what they hoped to learn about a specific detail of the movement.",
+                generate,
+            )
+        })?;
     Some(format!("{stage} {line}").trim().into())
 }
 

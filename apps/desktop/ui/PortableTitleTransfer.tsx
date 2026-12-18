@@ -85,6 +85,14 @@ function presentFailure(failure: unknown, action: "import" | "export") {
           : "The title couldn't be exported. Try again.";
 }
 
+function reportImportFailure(failure: unknown) {
+    const code = failure instanceof Error ? failure.message : failure;
+    // Field diagnostics can quote an unknown key supplied by the file.
+    return typeof code === "string" && code.startsWith("TitleField: ")
+        ? "The selected title file failed field validation."
+        : presentFailure(failure, "import");
+}
+
 async function checkImage(src: string, errorCode: string) {
     try {
         if (!src.startsWith(portraitPrefix) || src.length > 240_000)
@@ -409,12 +417,7 @@ export function PortableTitleImport({
                 setDownloadFailure(message);
                 return;
             }
-            const code = error instanceof Error ? error.message : error;
-            // Field diagnostics can quote an unknown key supplied by the file.
-            const reportMessage = typeof code === "string" && code.startsWith("TitleField: ")
-                ? "The selected title file failed field validation."
-                : message;
-            setFailure({ message, reportMessage });
+            setFailure({ message, reportMessage: reportImportFailure(error) });
         } finally {
             setPending(false);
         }
@@ -532,7 +535,7 @@ export function PortableTitleImport({
                         />
                     </> : <>
                         <span>Item {id} · {presentFailure(error, "import")}</span>
-                        <TitleReport item={id} problem={presentFailure(error, "import")} />
+                        <TitleReport item={id} problem={reportImportFailure(error)} />
                     </>}</li>
                 )}</ul>}
                 {downloads?.more && <button type="button" disabled={pending}

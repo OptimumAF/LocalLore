@@ -1114,6 +1114,18 @@ pub(super) fn signal_question(
 /// Only answer for the task the current audience actually heard accepted.
 // Short questions about the helper's part do not give the cue. The
 // engine has already filtered this agreement for the current audience.
+pub(super) fn discussion_of_duty(draft: &str) -> Option<bool> {
+    let question = draft.to_lowercase().replace('’', "'");
+    let tokens = question.split(|c: char| !c.is_alphabetic() && c != '\'')
+        .filter(|w| !w.is_empty()).collect::<Vec<_>>();
+    let hypothetical = draft.contains('?') && tokens.iter().copied().any(|w| w == "if");
+    let pause = !draft.contains('?') && tokens.iter().copied().any(|w| matches!(w, "now" | "yet"))
+        && tokens.iter().copied().any(|w| matches!(w, "don't" | "not"));
+    ((hypothetical || pause) && tokens.len() <= 17
+        && !draft.contains([';', '\n', '"', '“'])
+        && !tokens.iter().any(|w| matches!(*w, "i" | "instead" | "and" | "but"))).then_some(pause)
+}
+
 fn asks_for_role(
     clause: &[&str],
     draft: &str,
@@ -1227,18 +1239,11 @@ pub(super) fn pending_answer(
     });
     // A temporary pause or a hypothetical about this job is speech.
     // It neither cancels the agreement nor gives permission to act.
-    let hypothetical = draft.contains('?') && question.split_whitespace().any(|w| w == "if");
-    let pause = !draft.contains('?') && question.split_whitespace().any(|w| matches!(w, "now" | "yet"))
-        && question.split_whitespace().any(|w| matches!(w, "don't" | "not"));
-    if (hypothetical || pause) && !releasing && !cancellation_question
-        && draft.split_whitespace().count() <= 17
-        && !draft.contains([';', '\n', '"', '“'])
-        && !question.split_whitespace().any(|w| matches!(w, "i" | "instead" | "and" | "but"))
-    {
+    if let Some(pause) = discussion_of_duty(draft).filter(|_| !releasing && !cancellation_question) {
         let prompt = format!("Conversation so far: {}. Now I say {}. Is this about waiting or discussing your existing duty (duty), or changing subject or arrangement (other)?", json!(role), json!(draft));
         if ask_model(prompt, "subject", &["duty", "other"], 16, &mut generate).as_deref() == Some("duty") {
             let request = if pause {
-                "Respect the pause. Say what you will wait for before acting. Do not do it now."
+                "Respect the pause. Wait for the player to give the go-ahead. Do not do it now."
             } else {
                 "Explain what you could learn or risk if you did that job. Keep this hypothetical."
             };

@@ -712,6 +712,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if scene.division.is_some() && division::discussion_of_duty(&draft).is_some() {
+                if let Some(answer) = division::pending_answer(&scene, &draft, &profile,
+                    |r| attempt.generate(r), |text,label| {
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,
+                            text,Some(reading))
+                    }) {
+                    return if current() {answer} else {fallback(Fallback::Stale)};
+                }
+            }
             if let Some((text,label)) = division::follow_through(&scene, &draft, |r| attempt.generate(r),
                 |text, label, title, source| {
                     let reading = locallore::contracts::DialogueInterpretation {

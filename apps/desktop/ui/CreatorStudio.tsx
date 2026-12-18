@@ -57,7 +57,7 @@ import { titleCover } from "./title-art";
 import { OpeningPreview } from "./OpeningPreview";
 
 type TitleAction = (title: CreatorTitle) => void;
-type Preview = { draft: CreatorDraft; review: ManualReview };
+type Preview = { draft: CreatorDraft; review: ManualReview; selectedOpening: string };
 type EditStep = "opening" | "details";
 type Step = EditStep | "preview";
 
@@ -141,11 +141,14 @@ function StudioHeader({
 function PreviewCard({
     draft,
     headingRef,
+    selectedOpening,
+    onSelectOpening,
 }: {
     draft: CreatorDraft;
     headingRef: Ref<HTMLHeadingElement>;
+    selectedOpening: string;
+    onSelectOpening: (id: string) => void;
 }) {
-    const [selectedOpening, setSelectedOpening] = useState("");
     const openings = draft.creator_rules?.alternate_openings ?? [];
     return (
         <section className="creator-preview" aria-label="Title preview">
@@ -178,8 +181,9 @@ function PreviewCard({
                         alternatives={openings}
                         images={draft.sceneImages}
                         selected={selectedOpening}
-                        onSelect={setSelectedOpening}
+                        onSelect={onSelectOpening}
                     />
+                    {openings.length > 0 && <small>Playtest starts with the selected opening.</small>}
                 </div>
                 <details className="creator-preview-context">
                     <summary>Publishing and sharing</summary>
@@ -1382,7 +1386,11 @@ export function CreatorStudio({
 }: {
     rehearsalReturn?: StudioRehearsalReturn;
     onPlay: TitleAction;
-    onRehearse: (title: CreatorTitle, returnTo: StudioRehearsalReturn) => void;
+    onRehearse: (
+        title: CreatorTitle,
+        returnTo: StudioRehearsalReturn,
+        openingId?: string,
+    ) => void | Promise<void>;
     onLibrary: () => void;
     onViewTitle: TitleAction;
 }) {
@@ -1609,7 +1617,7 @@ export function CreatorStudio({
             const checked = normalizedDraft(ready);
             await saveCreatorDraft(draft);
             const review = await previewCreatorDraft(checked);
-            setPreview({ draft: checked, review });
+            setPreview({ draft: checked, review, selectedOpening: "" });
             setEditStep(step);
             setNotice("Preview ready. Review it before publishing.");
             show("preview");
@@ -1632,7 +1640,11 @@ export function CreatorStudio({
         setError("");
         try {
             const title = await rehearseCreatorDraft(preview.draft, preview.review);
-            onRehearse(title, { draftId: preview.draft.id, editStep });
+            await onRehearse(
+                title,
+                { draftId: preview.draft.id, editStep },
+                preview.selectedOpening || undefined,
+            );
         } catch (cause) {
             setError(authorError(cause));
         } finally {
@@ -1931,6 +1943,8 @@ export function CreatorStudio({
                             <PreviewCard
                                 draft={preview.draft}
                                 headingRef={stepHeading}
+                                selectedOpening={preview.selectedOpening}
+                                onSelectOpening={(selectedOpening) => setPreview({ ...preview, selectedOpening })}
                             />
                         )}
                     </fieldset>

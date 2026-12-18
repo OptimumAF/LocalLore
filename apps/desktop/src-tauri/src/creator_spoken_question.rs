@@ -2301,6 +2301,23 @@ pub(super) fn respond_to_motion(
         let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
         return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
     }
+    // A short quoted cue can ask for attention without creating a job.
+    // Let the witness ask for direction, leaving the visitor's choice open.
+    if proposed_pose && speech != draft && !speech.contains('?') {
+        let prompt = format!("You are {}. A visitor speaks to you while making a gesture. Their words: {} Ask them a question using one of their words. Offer an action you might take to help. Leave the choice to them.", scene.speaker, json!(speech));
+        let question = generate(request(
+            Role::Narrator, prompt,
+            json!({"text":{"type":"string","pattern":"^[^?!.]{8,100}[?]$"}}),
+            &["text"],
+        )).ok().and_then(|raw| spoken_reply(&raw, draft, &scene.speaker));
+        if let Some(line) = question.filter(|s| scene.unsupported_object(draft, s).is_none()) {
+            let wire = json!({"act":"respond","basis":motion,"shown_pose":motion,"line":line,"original":draft});
+            let text = format!("Open scene: {wire}");
+            if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                return Some((text, "Show the movement and speak", "Scene conversation"));
+            }
+        }
+    }
     let mut prompt = if speech.contains('?') {
         format!(
             "You are {}, speaking to the visitor in {}. {}\nThe visitor just spoke to you: {}. Their gesture: {}.\nReply directly to them, in character. Make a choice about their proposal, or answer the question. Say what would help you, or what specific condition has to change. Speak only for yourself.",

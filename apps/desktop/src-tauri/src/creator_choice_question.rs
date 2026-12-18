@@ -831,9 +831,20 @@ pub(super) fn answer(
         let prompt = if alternatives.is_some() {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} The player asks you: {}. Name one simple thing for the people in the question to do with the object they mentioned. Answer directly in under fifteen words.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {} at {}. {} {} Your friend asks: {}. Reply aloud with a concrete idea. Mention the object by name and how to use it in your scene. Give one practical example.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
         };
-        let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:82,schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd |I (want |would |prefer |haven't |need |can't decide |think I'd )|We could |Let's |How about )[A-Za-z][^.!?\n]{3,105}[.!?]$"}},"required":["text"]}))}).ok();
+        let pattern = if alternatives.is_some() {
+            r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
+        } else {
+            r"^[A-Za-z][^.!?\n]{9,138}[.!?]$"
+        };
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 82,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+        }).ok();
         let line = raw
             .as_deref()
             .and_then(|r| spoken_question::spoken_reply(r, draft, &scene.speaker))

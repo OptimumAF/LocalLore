@@ -1596,6 +1596,7 @@ pub(super) fn assess_attempt(
         !scene.assigns_self_as_other(line)
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
+            && !lower.starts_with("your friend ")
     };
     let line = spoken_line(&raw, draft, scene).filter(responds).or_else(|| {
         // When an assessment abstains, don't invent advice over a
@@ -1606,12 +1607,15 @@ pub(super) fn assess_attempt(
                 terms.iter().any(|term| term.eq_ignore_ascii_case(name)))
         });
         if tentative || names_helper { return None; }
-        let action = lead.trim().split_whitespace().skip(1)
-            .map(|word| if word.eq_ignore_ascii_case("my") { "their" } else { word })
+        // Keep the actual experiment in the repair. Recasting the
+        // question as a request for advice made the model report what
+        // a third party wanted to know instead of judging the effect.
+        let action = lead.split_whitespace().skip(1)
+            .map(|word| if word.eq_ignore_ascii_case("my") { "the" } else { word })
             .collect::<Vec<_>>().join(" ");
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("You are {}. A friend just did this: {action}. Your friend asks: {}? Give them your practical recommendation in English. Use 15 words. Include a reason or condition.", scene.speaker, question.trim()),
+            prompt: format!("Think about this physical experiment: {action}. {}? Tell me what you would expect and why, in one short sentence.", question.trim()),
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

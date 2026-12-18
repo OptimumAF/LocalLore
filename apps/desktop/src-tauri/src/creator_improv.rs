@@ -1555,6 +1555,10 @@ fn improvise(
     } else if !explicit {
         let setup = draft.split_once(request).map_or("", |(s, _)| s.trim());
         format!("Act out a scene. Prior line: {}. Setup: {}. Your new direction: {}. Answer the direction in dialogue with one concrete, unexpected image. Do not repeat the instructions.", json!(seed), json!(setup), json!(request))
+    } else if seed.is_none() || seed == Some(draft) {
+        // A new direction isn't a previous story passage. Repeating
+        // it as both invites an echo or prose that runs into the cap.
+        format!("An actor improvises a scene, prompted by {}. Write one new action in this scene in a dozen words. Make it lyrical. Output the sentence only.", json!(draft))
     } else {
         format!("Continue a piece of fiction. Text so far: {}. Direction for your next line: {}. Write only the next sentence of the story itself. Carry a concrete detail forward and add one new event. No comments about the writing, no stage directions.",json!(seed.unwrap_or(draft)),json!(direction))
     };
@@ -1665,7 +1669,18 @@ fn improvise(
         {
             continue;
         }
-        if prior.is_some_and(|(_, reply)| reply.contains(&line))
+        // A grammar can finish an overlong word with a stray token
+        // in another script. Use the existing retry, keeping genuine
+        // mixed-language words supplied in the scene.
+        let broken_word = line.split(|c: char| !c.is_alphabetic()).any(|word| {
+            word.bytes().any(|b| b.is_ascii_alphabetic())
+                && word.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+                && !draft.contains(word)
+                && !seed.is_some_and(|s| s.contains(word))
+                && !scene.own_persona.contains(word)
+        });
+        if broken_word
+            || prior.is_some_and(|(_, reply)| reply.contains(&line))
             || seed.is_some_and(|s| s.contains(&line))
             || line.len() > 200
             || line.contains(['“', '”', '"'])

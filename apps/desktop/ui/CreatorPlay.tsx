@@ -2793,7 +2793,7 @@ function CreatorConversation({
                     )}
                     {sheet === "timeline" && (
                         <>
-                            {history && history.earlier > 0 && session && !composerLocked && (
+                            {history && session && session.revision > 0 && !composerLocked && (
                                 <CreatorHistoryRecord
                                     key={JSON.stringify([session.session, session.scope, session.revision, history.playerId])}
                                     session={session}

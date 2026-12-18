@@ -386,7 +386,9 @@ fn question_subject<'a>(task: &'a str, name: &str) -> (&'a str, &'static str) {
     .unwrap_or(phrase.len());
     let phrase = &phrase[..end];
     let low = phrase.to_ascii_lowercase();
-    let (subject, opening) = if let Some(q) = ["whether ", "if "]
+    let (subject, opening) = if let Some(task) = phrase.strip_prefix("to ").filter(|_| l.starts_with("ask ")) {
+        (task, "Would you")
+    } else if let Some(q) = ["whether ", "if "]
         .iter()
         .find_map(|p| low.find(p).map(|i| &phrase[i + p.len()..]))
     {
@@ -1360,6 +1362,103 @@ pub(super) fn inspection_completion(scene: &WayfindingScene, draft: &str) -> Opt
     ))
 }
 
+pub(super) fn responding_to_offer(scene: &WayfindingScene, draft: &str) -> bool {
+    let Some(r) = scene.division.as_ref() else {
+        return false;
+    };
+    if r.step != "carry" || r.recipient.as_ref() != Some(&scene.speaker) {
+        return false;
+    }
+    let low = draft.to_lowercase();
+    let short = low.split_whitespace().count() < 12;
+    short
+        && [
+            "your decision",
+            "your answer",
+            "your call",
+            "your turn",
+            "do you think",
+            "would you prefer",
+            "would you be willing",
+            "up to you",
+            "do you want to",
+            "would you like to",
+            "your choice",
+        ]
+        .iter()
+        .any(|q| low.contains(q))
+        && !low.contains(" about ")
+        && !low.contains(" instead")
+}
+
+fn answer_offer(
+    retry: bool,
+    speaker: &str,
+    question: &str,
+    motive: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let subject = question
+        .split_whitespace()
+        .skip(2)
+        .filter(|word| {
+            word.len() > 2 && !matches!(*word, "the" | "this" | "that" | "you" | "please")
+        })
+        .map(|word| word.trim_end_matches('?').to_lowercase())
+        .collect::<Vec<_>>();
+    let focus = if retry {
+        format!("Name the action and its object: {}.", subject.join(" "))
+    } else {
+        String::new()
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("You are {}. {} Someone asks you {}. {focus} Choose whether to help, refuse or suggest another way. Give your personal answer in one short sentence about this task. No one has acted yet. Return JSON reply.",speaker,motive,json!(question)),
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":"^(Yes, |No, |I would rather |I prefer |I can't |I'd rather )[a-zA-Z ,’'—-]{6,135}[.!]$"}},"required":["reply"],"additionalProperties":false})),
+        max_tokens: 77,
+    }).ok()?;
+    let line = spoken(&raw)?;
+    let lower = line.to_lowercase();
+    (line.len() < 136
+        && !lower.contains("already")
+        && (subject.is_empty() || subject.iter().any(|term| lower.contains(term))))
+    .then_some(line)
+}
+
+pub(super) fn consider(
+    speaker: &str,
+    performer: &str,
+    task: &str,
+    player: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt = format!("Would it work for {performer} to {task} while I {player}? As {speaker}, give one practical reason in under fifteen words. Mention {performer} by name. My question was {}. Return JSON reply.",json!(draft));
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":"^[A-Z][a-zA-Z ,’'—-]{9,150}[.!?]$"}},"required":["reply"],"additionalProperties":false})),
+        max_tokens: 77,
+    }).ok()?;
+    spoken(&raw).filter(|line| {
+        let lower = line.to_lowercase().replace('’', "'");
+        ![
+            "agreed",
+            "said yes",
+            "has decided",
+            "i'll",
+            "i will",
+            "we'll",
+            "we will",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
+            && (shares_subject(line, task)
+                || shares_subject(line, player)
+                || lower.contains(&performer.to_lowercase()))
+    })
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
@@ -1408,6 +1507,25 @@ pub(super) fn interpret(
         .and_then(|r| r.recipient.as_deref())
         .and_then(|n| n.split_whitespace().next())
         .is_some_and(|n| words.starts_with(&format!("{},", n.to_lowercase())));
+    if let Some((source, task)) = record.and_then(|role| {
+        Engine::accepted_revision(role, &scene.speaker, draft).map(|task| (role.source, task))
+    }) {
+        let line = confirm_own_task(&scene.speaker, &scene.disposition, task, &mut generate)?;
+        let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+            "division":{"step":"accept","source":source}});
+        let text = format!("Open scene: {wire}");
+        let label = "Agree to the revised role";
+        if preview(&text, label).as_deref() == Some("Roles agreed") {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate {
+                    text,
+                    label: label.into(),
+                },
+                model_profile: profile.into(),
+            });
+        }
+        return None;
+    }
     let checked_execution = record.filter(|role| {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
         role.helper == scene.speaker
@@ -1503,7 +1621,7 @@ pub(super) fn interpret(
             record.and_then(|r| match r.step.as_str() {
                 "carry"
                     if (addressed || r.recipient.as_deref() == Some(scene.speaker.as_str()))
-                        && (shares_subject(draft, &r.helper_task)
+                        && (responding_to_offer(scene, draft) || shares_subject(draft, &r.helper_task)
                             || [
                                 "your answer",
                                 "your choice",
@@ -1569,6 +1687,8 @@ pub(super) fn interpret(
     let proposal =
         if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
             None
+        } else if let Some(plan) = &scene.suggested_performer {
+            Some((plan.request()?, plan.player.clone(), Some(plan.performer.clone())))
         } else {
             terms(draft, &scene.speaker, &mut generate)
         };
@@ -1687,7 +1807,12 @@ pub(super) fn interpret(
             None
         };
         let subject = spoken_subject.as_deref().unwrap_or(subject);
-        let prompt = if next == "carry" && !plain {
+        let personal_request = next == "carry" && !plain
+            && own_task.is_some_and(|task| task.starts_with("ask ") && task.contains(" to "))
+            && opening == "Would you";
+        let prompt = if personal_request {
+            format!("You are asking someone else to do a job. Put this exact task after 'Would you' and add a question mark: {}. One simple question, no extra tasks.", json!(subject))
+        } else if next == "carry" && !plain {
             if retry == 0 {
                 format!("Dialogue-writing exercise. Write a short natural spoken question about {:?} using the opening {:?}. Speak directly to the person who can answer. Output the whole question and end with a question mark.",subject,opening)
             } else {
@@ -1720,7 +1845,24 @@ pub(super) fn interpret(
         } else {
             prompt
         };
-        let line = if next == "accept" {
+        let asked_to_act = next == "choose"
+            && record.is_some_and(|r| {
+                let q = r.answer.to_ascii_lowercase();
+                ["would you ", "could you ", "will you ", "can you "]
+                    .iter()
+                    .any(|p| q.starts_with(p))
+                    && !q.contains("tell me")
+                    && !q.contains("tell us")
+                    && scene.carried_job
+            });
+        let line = if asked_to_act {
+            let motive = if speaker == &scene.speaker {
+                scene.disposition.as_str()
+            } else {
+                ""
+            };
+            answer_offer(retry > 0, speaker, &record?.answer, motive, &mut generate)
+        } else if next == "accept" {
             confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
         } else {
             utter(prompt, &mut generate)
@@ -1728,10 +1870,24 @@ pub(super) fn interpret(
         let Some(line) = line else {
             continue;
         };
+        if personal_request {
+            let lower = line.to_lowercase();
+            if !["would you ", "will you ", "could you ", "can you "]
+                .iter()
+                .any(|prefix| {
+                    lower.strip_prefix(prefix).is_some_and(|tail| {
+                        tail.trim_start_matches("please ")
+                            .starts_with(&subject.to_lowercase())
+                    })
+                })
+            {
+                continue;
+            }
+        }
         if next == "carry" && !plain && (!line.ends_with('?') || !shares_subject(&line, subject)) {
             continue;
         }
-        if next == "choose" {
+        if next == "choose" && !asked_to_act {
             let l = line.to_lowercase();
             let first = speaker
                 .split_whitespace()

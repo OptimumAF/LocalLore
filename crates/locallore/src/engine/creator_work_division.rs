@@ -96,6 +96,21 @@ pub struct TrialReference {
     target: String,
 }
 
+/// A proposal for a third person, before anyone accepts work. Not a receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProposedDivision {
+    pub performer: String,
+    pub task: String,
+    pub player: String,
+    pub ask_first: bool,
+}
+
+impl ProposedDivision {
+    pub fn request(&self) -> Option<String> {
+        self.ask_first.then(|| format!("ask {} to {}", self.performer, self.task))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WorkDivisionView {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1692,6 +1707,168 @@ impl Engine {
                 .iter()
                 .zip(expected)
                 .all(|(report, task)| matches_part(report, task))
+    }
+
+    /// Identify an addressed job offer by its source without exposing
+    /// the private wording of the original negotiation to its recipient.
+    pub(crate) fn carried_job(&self, role: &WorkDivisionView) -> bool {
+        role.step == "carry"
+            && self
+                .division_history()
+                .find(|(prior, _)| prior.source == role.origin)
+                .is_some_and(|(prior, _)| {
+                    prior.helper_task.starts_with("ask ")
+                        && prior.helper_task.contains(" to ")
+                        && prior.recipient == role.recipient
+                })
+    }
+
+    /// Only the person who offered a different way of doing the job can
+    /// take it on. A preference alone isn't an agreement or a performance.
+    pub fn accepted_revision<'a>(
+        role: &'a WorkDivisionView,
+        speaker: &str,
+        draft: &str,
+    ) -> Option<&'a str> {
+        if role.step != "choose"
+            || role.choice.as_deref() != Some("alternative")
+            || role.recipient.as_deref()? != speaker
+            || role.speaker != speaker
+            || draft.contains(['?', '"', '“', '”'])
+        {
+            return None;
+        }
+        let text = normalized(draft);
+        let assent = text.trim().trim_end_matches(['.', '!']);
+        let task = [
+            "I would rather ",
+            "I'd rather ",
+            "I’d rather ",
+            "I prefer to ",
+        ]
+        .iter()
+        .find_map(|prefix| role.answer.strip_prefix(prefix))?
+        .trim_end_matches(['.', '!']);
+        let proposed = words(task).collect::<Vec<_>>();
+        if proposed.len() < 2
+            || task.contains(['.', '!', '?', ';', ','])
+            || proposed.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "and"
+                        | "or"
+                        | "if"
+                        | "unless"
+                        | "not"
+                        | "instead"
+                        | "never"
+                        | "rather"
+                        | "but"
+                        | "without"
+                )
+            })
+            || !words(&role.helper_task).any(|word| word == proposed[0])
+            || !proposed[1..].iter().any(|word| {
+                word.len() >= 3
+                    && !matches!(word.as_str(), "the" | "your" | "and")
+                    && words(&role.helper_task).any(|old| old == *word)
+            })
+        {
+            return None;
+        }
+        let reply = assent.strip_suffix(". go ahead").unwrap_or(assent);
+        let specific = reply
+            .strip_suffix(" works for me")
+            .or_else(|| reply.strip_suffix(" is fine with me"))
+            .is_some_and(|subject| {
+                let part = subject.strip_prefix("the ").unwrap_or(subject);
+                part == "that" || proposed.iter().any(|word| word == part)
+            });
+        (specific
+            || matches!(
+                reply,
+                "agreed" | "that works" | "let's do that" | "go ahead" | "your way works"
+            ))
+        .then_some(task)
+    }
+
+    /// The named performer owns the proposed job. The listener can take
+    /// responsibility for asking, never for the performer's consent.
+    pub(crate) fn suggested_performer(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<ProposedDivision> {
+        let (plan, question) = draft
+            .split_once(['.', '?', '!', ';', '\n'])
+            .unwrap_or((draft, ""));
+        let lower = plan.to_ascii_lowercase();
+        let (at, separator) = [
+            " while i ",
+            " and i ",
+            " while i'll ",
+            " while i’ll ",
+            " and i'll ",
+            " and i’ll ",
+        ]
+        .into_iter()
+        .find_map(|s| lower.find(s).map(|at| (at, s)))?;
+        let subject = plan[..at].trim().trim_end_matches(',').trim_end();
+        let (name, role) = subject
+            .to_ascii_lowercase()
+            .match_indices(' ')
+            .find_map(|(i, _)| {
+                let (name, rest) = subject.split_at(i);
+                let (modal, role) = rest.trim_start().split_once(char::is_whitespace)?;
+                matches!(
+                    modal.to_ascii_lowercase().as_str(),
+                    "could" | "might" | "can" | "would"
+                )
+                .then_some((name, role.trim()))
+            })?;
+        let recipient = self.division_recipient(name, audience)?;
+        if recipient.id.as_deref()? == speaker {
+            return None;
+        }
+        let player = plan[at + separator.len()..].trim();
+        let player = player
+            .strip_prefix("can ")
+            .or_else(|| player.strip_prefix("will "))
+            .unwrap_or(player);
+        let request = words(question).collect::<Vec<_>>();
+        let request = request.iter().map(String::as_str).collect::<Vec<_>>();
+        let first = name.split_whitespace().next()?.to_lowercase();
+        let wants_ask = match request.as_slice() {
+            ["could" | "can" | "will" | "would", "you", rest @ ..] | ["please", rest @ ..] => {
+                rest.strip_prefix(&["please"]).unwrap_or(rest)
+            }
+            other => other,
+        };
+        let wants_ask = match wants_ask {
+            ["ask", rest @ ..] | ["check", "with", rest @ ..] => {
+                let rest = match rest {
+                    [who, tail @ ..] if matches!(*who, "her" | "him" | "them") || *who == first => {
+                        tail
+                    }
+                    other => other,
+                };
+                matches!(rest, [] | ["first"] | ["please"] | ["about", "it"])
+            }
+            _ => false,
+        };
+        let direct = wants_ask
+            && role.split_whitespace().count() >= 2
+            && player.split_whitespace().count() >= 2
+            && !words(role)
+                .any(|w| matches!(w.as_str(), "not" | "never" | "unless" | "if" | "instead"))
+            && !words(player).any(|w| matches!(w.as_str(), "not" | "unless" | "if"));
+        Some(ProposedDivision {
+            performer: name.into(),
+            task: role.into(),
+            player: player.into(),
+            ask_first: direct,
+        })
     }
 
     fn division_recipient(
@@ -5663,7 +5840,7 @@ pub(super) fn accept(
     let (kind, mut title) = stage_meta(&r.step).ok_or(Error::Rule)?;
     let lower = normalized(line);
     let mut rec = if let Some(id) = r.source {
-        let visible = engine
+        let mut visible = engine
             .division_for(speaker, audience, separate_roles, recipe.spoken_delivery())
             .filter(|v| v.source == id)
             .ok_or(Error::Rule)?;
@@ -5727,6 +5904,24 @@ pub(super) fn accept(
             ("decline", "accept") if released => title = "Task called off",
             ("decline", "accept") if signal_decision => {}
             ("accept" | "counter" | "decline", "counter") if is_helper => {}
+            ("accept", "choose") => {
+                let revised = Engine::accepted_revision(&visible, &actor.name, original)
+                    .ok_or(Error::Rule)?;
+                if !Engine::work_acceptance_lines(revised, &actor.name)
+                    .iter()
+                    .any(|s| s == line)
+                {
+                    return Err(Error::Rule);
+                }
+                visible.helper_task = revised.to_string();
+                visible.helper = actor.name.clone();
+                visible.recipient = None;
+                visible.recipient_here = false;
+                visible.recipient_location = None;
+                visible.choice = None;
+                visible.condition = None;
+                visible.player_task.clear();
+            }
             ("carry", "accept") if is_helper && visible.recipient_here => {}
             ("choose", "carry") if visible.recipient_here => {}
             ("perform", "accept") if is_helper && visible.recipient.is_none() => {}
@@ -5763,7 +5958,21 @@ pub(super) fn accept(
         if named_work.is_some_and(|(name, _)| name != actor.name) {
             return Err(Error::Rule);
         }
-        let helper = job(r.helper_task.as_deref(), false)?;
+        let helper = job(r.helper_task.as_deref(), false).or_else(|_| {
+            // A derived request has exactly one valid recipient, action and
+            // retained player task. Recompute all three on validation and replay.
+            let plan = engine
+                .suggested_performer(speaker, audience, original)
+                .ok_or(Error::Rule)?;
+            let expected = plan.request().ok_or(Error::Rule)?;
+            if r.recipient.as_ref() != Some(&plan.performer)
+                || r.player_task.as_ref() != Some(&plan.player)
+                || r.helper_task.as_ref() != Some(&expected)
+            {
+                return Err(Error::Rule);
+            }
+            Ok(expected)
+        })?;
         let player = job(r.player_task.as_deref(), true)?;
         if helper.to_lowercase().contains(&player.to_lowercase())
             || player.to_lowercase().contains(&helper.to_lowercase())
@@ -6115,6 +6324,7 @@ pub(super) fn accept(
             rec.helper_task,
             rec.recipient.as_deref().unwrap_or("The recipient")
         ),
+        "accept" if rec.player_task.is_empty() => format!("{} agreed to {}.",rec.helper,rec.helper_task),
         "accept" => format!(
             "{} agreed to {}. Your part: {}.",
             rec.helper, rec.helper_task, rec.player_task

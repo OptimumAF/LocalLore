@@ -674,6 +674,41 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 .is_some_and(|(effect, _)| effect.title == "Invitation answered")) {
                 return fallback(Fallback::Grounded);
             }
+            // Asking someone to consult the keeper doesn't borrow their tool.
+            // Preview the request itself before a legacy equipment or improv reading.
+            let revision_offer = scene.division.as_ref().and_then(|role|
+                locallore::engine::Engine::accepted_revision(role, &scene.speaker, &draft));
+            if scene.suggested_performer.is_some() || revision_offer.is_some()
+                || division::responding_to_offer(&scene, &draft)
+            {
+                let checked = |text: &str, label: &str| {
+                    let interpretation = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, text, Some(interpretation)
+                    )
+                };
+                if let Some(plan) = scene.suggested_performer.as_ref().filter(|p| !p.ask_first) {
+                    if let Some(line) = division::consider(
+                        &scene.speaker, &plan.performer, &plan.task, &plan.player, &draft, |r| attempt.generate(r)
+                    ) {
+                        let label = "Consider a shared plan";
+                        let wire = json!({"act":"respond","original":draft,"line":line});
+                        let text = format!("Open scene: {wire}");
+                        if current() && matches!(checked(&text, label).as_deref(), Some("Scene conversation" | "In their own words")) {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() },
+                                model_profile: profile,
+                            };
+                        }
+                    }
+                } else if let Some(turn) = division::interpret(
+                    &scene, &draft, &profile, None, |r| attempt.generate(r), checked
+                ) {
+                    return if current() { turn } else { fallback(Fallback::Stale) };
+                }
+            }
             let conversational = original.as_ref().is_some_and(|preview|
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
                     && !preview.witnessed_reply && preview.last_effect.is_none())
@@ -1119,7 +1154,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             // Give fiction a speech-only preview, but let the companion
             // answer an actual invitation even during a rehearsal.
-            if !recruit && scene.inquiry.is_none() && scene.position_question.is_none()
+            if !recruit && scene.suggested_performer.is_none() && scene.inquiry.is_none() && scene.position_question.is_none()
                 && scene.report_reply.is_none() && scene.surface_contact.is_none()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
                 && locallore::engine::Engine::visible_player_action(&draft).is_none()

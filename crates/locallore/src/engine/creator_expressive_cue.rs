@@ -588,19 +588,35 @@ impl Engine {
         {
             return None;
         }
-        let receipt = self.receipts().last()?;
-        let event = receipt.events().iter().find(|e| {
-            e.sequence() == beat.source
-                && audience.is_subset(e.witnesses())
-                && e.witnesses().contains(&self.seed.player)
-        })?;
-        let Effect::CreatorDialogue(fx) = event.outcome() else {
-            return None;
+        // A check that we only discussed the gesture can point back to
+        // the proposal. A refusal or an unrelated exchange ends the offer.
+        let mut basis = beat.source;
+        let mut recent = self.receipts().iter().rev();
+        let wire = loop {
+            let receipt = recent.next()?;
+            let event = receipt.events().iter().find(|e| {
+                e.sequence() == basis
+                    && audience.is_subset(e.witnesses())
+                    && e.witnesses().contains(&self.seed.player)
+            })?;
+            let Effect::CreatorDialogue(fx) = event.outcome() else {
+                return None;
+            };
+            if fx.gameplay.iter().any(|g| g.title == PROPOSAL) {
+                break receipt.request().intent.addressed_dialogue()?.0;
+            }
+            if basis != beat.source {
+                return None;
+            }
+            basis = fx
+                .gameplay
+                .iter()
+                .find(|g| g.title == "Discussion only")?
+                .agreement?;
+            if basis >= beat.source {
+                return None;
+            }
         };
-        if !fx.gameplay.iter().any(|g| g.title == PROPOSAL) {
-            return None;
-        }
-        let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
         let previous = parse(wire).ok()?;
         let motion = previous.expressive_cue?;
         if matches!(
@@ -620,10 +636,7 @@ impl Engine {
             return Some(cue(CueReply::Discuss, motion));
         }
         if let Some(action) = attempt(lower, &motion) {
-            return Some(cue(
-                CueReply::Attempt(beat.source, previous.original),
-                action,
-            ));
+            return Some(cue(CueReply::Attempt(basis, previous.original), action));
         }
         if lower.ends_with('?')
             && [
@@ -958,15 +971,7 @@ impl Engine {
                 })
                 .max_by_key(|g| (asks_for_words || offers_floor) && g.title == RESPONSE)?;
             if effect.title == DISCUSSION || effect.title == PROPOSAL {
-                if !checks_performance
-                    && !(rehearsal
-                        && lower.ends_with('?')
-                        && has(&["see", "saw", "did"])
-                        && has(&["my", "me", "i"])
-                        && tokens(&lower).any(motion_part))
-                {
-                    return None;
-                }
+                if !checks_performance && !checks_gesture {return None;}
                 return Some(ExpressiveCue {
                     reply: CueReply::RecalledDiscussion,
                     motion: String::new(),

@@ -308,7 +308,7 @@ fn rehearsal_voice(
         }
     }
     let condition = if considering {
-        "This has not happened yet. Describe one concrete image, emotion or sound that this action might suggest to a spectator. Mention the movement. Use might or could."
+        "This is only an idea. Predict one specific effect of this movement. What might it suggest to a viewer? Use might or could."
     } else {
         "Your friend just did it. Interpret what their movement might convey. Answer the question with one visible detail."
     };
@@ -328,6 +328,18 @@ fn rehearsal_voice(
                     .iter()
                     .any(|w| l.contains(w)))
     };
+    if considering {
+        let image = format!(
+            "A performer asks {}. Imagine the movement: {motion}. What animal, everyday object or sound could it resemble? Make one vivid comparison. Start with It might look like. Keep it short.",
+            json!(question)
+        );
+        if let Some(line) = speak("image", image, generate)
+            .filter(useful)
+            .filter(|s| !s.to_lowercase().contains("it might look like a hand"))
+        {
+            return Some(line);
+        }
+    }
     speak("possibility",prompt,generate).filter(useful).or_else(||{
             speak("impression", format!("If you {motion}, what could it suggest? Give a specific visual impression. Start with It could. Ten words."),generate).filter(useful)
         }).or_else(||free_voice::follow(speaker,style,motion,"Ask about a detail of this proposed gesture.",generate))
@@ -643,6 +655,20 @@ pub(super) fn respond(
         CueReply::Reflect => {
             let prompt=format!("You're {speaker}. Your friend is describing an idea, not performing it. They say {}. React to their image with a possible interpretation in twelve words.", json!(draft));
             speak("possibility", prompt, &mut generate)?
+        }
+        CueReply::Discuss if image.is_empty() => {
+            let prompt = format!("An idea we dropped: {}. We won't do that. As {speaker}, suggest one different gesture. Start with We could. No need to explain.", cue.motion);
+            speak("alternative", prompt, &mut generate)
+                .filter(|s| !s.to_lowercase().contains(&cue.motion))
+                .or_else(|| {
+                    free_voice::follow(
+                        speaker,
+                        style,
+                        draft,
+                        "Ask what to try instead.",
+                        &mut generate,
+                    )
+                })?
         }
         CueReply::Discuss => {
             let prompt=format!("You are {speaker}. Your partner says {}. No gesture happened. Respect their choice. Suggest a different way to suggest {image} in ten words.",json!(draft));

@@ -149,6 +149,17 @@ fn work_terms(text: &str) -> Vec<String> {
         .collect()
 }
 
+// Only continuous visual attention is interchangeable here. Inspecting a
+// thing, reporting a result, or taking custody still needs its own agreement.
+fn watch_subject(terms: &[String]) -> Option<&[String]> {
+    let rest = match terms {
+        [verb, rest @ ..] if matches!(verb.as_str(), "watch" | "observe") => rest,
+        [keep, eye, on, rest @ ..] if keep == "keep" && eye == "eye" && on == "on" => rest,
+        _ => return None,
+    };
+    (!rest.is_empty()).then_some(rest)
+}
+
 fn normalized(s: &str) -> String {
     s.to_lowercase().replace('’', "'")
 }
@@ -1531,6 +1542,15 @@ impl Engine {
                     && remainder
                         .iter()
                         .all(|word| matches!(word.as_str(), "now" | "please"));
+            }
+            // A paraphrase has to identify exactly the same target and
+            // conditions. Use the shortened path to retain its uniqueness
+            // check across all still-open, witnessed agreements.
+            if explicit && action != subject && !draft.contains([',', ';', '\n'])
+                && remainder.iter().all(|word| matches!(word.as_str(), "now" | "please"))
+                && watch_subject(action).is_some_and(|target| Some(target) == watch_subject(&subject))
+            {
+                return true;
             }
             if action.len() < 2
                 || action.len() >= subject.len()

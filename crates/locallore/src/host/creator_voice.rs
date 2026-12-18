@@ -1557,6 +1557,8 @@ struct SharedCharacterContext {
     scene: Option<String>,
     shared_facts: Vec<String>,
     #[serde(skip)]
+    advice_context: Option<String>,
+    #[serde(skip)]
     shared_vocabulary: std::collections::BTreeSet<String>,
     witnessed_dialogue: Vec<WitnessedLine>,
     witnessed_work: Vec<String>,
@@ -3133,6 +3135,21 @@ fn shared_character_context(
         .filter(|id| id.starts_with(&format!("f-{prefix}-world-")))
         .filter_map(|id| shared(id))
         .collect();
+    // One quoted sentence can name the constraint while omitting
+    // everything a player can work with. For advice only, keep a
+    // bounded window around a match in the same shared world fact.
+    // Never join confidences or use a character bio as equipment.
+    let advice_context = eligible_facts.iter().filter_map(|fact| {
+        let sentences: Vec<_> = fact.split_inclusive(['.', '!', '?']).map(str::trim)
+            .filter(|s| !s.is_empty()).collect();
+        let (index, score) = sentences.iter().enumerate()
+            .map(|(i, s)| (i, voice_relevance(&topic, s)))
+            .max_by_key(|&(_, score)| score)?;
+        if score == 0 || sentences.len() < 2 { return None; }
+        let start = index.saturating_sub(2);
+        let excerpt = sentences[start..(index + 1).max(3).min(sentences.len())].join(" ");
+        (excerpt.chars().count() <= 440).then_some((score, excerpt))
+    }).max_by_key(|(score, _)| *score).map(|(_, s)| s);
     // A question about someone else may use their description only when
     // both participants actually share it. Cast membership alone is private.
     for (slot, person) in origin.accepted.characters.iter().enumerate() {
@@ -3492,6 +3509,7 @@ fn shared_character_context(
         persona,
         scene: assignment_scene.or(scene),
         shared_facts,
+        advice_context,
         shared_vocabulary,
         witnessed_dialogue,
         witnessed_work,

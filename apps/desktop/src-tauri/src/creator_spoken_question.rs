@@ -638,7 +638,18 @@ fn names_another_place(scene: &WayfindingScene, draft: &str, line: &str) -> bool
     let line = line.to_lowercase();
     scene.exits.iter().any(|(place, _)| {
         let place = place.to_lowercase();
-        !draft.contains(&place) && line.contains(&place)
+        if draft.contains(&place) || !line.contains(&place) {
+            return false;
+        }
+        // A visitor may refer to a room by its final noun. Only let
+        // that disambiguate a shared fact if the exit is unique and
+        // the current place does not use the same noun. No movement.
+        let Some(noun) = place.split_whitespace().last() else { return true; };
+        let mentions = |text: &str| text.split(|c: char| !c.is_alphanumeric())
+            .any(|word| word.eq_ignore_ascii_case(noun));
+        noun.len() < 3 || !mentions(&draft) || mentions(&scene.here)
+            || scene.exits.iter().any(|(other, _)| !other.eq_ignore_ascii_case(&place)
+                && mentions(other))
     })
 }
 
@@ -840,11 +851,28 @@ pub(super) fn practical_advice(
     let companion_part = speaker_condition(placement_question).map_or_else(String::new, |condition| {
         format!(" The visitor described YOUR part of the plan: {}. In those words, 'you' and 'your' mean you, the speaker. Leave that part to yourself. Give only the visitor's next step, independently of describing your own part.", json!(condition))
     });
+    let limit = scene.perception_limits.iter()
+        .find(|fact| !names_another_place(scene, draft, fact));
+    let context = scene.advice_context.as_deref()
+        .filter(|fact| !names_another_place(scene, draft, fact));
     let player_step_prompt = || {
+        if let Some(boundary) = limit.filter(|_| companion_part.is_empty()) {
+            // Answer from the known limit, not a tool or vantage point
+            // the player explicitly says they lack.
+            return format!("{boundary} Explain that limitation and suggest asking someone else who can. Reply under 18 words.");
+        }
+        if let Some(details) = context.filter(|_| companion_part.is_empty()) {
+            if placement_question.split(|c: char| !c.is_alphabetic())
+                .any(|w| w.eq_ignore_ascii_case("dark") || w.eq_ignore_ascii_case("darkness"))
+            {
+                return format!("Facts: {details}. They ask: {placement_question} Suggest a specific way to tell things apart by touch if they cannot see. Give one reason it might work. 18 words.");
+            }
+            return format!("Question: {placement_question} Available evidence: {details} Answer with a single suggestion to compensate for the limitation. Address the visitor as you. One short sentence.");
+        }
         format!(
-        "You are {} in {}. The visitor asks what they themselves should do: {}. Local scene: {}. Shared local facts: {}. Recent exchange: {}. Give them one concrete step they can try now. Speak directly to them and begin with a verb such as Try, Feel, Look, Listen or Check. If they ask about a sensory cue, name something they can inspect or compare in this scene. If you cannot establish the cue, suggest a small check with what is present. Keep your own part yours. Nothing has happened yet.{companion_part}",
-        scene.speaker, scene.here, json!(placement_question), json!(setting), json!(local_evidence), json!(recent),
-    )
+            "You are {}. A visitor asks for your advice: {}. Conditions you both know: {}. Scene: {}. Previous remarks: {}. Answer the visitor in person. Suggest one specific action they could try under those constraints. Say which object to use and how, or explain the obstacle and a way around it. Nobody has tried it yet.{companion_part} Keep it under 20 words.",
+            scene.speaker, json!(placement_question),json!(local_evidence),json!(setting),json!(recent),
+        )
     };
     let cue_prompt = |favor, criterion| {
         format!(
@@ -957,8 +985,7 @@ pub(super) fn practical_advice(
                 &["text"],
             ),
             (Advice::Coordination, _) if player_step.is_some() => (
-                json!({"text":{"type":"string","pattern":r"^(Try|Feel|Look|Listen|Check|Ask|Compare|Hold|Wait|Keep|Watch|You could|You can|Can you|Which|What) [^.!?
-]{5,140}[.?!]$"}}),
+                json!({"text":{"type":"string","pattern":r"^[^.!?\n]{6,150}[.?!]$"}}),
                 &["text"],
             ),
             (Advice::Coordination, _) if alternative.is_some() => (
@@ -1020,7 +1047,12 @@ pub(super) fn practical_advice(
             let uses_local_detail = alternative_evidence
                 .as_ref()
                 .is_none_or(|visible| alternative_uses_local_detail(line, visible));
+            let responds_to_limit = player_step != Some(false)
+                || trial.is_some() || evidence.is_some()
+                || !companion_part.is_empty()
+                || limit.is_none_or(|source| alternative_uses_local_detail(line, source));
             addresses_trial
+                && responds_to_limit
                 && names_source
                 && uses_local_detail
                 && advice_supported(scene, draft, setting, line, kind)

@@ -120,6 +120,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub perception_limits: Vec<String>,
     #[serde(skip)]
+    pub advice_context: Option<String>,
+    #[serde(skip)]
     pub object_observations: Vec<String>,
     #[serde(skip)]
     pub surface_comparison: Option<Vec<String>>,
@@ -946,6 +948,7 @@ impl Host {
                 .filter(|goal| goal.status == crate::engine::CreatorGoalStatus::Active)
                 .map(|goal| goal.title.clone()),
             current_place: character.current_place,
+            advice_context: character.advice_context,
             recalls_player_action: character.action_question
                 && character.relevant_result.as_ref().is_none_or(|r| r.player_account),
             opening_evidence: character.opening_evidence,

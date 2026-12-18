@@ -274,8 +274,16 @@ function installedEditions(selection: SelectedTitle) {
     return relatedTitles(selection).map(title => title.publication!.edition);
 }
 
-// Compare only public listing fields. A matching ID is not proof of
-// authorship, save compatibility or equivalence of the underlying rules.
+// Compare title definitions only, independently of the campaign history.
+function sameTitleFields(left: unknown, right: unknown) {
+    const canonical = (value: unknown) => JSON.stringify(value, (_, field) =>
+        field && typeof field === "object" && !Array.isArray(field)
+            ? Object.fromEntries(Object.keys(field).sort().map(key => [key, field[key]]))
+            : field,
+    );
+    return canonical(left) === canonical(right);
+}
+
 function EditionComparison({ selection, latest }: {
     selection: TitleImportReview;
     latest: number;
@@ -286,27 +294,43 @@ function EditionComparison({ selection, latest }: {
     const basis = selection.separateCopy ? edition : latest;
     const installed = relatedTitles(selection).filter(t => t.publication?.edition === basis);
     if (installed.length !== 1) {
-        return <p>Several copies of {editionLabel(basis)} are installed. Check the copy references in Library before choosing a starting point.</p>;
+        return <p>Several copies of {editionLabel(basis)} are installed. Check the copy references in Library before choosing a starting point. Compatibility for an existing campaign has not been assessed.</p>;
     }
     const existing = installed[0]!;
-    const labels: string[] = [];
-    if (incoming.title !== existing.title) labels.push("title");
-    if (incoming.description !== existing.description) labels.push("description");
-    if (incoming.opening !== existing.opening) labels.push("opening");
-    if (incoming.place !== existing.place) labels.push("location");
-    if (incoming.characterName !== existing.characterName) labels.push("lead character");
+    const storyChanges: string[] = [];
+    const listingChanges: string[] = [];
+    if ((incoming.kind ?? "story") !== (existing.kind ?? "story")) storyChanges.push("title type");
+    if (incoming.title !== existing.title) storyChanges.push("title name");
+    if (incoming.description !== existing.description) storyChanges.push("premise");
+    if (incoming.opening !== existing.opening) storyChanges.push("opening");
+    if (incoming.place !== existing.place) storyChanges.push("location");
+    if (incoming.world !== existing.world || !!incoming.sharedWorld !== !!existing.sharedWorld) storyChanges.push("world");
+    if (incoming.characterName !== existing.characterName || incoming.persona !== existing.persona ||
+        incoming.confidence !== existing.confidence ||
+        !sameTitleFields(incoming.supportingCharacter, existing.supportingCharacter) ||
+        !sameTitleFields(incoming.ensemble ?? [], existing.ensemble ?? []) ||
+        !sameTitleFields(incoming.castDirectory ?? [], existing.castDirectory ?? [])) storyChanges.push("cast details");
+    const { alternate_openings: nextOpenings = [], ...nextRules } = incoming.creator_rules ?? {};
+    const { alternate_openings: oldOpenings = [], ...oldRules } = existing.creator_rules ?? {};
+    if (!sameTitleFields(nextOpenings, oldOpenings)) storyChanges.push("alternate openings");
+    if (!sameTitleFields(incoming.endingLinks ?? [], existing.endingLinks ?? [])) storyChanges.push("ending links");
+    if (!sameTitleFields(nextRules, oldRules)) storyChanges.push("story rules");
+    if (incoming.portrait !== existing.portrait ||
+        !sameTitleFields(incoming.sceneImages ?? [], existing.sceneImages ?? [])) storyChanges.push("artwork");
     if (incoming.publication?.creator !== existing.publication?.creator ||
-        incoming.publication?.creatorId !== existing.publication?.creatorId) labels.push("creator credit");
-    if (incoming.publication?.language !== existing.publication?.language) labels.push("language");
-    if (incoming.publication?.genre !== existing.publication?.genre) labels.push("genre");
-    if (incoming.publication?.advisories !== existing.publication?.advisories) labels.push("content advisories");
+        incoming.publication?.creatorId !== existing.publication?.creatorId) listingChanges.push("creator identity");
+    if (incoming.publication?.credits !== existing.publication?.credits) listingChanges.push("credits");
+    if (incoming.publication?.language !== existing.publication?.language) listingChanges.push("language");
+    if (incoming.publication?.genre !== existing.publication?.genre) listingChanges.push("genre");
+    if (incoming.publication?.advisories !== existing.publication?.advisories) listingChanges.push("content advisories");
     const relation = edition < basis ? "Earlier edition" : edition > basis ? "Newer edition" : "Same edition number";
     return (
         <section className="edition-comparison" aria-label="Edition comparison">
             <strong>{relation} · {editionLabel(edition)}</strong>
-            <p>{labels.length
-                ? `The ${labels.join(", ")} ${labels.length === 1 ? "differs" : "differ"} from ${editionLabel(basis)}.`
-                : `The main listing and opening match ${editionLabel(basis)}. Rules and other details can still differ.`}</p>
+            {storyChanges.length > 0 && <p>Story or presentation differences from {editionLabel(basis)} include {storyChanges.join(", ")}.</p>}
+            {listingChanges.length > 0 && <p>Listing differences from {editionLabel(basis)} include {listingChanges.join(", ")}.</p>}
+            {!storyChanges.length && !listingChanges.length && <p>No differences were found in the compared title fields of {editionLabel(basis)}.</p>}
+            <p>Compatibility with existing campaigns and publication rights have not been assessed.</p>
             {incoming.opening !== existing.opening && (
                 <details>
                     <summary>Read the installed opening · {editionLabel(basis)}</summary>
@@ -463,9 +487,9 @@ export function PortableTitleImport({
 
     const latestEdition = selection ? Math.max(0, ...installedEditions(selection)) : 0;
     const editionNotice = selection?.separateCopy
-        ? "An installed title uses the same title ID and edition. Add this file as a separate copy to keep both. Existing campaigns stay with their original copy."
+        ? "An installed title uses the same title ID and edition. Add this file as a separate copy to keep both. Existing campaigns stay with their original copy. Open the added copy in My Titles to start its own campaign."
         : latestEdition
-          ? `Already in My Titles: ${editionLabel(latestEdition)}. Existing adventures keep their original edition when you add this file.`
+          ? `Already in My Titles: ${editionLabel(latestEdition)}. Existing adventures keep their original edition when you add this file. Open the added edition in My Titles to start its own campaign.`
           : undefined;
 
     return (

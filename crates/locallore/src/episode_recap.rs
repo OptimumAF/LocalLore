@@ -1944,6 +1944,17 @@ pub fn project_with_suggestion(
     }) {
         last_change = Some(change);
     }
+    // Keep the goal, newest earned change and invitation intact when a
+    // factual interruption has become the most recent exchange.
+    if let Some((source, question)) = engine.pending_rehearsal()
+        .filter(|(source, _)| !closed && observed.contains(source))
+    {
+        if let Some(prior) = waiting.replace(question) {
+            if !remaining.iter().any(|(_, text)| text == &prior) {
+                remaining.push((source, prior));
+            }
+        }
+    }
     remaining.sort_by_key(|(source, _)| std::cmp::Reverse(*source));
     // Only the invitation itself can have created this implicit goal.
     // Preserve any independently stated goal, even if the same person joined.

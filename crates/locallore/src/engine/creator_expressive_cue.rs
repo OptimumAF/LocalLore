@@ -625,6 +625,30 @@ fn aside(original: &str) -> bool {
 }
 
 impl Engine {
+    // Library and Send should agree on what is still a proposal. The
+    // caller also checks visibility of this source in the accepted branch.
+    pub(crate) fn pending_rehearsal(&self) -> Option<(u64, String)> {
+        let (_, speaker, audience) = self
+            .receipts()
+            .last()?
+            .request()
+            .intent
+            .addressed_dialogue()?;
+        let (source, proposal) = self.interrupted_proposal(speaker, audience)?;
+        let actor = self.state.actors.get(speaker)?;
+        if actor.location != self.state.actors.get(&self.seed.player)?.location {
+            return None;
+        }
+        let movement = proposal.expressive_cue?;
+        Some((
+            source,
+            format!(
+                "With {}, you’re deciding whether to {}.",
+                actor.name, movement
+            ),
+        ))
+    }
+
     fn interrupted_proposal(
         &self,
         speaker: &str,

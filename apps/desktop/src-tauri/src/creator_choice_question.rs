@@ -724,6 +724,7 @@ pub(super) fn answer(
     let preference = question
         && (has("you") || has("your"))
         && (offered_alternatives
+            || lower.contains("what would you like ")
             || has("prefer")
             || has("rather")
             || (has("where") || has("which") || has("how"))
@@ -805,13 +806,46 @@ pub(super) fn answer(
             let first = first.rsplit(['.', '!', '?']).next().unwrap_or(first).trim();
             (first, second.trim().trim_end_matches('?'))
         });
-        let focus = if let Some((first, second)) = alternatives {
-            format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second))
+        let (focus, grounded) = if let Some((first, second)) = alternatives {
+            (format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second)), false)
         } else {
-            "Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned()
+            // The same noun can be a living thing, a model, or a drawing.
+            // Only use the setting visible to this speaker and audience.
+            let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref());
+            // Preserve the surrounding clause for matched objects. A short
+            // prompt keeps other characters' dialogue from becoming instructions.
+            let relevant = setting.unwrap_or_default().split_inclusive(['.', '!', '?'])
+                .filter(|line| line.split(|c: char| !c.is_alphanumeric()).any(|term| {
+                    let word = term.to_lowercase();
+                    word.len() > 3 && has(&word) && !matches!(word.as_str(),
+                        "would" | "could" | "like" | "this" | "that" | "with" | "want" | "have" | "which" | "what" | "about" | "your")
+                }))
+                .take(2)
+                .collect::<String>();
+            if relevant.is_empty() {
+                ("Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned(), false)
+            } else {
+                let recent = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
+                (format!("Scene: {}. Recent conversation: {}.", json!(relevant), json!(recent)), true)
+            }
         };
-        let prompt = format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus);
-        let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:82,schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"}},"required":["text"]}))}).ok();
+        let prompt = if !grounded {
+            format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
+        } else {
+            format!("You are {} at {}. {} {} The player asks: {}. In one sentence describe a simple action with the object itself, no extra tools. Name the object.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+        };
+        let pattern = if !grounded {
+            r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
+        } else {
+            r"^(Let |Have |Ask |Try |I'd |Could |What if |We could |Would you |I need |I prefer |I wouldn't )[A-Za-z][^.!?\n]{6,116}[.!?]$"
+        };
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 82,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+        }).ok();
         let line = raw
             .as_deref()
             .and_then(|r| spoken_question::spoken_reply(r, draft, &scene.speaker))

@@ -792,9 +792,11 @@ pub(in super::super) fn change_part(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let line = draft.trim().trim_end_matches(['.', '!', '?']);
-    if line.contains(['.', '!', '?', ';', '"', '“', '\n']) { return None; }
+    let (line, after) = draft.trim().split_once(['.', '!', '?']).unwrap_or((draft, ""));
+    if line.contains([';', '"', '“', '\n']) { return None; }
     let words = named_parties::tokens(line);
+    let negated = words.iter().any(|w| matches!(w.as_str(), "not" | "never" | "don"));
+    if !after.trim().is_empty() && !negated { return None; }
     let (prop, previous) = scene.shared_improv.iter().filter_map(|(turn, speech)|
         casting_record(turn, speech)).find_map(|(prefix, role)| {
             let subject = named_parties::tokens(prefix).into_iter().rev().find(|s|
@@ -809,13 +811,34 @@ pub(in super::super) fn change_part(
     let tail = tail.strip_suffix(" instead").unwrap_or(tail);
     let choices = tail.split_whitespace().enumerate().filter_map(|(index, word)| {
         if !matches!(word, "a" | "an" | "the") { return None; }
+        // Only a grammatical role complement can be cast. A prop in a
+        // container or next to scenery is still the original prop.
+        let join = tail.split_whitespace().take(index).collect::<Vec<_>>();
+        if !matches!(join.as_slice(), [] | ["be" | "as" | "into" | "is" | "become"]) {
+            return None;
+        }
         let rest = tail.split_whitespace().skip(index).collect::<Vec<_>>();
         ((2..=6).contains(&rest.len()) && rest.iter().all(|w|
             w.chars().all(|c| c.is_alphabetic() || c == '-'))).then(|| rest.join(" "))
     }).filter(|s| draft.contains(s)).collect::<Vec<_>>();
     if choices.is_empty() { return None; }
-    if words.iter().any(|word| matches!(word.as_str(), "not" | "never" | "don")) {
-        return None;
+    if negated {
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt: format!("The prop plays {previous}. Direction: {}. Does the player want to keep that role unchanged? Choose keep only for that. Choose other for a request to do anything else.", json!(draft)),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"choice":{"enum":["keep","other"]}},"required":["choice"]})),
+            max_tokens: 16,
+        }).ok()?;
+        if serde_json::from_str::<Value>(&raw).ok()?["choice"] != "keep" { return None; }
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("The {prop} is still {previous} in our play. In one brief spoken sentence agree to keep that role. Include the role's name."),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{8,100}[.!]$"#}},"required":["reply"]})),
+            max_tokens: 55,
+        }).ok()?;
+        let reply = spoken_line(&raw, draft, scene)?;
+        if !reply.to_lowercase().contains(&previous.split_whitespace().last()?.to_lowercase()) { return None; }
+        return wire(draft, &reply);
     }
     let mut options = vec!["other".to_string()];
     options.extend(choices);
@@ -830,7 +853,7 @@ pub(in super::super) fn change_part(
     if part == "other" || !options.iter().skip(1).any(|s| s == part) {return None;}
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("You are {part} in a puppet show. Your prop is a {prop}. Tell us in one sentence about a funny mishap with this prop. In first person."),
+        prompt: format!("You are {part} in our make-believe scene. Your prop is a {prop}. Tell us in one sentence about a funny mishap with this prop. In first person."),
         schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":r#"^[^“”"*.!?\n]{8,112}[.!?]$"#}},"required":["reply"],"additionalProperties":false})),
         max_tokens: 65,
     }).ok()?;

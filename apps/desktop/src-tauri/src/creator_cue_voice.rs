@@ -207,7 +207,7 @@ fn preference(
                     "he" | "she" | "his" | "her" | "friend" | "they" | "their"
                 )
             })
-            && !lower.contains("i\'m ")
+            && !lower.contains("i'm ")
             && !lower.contains("my ")
             && !lower.starts_with("i ")
     });
@@ -215,6 +215,122 @@ fn preference(
         Some(line) => format!("{pick}. {line}"),
         None => format!("{pick}."),
     })
+}
+
+// Keep a hypothetical prediction separate from a reaction to a witnessed attempt.
+fn rehearsal_voice(
+    speaker: &str,
+    style: &str,
+    room: &str,
+    cue: &ExpressiveCue,
+    question: &str,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let motion = &cue.motion;
+    let considering = cue.reply == CueReply::Explore;
+    let question = if question.is_empty() {
+        draft.trim()
+    } else {
+        question
+    };
+    if question.contains(" or ") {
+        if let Some(line) =
+            preference(speaker, motion, question, generate).filter(|s| s.chars().count() >= 3)
+        {
+            return Some(line);
+        }
+    }
+    let practical = [
+        "look for",
+        "missing",
+        "tell which",
+        "compare",
+        "measure",
+        "check",
+        "watch for",
+    ]
+    .iter()
+    .any(|s| draft.to_lowercase().contains(s));
+    let previous = match &cue.reply {
+        CueReply::Attempt(_, previous) => previous.as_str(),
+        _ => "",
+    };
+    if practical {
+        let context = if previous.is_empty() { draft } else { previous };
+        let facts = format!("{draft} {motion} {previous} {room}").to_lowercase();
+        let prompt = if !considering {
+            format!("You are watching this demonstration: {motion}. The original aim was {}. Your partner asks {}. Suggest one visible difference to look for in twelve words. Begin with Watch.",json!(previous),json!(draft))
+        } else {
+            format!("My question: {}. My method: I {}. Tell me one thing to compare with and without it. Say exactly what to look for, in ten words. Begin with Compare.",json!(context),motion.replace("your ","my "))
+        };
+        let grounded = |line: &String| {
+            let l = line.to_lowercase();
+            !l.contains("my ")
+                && l.split(|c: char| !c.is_alphabetic()).any(|w| {
+                    w.len() > 3
+                        && !matches!(
+                            w,
+                            "what"
+                                | "with"
+                                | "your"
+                                | "that"
+                                | "this"
+                                | "could"
+                                | "would"
+                                | "when"
+                                | "look"
+                                | "should"
+                                | "have"
+                        )
+                        && facts.contains(w)
+                })
+        };
+        if let Some(line) = speak("suggestion",prompt,generate).filter(grounded)
+                .or_else(||speak("comparison",format!("A friend asks {}. They propose: {motion}. What difference could they notice? Give a concrete suggestion in twelve words.",json!(context)),generate).filter(grounded)) {
+                return Some(line);
+            }
+    }
+    let owns_action = |line: &str| {
+        let l = line.to_lowercase().replace('’', "'");
+        !l.contains("my ")
+            && !l.starts_with("i ")
+            && !l.starts_with("i'm ")
+            && !l.contains("your friend")
+            && !l.contains("my friend")
+            && !l.contains("could could")
+            && !l.contains("might might")
+    };
+    if !considering {
+        let prompt=format!("The earlier question was {}. Now your friend does this: {motion}. They ask: {}. Tell them what the change makes you think of in ten words. Refer to a concrete detail of this movement. Address them directly.",json!(previous),json!(question));
+        if let Some(line) = speak("impression", prompt, generate).filter(|l| owns_action(l)) {
+            return Some(line);
+        }
+    }
+    let condition = if considering {
+        "This has not happened yet. Describe one concrete image, emotion or sound that this action might suggest to a spectator. Mention the movement. Use might or could."
+    } else {
+        "Your friend just did it. Interpret what their movement might convey. Answer the question with one visible detail."
+    };
+    let prompt=format!("You are {speaker} at {room}. Movement under discussion: {motion}. Your friend's words: {}. {condition} Speak directly to them in under 16 words.",json!(question));
+    let useful = |line: &String| {
+        let l = line.to_lowercase();
+        owns_action(line)
+            && !l.starts_with("what if")
+            && !l.starts_with("could you")
+            && !l.contains("of life")
+            && !l.contains(motion)
+            && !l.contains("i saw")
+            && !l.contains("i watched")
+            && !l.contains("my friend")
+            && (!considering
+                || ["could", "might", "would", "perhaps", "maybe"]
+                    .iter()
+                    .any(|w| l.contains(w)))
+    };
+    speak("possibility",prompt,generate).filter(useful).or_else(||{
+            speak("impression", format!("If you {motion}, what could it suggest? Give a specific visual impression. Start with It could. Ten words."),generate).filter(useful)
+        }).or_else(||free_voice::follow(speaker,style,motion,"Ask about a detail of this proposed gesture.",generate))
 }
 
 // Give the model a concrete conversational task instead of treating an
@@ -250,100 +366,8 @@ fn react_to_move(
         return Some(follow.map_or_else(|| evidence.clone(), |line| format!("{evidence} {line}")));
     }
     let choice = question.contains(" or ");
-    if cue.reply == CueReply::Explore || matches!(cue.reply, CueReply::Attempt(..)) {
-        let considering = cue.reply == CueReply::Explore;
-        let question = if question.is_empty() {
-            draft.trim()
-        } else {
-            question
-        };
-        if choice {
-            if let Some(line) =
-                preference(speaker, motion, question, generate).filter(|s| s.chars().count() >= 3)
-            {
-                return Some(line);
-            }
-        }
-        let practical = [
-            "look for",
-            "missing",
-            "tell which",
-            "compare",
-            "measure",
-            "check",
-            "watch for",
-        ]
-        .iter()
-        .any(|s| draft.to_lowercase().contains(s));
-        let previous = match &cue.reply {
-            CueReply::Attempt(_, previous) => previous.as_str(),
-            _ => "",
-        };
-        if practical {
-            let context = if previous.is_empty() { draft } else { previous };
-            let facts = format!("{draft} {motion} {previous} {room}").to_lowercase();
-            let prompt=format!("My question: {}. My method: I {}. Tell me one thing to compare with and without it. Say exactly what to look for, in ten words. Begin with Compare.",json!(context),motion.replace("your ","my "));
-            let grounded = |line: &String| {
-                let l = line.to_lowercase();
-                !l.contains("my ")
-                    && l.split(|c: char| !c.is_alphabetic()).any(|w| {
-                        w.len() > 3
-                            && !matches!(
-                                w,
-                                "what"
-                                    | "with"
-                                    | "your"
-                                    | "that"
-                                    | "this"
-                                    | "could"
-                                    | "would"
-                                    | "when"
-                                    | "look"
-                                    | "should"
-                                    | "have"
-                            )
-                            && facts.contains(w)
-                    })
-            };
-            if let Some(line) = speak("suggestion",prompt,generate).filter(grounded)
-                .or_else(||speak("comparison",format!("A friend asks {}. They propose: {motion}. What difference could they notice? Give a concrete suggestion in twelve words.",json!(context)),generate).filter(grounded)) {
-                return Some(line);
-            }
-        }
-        if !considering {
-            let prompt=format!("The earlier question was {}. Now your friend does this: {motion}. They ask: {}. Tell them what the change makes you think of in ten words. Refer to a concrete detail of this movement. Address them directly.",json!(previous),json!(question));
-            if let Some(line) = speak("impression", prompt, generate).filter(|l| {
-                !l.to_lowercase().starts_with("i saw")
-                    && !l.contains("my friend")
-                    && !l.contains("your friend")
-            }) {
-                return Some(line);
-            }
-        }
-        let condition = if considering {
-            "This is only an idea. Predict one specific effect of this movement. What might it suggest to a viewer? Use might or could."
-        } else {
-            "Your friend just did it. Interpret what their movement might convey. Answer the question with one visible detail."
-        };
-        let prompt=format!("You are {speaker} at {room}. Movement under discussion: {motion}. Your friend's words: {}. {condition} Speak directly to them in under 16 words.",json!(question));
-        let useful = |line: &String| {
-            let l = line.to_lowercase();
-            !l.starts_with("what if")
-                && !l.starts_with("i ")
-                && !l.contains("could could")
-                && !l.contains("might might")
-                && !l.contains(motion)
-                && !l.contains("i saw")
-                && !l.contains("i watched")
-                && !l.contains("my friend")
-                && (!considering
-                    || ["could", "might", "would", "perhaps", "maybe"]
-                        .iter()
-                        .any(|w| l.contains(w)))
-        };
-        return speak("possibility",prompt,generate).filter(useful).or_else(||{
-            speak("impression", format!("If you {motion}, what could it suggest? Give a specific visual impression. Start with It could. Ten words."),generate).filter(useful)
-        }).or_else(||free_voice::follow(speaker,style,motion,"Ask about a detail of this proposed gesture.",generate));
+    if matches!(cue.reply, CueReply::Explore | CueReply::Attempt(..)) {
+        return rehearsal_voice(speaker, style, room, cue, question, draft, generate);
     }
     if choice {
         if let Some(opinion) = preference(speaker, motion, question, generate) {

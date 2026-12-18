@@ -337,7 +337,15 @@ fn idea(draft: &str) -> Option<String> {
         })
         .map_or(check, |(start, _)| start);
     if !movement_clause(check)
-        || tokens(check).any(|w| matches!(w, "another" | "someone" | "somebody" | "someone's"))
+        || tokens(check).any(|w| {
+            matches!(
+                w,
+                "another" | "someone" | "somebody" | "someones" | "belonging" | "own"
+            )
+        })
+        || tokens(action)
+            .next()
+            .is_some_and(|v| motion_part(v) || matches!(v, "get" | "obtain" | "lock" | "openly"))
         || !(action.contains(" my ")
             || action.contains("in the air")
             || tokens(action).any(motion_part)
@@ -522,6 +530,11 @@ fn attempt(text: &str, motion: &str) -> Option<String> {
             (motion, change.to_string())
         }
         _ => return None,
+    };
+    let stem = if adjustment.ends_with("slowly") {
+        stem.replace("slowly ", "")
+    } else {
+        stem.to_owned()
     };
     Some(format!("{stem} {adjustment}"))
 }
@@ -902,7 +915,14 @@ impl Engine {
                 "beat", "gesture", "sound", "it", "that", "rhythm", "motion", "movement",
             ])
             && !has(&["if", "would", "could"]);
-        if asks_for_words || offers_floor || checks_performance {
+        let checks_gesture = rehearsal
+            && lower.ends_with('?')
+            && has(&["see", "saw", "did"])
+            && has(&["my", "me", "i"])
+            && tokens(&lower).any(motion_part);
+        if asks_for_words || offers_floor || checks_performance || (checks_gesture && self.receipts().last()?.events().iter().any(|e| {
+            audience.is_subset(e.witnesses()) && matches!(e.outcome(), Effect::CreatorDialogue(fx) if fx.gameplay.iter().any(|g|matches!(g.title.as_str(), DISCUSSION | PROPOSAL)))
+        })) {
             // Only build on a performance shared in this room with the same
             // speaker. Don't volunteer someone else's private reply.
             let history = self.state.creator.as_ref()?;

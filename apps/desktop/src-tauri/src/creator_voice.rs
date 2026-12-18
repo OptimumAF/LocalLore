@@ -2421,6 +2421,9 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     let prompt = if let Some(limit) = context.observation_gap() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
+    } else if let Some(result) = context.witnessed_result().filter(|result| result.player_account) {
+        let data = json!({"speaker":context.speaker(), "question":context.player_words(), "recorded_player_words":result.detail});
+        format!("Answer using only the recorded words of the player: {data}. Speak to the player directly, in one short sentence beginning You said or I heard you say. Preserve what they described doing and the actual object. Do not claim the action was independently verified or that you did it yourself. {focus} Return JSON with one field named text.")
     } else if let Some(history) = context.personal_checkin() {
         let data = json!({"speaker":context.speaker(),"question":context.player_words(),"feeling":history.stance});
         format!("Write the speaker's reply in this exchange: {data}. Put this specific feeling into first person. Address the person asking as you. Name only the kind of exchange that affected you. Do not invent other events or give new permissions. Keep it to one short spoken sentence. {focus} Return JSON with one field named text.")

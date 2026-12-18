@@ -57,16 +57,21 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
         setResult(undefined);
         setFailed(false);
         async function read() {
-            // Fixed event-only filter; the player's words never reach native JSON search.
+            // Only an exact number becomes a native key. Other search words
+            // stay in the player-visible projection.
+            const number = /^#(\d{1,20})$/.exec(words)?.[1];
+            const eventKey = number && JSON.stringify(["history", number.padStart(20, "0"), "event"]);
             const query: InspectionQueryV2 = {
                 version: 2, scope: session.scope, expected_head: session.revision,
                 at_revision: null, observer: { kind: "player" }, view: "history",
-                cursor: position.cursor, limit: 12, search: '"kind":"event"',
+                cursor: position.cursor, limit: 12, search: eventKey ? '"key":' + JSON.stringify(eventKey) : '"kind":"event"',
             };
             const raw = await creatorHost.call({ op: "inspection_query", session: session.session, query });
             const checked = checkedPageV2(raw, query, playerId, "player-event-summaries");
             if (checked.next_cursor && (checked.next_cursor === position.cursor || !checked.rows.length))
                 throw new Error("Event page did not advance.");
+            if (eventKey && (checked.total > 1 || checked.rows.some(row => row.kind !== "event" || row.key !== eventKey)))
+                throw new Error("Mismatched event.");
             const entries = checked.rows.map(row => {
                 if (row.kind !== "event" || !row.event.witnesses.includes(playerId)) throw new Error("Unexpected event row.");
                 return entry(row.event, { session, playerId, title });
@@ -95,7 +100,7 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
                 </li>)}
             </ol>}
         </>}
-        <button type="button" aria-disabled={failed || !page?.next}
+        <button type="button" disabled={failed || !page?.next}
             style={failed || !page?.next ? { opacity: 0.55 } : undefined}
             onClick={() => { if (!failed && page?.next) setPosition({ cursor: page.next, scanned: page.scanned }); }}>
             Continue event search

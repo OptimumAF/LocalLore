@@ -526,7 +526,14 @@ fn harness_reopen(
     Ok(())
 }
 fn packaged_context() -> tauri::Context<tauri::Wry> {
-    tauri::generate_context!()
+    #[cfg(feature = "dev-harness")]
+    {
+        include!(concat!(env!("OUT_DIR"), "/harness-context.rs"))
+    }
+    #[cfg(not(feature = "dev-harness"))]
+    {
+        tauri::generate_context!()
+    }
 }
 
 fn main() {

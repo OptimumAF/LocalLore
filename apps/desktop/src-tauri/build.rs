@@ -1,4 +1,17 @@
 fn main() {
+    #[cfg(feature = "dev-harness")]
+    {
+        // generate_context! requires path literals. Anchor the extra grant to
+        // this crate regardless of the workspace used to invoke Cargo.
+        let grant = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dev-harness.json");
+        println!("cargo:rerun-if-changed={}", grant.display());
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        std::fs::write(
+            out.join("harness-context.rs"),
+            format!("tauri::generate_context!(capabilities = [{grant:?}])"),
+        )
+        .expect("dev-harness context");
+    }
     // tauri-winres 0.3.7 canonicalizes paths then escapes apostrophes for RC.EXE,
     // which treats that escape literally. Copy only the public build icon to a
     // fresh temporary directory; gameplay data never enters this path.

@@ -614,6 +614,58 @@ fn opening_comparison<'a>(opening: &'a str, question: &str) -> Option<OpeningAns
 
 /// Answer how an object arrived from a unique, visible movement of the
 /// named object itself. A person's motive or ownership needs other evidence.
+// An operator may be addressed by name as well as "you". Keep the
+// verb, object and optional location in the same witnessed clause.
+fn own_opening_object<'a>(opening: &'a str, speaker: &str, q: &str) -> Option<OpeningAnswer<'a>> {
+    let clause = q.strip_prefix("what did ")?;
+    let name = speaker.to_lowercase();
+    let first = name.split_whitespace().next()?;
+    let action = ["you", name.as_str(), first].into_iter()
+        .find_map(|who| clause.strip_prefix(who)?.strip_prefix(' '))?;
+    let mut request = tokens(action);
+    let verb = request.next()?;
+    if !matches!(verb,"hold"|"catch"|"pick"|"carry"|"lift"|"put"|"set"|"place"|"drop"|"raise"|"lower"|"open"|"close"|"touch") {
+        return None;
+    }
+    let mut terms = request.peekable();
+    if verb=="pick" { terms.next_if_eq(&"up")?; }
+    let terms:Vec<_> = terms.collect();
+    if !terms.is_empty() && (!matches!(terms[0],"in"|"on"|"with"|"by"|"at"|"from"|"under") || terms.len()<2) {
+        return None;
+    }
+    let mut found=opening_sentences(opening).filter_map(|fact| {
+        let rest = [speaker,speaker.split_whitespace().next()?].into_iter()
+            .find_map(|who|fact.strip_prefix(who)?.strip_prefix(' '))?;
+        let (predicate,object)=rest.split_once(' ')?;
+        let present=match verb {
+            "carry"=>"carries".into(),
+            "catch"|"touch"=>format!("{verb}es"),
+            _=>format!("{verb}s"),
+        };
+        if predicate!=present { return None; }
+        let object=if verb=="pick" {object.strip_prefix("up ")?}else{object};
+        let (item,location)=object.trim_end_matches('.').split_once(" in ").map_or_else(
+            || {
+                let at=[" with "," under "," by "," from "," on "," at "].iter().filter_map(|p|object.find(p)).min().unwrap_or(object.len());
+                object.split_at(at)
+            },
+            |(item,_)|object.split_at(item.len()));
+        if !terms.is_empty() {
+            let mut words=tokens(location);
+            if words.next()?!=terms[0] || !terms[1..].iter()
+                .filter(|w|!matches!(**w,"one"|"the"|"your"|"a"|"an"))
+                .all(|w|words.any(|word|word.eq_ignore_ascii_case(w))) {return None;}
+        }
+        let item=item.trim_end_matches('.');
+        if item.is_empty() || item.len()>70 || item.contains([',',';']) || tokens(item).any(|w|matches!(w,"if"|"not"|"and"|"or"|"his"|"her"|"their"|"my")){return None;}
+        let mut chars=item.chars();
+        let response=format!("{}{}.",chars.next()?.to_uppercase(),chars.as_str());
+        Some(OpeningAnswer{fact,options:[response,format!("It was {item}.")]})
+    });
+    let answer=found.next()?;
+    found.next().is_none().then_some(answer)
+}
+
 fn past_arrival(verb: &str) -> Option<&'static str> {
     Some(match verb.to_ascii_lowercase().as_str() {
         "slides" | "slid" => "slid",
@@ -2425,7 +2477,9 @@ pub(super) fn choices<'a>(
         });
     let normalized = framed.unwrap_or(&normalized);
     if at_opening {
-        if let Some(answer) = opening_request(opening, normalized, speaker) {
+        if let Some(answer) = opening_request(opening, normalized, speaker)
+            .or_else(|| own_opening_object(opening, speaker, normalized))
+        {
             return Some(answer);
         }
     }

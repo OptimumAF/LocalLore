@@ -688,11 +688,23 @@ pub(super) fn check_addressee(
     let other = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, people)| people))
         .filter_map(|person| person.split_whitespace().next())
         .find(|who| who.eq_ignore_ascii_case(asked))?;
-    let prompt = format!("You are {}. {} You remember asking {}. The player asks {}. You cannot verify anything about {} here. Ask one short question checking whether they meant {}. Mention only this last name. Do not say what anyone did.", scene.speaker, scene.disposition, name, json!(draft), other, name);
-    let line = utter_with_minimum(prompt, 3, &mut generate)?;
-    if !line.ends_with('?') || line[..line.len()-1].contains(['?', '.', '!', ';'])
-        || !named_parties::tokens(&line).iter().any(|word| word.eq_ignore_ascii_case(name))
-        || line.to_lowercase().contains(&other.to_lowercase()) { return None; }
+    // Only the question in this audience's evidence is available. Keep
+    // the actor's own answer about that question separate from an action.
+    if other.eq_ignore_ascii_case(name) || !name.chars().all(char::is_alphabetic) { return None; }
+    let prompt = format!("Who did you really ask, and what did you ask them to do? Your words to {name} were {}. Answer briefly and directly. Begin with I asked. Do not say why or add a pronoun.", json!(role.answer));
+    let pattern = format!(r"^I asked {name} to [^*,;.!?\n]{{3,45}}[.]$");
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"],"additionalProperties":false})),
+        max_tokens: 46,
+    }).ok()?;
+    let line = spoken(&raw)?;
+    let task = line.strip_prefix(&format!("I asked {name} to "))?.strip_suffix('.')?;
+    let question = named_parties::tokens(&role.answer);
+    let words = named_parties::tokens(task);
+    let [modal, you, rest @ ..] = question.as_slice() else { return None; };
+    if !matches!(modal.as_str(), "will" | "would" | "can" | "could") || you != "you"
+        || rest.iter().filter(|w| w.as_str() != "please").ne(words.iter()) {return None;}
     Some(format!("Open scene: {}", json!({"act":"respond", "original":draft, "line":line})))
 }
 

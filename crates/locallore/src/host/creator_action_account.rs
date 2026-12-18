@@ -101,6 +101,39 @@ impl ActionQuestion {
             .join(" ")
     }
 
+    // Use the subject of the adjacent exchange to *locate* the player's
+    // statement. Keep the exact statement as evidence, even on a retry.
+    pub(super) fn indirect_clause<'a>(
+        &self,
+        text: &'a str,
+        previous: &str,
+        response: &str,
+    ) -> Option<&'a str> {
+        let end = text.find(['.', '!', '?'])?;
+        let clause = text[..=end].trim();
+        if !clause.ends_with(" it.") || self.action.is_none() {
+            return None;
+        }
+        let subject = self.subject();
+        if subject.is_empty()
+            || !words(&subject).all(|word| {
+                words(previous).any(|w| w == word) && words(response).any(|w| w == word)
+            })
+        {
+            return None;
+        }
+        // The reply also needs to mention the player's contribution.
+        if !words(clause).skip(2).any(|word| {
+            voice_keyword(word) && !words(previous).any(|w| w == word)
+                && words(response).any(|w| w == word)
+        }) {
+            return None;
+        }
+        let stem = clause.strip_suffix(" it.")?.replace(" next to", " beside");
+        self.clause(&format!("{stem} the {subject}."))?;
+        Some(clause)
+    }
+
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {
         text.split_inclusive(['.', '!', '?'])
             .map(str::trim)

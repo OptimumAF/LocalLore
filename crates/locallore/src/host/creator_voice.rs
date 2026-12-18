@@ -3247,7 +3247,7 @@ fn shared_character_context(
                 && event.witnesses().contains(speaker)
                 && audience.is_none_or(|listeners| listeners.is_subset(event.witnesses()))
         };
-        engine.receipts().iter().rev().skip(skip_receipts).find_map(|prior| {
+        engine.receipts().iter().enumerate().rev().skip(skip_receipts).find_map(|(index, prior)| {
             // A division of work records the agreement. A separate statement in
             // the same turn remains the player's account, never proof of the job.
             let mut observed = false;
@@ -3277,7 +3277,24 @@ fn shared_character_context(
                     if claim.text[end + 1..].trim().is_empty() { return None; }
                     &claim.text[..=end]
                 };
-                let clause = question.clause(account)?;
+                let clause = question.clause(account).or_else(|| {
+                    if !observed {
+                        return None;
+                    }
+                    // Require the same listener and every current witness
+                    // on both exchanges. Do not skip intervening turns.
+                    let earlier = engine.receipts().get(index.checked_sub(1)?)?;
+                    let previous = earlier.events().iter().find_map(|e| {
+                        let Effect::Said(line) = e.outcome() else { return None; };
+                        (visible(e) && &line.speaker == player && line.audience.contains(speaker))
+                            .then_some(line.text.as_str())
+                    })?;
+                    let response = prior.events().iter().find_map(|e| {
+                        let Effect::Said(line) = e.outcome() else { return None; };
+                        (visible(e) && line.speaker == speaker).then_some(line.text.as_str())
+                    })?;
+                    question.indirect_clause(account, previous, response)
+                })?;
                 Some(WitnessedResult {
                     source: event.sequence(), detail: clause.to_owned(), practical: false,
                     demonstration: None, player_account: true,

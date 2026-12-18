@@ -932,7 +932,8 @@ impl Host {
                 .filter(|goal| goal.status == crate::engine::CreatorGoalStatus::Active)
                 .map(|goal| goal.title.clone()),
             current_place: character.current_place,
-            recalls_player_action: character.relevant_result.as_ref().is_some_and(|r| r.player_account),
+            recalls_player_action: character.action_question
+                && character.relevant_result.as_ref().is_none_or(|r| r.player_account),
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,

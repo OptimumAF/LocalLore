@@ -12,7 +12,17 @@ fn related(a: &str, b: &str) -> bool {
             "rest" | "rested" | "place" | "placed" | "put" | "lay" | "laid" | "set"
         )
     };
+    let doubled = |base: &str, past: &str| {
+        base.len() >= 3
+            && base.is_ascii()
+            && past
+                .strip_suffix("ed")
+                .and_then(|word| word.strip_prefix(base))
+                .is_some_and(|extra| extra.len() == 1 && base.ends_with(extra))
+    };
     noun_key(a) == noun_key(b)
+        || doubled(a, b)
+        || doubled(b, a)
         || (placement(a) && placement(b))
         || (a.len().min(b.len()) > 3 && stem(a) == stem(b))
 }
@@ -35,19 +45,40 @@ impl ActionQuestion {
             .as_slice()
         {
             ["what", "did", "i", verb, tail @ ..]
-                if !matches!(
+                if tail.iter().any(|term| {
+                    matches!(
+                        *term,
+                        "on" | "with"
+                            | "onto"
+                            | "at"
+                            | "into"
+                            | "under"
+                            | "against"
+                            | "beside"
+                            | "over"
+                            | "to"
+                    )
+                }) && !matches!(
                     *verb,
                     "tell" | "say" | "ask" | "promise" | "learn" | "think" | "mean"
                 ) =>
             {
                 tail.to_vec()
             }
-            ["what", "did", "you", "see", "me", "do", tail @ ..] => tail.to_vec(),
+            ["what", "did", "you", "see" | "watch", "me", "do", tail @ ..]
+            | ["do", "you", "remember", "what", "i", "did", "with", tail @ ..] => tail.to_vec(),
             _ => return None,
         };
         let anchors: Vec<_> = tail
             .into_iter()
-            .filter(|word| voice_keyword(word))
+            .filter(|word| {
+                voice_keyword(word)
+                    || (word.len() == 3
+                        && !matches!(
+                            *word,
+                            "the" | "you" | "her" | "his" | "our" | "for" | "and" | "was" | "did"
+                        ))
+            })
             .map(str::to_owned)
             .collect();
         (!anchors.is_empty()).then_some(Self { anchors })

@@ -890,6 +890,7 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
+                        || (self.character.action_question && words(&self.player_words).any(|asked| asked == w))
                         || words(limit).any(|known| known == w))
                 });
         }
@@ -2924,7 +2925,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         && observation_gap.is_none() && !protected && !authored_response
         && !includes_authored_answer && !directed_work && !scene_answer
         && accepted_outcomes.is_empty() {
-        observation_gap = Some("I cannot recall hearing you describe that action.".into());
+        observation_gap = Some("I can’t tell what you did from what I heard.".into());
     }
     let trial_words = learned_skill.is_some() || trial_setup.is_some();
     Some(CreatorVoiceContext {
@@ -3241,7 +3242,8 @@ fn shared_character_context(
             let observed = prior.events().iter().any(|event| {
                 visible(event) && matches!(event.outcome(), Effect::CreatorDialogue(effects)
                     if effects.gameplay.iter().any(|effect| effect.kind == CreatorGameplayKind::Lead
-                        && effect.title == "Shared observation" && effect.source == event.sequence()))
+                        && matches!(effect.title.as_str(), "Shared observation" | "Player claim")
+                        && effect.source == event.sequence()))
             });
             if !observed { return None; }
             prior.events().iter().find_map(|event| {

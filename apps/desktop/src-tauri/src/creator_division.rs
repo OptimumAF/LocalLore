@@ -2412,6 +2412,8 @@ pub(super) fn interpret(
             } else {
                 format!("{} is speaking directly to {}. Their question concerns {:?}. Write what they ask, beginning {:?}. Address this person as you. Keep the actual subject of the question.",scene.speaker,json!(record?.recipient),subject,opening)
             }
+        } else if asks_preference && record?.answer.ends_with(" it?") {
+            format!("Someone asks {}. You haven't seen what they mean. In your own voice ask them which object they mean before deciding. One short question, no guesses.", json!(record?.answer))
         } else if asks_preference {
             format!("You are {speaker}. {} Someone asks you {}. Reply in the first person with your own preference, a different idea or a reason to wait. Mention the object or choice. Nothing has been done yet. One short spoken sentence.", if speaker == &scene.speaker { &scene.disposition } else { "" }, json!(record?.answer))
         } else if next == "choose" {
@@ -2507,7 +2509,7 @@ pub(super) fn interpret(
             if l.starts_with(&format!("{first} ")) || l.starts_with("the ") && !l.contains(" i ") {
                 continue;
             }
-            if opening != "Would you like" && opening != "Would you" {
+            if !asks_preference && opening != "Would you like" && opening != "Would you" {
                 if !uncertain(&line) && !shares_subject(&line, subject) {
                     continue;
                 }

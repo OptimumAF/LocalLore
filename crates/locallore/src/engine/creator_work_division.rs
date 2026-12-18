@@ -5848,6 +5848,23 @@ fn public_question(line: &str, requested: &str, name: &str) -> bool {
         })
         .map(|w| root(&w))
         .collect::<BTreeSet<_>>();
+    // A short indirect question can have no content nouns. In that
+    // case accept only a lossless change to direct address, never a
+    // guessed referent from an earlier private exchange.
+    let task_words = words(subject).collect::<Vec<_>>();
+    let spoken = words(question).collect::<Vec<_>>();
+    if let ([ask, who, wh, person, verb, object], [start, aux, you, action, pronoun])
+        = (task_words.as_slice(), spoken.as_slice())
+    {
+        if ask == "ask" && who.eq_ignore_ascii_case(target)
+            && matches!(wh.as_str(), "how" | "where" | "when") && wh == start
+            && matches!(person.as_str(), "he" | "she" | "they") && you == "you"
+            && aux == "do" && verb.trim_end_matches('s') == action
+            && matches!(object.as_str(), "it" | "them") && object == pronoun
+        {
+            return true;
+        }
+    }
     let mut matched = false;
     for word in words(question) {
         let key = root(&word);

@@ -600,8 +600,9 @@ impl ConversationMove<'_> {
             return None;
         }
         let topic = words(self.player).collect::<Vec<_>>();
-        let motives = self.motive.into_iter().chain(self.character)
-            .flat_map(words).collect::<Vec<_>>();
+        // A biography may share the actor’s name and trade with many
+        // historical facts. Rank the current purpose ahead of biography.
+        let motives = words(self.motive.unwrap_or_default()).collect::<Vec<_>>();
         self.leads.iter().enumerate()
             .flat_map(|(index, lead)| lead.split_inclusive(['.', '!'])
                 .map(move |sentence| (index + 1, sentence.trim())))

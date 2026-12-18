@@ -129,6 +129,88 @@ fn voice_effect(
     })
 }
 
+// Give the model a concrete conversational task instead of treating an
+// unfamiliar action as a writing prompt. The witnessed part is not sampled.
+fn react_to_move(
+    speaker: &str,
+    style: &str,
+    cue: &ExpressiveCue,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let motion = &cue.motion;
+    let evidence = format!("I saw you {motion}.");
+    let question = draft.rsplit(['.', '!', ';', '\n']).next()?.trim();
+    let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
+    let memory = cue.reply == CueReply::Remember;
+    let task = if memory {
+        "Give one personal impression of that movement. Don't repeat it."
+    } else {
+        "Answer the question with one specific suggestion or opinion about the movement. If offered a choice, pick one and explain why."
+    };
+    let prompt=format!("You are {speaker}. {style} {stage} You are talking directly to the person you just watched. {evidence} They ask: {}. {task} One short spoken sentence. Don't narrate or write dialogue for them.",json!(question));
+    let words = |s: &str| {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| {
+                w.len() > 3
+                    && !matches!(
+                        *w,
+                        "your"
+                            | "with"
+                            | "that"
+                            | "this"
+                            | "what"
+                            | "which"
+                            | "then"
+                            | "would"
+                            | "just"
+                            | "could"
+                            | "should"
+                            | "before"
+                            | "about"
+                            | "more"
+                            | "think"
+                            | "when"
+                            | "have"
+                            | "make"
+                            | "there"
+                            | "next"
+                            | "into"
+                            | "from"
+                    )
+            })
+            .map(|w| w.trim_end_matches('s').to_owned())
+            .collect::<Vec<_>>()
+    };
+    let anchors = words(&format!("{motion} {question}"));
+    let relevant = |reply: &String| {
+        let lower = reply.to_lowercase();
+        ![
+            "how about this line",
+            "as an ai",
+            "the player",
+            "the character",
+            "i can't see",
+            "i cannot see",
+            "i didn't see",
+            "i suggest you rephrase",
+        ]
+        .iter()
+        .any(|p| lower.contains(p))
+            && (memory || words(reply).iter().any(|w| anchors.contains(w)))
+    };
+    let line=speak("reply",prompt,generate).filter(relevant)
+        .or_else(||speak("answer",format!("A friend asks {} after doing this: {}. Give them one direct practical answer using a detail of what they did. Keep it under fifteen words.",json!(question),json!(motion)),generate).filter(relevant))
+        .or_else(||free_voice::draft(speaker,&evidence,question,"Answer in your own voice with a concrete idea about what you just saw.",generate).filter(relevant))
+        .or_else(||free_voice::follow(speaker,style,&evidence,"Ask about the purpose of this specific movement.",generate))?;
+    Some(if memory {
+        format!("{evidence} {line}")
+    } else {
+        format!("{stage} {line}").trim().into()
+    })
+}
+
 pub(super) fn respond(
     speaker: &str,
     style: &str,
@@ -144,6 +226,9 @@ pub(super) fn respond(
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
+    if image.is_empty() && matches!(cue.reply, CueReply::React | CueReply::Remember) {
+        return react_to_move(speaker, style, cue, draft, &mut generate).map(|s| respond(&s));
+    }
     if let Some(invitation) = cue.invitation(draft) {
         // Addressing someone by name shouldn't make them sing their own
         // name back. Keep the exact address in the interpreted turn.

@@ -60,7 +60,7 @@ impl ExpressiveCue {
     /// A player can invite the listener to contribute in the same breath.
     /// Authorize a spoken contribution only, never a physical task or loan.
     pub fn invitation<'a>(&self, draft: &'a str) -> Option<&'a str> {
-        if self.reply != CueReply::React {
+        if self.reply != CueReply::React || self.image.is_empty() {
             return None;
         }
         let (_, rest) = draft.rsplit_once(self.image.as_str())?;
@@ -128,7 +128,217 @@ impl ExpressiveCue {
     }
 }
 
+// A comparison is optional. Separate the performed clause from the
+// question, retaining the player's own words for unusual movements.
+// Never infer a new prop, change to an object, or another person's action.
+fn unscripted(draft: &str) -> Option<(&str, ExpressiveCue)> {
+    let text = draft.trim();
+    let lower = text.to_ascii_lowercase();
+    let start = lower
+        .rmatch_indices("i ")
+        .find(|(at, _)| *at == 0 || lower[..*at].trim_end().ends_with(['.', '!', ';']))?
+        .0;
+    let prefix =
+        text[..start].trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ';'));
+    let acted = &lower[start + 2..];
+    let end = acted.find(['.', '!', ';', '\n'])?;
+    let action = acted[..end].trim();
+    let rest = acted[end + 1..].trim();
+    if !rest.ends_with('?')
+        || rest.contains(['.', '!', '\n'])
+        || action.len() > 130
+        || !action
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ',' | ' ' | '-'))
+    {
+        return None;
+    }
+    let mut words = tokens(action);
+    let verb = words.next()?;
+    if verb.ends_with("ed")
+        || matches!(
+            verb,
+            "am" | "have"
+                | "see"
+                | "watch"
+                | "feel"
+                | "hear"
+                | "like"
+                | "think"
+                | "know"
+                | "guess"
+                | "wonder"
+                | "remember"
+                | "need"
+                | "say"
+                | "tell"
+                | "want"
+                | "hope"
+                | "wish"
+                | "ask"
+                | "mean"
+                | "imagine"
+                | "pretend"
+                | "plan"
+                | "offer"
+                | "agree"
+                | "promise"
+                | "try"
+                | "refuse"
+                | "expect"
+                | "saw"
+                | "had"
+        )
+    {
+        return None;
+    }
+    let surface = tokens(action).any(|w| {
+        body(w)
+            || matches!(
+                w.trim_end_matches('s'),
+                "eye"
+                    | "fist"
+                    | "pupil"
+                    | "forehead"
+                    | "brow"
+                    | "head"
+                    | "fingerpad"
+                    | "nose"
+                    | "pinky"
+                    | "palm"
+                    | "teeth"
+                    | "heel"
+                    | "chest"
+                    | "ankle"
+                    | "eyelid"
+                    | "eyebrow"
+                    | "ear"
+                    | "neck"
+                    | "breath"
+                    | "waist"
+                    | "hip"
+            )
+    });
+    let expressive = matches!(
+        verb,
+        "mime"
+            | "gesture"
+            | "trace"
+            | "sketch"
+            | "draw"
+            | "outline"
+            | "paint"
+            | "shape"
+            | "spell"
+            | "write"
+            | "carve"
+    ) && (action.contains("in the air")
+        || action.contains("in midair")
+        || action.contains("in mid-air"));
+    if !(surface || expressive)
+        || tokens(action).any(|w| {
+            matches!(
+                w,
+                "if" | "unless"
+                    | "not"
+                    | "never"
+                    | "would"
+                    | "should"
+                    | "could"
+                    | "can"
+                    | "will"
+                    | "might"
+                    | "did"
+                    | "without"
+                    | "before"
+                    | "after"
+                    | "you"
+                    | "your"
+                    | "his"
+                    | "hers"
+                    | "her"
+                    | "their"
+                    | "him"
+                    | "them"
+                    | "she"
+                    | "he"
+                    | "they"
+                    | "we"
+                    | "our"
+                    | "borrow"
+                    | "lend"
+                    | "handed"
+                    | "give"
+                    | "take"
+                    | "return"
+                    | "buy"
+                    | "offer"
+                    | "trade"
+                    | "release"
+                    | "drop"
+                    | "keep"
+                    | "steal"
+                    | "hold"
+                    | "ask"
+                    | "tell"
+                    | "sign"
+                    | "teach"
+                    | "learn"
+                    | "spend"
+                    | "pay"
+                    | "cast"
+                    | "use"
+                    | "accept"
+                    | "agree"
+                    | "unlock"
+                    | "break"
+                    | "cut"
+                    | "hurt"
+                    | "hit"
+                    | "punch"
+                    | "kill"
+                    | "leave"
+                    | "enter"
+                    | "promise"
+                    | "prove"
+                    | "win"
+                    | "claim"
+                    | "read"
+                    | "check"
+                    | "inspect"
+                    | "measure"
+            )
+        })
+    {
+        return None;
+    }
+    let motion = action
+        .split_whitespace()
+        .map(|s| match s {
+            "my" => "your",
+            "myself" => "yourself",
+            "me" => "you",
+            _ => s,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some((
+        prefix,
+        ExpressiveCue {
+            reply: CueReply::React,
+            motion,
+            image: String::new(),
+            recalled: None,
+            stage: None,
+        },
+    ))
+}
+
 fn performance(draft: &str) -> Option<(&str, ExpressiveCue)> {
+    compared(draft).or_else(|| unscripted(draft))
+}
+
+fn compared(draft: &str) -> Option<(&str, ExpressiveCue)> {
     let text = draft.trim();
     let lower = text.to_ascii_lowercase();
     let (at, join) = [
@@ -499,8 +709,12 @@ impl Engine {
             }
         }
         if !lower.trim_end().ends_with('?')
-            || !tokens(&lower)
-                .any(|w| matches!(w, "what" | "how" | "remember" | "recall" | "describe"))
+            || !tokens(&lower).any(|w| {
+                matches!(
+                    w,
+                    "what" | "how" | "which" | "remember" | "recall" | "describe"
+                )
+            })
             || tokens(&lower).any(|w| {
                 matches!(
                     w,
@@ -524,6 +738,16 @@ impl Engine {
                         | "miming"
                         | "resemble"
                         | "remind"
+                        | "shape"
+                        | "move"
+                        | "before"
+                        | "movement"
+                        | "action"
+                        | "motion"
+                        | "pattern"
+                        | "pause"
+                        | "eyes"
+                        | "eye"
                 )
             })
         {
@@ -554,6 +778,13 @@ impl Engine {
                         tokens(&cue.motion)
                             .any(|w| w.trim_end_matches('s') == term.trim_end_matches('s'))
                     })
+                {
+                    continue;
+                }
+                if cue.image.is_empty()
+                    && !specific
+                    && !tokens(&lower)
+                        .any(|w| matches!(w, "i" | "me" | "my" | "gesture" | "movement" | "motion"))
                 {
                     continue;
                 }
@@ -627,7 +858,11 @@ pub(super) fn accept(
         turn.record(CreatorGameplayKind::Lead, DISCUSSION, line, source, None);
     } else {
         turn.input_kind = CreatorInputKind::Mixed;
-        let detail = format!("You {} to suggest {}.", cue.motion, cue.image);
+        let detail = if cue.image.is_empty() {
+            format!("You {}.", cue.motion)
+        } else {
+            format!("You {} to suggest {}.", cue.motion, cue.image)
+        };
         turn.record(CreatorGameplayKind::Performed, CUE, &detail, source, None);
         turn.effects.last_mut().ok_or(Error::Rule)?.demonstration =
             Some(format!("you {}", cue.motion));

@@ -2424,7 +2424,9 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         _ => "",
     };
     let focus = context.example_voice_direction(focus);
-    let prompt = if let Some(limit) = context.observation_gap() {
+    let prompt = if let Some(subject) = context.missing_action_subject() {
+        format!("You are {}. Someone wants to know what happened to the {}. You have no record of this. Answer briefly in the first person. Mention the {}.", context.speaker(), subject, subject)
+    } else if let Some(limit) = context.observation_gap() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
     } else if let Some(result) = context.witnessed_result().filter(|result| result.player_account) {

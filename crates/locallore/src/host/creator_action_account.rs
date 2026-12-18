@@ -84,6 +84,10 @@ impl ActionQuestion {
         (!anchors.is_empty()).then_some(Self { anchors })
     }
 
+    pub(super) fn subject(&self) -> String {
+        self.anchors.join(" ")
+    }
+
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {
         text.split_inclusive(['.', '!', '?'])
             .map(str::trim)

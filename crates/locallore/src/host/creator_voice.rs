@@ -856,6 +856,14 @@ impl CreatorVoiceContext {
         })
     }
 
+    pub fn missing_action_subject(&self) -> Option<String> {
+        if !self.character.action_question || self.character.relevant_result.is_some()
+            || self.observation_gap.is_none() {
+            return None;
+        }
+        Some(action_account::ActionQuestion::parse(&self.player_words)?.subject())
+    }
+
     pub fn observation_gap(&self) -> Option<&str> {
         self.observation_gap.as_deref()
     }
@@ -890,7 +898,7 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
-                        || (self.character.action_question && words(&self.player_words).any(|asked| asked == w))
+                        || (self.character.action_question && (w == "records" || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))
                 });
         }

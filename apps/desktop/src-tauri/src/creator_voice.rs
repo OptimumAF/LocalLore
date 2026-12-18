@@ -1682,6 +1682,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 Some(spoken.title)
             };
+            if let Some(text) = open_scene::discuss_constraint(&scene, &draft, |r| attempt.generate(r)) {
+                let label = "Discuss a constraint";
+                if checked_work(&text, label).as_deref() == Some("Scene conversation") {
+                    return if current() { CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() },
+                        model_profile: profile,
+                    }} else { fallback(Fallback::Stale) };
+                }
+            }
             if let Some((text, label)) = open_scene::discuss_reported_plan(
                 &scene, &draft, |request| attempt.generate(request),
             ) {

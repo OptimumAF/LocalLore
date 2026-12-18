@@ -855,7 +855,15 @@ export function App({
                                 context={memoryInspectionContext()}
                             />
                         )}
-                    {(!s.playV2 || maintenanceContext?.()?.actorRoot) &&
+                    {/* Actor maintenance always targets the current head.
+                        Never put its write controls beside a historical V2 trace. */}
+                    {s.playV2 && s.trace.shown && maintenanceContext?.()?.actorRoot && (
+                        <p className="muted">
+                            Close the debugger to manage character memory at the
+                            current revision. Inspecting a trace does not change it.
+                        </p>
+                    )}
+                    {(!s.playV2 || (!s.trace.shown && maintenanceContext?.()?.actorRoot)) &&
                         maintenance &&
                         maintenanceContext &&
                         selected && (

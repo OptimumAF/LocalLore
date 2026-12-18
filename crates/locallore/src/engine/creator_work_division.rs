@@ -6170,6 +6170,7 @@ pub(super) fn accept(
     }
     let (kind, mut title) = stage_meta(&r.step).ok_or(Error::Rule)?;
     let lower = normalized(line);
+    let mut clarified_preference = false;
     let mut rec = if let Some(id) = r.source {
         let mut visible = engine
             .division_for(speaker, audience, separate_roles, recipe.spoken_delivery())
@@ -6177,11 +6178,20 @@ pub(super) fn accept(
             .ok_or(Error::Rule)?;
         // An uninformed witness may recall an old offer but cannot execute a
         // stale transition after its owner has already changed or completed it.
-        if engine
-            .division_history()
+        let (latest, heard) = engine.division_history()
             .find(|(v, _)| v.origin == visible.origin)
-            .is_none_or(|(v, _)| v.source != id)
-        {
+            .ok_or(Error::Rule)?;
+        // The recipient can give a fresh answer in company after privately
+        // asking for clarification. Keep the shared question as the public
+        // source. Never copy the intervening private words or grant a role.
+        clarified_preference = r.step == "choose"
+            && visible.recipient_here
+            && heard.contains(speaker)
+            && Engine::open_preference(latest, &actor.name)
+            && visible.recipient == latest.recipient
+            && visible.helper_task == latest.helper_task
+            && (latest.source == id || visible.step == "carry");
+        if latest.source != id && !clarified_preference {
             return Err(Error::Rule);
         }
         if r.helper_task.is_some() || r.player_task.is_some() || r.recipient.is_some() {
@@ -6254,10 +6264,8 @@ pub(super) fn accept(
                 visible.player_task.clear();
             }
             ("carry", "accept") if is_helper && visible.recipient_here => {}
-            ("choose", "carry") if visible.recipient_here => {}
-            ("choose", "choose")
-                if visible.recipient_here && Engine::open_preference(&visible, &actor.name) =>
-            {
+            ("choose", "carry") if visible.recipient_here && !clarified_preference => {}
+            ("choose", "choose" | "carry") if clarified_preference => {
                 let lead = original.trim().split_inclusive(['.', '!', '?', ';', '\n'])
                     .next().ok_or(Error::Rule)?.trim();
                 // Only a reply anchored in the player's explanation can
@@ -6561,7 +6569,7 @@ pub(super) fn accept(
                 }
                 // A preference clarified after a question does not confer
                 // permission, even if it is voiced as an enthusiastic yes.
-                let choice = if rec.step == "choose" {
+                let choice = if clarified_preference {
                     None
                 } else {
                     stance(line, &rec.answer, separate_roles)

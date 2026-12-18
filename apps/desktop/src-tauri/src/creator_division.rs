@@ -2694,18 +2694,6 @@ pub(super) fn interpret(
                 model_profile: profile.into(),
             });
         }
-        if named_in_question && clarified.is_some() && stage == "choose" {
-            // Never replay a stale transition. A newly addressed question
-            // can still be answered aloud without amending the agreement.
-            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
-            let label = "Discuss the current question";
-            if preview(&text, label).as_deref() == Some("Scene conversation") {
-                return Some(CreatorInterpretation::LocalModel {
-                    candidate: CreatorActionCandidate { label: label.into(), text },
-                    model_profile: profile.into(),
-                });
-            }
-        }
     }
     if checked_execution.is_some() {
         // Without an accepted account, leave the duty open and retain the cue.

@@ -9,10 +9,22 @@ fn speak(
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let raw=generate(Generation{
-        role: Role::Narrator,prompt,max_tokens:84,
-        schema:Some(json!({"type":"object","properties":{(field):{"type":"string","pattern":r"^[^?\n]{7,192}[.!]$"}},"required":[field],"additionalProperties":false})),
-    }).ok()?;
+    // Bound a practical suggestion to one spoken sentence. A long list can
+    // otherwise hit the token limit before the model closes its object.
+    let pattern = match field {
+        "suggestion" | "comparison" => r"^[A-Za-z][a-zA-Z ,’'-]{12,99}[.!]$",
+        _ => r"^[^?\n]{7,192}[.!]$",
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 84,
+        schema: Some(json!({
+            "type":"object","properties":{(field):{"type":"string","pattern":pattern}},
+            "required":[field],"additionalProperties":false
+        })),
+    })
+    .ok()?;
     let data: Value = serde_json::from_str(&raw).ok()?;
     let line = data[field]
         .as_str()?
@@ -22,6 +34,7 @@ fn speak(
         .trim();
     let lower = line.to_lowercase().replace('’', "'");
     if line.chars().count() > 138
+        || line.trim_end_matches(['.', '!']).ends_with([' ', ',', '-'])
         || line.chars().any(char::is_control)
         || line.contains(['*', '[', ']', '<', '>', '"', ':', '?'])
         || [
@@ -236,19 +249,26 @@ fn react_to_move(
             return Some(format!("{stage} {opinion}").trim().into());
         }
     }
-    let practical = question.to_lowercase().split_whitespace().any(|w| {
-        matches!(
-            w,
-            "tell"
-                | "reveal"
-                | "prove"
-                | "establish"
-                | "learn"
-                | "test"
-                | "compare"
-                | "demonstrate"
-        )
-    });
+    let practical = question
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| {
+            matches!(
+                w,
+                "tell"
+                    | "reveal"
+                    | "prove"
+                    | "establish"
+                    | "learn"
+                    | "test"
+                    | "compare"
+                    | "demonstrate"
+                    | "comparison"
+                    | "difference"
+                    | "different"
+                    | "check"
+            )
+        });
     let task = if choice {
         "Choose between those options with a concrete reason. Start with I'd and include because."
     } else if practical {
@@ -276,8 +296,10 @@ fn react_to_move(
     };
     let earlier = prior.filter(|_| practical).unwrap_or("");
     let anchors = words(&format!("{motion} {stage} {earlier} {question}"));
+    let movement = words(motion);
     let relevant = |reply: &String| {
         let lower = reply.to_lowercase().replace('’', "'");
+        let terms = words(reply);
         ![
             "how about this line",
             "as an ai",
@@ -311,16 +333,28 @@ fn react_to_move(
                 || lower.contains("because")
                 || lower.contains("so ")
                 || lower.contains(" to "))
-            && !words(motion)
-                .windows(3)
-                .any(|triple| words(reply).windows(3).any(|w| w == triple))
-            && (words(reply).iter().any(|w| anchors.contains(w))
+            && !movement.windows(4).any(|part| terms.starts_with(part))
+            && (terms.iter().any(|w| anchors.contains(w))
                 || choice && lower.starts_with("i'd")
                 || (question.contains("next") && lower.starts_with("i'd")))
     };
     let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
     let line = if practical && !earlier.is_empty() {
-        speak("test",format!("Your partner is at {room}. Earlier: {earlier}. Now: {evidence} They ask: {}. Suggest how the two actions could work together. Name a detail from each. Address them directly.",json!(question)),generate).filter(relevant)
+        // Use the prior demonstration visible to this audience. A proposal
+        // for a comparison is neither a finding nor another performed move.
+        let prompt = format!(
+            "First you did this: {earlier}. This time you {motion}. You ask me: {}. Suggest how to compare these two attempts in sequence. Start with Try. Fewer than fourteen words.",
+            json!(question)
+        );
+        speak("suggestion", prompt, generate)
+            .filter(relevant)
+            .or_else(|| {
+                let prompt = format!(
+                    "Answer {}. First {earlier}, then you {motion}. What could change? One sentence. Begin with Look for.",
+                    json!(question)
+                );
+                speak("comparison", prompt, generate).filter(relevant)
+            })
     } else if choice || practical {
         speak(
             "opinion",

@@ -5729,6 +5729,32 @@ fn outward_cue(original: &str) -> bool {
             })
 }
 
+impl Engine {
+    /// A deictic delivery request can refer to just the pending question.
+    /// Bind the entire addressee, with no trailing instructions. This does
+    /// not admit a new recipient or let the helper repeat private context.
+    pub fn refers_to_delivery(original: &str, recipient: &str) -> bool {
+        if original.contains(['"', '“', '”', ';']) || original.trim_end_matches(['?', '!', '.', ' ']).contains(['.', '?', '!']) {
+            return false;
+        }
+        let parts = words(original).collect::<Vec<_>>();
+        let names = words(recipient).collect::<Vec<_>>();
+        let refs = parts.iter().map(String::as_str).collect::<Vec<_>>();
+        let request = match refs.as_slice() {
+            ["would" | "can" | "could" | "will", "you", rest @ ..] | ["please", rest @ ..] => rest,
+            other => other,
+        };
+        let request = request.strip_suffix(&["now"]).unwrap_or(request);
+        let name = match request {
+            ["put" | "pass" | "relay" | "repeat", "that" | "this" | "it", "to", name @ ..]
+            | ["share", "that" | "this" | "it", "with", name @ ..] => name,
+            _ => return false,
+        };
+        !name.is_empty() && (name.len() == 1 || name.len() == names.len())
+            && names.starts_with(&name.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+}
+
 fn public_question(line: &str, requested: &str, name: &str) -> bool {
     fn root(w: &str) -> String {
         let mut w = w.to_lowercase();
@@ -6428,7 +6454,7 @@ pub(super) fn accept(
             if let Some(id) = recipient.id.as_ref().filter(|id| !audience.contains(*id)) {
                 if r.step != "carry"
                     || !recipe.spoken_delivery()
-                    || !outward_cue(original)
+                    || !(outward_cue(original) || Engine::refers_to_delivery(original, &recipient.name))
                     || !public_question(line, &rec.helper_task, &recipient.name)
                     || Engine::recorded_player_motion(original, recipe).is_some()
                 {

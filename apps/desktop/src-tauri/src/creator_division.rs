@@ -2466,8 +2466,14 @@ pub(super) fn interpret(
             }
         } else if let Some(object) = &clarified {
             let question = &record?.helper_task;
-            if retry == 0 {
-                format!("As {speaker}, answer your friend’s question {} about the {object} in one short sentence. Your friend explains: {}. Express a preference or concern, naming the object. Speak for yourself. No actions or stage directions.", json!(question), json!(draft))
+            let noun = object.strip_prefix("the ").unwrap_or(object);
+            let resolved = question.replace(" it?", &format!(" the {noun}?"));
+            if retry == 0 && question.to_ascii_lowercase().starts_with("where ")
+                && !draft.to_lowercase().split_whitespace().any(|word| word == "or")
+            {
+                format!("A visitor at {} asks you: {} Tell them where the {noun} should go. One short spoken reply in the first person. You are {speaker}.", scene.here, json!(resolved))
+            } else if retry < 2 {
+                format!("As {speaker}, answer your friend’s question {} in one short sentence. Your friend explains: {}. Express a preference or concern, naming the object. Speak for yourself. No actions or stage directions.", json!(resolved), json!(draft))
             } else {
                 format!("A friend asks you: {} They meant the {object}. Speak as {speaker} at {}. Give your preference for the {object} in one first person sentence. Include its name. You can disagree or wait.", json!(question), scene.here)
             }
@@ -2573,7 +2579,7 @@ pub(super) fn interpret(
             if opening != "Would you like" && opening != "Would you" {
                 let clarification = asks_preference && record?.answer.ends_with(" it?") && line.ends_with('?');
                 if let Some(object) = &clarified {
-                    if line.contains('?') || !shares_subject(&line, object) {
+                    if line.contains(['?', '[', ']']) || !shares_subject(&line, object) {
                         continue;
                     }
                 } else if !clarification && (asks_preference || !uncertain(&line)) && !shares_subject(&line, subject) {

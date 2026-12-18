@@ -724,6 +724,7 @@ pub(super) fn answer(
     let preference = question
         && (has("you") || has("your"))
         && (offered_alternatives
+            || lower.contains("what would you like ")
             || has("prefer")
             || has("rather")
             || (has("where") || has("which") || has("how"))
@@ -812,12 +813,16 @@ pub(super) fn answer(
             // Only use the setting visible to this speaker and audience.
             let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref());
             format!(
-                "Setting at the start: {}. Recent shared words: {}. Respect what the things in this scene are made of and what they are for. Offer one specific thing to try together in response to the question. You may decline or ask for what you need.",
+                "At the start you saw {}. Recent shared words: {}. Suggest one small action using the materials in that scene. Keep their real nature. Name the thing to use. Speak directly to the visitor.",
                 json!(setting), json!(scene.recent.iter().rev().take(2).collect::<Vec<_>>())
             )
         };
-        let prompt = format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus);
-        let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:82,schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"}},"required":["text"]}))}).ok();
+        let prompt = if alternatives.is_some() {
+            format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
+        } else {
+            format!("You are {} at {}. {} {} The visitor asks {}. Answer in your own words with what you'd like them to try, in one short sentence. Nobody has acted yet.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+        };
+        let raw = generate(Generation{role:Role::Narrator,prompt,max_tokens:82,schema:Some(json!({"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","pattern":r"^(I'd |I |We could |Let's |How about )[A-Za-z][^.!?\n]{3,105}[.!?]$"}},"required":["text"]}))}).ok();
         let line = raw
             .as_deref()
             .and_then(|r| spoken_question::spoken_reply(r, draft, &scene.speaker))

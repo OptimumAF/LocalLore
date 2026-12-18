@@ -796,6 +796,43 @@ fn shared_prop<'a>(scene: &'a WayfindingScene, words: &[String]) -> Option<(Stri
         })
 }
 
+// Keep stage directions in the shared fiction. An offstage change or
+// another person's agreement must still go through ordinary validation.
+pub(super) fn continue_part(
+    scene: &WayfindingScene,
+    draft: &str,
+    lead: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let terms = named_parties::tokens(draft);
+    let (subject, role) = scene.shared_improv.iter().find_map(|(turn, speech)| {
+        let (prefix, part) = casting_record(turn, speech)?;
+        let name = named_parties::tokens(part).pop()?;
+        let subject = shared_prop(scene, &named_parties::tokens(prefix))?;
+        (terms.contains(&name) && part == subject.1).then_some(subject)
+    })?;
+    let result = generate(Generation {
+        role: Role::Director,
+        prompt: format!("In our imaginary play the {subject} plays {role}. Line: {}. Is the player asking what happens next to this imaginary character? Choose story only for this, other for advice or real work.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"topic":{"enum":["story","other"]}},"required":["topic"]})),
+        max_tokens: 16,
+    }).ok()?;
+    if serde_json::from_str::<Value>(&result).ok()?["topic"] != "story" { return None; }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("Improvise the next beat for {role} in our little play. My action: {}. My question: {}? Answer with a specific new action by {role}, in third person, present tense. Name the character. Leave my next move to me. Under 22 words.", json!(lead), question.trim()),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":158}},"required":["reply"]})),
+        max_tokens: 75,
+    }).ok()?;
+    let line = spoken_line(&raw, draft, scene)?;
+    let reply = named_parties::tokens(&line);
+    if reply.iter().any(|w| w == "i") || !reply.contains(&named_parties::tokens(role).pop()?) {
+        return None;
+    }
+    wire(draft, &line)
+}
+
 // The player can step out of character to discuss the physical prop. Use
 // the performance only to resolve the reference, never to infer custody.
 pub(in super::super) fn discuss_prop(

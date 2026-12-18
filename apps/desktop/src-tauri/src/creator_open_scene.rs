@@ -1444,6 +1444,9 @@ pub(super) fn assess_attempt(
     {
         return None;
     }
+    if let Some(text) = improv::continue_part(scene, draft, lead, question, &mut generate) {
+        return Some((text, Act::Respond.effect()));
+    }
     let intent = generate(Generation {
         role: Role::Director,
         prompt: format!("Classify the full turn {}. physical means the player describes a visible attempt now AND asks what you think of it. Other cases including a request to perform, a promise, future, fictional scene, asking for a line, movement to another place, borrowing or using equipment are other.", json!(draft)),

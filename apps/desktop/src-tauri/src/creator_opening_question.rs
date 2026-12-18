@@ -137,6 +137,9 @@ fn viewed_surface(question: &str) -> Option<&str> {
     });
     let surface = indirect_detail.or_else(|| {
         [
+            "what is on ",
+            "what’s on ",
+            "what's on ",
             "what can you read on ",
             "what can you see on ",
             "what do you see on ",
@@ -234,6 +237,12 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
         })
         .or(visible_medium)
         .or(knowledge.and_then(|(_, medium)| medium));
+    let side = depicted_on.and_then(|medium| {
+        let (face, rest) = medium.split_once(" of ")?;
+        matches!(face, "front" | "back")
+            .then_some((face, rest.strip_prefix("the ").unwrap_or(rest)))
+    });
+    let depicted_on = side.map(|(_, medium)| medium).or(depicted_on);
     let forms: &[&str] = if let Some((forms, _)) = knowledge {
         forms
     } else if visible_medium.is_some() {
@@ -295,6 +304,15 @@ fn opening_object<'a>(opening: &'a str, question: &str) -> Option<(&'a str, &'a 
     let mut matches = opening_sentences(opening).filter_map(|line| {
         let before = previous.replace(line);
         if let Some(medium) = depicted_on {
+            if let Some((face, _)) = side {
+                let lower = line.to_lowercase();
+                if ![format!("on the {face} "), format!("on its {face} ")]
+                    .iter()
+                    .any(|p| lower.contains(p))
+                {
+                    return None;
+                }
+            }
             let names_medium = |text: &str| {
                 let parts = tokens(medium).collect::<Vec<_>>();
                 !parts.is_empty()
@@ -596,6 +614,283 @@ fn opening_comparison<'a>(opening: &'a str, question: &str) -> Option<OpeningAns
 
 /// Answer how an object arrived from a unique, visible movement of the
 /// named object itself. A person's motive or ownership needs other evidence.
+// An operator may be addressed by name as well as "you". Keep the
+// verb, object and optional location in the same witnessed clause.
+fn own_opening_object<'a>(opening: &'a str, speaker: &str, q: &str) -> Option<OpeningAnswer<'a>> {
+    let clause = q.strip_prefix("what did ")?;
+    let name = speaker.to_lowercase();
+    let first = name.split_whitespace().next()?;
+    let action = ["you", name.as_str(), first]
+        .into_iter()
+        .find_map(|who| clause.strip_prefix(who)?.strip_prefix(' '))?;
+    let mut request = tokens(action);
+    let verb = request.next()?;
+    if !matches!(
+        verb,
+        "hold"
+            | "catch"
+            | "pick"
+            | "carry"
+            | "lift"
+            | "put"
+            | "set"
+            | "place"
+            | "drop"
+            | "raise"
+            | "lower"
+            | "open"
+            | "close"
+            | "touch"
+    ) {
+        return None;
+    }
+    let mut terms = request.peekable();
+    if verb == "pick" {
+        terms.next_if_eq(&"up")?;
+    }
+    let terms: Vec<_> = terms.collect();
+    if !terms.is_empty()
+        && (!matches!(
+            terms[0],
+            "in" | "on" | "with" | "by" | "at" | "from" | "under"
+        ) || terms.len() < 2)
+    {
+        return None;
+    }
+    let mut found = opening_sentences(opening).filter_map(|fact| {
+        let rest = [speaker, speaker.split_whitespace().next()?]
+            .into_iter()
+            .find_map(|who| fact.strip_prefix(who)?.strip_prefix(' '))?;
+        let (predicate, object) = rest.split_once(' ')?;
+        let present = match verb {
+            "carry" => "carries".into(),
+            "catch" | "touch" => format!("{verb}es"),
+            _ => format!("{verb}s"),
+        };
+        if predicate != present {
+            return None;
+        }
+        let object = if verb == "pick" {
+            object.strip_prefix("up ")?
+        } else {
+            object
+        };
+        let at = [
+            " in ", " with ", " under ", " by ", " from ", " on ", " at ",
+        ]
+        .iter()
+        .filter_map(|p| object.find(p))
+        .min()
+        .unwrap_or(object.len());
+        let (item, location) = object.split_at(at);
+        let mut words = tokens(location);
+        let placed = terms.is_empty()
+            || (words.next() == Some(terms[0])
+                && terms[1..]
+                    .iter()
+                    .filter(|w| !matches!(**w, "one" | "the" | "your" | "a" | "an"))
+                    .all(|w| words.any(|word| word.eq_ignore_ascii_case(w))));
+        let item = item.trim_end_matches('.');
+        if item.is_empty()
+            || item.len() > 70
+            || item.contains([',', ';'])
+            || tokens(item).any(|w| {
+                matches!(
+                    w,
+                    "if" | "not" | "and" | "or" | "his" | "her" | "their" | "my"
+                )
+            })
+        {
+            return None;
+        }
+        let mut chars = item.chars();
+        let response = format!("{}{}.", chars.next()?.to_uppercase(), chars.as_str());
+        if !placed {
+            if location.is_empty()
+                || tokens(location)
+                    .any(|w| matches!(w, "her" | "his" | "their" | "and" | "but" | "while" | "if"))
+            {
+                return None;
+            }
+            let observed = object.trim_end_matches('.');
+            return Some(OpeningAnswer {
+                fact,
+                options: [
+                    format!("I can only vouch for {observed}."),
+                    format!("What I remember is {observed}."),
+                ],
+            });
+        }
+        Some(OpeningAnswer {
+            fact,
+            options: [response, format!("I remember {item}.")],
+        })
+    });
+    let answer = found.next()?;
+    found.next().is_none().then_some(answer)
+}
+
+fn past_arrival(verb: &str) -> Option<&'static str> {
+    Some(match verb.to_ascii_lowercase().as_str() {
+        "slides" | "slid" => "slid",
+        "rolls" | "rolled" => "rolled",
+        "drifts" | "drifted" => "drifted",
+        "floats" | "floated" => "floated",
+        "falls" | "fell" => "fell",
+        "drops" | "dropped" => "dropped",
+        "comes" | "came" => "came",
+        _ => return None,
+    })
+}
+
+fn visible_arrival<'a>(fact: &'a str, verb: &'a str) -> Option<(&'static str, &'a str)> {
+    let past = past_arrival(verb)?;
+    let start = verb.as_ptr() as usize - fact.as_ptr() as usize + verb.len();
+    let path = fact.get(start..)?.trim().strip_suffix('.')?;
+    let mut route = tokens(path);
+    if !matches!(
+        route.next()?,
+        "under"
+            | "through"
+            | "from"
+            | "out"
+            | "down"
+            | "into"
+            | "across"
+            | "off"
+            | "over"
+            | "along"
+            | "past"
+    ) || path.len() > 90
+        || path.contains([',', ':', ';'])
+        || route.any(|word| {
+            matches!(
+                word,
+                "and" | "or" | "then" | "if" | "not" | "never" | "maybe"
+            )
+        })
+    {
+        return None;
+    }
+
+    Some((past, path))
+}
+
+// The arrival of an object doesn't identify its sender. Only use a
+// unique unquoted arrival in the speaker's visible opening. A later turn
+// may have supplied a better source, so this is first-turn evidence only.
+fn sender_question(q: &str) -> bool {
+    let mut words = tokens(q);
+    if matches!(
+        (words.next(), words.next()),
+        (Some("what"), Some("did" | "has" | "have"))
+    ) {
+        return words.take(6).any(|w| {
+            matches!(
+                w,
+                "leave"
+                    | "left"
+                    | "send"
+                    | "sent"
+                    | "deliver"
+                    | "delivered"
+                    | "bring"
+                    | "brought"
+                    | "drop"
+                    | "dropped"
+            )
+        });
+    }
+    let q = ["do we know ", "do you know ", "can you tell "]
+        .iter()
+        .find_map(|p| q.strip_prefix(p))
+        .unwrap_or(q);
+    matches!(
+        tokens(q).collect::<Vec<_>>().as_slice(),
+        [
+            "who",
+            "sent" | "left" | "delivered" | "brought" | "dropped" | "slipped" | "slid",
+            ..
+        ]
+    )
+}
+
+// A short reference can omit an adjective while retaining the path and
+// destination. Every stated word must still occur in order.
+fn names_route(question: &str, evidence: &str) -> bool {
+    let Some((_, route)) = question.split_once(" it ") else {
+        return false;
+    };
+    let mut seen = tokens(evidence);
+    tokens(route).count() >= 2
+        && tokens(route).last().is_some_and(|last| {
+            tokens(evidence)
+                .last()
+                .is_some_and(|end| end.eq_ignore_ascii_case(last))
+        })
+        && tokens(route).all(|term| seen.any(|word| word.eq_ignore_ascii_case(term)))
+}
+
+fn attributed_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    if !sender_question(question)
+        || tokens(question).any(|w| {
+            matches!(
+                w,
+                "or" | "and" | "if" | "why" | "before" | "after" | "instead"
+            )
+        })
+        || tokens(opening).any(|w| {
+            matches!(
+                w.to_lowercase().as_str(),
+                "sent" | "left" | "delivered" | "brought" | "dropped" | "sender" | "signed"
+            )
+        })
+    {
+        return None;
+    }
+    let mut arrivals = opening_sentences(opening).filter_map(|fact| {
+        let mut subject = Vec::new();
+        let mut words = tokens(fact).take(6);
+        let verb = words.find(|word| {
+            if past_arrival(word).is_some() {
+                return true;
+            }
+            subject.push(word.to_lowercase());
+            false
+        })?;
+        if !matches!(subject.first()?.as_str(), "a" | "an" | "the") || subject.len() < 2 {
+            return None;
+        }
+        let (past, path) = visible_arrival(fact, verb)?;
+        if tokens(path).any(|w| matches!(w, "from" | "by")) {
+            return None;
+        }
+        let offset = verb.as_ptr() as usize - fact.as_ptr() as usize;
+        let item = fact.get(..offset)?.trim();
+        let visible = format!("{item} {past} {path}.");
+        Some((
+            OpeningAnswer {
+                fact,
+                options: [visible, format!("It {past} {path}.")],
+            },
+            subject.pop()?,
+            path,
+        ))
+    });
+    let (answer, object, path) = arrivals.next()?;
+    if arrivals.next().is_some() {
+        return None;
+    }
+    if question.contains("who ")
+        && !tokens(question).any(|word| word == object)
+        && !question.ends_with(" it")
+        && !names_route(question, path)
+    {
+        return None;
+    }
+    Some(answer)
+}
+
 fn opening_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
     let rest = question.strip_prefix("how did ")?;
     let object = [" reach you", " get to you", " get here", " arrive here"]
@@ -622,43 +917,7 @@ fn opening_arrival<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer
             }
         }
         let verb = words.next()?;
-        let past = match verb.to_ascii_lowercase().as_str() {
-            "slides" | "slid" => "slid",
-            "rolls" | "rolled" => "rolled",
-            "drifts" | "drifted" => "drifted",
-            "floats" | "floated" => "floated",
-            "falls" | "fell" => "fell",
-            "drops" | "dropped" => "dropped",
-            "comes" | "came" => "came",
-            _ => return None,
-        };
-        let start = verb.as_ptr() as usize - fact.as_ptr() as usize + verb.len();
-        let path = fact.get(start..)?.trim().strip_suffix('.')?;
-        let mut route = tokens(path);
-        if !matches!(
-            route.next()?,
-            "under"
-                | "through"
-                | "from"
-                | "out"
-                | "down"
-                | "into"
-                | "across"
-                | "off"
-                | "over"
-                | "along"
-                | "past"
-        ) || path.len() > 90
-            || path.contains([',', ':', ';'])
-            || route.any(|word| {
-                matches!(
-                    word,
-                    "and" | "or" | "then" | "if" | "not" | "never" | "maybe"
-                )
-            })
-        {
-            return None;
-        }
+        let (past, path) = visible_arrival(fact, verb)?;
         Some(OpeningAnswer {
             fact,
             options: [
@@ -686,6 +945,45 @@ impl OpeningAnswer<'_> {
         draft: &str,
         mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     ) -> Result<String, Fallback> {
+        let source = question_for_speaker(speaker, draft)
+            .and_then(|q| attributed_arrival(self.fact, &q.to_lowercase()));
+        if source.is_some_and(|answer| answer.options[0] == self.options[0]) {
+            let visible = &self.options[0];
+            let raw = generate(Generation {
+                role: Role::Narrator,
+                prompt:format!("Someone asks {}. You only saw this: {}. In your own words, express uncertainty about who sent it. A short first-person sentence, no names, no extra evidence. JSON text.",json!(draft),json!(visible)),
+                max_tokens:66,
+                schema:Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":"^I [a-zA-Z ,’'-]{8,98}[.]$"}},"required":["text"],"additionalProperties":false})),
+            })?;
+            let value: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+            let line = value["text"].as_str().ok_or(Fallback::WordingRejected)?;
+            let lower = line.to_lowercase().replace('’', "'");
+            if ![
+                "don't know",
+                "do not know",
+                "not sure",
+                "can't tell",
+                "couldn't tell",
+                "didn't see",
+                "not certain",
+                "no idea",
+                "cannot tell",
+                "unsure",
+            ]
+            .iter()
+            .any(|w| lower.contains(w))
+                || !tokens(&lower).any(|w| matches!(w, "who" | "sender" | "whose" | "source"))
+                || lower.contains([',', ';'])
+                || tokens(&lower).any(|word| matches!(word, "but" | "although" | "because" | "probably" | "maybe"))
+                || tokens(line).skip(1).any(|word| {
+                    word.chars().next().is_some_and(char::is_uppercase)
+                        && !tokens(visible).any(|seen| seen.eq_ignore_ascii_case(word))
+                })
+            {
+                return Err(Fallback::WordingRejected);
+            }
+            return Ok(format!("{visible} {line}"));
+        }
         if question_for_speaker(speaker, draft)
             .is_some_and(|q| placement_and_evidence(&q.to_lowercase()).is_some())
         {
@@ -864,6 +1162,45 @@ pub(super) fn orientation<'a>(
                 format!("Right here — {}.", scene.here),
             ],
         });
+    }
+    if let Some(opening) = scene.opening_evidence.as_deref() {
+        // Speak only about the explicitly named side of an observed object.
+        // Do not turn an unknown front into a description of the back.
+        if viewed_surface(&question).is_some_and(|surface| {
+            surface.starts_with("back of ") || surface.starts_with("front of ")
+        }) {
+            if let Some((fact, object)) = opening_object(opening, &question) {
+                return Some(OpeningAnswer {
+                    fact,
+                    options: [format!("It shows {object}."), format!("{object}.")],
+                });
+            }
+            let (side, item) = viewed_surface(&question)?.split_once(" of ")?;
+            let other = if side == "front" { "back" } else { "front" };
+            // If both sides occur in the source, a failed match is ambiguous.
+            if tokens(opening).any(|w|w.eq_ignore_ascii_case(side)) { return None; }
+            let opposite = format!("what can you see on the {other} of {item}");
+            let (fact, object) = opening_object(opening, &opposite)?;
+            return Some(OpeningAnswer {
+                fact,
+                options: [
+                    format!("I can only speak for the {other}. It shows {object}."),
+                    format!("I saw {object} on the {other}. I can't tell you about the {side}."),
+                ],
+            });
+        }
+        if !scene.recent.is_empty() && sender_question(&question) {
+            let answer = attributed_arrival(opening, &question)?;
+            // A bare pronoun only resolves within a shared exchange.
+            // A named path also identifies the original arrival after a restart.
+            let linked = scene.recent.iter().any(|line| {
+                let line = line.split_once(": ").map_or(line.as_str(), |(_, s)| s);
+                sender_question(&line.to_lowercase())
+            });
+            if linked || names_route(&question, answer.fact) {
+                return Some(answer);
+            }
+        }
     }
     let quantity = question.strip_prefix("how many ")?;
     let object = [
@@ -2204,7 +2541,9 @@ pub(super) fn choices<'a>(
         });
     let normalized = framed.unwrap_or(&normalized);
     if at_opening {
-        if let Some(answer) = opening_request(opening, normalized, speaker) {
+        if let Some(answer) = opening_request(opening, normalized, speaker)
+            .or_else(|| own_opening_object(opening, speaker, normalized))
+        {
             return Some(answer);
         }
     }
@@ -2261,7 +2600,7 @@ pub(super) fn choices<'a>(
         return Some(answer);
     }
     if let Some(answer) = at_opening
-        .then(|| opening_arrival(opening, normalized))
+        .then(|| opening_arrival(opening, normalized).or_else(||attributed_arrival(opening,normalized)))
         .flatten()
     {
         return Some(answer);

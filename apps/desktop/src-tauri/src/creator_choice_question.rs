@@ -806,9 +806,8 @@ pub(super) fn answer(
             let first = first.rsplit(['.', '!', '?']).next().unwrap_or(first).trim();
             (first, second.trim().trim_end_matches('?'))
         });
-        let mut grounded = false;
-        let focus = if let Some((first, second)) = alternatives {
-            format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second))
+        let (focus, grounded) = if let Some((first, second)) = alternatives {
+            (format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second)), false)
         } else {
             // The same noun can be a living thing, a model, or a drawing.
             // Only use the setting visible to this speaker and audience.
@@ -823,23 +822,19 @@ pub(super) fn answer(
                 }))
                 .take(2)
                 .collect::<String>();
-            grounded = !relevant.is_empty();
-            let setting = if grounded { Some(relevant.as_str()) } else { setting };
-            if !grounded {
-                "Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned()
+            if relevant.is_empty() {
+                ("Answer what you would like to do, and say where or how if asked. You can defer or explain what you need before choosing.".to_owned(), false)
             } else {
-            format!(
-                "Scene: {}. Recent conversation: {}.",
-                json!(setting), json!(scene.recent.iter().rev().take(2).collect::<Vec<_>>())
-            )
+                let recent = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
+                (format!("Scene: {}. Recent conversation: {}.", json!(relevant), json!(recent)), true)
             }
         };
-        let prompt = if alternatives.is_some() || !grounded {
+        let prompt = if !grounded {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} The player asks: {}. Give them one specific action to try, using the object in the question. Say exactly what to do with it in a single short sentence. Use only the materials already there.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {} at {}. {} {} The player asks: {}. In one sentence describe a simple action with the object itself, no extra tools. Name the object.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
         };
-        let pattern = if alternatives.is_some() || !grounded {
+        let pattern = if !grounded {
             r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
         } else {
             r"^(Let |Have |Ask |Try |I'd |Could |What if |We could |Would you |I need |I prefer |I wouldn't )[A-Za-z][^.!?\n]{6,116}[.!?]$"

@@ -1544,7 +1544,11 @@ pub(super) fn assess_attempt(
 ) -> Option<(String, &'static str)> {
     let text = draft.trim().strip_suffix('?')?;
     let (lead, question) = text.rsplit_once(['.', '!', ';', '\n'])?;
-    if !lead.trim_start().to_ascii_lowercase().starts_with("i ")
+    // A short lead-in can precede the action. Keep all clauses for
+    // classification and the saved statement, and use the actual move
+    // rather than the introduction when repairing an answer.
+    let attempt = lead.rsplit(['.', '!', ';', '\n']).next()?.trim();
+    if !attempt.to_ascii_lowercase().starts_with("i ")
         || lead.contains(['?', '"', '“', '”']) || question.trim().is_empty()
         || improv::played_as(lead).is_some() || improv::rethinking(lead)
         || chooses_time_passage(draft)
@@ -1610,7 +1614,7 @@ pub(super) fn assess_attempt(
         // Keep the actual experiment in the repair. Recasting the
         // question as a request for advice made the model report what
         // a third party wanted to know instead of judging the effect.
-        let action = lead.split_whitespace().skip(1)
+        let action = attempt.split_whitespace().skip(1)
             .map(|word| if word.eq_ignore_ascii_case("my") { "the" } else { word })
             .collect::<Vec<_>>().join(" ");
         let raw = generate(Generation {

@@ -778,11 +778,18 @@ fn changed_plan(
     let proposal = serde_json::from_str::<Value>(&kind).ok()?["intent"] == "alternative";
     let known = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker)
         .or_else(|| scene.evidence.first().map(String::as_str));
+    // Resolve references to another participant or to the last idea
+    // against the complete revision, using only the shared exchange.
+    let refers_back = question.split(|c: char| !c.is_alphabetic()).any(|word|
+        matches!(word.to_ascii_lowercase().as_str(), "it" | "this" | "that" | "they" | "them" | "their" | "she" | "he" | "him" | "her" | "those" | "these"));
     for pass in 0..2 {
-        let prompt = if proposal && pass == 0 {
-            format!("My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",question.trim())
+        let prompt = if proposal && refers_back && pass == 0 {
+            format!("You are {}. You just said {}. Your partner now says {}. Answer the final question directly. Give one concrete example of what they could do or choose in the new plan. Speak one short sentence. No one else has decided yet.",
+                scene.speaker, json!(scene.shared_previous_reply), json!(draft))
+        } else if proposal && (refers_back || pass == 1) {
+            format!("Someone proposes {}. They ask {}. Answer them with one practical suggestion that fits their idea. Keep other people's decisions open. One sentence.", json!(setup),json!(format!("{}?",question.trim())))
         } else if proposal {
-            format!("We are in the {}. My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",scene.here,question.trim())
+            format!("My idea is “{}?” Suggest one way to do it. Start with We could. Use only a short line of dialogue.",question.trim())
         } else if pass == 0 {
             format!("You are {} at {}. You know {}. The visitor changes course: {}. Answer the last question directly, in your own voice. If it is a suggestion, give your opinion or a better idea. Facts only from the scene; admit what is unknown. One short spoken sentence.",
                 scene.speaker,scene.here,json!(known),json!(draft))

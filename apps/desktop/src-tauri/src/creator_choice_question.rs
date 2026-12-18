@@ -831,7 +831,7 @@ pub(super) fn answer(
         let prompt = if alternatives.is_some() {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else {
-            format!("You are {} at {}. {} {} The player asks: {}. Give them one specific action to try, using the object in the question. Say exactly what to do with it in a single short sentence.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
+            format!("You are {} at {}. {} {} The player asks: {}. Suggest one small, reversible physical action with the object they mentioned. Use only what is already there. Do not introduce other objects. One short line of dialogue.", scene.speaker,scene.here,scene.own_persona,focus,json!(draft))
         };
         let pattern = if alternatives.is_some() {
             r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"

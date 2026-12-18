@@ -2258,11 +2258,61 @@ pub(super) fn consider(
     })
 }
 
+/// Separate only a complete two-role proposal from its introductory
+/// sentence. Both the role spans and the discarded words remain on record.
+pub(super) fn replacement_parts(draft: &str) -> Option<(&str, &str)> {
+    let (lead, plan) = draft.trim().split_once(['.', ';', '!', '\n'])?;
+    let plan = plan.trim();
+    action_and_request(plan)?;
+    Some((lead, plan))
+}
+
+pub(super) fn replacement(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (lead, plan) = replacement_parts(draft)?;
+    // Don't infer a clean switch if the new task still refers back
+    // to an item. A failed action can never authorize its own use.
+    if named_parties::tokens(plan).iter().any(|w|
+        matches!(w.as_str(), "it" | "its" | "them" | "that" | "those" | "this"))
+    {
+        return None;
+    }
+    // The plain classification prompt returned the same intent for
+    // opposite requests. Give contrasting examples before extracting spans.
+    let prompt = format!(r#"Classify request about an item. "Keep the rope." = keep. "Leave the lamp behind." = drop. "We should take the torch." = keep. "Abandon the chair." = drop. {} ="#, json!(format!("{lead}.")));
+    let raw = generate(Generation {
+        role: Role::Director, prompt, max_tokens: 57,
+        schema: Some(json!({"type":"object","properties":{"answer":{"type":"string","maxLength":121}},"required":["answer"],"additionalProperties":false})),
+    }).ok()?;
+    let answer: Value = serde_json::from_str(&raw).ok()?;
+    if !answer["answer"].as_str()?.trim().eq_ignore_ascii_case("drop") {
+        return None;
+    }
+    interpret_plan(scene, draft, profile, None, plan, generate, preview)
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
     profile: &str,
     checked: Option<&str>,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    interpret_plan(scene, draft, profile, checked, draft, generate, preview)
+}
+
+fn interpret_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    checked: Option<&str>,
+    plan: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     mut preview: impl FnMut(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
@@ -2505,10 +2555,10 @@ pub(super) fn interpret(
                 .as_deref()
                 .is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line))
     });
-    let sequential = sequential_roles(draft).is_some() || action_and_request(draft).is_some();
+    let sequential = sequential_roles(plan).is_some() || action_and_request(plan).is_some();
     let proposal =
         if sequential {
-            Some(terms(draft, &scene.speaker, &mut generate)?)
+            Some(terms(plan, &scene.speaker, &mut generate)?)
         } else if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
             None
         } else if let Some(plan) = &scene.suggested_performer {

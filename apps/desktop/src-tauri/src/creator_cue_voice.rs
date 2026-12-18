@@ -331,12 +331,19 @@ fn rehearsal_voice(
     speak("possibility", prompt, generate)
         .filter(useful)
         .or_else(|| {
+            speak("impression", format!("If you {motion}, what could it suggest? Give a specific visual impression. Start with It could. Ten words."),generate)
+                .filter(useful)
+        })
+        .or_else(|| {
             let image = format!(
-                "Imagine this proposed movement: {motion}. What might the speed, sound or shape suggest? Give a specific image that explains one of these details. One short sentence.",
+                "Imagine this movement: {motion}. Give a concrete comparison based on its speed, shape or sound in one sentence. Begin with It might resemble.",
             );
             speak("impression", image, generate).filter(useful)
         })
-        .or_else(|| free_voice::follow(speaker,style,motion,"Ask about a detail of this proposed gesture.",generate))
+        .or_else(|| free_voice::follow(speaker,style,motion,"Ask which part of the proposed gesture matters most.",generate).filter(|s|{
+           let words=s.to_lowercase();
+           motion.split_whitespace().any(|w|w.len()>3 && w!="your" && words.contains(w.trim_end_matches('s')))
+        }))
 }
 
 // Give the model a concrete conversational task instead of treating an

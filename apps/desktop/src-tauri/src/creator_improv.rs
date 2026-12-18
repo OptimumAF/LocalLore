@@ -464,6 +464,7 @@ pub(in super::super) fn rethinking(draft: &str) -> bool {
     matches!(
         first,
         "i changed my mind"
+            | "i change my mind"
             | "i've changed my mind"
             | "change of plan"
             | "change of plans"
@@ -765,23 +766,25 @@ fn changed_plan(
         schema: Some(json!({"type":"object","additionalProperties":false,
             "properties":{"intent":{"enum":["discussion","other"]}},"required":["intent"]})),
     }).ok()?;
-    if serde_json::from_str::<Value>(&kind).ok()?["intent"] != "discussion" {
+    if serde_json::from_str::<Value>(&kind).ok()?["intent"] != "discussion" && !rethinking(setup) {
         return None;
     }
     let known = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker)
         .or_else(|| scene.evidence.first().map(String::as_str));
     for pass in 0..2 {
         let prompt = if pass == 0 {
-            format!("You are {} at {}. You know {}. The visitor changes course: {}. Answer the last question directly, in your own voice. If it is a suggestion, give your opinion or a better idea. Facts only from the scene; admit what is unknown. One short spoken sentence.",
-                scene.speaker,scene.here,json!(known),json!(draft))
+            format!("You are {}. Background: {}. The visitor says {}. Their actual question is {}. Answer the question in one sentence. If they propose a new idea, give a practical way to try it or a reason to object. Do not repeat the setup or answer for others.",
+                scene.speaker,json!(known),json!(setup),json!(question.trim()))
         } else {
-            format!("Your motive: {}. A change of plan: {}. What would you suggest? Answer {} in one short line of dialogue. No one has acted.", scene.disposition,json!(setup),json!(question.trim()))
+            format!("A visitor suggests a new plan: {}. Offer a concrete suggestion to make their idea work. Speak directly to them. Say what you would try in one short sentence.",json!(question.trim()))
         };
         let raw = generate(Generation {role:Role::Narrator,prompt,max_tokens:74,
             schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":185}},
                 "required":["reply"],"additionalProperties":false}))}).ok()?;
         let Some(line) = spoken_line(&raw, draft, scene) else {continue};
-        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(draft, &line).is_none() {
+        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(draft, &line).is_none()
+            && !line.ends_with('?')
+        {
             return wire(draft, &line);
         }
     }

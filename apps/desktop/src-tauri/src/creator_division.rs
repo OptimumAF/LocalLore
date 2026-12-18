@@ -1388,7 +1388,7 @@ fn answer_offer(
         max_tokens: 77,
     }).ok()?;
     let line = spoken(&raw)?;
-    (line.len() < 136 && !line.contains("already")).then_some(line)
+    (line.len() < 136 && !line.contains("already") && shares_subject(&line, question)).then_some(line)
 }
 
 pub(super) fn consider(
@@ -1399,7 +1399,7 @@ pub(super) fn consider(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prompt = format!("You are {speaker}. The player says {}. Give one practical reason why the plan for {performer} to {task} while the player would {player} might work or be difficult. Nothing has happened. No one has agreed. Speak in one short sentence.",json!(draft));
+    let prompt = format!("I say: {}. You are {speaker}. Tell me one advantage or drawback if {performer} were to {task} while I {player}. Use their name. Nobody has agreed yet. One sentence under fifteen words.",json!(draft));
     let raw = generate(Generation {
         role: Role::Narrator,
         prompt,
@@ -1463,6 +1463,22 @@ pub(super) fn interpret(
         .and_then(|r| r.recipient.as_deref())
         .and_then(|n| n.split_whitespace().next())
         .is_some_and(|n| words.starts_with(&format!("{},", n.to_lowercase())));
+    if let Some((source, task)) = record.and_then(|role|
+        Engine::accepted_revision(role, &scene.speaker, draft).map(|task| (role.source, task)))
+    {
+        let line = confirm_own_task(&scene.speaker, &scene.disposition, task, &mut generate)?;
+        let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+            "division":{"step":"accept","source":source}});
+        let text = format!("Open scene: {wire}");
+        let label = "Agree to the revised role";
+        if preview(&text,label).as_deref() == Some("Roles agreed") {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate {text,label:label.into()},
+                model_profile: profile.into(),
+            });
+        }
+        return None;
+    }
     let checked_execution = record.filter(|role| {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
         role.helper == scene.speaker

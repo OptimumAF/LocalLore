@@ -1694,6 +1694,41 @@ impl Engine {
                 .all(|(report, task)| matches_part(report, task))
     }
 
+    /// Only the person who offered a different way of doing the job can
+    /// take it on. A preference alone isn't an agreement or a performance.
+    pub fn accepted_revision<'a>(role: &'a WorkDivisionView, speaker: &str, draft: &str) -> Option<&'a str> {
+        if role.step != "choose" || role.choice.as_deref() != Some("alternative")
+            || role.recipient.as_deref()? != speaker || role.speaker != speaker
+            || draft.contains(['?', '"', '“', '”'])
+        {
+            return None;
+        }
+        let text = normalized(draft);
+        let assent = text.trim().trim_end_matches(['.', '!']);
+        let task = ["I would rather ", "I'd rather ", "I’d rather ", "I prefer to "]
+            .iter().find_map(|prefix| role.answer.strip_prefix(prefix))?
+            .trim_end_matches(['.', '!']);
+        let proposed = words(task).collect::<Vec<_>>();
+        if proposed.len() < 2 || task.contains(['.', '!', '?', ';', ','])
+            || proposed.iter().any(|w| matches!(w.as_str(),
+                "and" | "or" | "if" | "unless" | "not" | "instead" | "never" | "rather" | "but" | "without"))
+            || !words(&role.helper_task).any(|word| word == proposed[0])
+            || !proposed[1..].iter().any(|word| word.len() >= 3 && !matches!(word.as_str(),"the"|"your"|"and")
+                && words(&role.helper_task).any(|old| old==*word))
+        {
+            return None;
+        }
+        let reply = assent.strip_suffix(". go ahead").unwrap_or(assent);
+        let specific = reply.strip_suffix(" works for me")
+            .or_else(||reply.strip_suffix(" is fine with me"))
+            .is_some_and(|subject| {
+                let part = subject.strip_prefix("the ").unwrap_or(subject);
+                part=="that" || proposed.iter().any(|word|word==part)
+            });
+        (specific || matches!(reply,"agreed"|"that works"|"let's do that"|"go ahead"|"your way works"))
+            .then_some(task)
+    }
+
     /// The named performer owns the proposed job. The listener can take
     /// responsibility for asking, never for the performer's consent.
     pub(crate) fn suggested_performer(
@@ -5713,7 +5748,7 @@ pub(super) fn accept(
     let (kind, mut title) = stage_meta(&r.step).ok_or(Error::Rule)?;
     let lower = normalized(line);
     let mut rec = if let Some(id) = r.source {
-        let visible = engine
+        let mut visible = engine
             .division_for(speaker, audience, separate_roles, recipe.spoken_delivery())
             .filter(|v| v.source == id)
             .ok_or(Error::Rule)?;
@@ -5777,6 +5812,20 @@ pub(super) fn accept(
             ("decline", "accept") if released => title = "Task called off",
             ("decline", "accept") if signal_decision => {}
             ("accept" | "counter" | "decline", "counter") if is_helper => {}
+            ("accept", "choose") => {
+                let revised = Engine::accepted_revision(&visible, &actor.name, original).ok_or(Error::Rule)?;
+                if !Engine::work_acceptance_lines(revised, &actor.name).iter().any(|s| s == line) {
+                    return Err(Error::Rule);
+                }
+                visible.helper_task = revised.to_string();
+                visible.helper = actor.name.clone();
+                visible.recipient = None;
+                visible.recipient_here = false;
+                visible.recipient_location = None;
+                visible.choice = None;
+                visible.condition = None;
+                visible.player_task.clear();
+            }
             ("carry", "accept") if is_helper && visible.recipient_here => {}
             ("choose", "carry") if visible.recipient_here => {}
             ("perform", "accept") if is_helper && visible.recipient.is_none() => {}
@@ -6172,6 +6221,7 @@ pub(super) fn accept(
             rec.helper_task,
             rec.recipient.as_deref().unwrap_or("The recipient")
         ),
+        "accept" if rec.player_task.is_empty() => format!("{} agreed to {}.",rec.helper,rec.helper_task),
         "accept" => format!(
             "{} agreed to {}. Your part: {}.",
             rec.helper, rec.helper_task, rec.player_task

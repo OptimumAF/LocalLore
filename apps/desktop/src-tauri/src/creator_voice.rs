@@ -676,21 +676,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             // Asking someone to consult the keeper doesn't borrow their tool.
             // Preview the request itself before a legacy equipment or improv reading.
-            if division::responding_to_offer(&scene, &draft) {
-                if let Some(turn) = division::interpret(
-                    &scene, &draft, &profile, None, |r| attempt.generate(r), |text, label| {
-                        let interpretation = locallore::contracts::DialogueInterpretation {
-                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
-                        };
-                        host.creator_checked_dialogue_effect(
-                            &session, &scope, revision, &speaker, &listeners, text, Some(interpretation)
-                        )
-                    }
-                ) {
-                    return if current() { turn } else { fallback(Fallback::Stale) };
-                }
-            }
-            if let Some((name, task, own, ask)) = &scene.suggested_performer {
+            let revision_offer = scene.division.as_ref().and_then(|role|
+                locallore::engine::Engine::accepted_revision(role, &scene.speaker, &draft));
+            if scene.suggested_performer.is_some() || revision_offer.is_some()
+                || division::responding_to_offer(&scene, &draft)
+            {
                 let checked = |text: &str, label: &str| {
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
@@ -699,24 +689,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         &session, &scope, revision, &speaker, &listeners, text, Some(interpretation)
                     )
                 };
-                if *ask {
-                    if let Some(turn) = division::interpret(
-                        &scene, &draft, &profile, None, |r| attempt.generate(r), checked
+                if let Some((name, task, own, false)) = &scene.suggested_performer {
+                    if let Some(line) = division::consider(
+                        &scene.speaker, name, task, own, &draft, |r| attempt.generate(r)
                     ) {
-                        return if current() { turn } else { fallback(Fallback::Stale) };
-                    }
-                } else if let Some(line) = division::consider(
-                    &scene.speaker, name, task, own, &draft, |r| attempt.generate(r)
-                ) {
                     let label = "Consider a shared plan";
                     let wire = json!({"act":"respond","original":draft,"line":line});
                     let text = format!("Open scene: {wire}");
-                    if current() && checked(&text, label).as_deref() == Some("Scene conversation") {
+                    if current() && matches!(checked(&text, label).as_deref(), Some("Scene conversation" | "In their own words")) {
                         return CreatorInterpretation::LocalModel {
                             candidate: CreatorActionCandidate { text, label: label.into() },
                             model_profile: profile,
                         };
                     }
+                    }
+                } else if let Some(turn) = division::interpret(
+                    &scene, &draft, &profile, None, |r| attempt.generate(r), checked
+                ) {
+                    return if current() { turn } else { fallback(Fallback::Stale) };
                 }
             }
             let conversational = original.as_ref().is_some_and(|preview|

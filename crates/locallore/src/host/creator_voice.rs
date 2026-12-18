@@ -641,6 +641,17 @@ impl CreatorVoiceContext {
         !self.character.shared_given_name && uses_own_vocative(line, &self.character.speaker)
     }
 
+    pub fn new_priority(&self) -> Option<&str> {
+        match self.accepted_outcomes.as_slice() {
+            [goal] if goal.kind == CreatorGameplayKind::GoalStarted => Some(&goal.detail),
+            _ => None,
+        }
+    }
+
+    pub fn is_plain_discussion(&self) -> bool {
+        !self.protected && self.accepted_outcomes.is_empty() && !self.fixed_gameplay_reply
+    }
+
     pub fn player_words(&self) -> &str {
         &self.player_words
     }

@@ -28,6 +28,7 @@ fn related(a: &str, b: &str) -> bool {
 }
 
 pub(super) struct ActionQuestion {
+    action: Option<String>,
     anchors: Vec<String>,
 }
 
@@ -46,6 +47,7 @@ impl ActionQuestion {
             return None;
         }
         let terms: Vec<_> = words(line).collect();
+        let mut action = None;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -53,24 +55,15 @@ impl ActionQuestion {
             .as_slice()
         {
             ["what", "did", "i", verb, tail @ ..]
-                if tail.iter().any(|term| {
-                    matches!(
-                        *term,
-                        "on" | "with" | "between" | "from"
-                            | "onto"
-                            | "at"
-                            | "into"
-                            | "under"
-                            | "against"
-                            | "beside"
-                            | "over"
-                            | "to"
-                    )
-                }) && !matches!(
+                // The relation can be expressed many ways. Match the
+                // verb in the witnessed clause instead of requiring a
+                // particular preposition in the player's question.
+                if tail.len() >= 2 && !matches!(
                     *verb,
                     "tell" | "say" | "ask" | "promise" | "learn" | "think" | "mean"
                 ) =>
             {
+                action = Some((*verb).to_owned());
                 tail.to_vec()
             }
             ["what", "did", "you", "see" | "watch", "me", "do", tail @ ..]
@@ -89,7 +82,7 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (!anchors.is_empty()).then_some(Self { anchors })
+        (!anchors.is_empty()).then_some(Self { action, anchors })
     }
 
     pub(super) fn matches_subject(&self, text: &str) -> bool {
@@ -154,6 +147,7 @@ impl ActionQuestion {
                                 | "plan"
                         )
                     })
+                    && self.action.as_ref().is_none_or(|v| terms.iter().skip(1).any(|term| related(v, term)))
                     && self.matches_subject(clause)
             })
     }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { creatorHost, type CreatorTitle } from "./creator-library";
-import { creatorCast, type CreatorSession } from "./creator-play";
+import { creatorCast, playerWords, type CreatorSession } from "./creator-play";
+import { CreatorTurnComparison } from "./CreatorTurnComparison";
 import { checkedPageV2, type EffectV2, type InspectionQueryV2, type RowV2 } from "./v2-view-model";
 
 type Context = { session: CreatorSession; playerId: string; title: CreatorTitle };
@@ -45,7 +46,58 @@ function entry(event: Event, { session, playerId, title }: Context): Entry {
     ] };
 }
 
+type Message = Extract<RowV2, { kind: "scoped_message" }>;
+type Exchange = { narration: Message; input?: Message };
+
+function EventExchange({ session, playerId, title, event }: Context & { event: Event }) {
+    const [exchange, setExchange] = useState<Exchange>();
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+        let current = true;
+        async function load() {
+            // Use the exact source turn, never the nearest message. Native
+            // search folds case and can match other fields or inherited ids.
+            const query: InspectionQueryV2 = {
+                version: 2, scope: session.scope, expected_head: session.revision,
+                at_revision: null, observer: { kind: "player" }, view: "history",
+                cursor: null, limit: 12, search: '"turn":' + JSON.stringify(event.turn),
+            };
+            const raw = await creatorHost.call({ op: "inspection_query", session: session.session, query });
+            const page = checkedPageV2(raw, query, playerId, "player-event-summaries");
+            if (page.next_cursor) throw Error("Ambiguous source.");
+            const matched = page.rows.filter((r): r is Message =>
+                r.kind === "scoped_message" && r.turn === event.turn
+                && r.original_scope.story === session.scope.story && r.original_scope.branch === event.scope.branch
+                && r.event_ids.includes(event.sequence));
+            const narration = matched.find(row => row.message_kind === "narration");
+            const input = matched.find(row => row.message_kind === "original_input");
+            if (!narration || matched.length !== (input ? 2 : 1)
+                || (input && input.event_ids.join() !== narration.event_ids.join())
+                || !narration.event_ids.every((id, i, ids) => !i || id === ids[i - 1] + 1))
+                throw Error("No matching exchange.");
+            if (current) setExchange({ narration, input });
+        }
+        void load().catch(() => { if (current) setFailed(true); });
+        return () => { current = false; };
+    }, [session, playerId, event, attempt]);
+
+    if (failed) return <>
+        <p role="alert">The complete exchange is unavailable to this reader. You can still browse the story record.</p>
+        <button type="button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry exchange</button>
+    </>;
+    if (!exchange) return <p role="status">Finding the recorded exchange…</p>;
+    const { input, narration } = exchange;
+    return <>
+        <strong>Your recorded input</strong>
+        <p>{(input && playerWords({ input: input.text }, "")) || "No original quotation is available for this turn."}</p>
+        <CreatorTurnComparison session={session} title={title} playerId={playerId}
+            turn={narration} revision={narration.event_ids[narration.event_ids.length - 1]} />
+    </>;
+}
+
 function EventResults({ session, playerId, title, query: words }: Context & { query: string }) {
+    const [selected, setSelected] = useState<number>();
     const [position, setPosition] = useState(first);
     const [retry, setRetry] = useState(0);
     const [failed, setFailed] = useState(false);
@@ -99,6 +151,11 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
             {!!page.entries.length && <ol className="sheet-records">
                 {page.entries.map(({ event, fields }) => <li key={event.sequence} style={{ overflowWrap: "anywhere" }}>
                     <strong>Accepted event #{event.sequence}</strong>
+                    <button type="button" aria-expanded={selected === event.sequence}
+                        onClick={() => setSelected(selected === event.sequence ? undefined : event.sequence)}>
+                        {selected === event.sequence ? "Hide exchange" : "Read exchange"} for event #{event.sequence}
+                    </button>
+                    {selected === event.sequence && <EventExchange event={event} session={session} playerId={playerId} title={title} />}
                     <dl>{fields.slice(1).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
                 </li>)}
             </ol>}

@@ -1988,6 +1988,38 @@ pub(super) fn checks_shown_motion(draft: &str) -> bool {
     }) && locallore::engine::Engine::visible_player_action(draft).is_some()
 }
 
+/// A player can try an idea out in conversation. Never attach a physical
+/// demonstration or speak on behalf of the person who might try it.
+pub(super) fn discuss_suggestion(
+    scene: &WayfindingScene,
+    draft: &str,
+    suggestion: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let body = draft.trim().strip_suffix('?')?;
+    if body.contains(['.', '!', ';', '\n', '"']) ||
+        !super::open_scene::hypothetical_question(draft) {
+        return None;
+    }
+    let topic = suggestion.to_lowercase();
+    let shared = body.split(|c: char| !c.is_alphabetic()).any(|word| {
+        let w = word.to_lowercase();
+        w.len() >= 4 && !matches!(w.as_str(), "what" | "would" | "could" | "with" | "that" | "they")
+            && topic.split(|c: char| !c.is_alphabetic()).any(|term| term == w)
+    });
+    if !shared { return None; }
+    let prompt = format!(
+        "You are {}. Your earlier idea was {}. The visitor asks {}. Nobody has tried it yet. In a short sentence, explain why it might work or what to change.",
+        scene.speaker, json!(suggestion), json!(draft)
+    );
+    let raw = generate(request(Role::Narrator, prompt,
+        json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,115}[.!?]$"}}),
+        &["text"])).ok()?;
+    let line = spoken_reply(&raw, draft, &scene.speaker)?;
+    let wire = json!({"act":"respond","line":line,"original":draft});
+    Some(format!("Open scene: {wire}"))
+}
+
 pub(super) fn answer_demonstration(
     scene: &WayfindingScene,
     draft: &str,

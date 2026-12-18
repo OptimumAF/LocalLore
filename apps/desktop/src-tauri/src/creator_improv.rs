@@ -592,41 +592,47 @@ pub(in super::super) fn perform(
     )
 }
 
-/// A performed movement can prompt an out-of-character question. Preserve
-/// the player's explanation, but ask for a judgement about its effect.
-/// Only the shared observation is evidence. A possible reaction isn't.
+/// A performed movement can prompt an out-of-character question. Only the
+/// shared observation is evidence. The response is a prediction, never a
+/// report of another person's feelings or a new performance.
 fn impression(
     scene: &WayfindingScene,
     draft: &str,
-    question: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let gesture = scene.last_shared_movement.as_deref()?;
-    let context = format!(
-        "{} What you actually saw your partner do: {}. You cannot know another person's feelings.",
-        scene.own_persona, json!(gesture)
-    );
-    for instruction in [
-        "Give your opinion about that possibility first, then why. Use a concrete detail of what you saw. A guess, not a report of anyone's reaction.",
-        "Tell them how their gesture could come across. Mention one physical detail that makes it feel that way. Speak as a friend, not a storyteller.",
+    // Put both the action and the explanation in the performer's voice.
+    // Mixing "you did X" with "I wanted Y" makes small models swap roles.
+    let motion = scene.last_shared_movement.as_deref()?.strip_prefix("you ")?;
+    let movement = motion.split_whitespace().map(|word| match word {
+        "your" => "my",
+        "yourself" => "myself",
+        "you" => "me",
+        _ => word,
+    }).collect::<Vec<_>>().join(" ");
+    for prompt in [
+        format!("I {movement}. {draft} Answer the question directly in one sentence. Give your own impression, with one physical reason, no story."),
+        format!("In our rehearsal I {movement}. {draft} Give me your personal opinion in a sentence. Mention one visual detail that makes you think so."),
     ] {
-        let task = format!(
-            "Answer their question {} in one sentence. {instruction} Do not act it out, write a line, or tell them what they must do.",
-            json!(question)
-        );
-        let Some(line) = free_voice::draft(&scene.speaker, &context, draft, &task, generate) else {
-            continue;
-        };
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 82,
+            schema: Some(json!({
+                "type":"object", "properties":{"text":{"type":"string","pattern":"^[A-Z][a-zA-Z ,’'—-]{9,150}[.!]$"}},
+                "required":["text"],"additionalProperties":false
+            })),
+        }).ok()?;
+        let data: Value = serde_json::from_str(&raw).ok()?;
+        let line = data["text"].as_str()?.trim();
         let lower = line.to_lowercase().replace('’', "'");
-        if line.ends_with('?')
-            || spoken_question::echoes_player(draft, &line)
+        if line.chars().any(char::is_control)
+            || spoken_question::echoes_player(draft, line)
             || ["i'll ", "we'll ", "i will ", "we will ", "they told", "they said",
-                "they saw", "they felt", "they laughed", "they cried", "i heard ", "your line", "my line"]
+                "they saw", "they felt", "they laughed", "they cried", "i heard ",
+                "my gesture", "my hands", "my fingers", "i wanted ", "i tried ", "i promise"]
                 .iter().any(|s|lower.contains(s))
         {
             continue;
         }
-        return wire(draft, &line);
+        return wire(draft, line);
     }
     None
 }
@@ -784,22 +790,6 @@ pub(in super::super) fn answer(
             }
         }
     }
-    // An explanation followed by a question isn't automatically a stage
-    // direction. Let explicit requests for another line keep their route.
-    if !explicit && !revision && suggestion.is_none() && !shared_question
-        && scene.last_shared_movement.is_some()
-        && draft.trim_end().ends_with('?') && draft.matches('?').count() == 1
-        && quoted_line(draft).is_none()
-        && ["would ", "might ", "will ", "could ", "do you think ", "does ",
-            "how would ", "how might ", "how does ", "how do you think ", "is it "]
-            .iter().any(|p| addressed.starts_with(p))
-        && !["would you ", "will you ", "could you ", "could i ", "could we ",
-            "would i ", "would we ", "will i ", "will we "]
-            .iter().any(|p| addressed.starts_with(p))
-        && !addressed.split_whitespace().any(|w|matches!(w, "ask"|"invite"|"sign"|"lend"|"promise"|"offer"|"give"|"tell"|"perform"|"say"|"sing"|"write"|"speak"))
-    {
-        return impression(scene, draft, addressed, &mut generate);
-    }
     // Punctuation between consecutive questions is not a request for a
     // fictional line. Keep both clauses for the normal evidence/offer path,
     // including a speaker's name on either side of the first question.
@@ -834,6 +824,19 @@ pub(in super::super) fn answer(
         ]
         .iter()
         .any(|lead| addressed.starts_with(lead));
+    // Interpret the final question in context. The sentence explaining
+    // the player's intention is not, by itself, a request for a script.
+    if !explicit && !revision && suggestion.is_none() && !real_question
+        && !playful && scene.last_shared_movement.is_some()
+        && draft.trim_end().ends_with('?') && draft.matches('?').count() == 1
+        && quoted_line(draft).is_none()
+        && !addressed.starts_with("what if ")
+        && !addressed.split_whitespace().any(|w|matches!(w, "ask"|"invite"|"sign"|"lend"|"promise"|"offer"|"give"|"tell"|"perform"|"say"|"sing"|"write"|"speak"))
+        && (mixed || ["would ", "might ", "do you think ", "how would ", "how does ", "is that ", "does that "]
+            .iter().any(|p| addressed.starts_with(p)))
+    {
+        return impression(scene, draft, &mut generate);
+    }
     // Earlier performances can be recalled after an interruption. They
     // don't turn an ordinary change of plans into a request for dialogue.
     if !explicit

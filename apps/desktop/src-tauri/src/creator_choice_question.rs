@@ -746,13 +746,33 @@ pub(super) fn answer(
     // Asking how to use something together is advice, even if the
     // purpose clause contains a decision verb. Keep ownership and
     // permission questions in their own paths.
-    let advice = question
-        && !draft.trim_end_matches(['?', ' ']).contains(['.', '!', '?'])
-        && tokens.windows(3).any(|w| {
-            w[0] == "how" && matches!(w[1], "can" | "could" | "might")
-                && matches!(w[2], "we" | "i")
-        })
-        && (has("use") || has("help"));
+    // A shared object may itself be the subject. Retain its name as
+    // the instrument of the proposal instead of recruiting the addressee.
+    let single = question && !draft.trim_end_matches(['?', ' ']).contains(['.', '!', '?']);
+    let how = tokens.windows(2).position(|pair| {
+        pair[0] == "how" && matches!(pair[1], "can" | "could" | "might")
+    }).map(|index| &tokens[index + 2..]);
+    let subject = how.and_then(|tail| {
+        let (det, rest) = tail.split_first()?;
+        if !matches!(*det, "the" | "this" | "that" | "these" | "those" | "our" | "my") {
+            return None;
+        }
+        let end = rest.iter().position(|term| *term == "help")?;
+        let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref())?;
+        let words = setting.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty())
+            .map(str::to_lowercase).collect::<Vec<_>>();
+        // Stop before a relative clause ("the card we found"). Matching
+        // only an adjective could imply a different object was present.
+        let name = rest[..end].iter().take_while(|w| {
+            !matches!(**w, "i" | "we" | "they" | "you" | "she" | "he" | "which" | "that")
+        }).copied().collect::<Vec<_>>();
+        let mut remaining = words.iter();
+        (!name.is_empty() && name.iter().all(|term| remaining.any(|word| word == term)))
+            .then(|| name.join(" "))
+    });
+    let advice = single && (subject.is_some()
+        || how.is_some_and(|tail| matches!(tail.first(), Some(&"we" | &"i")))
+            && (has("use") || has("help")));
     let perception = question
         && (scene.marking_observation
             || [
@@ -855,15 +875,22 @@ pub(super) fn answer(
                 } else {
                     relevant.trim()
                 };
-                let mut focus = format!("Visible scene: {}.", json!(context));
-                if !recent.is_empty() {
-                    focus.push_str(&format!(" Recent conversation: {}.", json!(recent)));
-                }
+                let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
+                    format!("{} My question: {} Give me a practical suggestion using the {name} we already have. Explain how that helps with the decision. One short sentence.", json!(context), json!(draft))
+                } else {
+                    let mut focus = format!("Visible scene: {}.", json!(context));
+                    if !recent.is_empty() {
+                        focus.push_str(&format!(" Recent conversation: {}.", json!(recent)));
+                    }
+                    focus
+                };
                 (focus, true)
             }
         };
         let prompt = if !grounded {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
+        } else if subject.is_some() && advice && !preference {
+            format!("You are {}. {} {}", scene.speaker, scene.own_persona, focus)
         } else {
             format!("You are {}. {} {} Answer my question: {}. Suggest one practical way to use what's in front of us right now. Be specific and brief.", scene.speaker,scene.own_persona,focus,json!(draft))
         };

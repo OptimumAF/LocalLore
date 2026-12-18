@@ -10,7 +10,7 @@ type Position = { cursor: string | null; scanned: number };
 const first: Position = { cursor: null, scanned: 0 };
 
 function visibleText(text: string) {
-    return /Open scene:\s*[\[{]|[\[{]/i.test(text) ? "Text unavailable" : text;
+    return /Open scene:\s*[\[{]|^[\s"“'‘]*[\[{]/i.test(text) ? "Text unavailable" : text;
 }
 
 function consequence(effect: EffectV2, actor: (id: string) => string, place: (id: string) => string): string {
@@ -31,8 +31,8 @@ function consequence(effect: EffectV2, actor: (id: string) => string, place: (id
 
 function entry(event: Event, { session, playerId, title }: Context): Entry {
     const cast = creatorCast(title);
-    const actor = (id: string) => id === playerId ? "You" : cast.find(person => person.id === id)?.name ?? id;
-    const place = (id: string) => cast.find(person => person.placeId === id)?.place ?? id;
+    const actor = (id: string) => id === playerId ? "You" : cast.find(person => person.id === id)?.name ?? "Unidentified person";
+    const place = (id: string) => cast.find(person => person.placeId === id)?.place ?? "Unidentified location";
     return { event, fields: [
         ["Event", `#${event.sequence}`],
         ["Turn", event.turn],
@@ -69,7 +69,8 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
             const entries = checked.rows.map(row => {
                 if (row.kind !== "event" || !row.event.witnesses.includes(playerId)) throw new Error("Unexpected event row.");
                 return entry(row.event, { session, playerId, title });
-            }).filter(({ fields }) => fields.some(([, value]) => value.toLowerCase().includes(words.toLowerCase())));
+            }).filter(({ event, fields }) => /^#\d+$/.test(words) ? event.sequence === Number(words.slice(1))
+                : fields.some(([, value]) => value.toLowerCase().includes(words.toLowerCase())));
             if (current) setResult({ position, entries, scanned: position.scanned + checked.rows.length,
                 total: checked.total, next: checked.next_cursor });
         }
@@ -82,7 +83,7 @@ function EventResults({ session, playerId, title, query: words }: Context & { qu
             <p role="alert">The accepted event page could not be read at the current revision.</p>
             <button type="button" onClick={() => setRetry(value => value + 1)}>Retry event search</button>
         </> : !page ? <p role="status">Reading accepted events…</p> : <>
-            <p role="status" className="sheet-dim">Checked {page.scanned} of {page.total} events.
+            <p role="status" className="sheet-dim" style={{ overflowWrap: "anywhere" }}>Searching for “{words}”. Checked {page.scanned} of {page.total} events.
                 {` ${page.entries.length} matching events in this batch.`}
                 {page.next ? " More events remain." : " End of accepted event record."}
             </p>
@@ -112,7 +113,7 @@ export function CreatorEventSearch(context: Context) {
             if (draft.trim()) setSearch(previous => ({ words: draft.trim(), attempt: (previous?.attempt ?? 0) + 1 }));
         }}>
             <label className="timeline-find">Search accepted events
-                <input type="search" maxLength={120} value={draft} placeholder="Event number, character or consequence"
+                <input type="search" maxLength={120} value={draft} placeholder="#12, character or consequence"
                     onChange={event => setDraft(event.currentTarget.value)} />
             </label>
             <button type="submit" disabled={!draft.trim()}>Search accepted events</button>

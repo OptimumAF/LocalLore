@@ -1110,10 +1110,19 @@ pub(super) fn signal_question(
     })
 }
 
-/// A promise that has no later performance is not an eyewitness report.
-/// Only answer for the task the current audience actually heard accepted.
-// Short questions about the helper's part do not give the cue. The
-// engine has already filtered this agreement for the current audience.
+// Distinguish a short discussion of timing from doing the work.
+pub(super) fn discussion_of_duty(draft: &str) -> Option<bool> {
+    let question = draft.to_lowercase().replace('’', "'");
+    let tokens = question.split(|c: char| !c.is_alphabetic() && c != '\'')
+        .filter(|w| !w.is_empty()).collect::<Vec<_>>();
+    let hypothetical = draft.contains('?') && tokens.contains(&"if") && tokens.contains(&"you");
+    let pause = !draft.contains('?') && tokens.contains(&"now") && !tokens.contains(&"yet")
+        && tokens.iter().copied().any(|w| matches!(w, "don't" | "not"));
+    ((hypothetical || pause) && tokens.len() <= 17
+        && !draft.contains([';', '\n', '"', '“'])
+        && !tokens.iter().any(|w| matches!(*w, "i" | "instead" | "and" | "but"))).then_some(pause)
+}
+
 fn asks_for_role(
     clause: &[&str],
     draft: &str,
@@ -1152,6 +1161,8 @@ fn remind_helper_task(
     }).unwrap_or_else(|| original.to_owned())
 }
 
+/// A promise that has no later performance is not an eyewitness report.
+/// Only answer for the task the current audience actually heard accepted.
 pub(super) fn pending_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -1225,6 +1236,35 @@ pub(super) fn pending_answer(
             .strip_prefix(p)
             .is_some_and(|s| s == task.trim_end_matches(['.', '!']).to_lowercase())
     });
+    // A temporary pause or a hypothetical about this job is speech.
+    // It neither cancels the agreement nor gives permission to act.
+    if let Some(pause) = discussion_of_duty(draft).filter(|_| !releasing && !cancellation_question) {
+        let prompt = format!("Conversation so far: {}. Now I say {}. Is this about waiting or discussing your existing duty (duty), or changing subject or arrangement (other)?", json!(role), json!(draft));
+        if ask_model(prompt, "subject", &["duty", "other"], 16, &mut generate).as_deref() == Some("duty") {
+            let request = if pause {
+                "I want you to wait. Tell me in first person whose cue you will wait for, before you begin."
+            } else {
+                "What could you find out if you did that now? Answer with a possibility about that specific task. You have not done it yet."
+            };
+            let prompt = format!("You are {} at {}. You agreed to {}. I ask: {request} Only your spoken answer, one short sentence.", scene.speaker, scene.here, json!(task));
+            let grounded = |line: &String| {
+                !line.to_lowercase().contains("player")
+                    && *line != Engine::work_completion_line(task, &role.helper)
+                    && (pause || shares_subject(line, task))
+            };
+            let line = utter(prompt, &mut generate).filter(grounded).or_else(|| {
+                // Give the reason for the task as well as the object if
+                // the speaker loses the subject of an elliptical question.
+                if pause || role.player_task.is_empty() {
+                    return None;
+                }
+                let prompt = format!("You are helping someone {}. Explain the purpose of your task: {}. One sentence beginning with 'I could'.",
+                    role.player_task.trim_end_matches('.'), task.trim_end_matches('.'));
+                utter(prompt, &mut generate).filter(grounded)
+            })?;
+            return agreement_reply(draft, profile, &line, preview);
+        }
+    }
     let lines = if releasing
         || cancellation_question
         || (open_scene::improv::rethinking(draft) && !draft.contains('?'))
@@ -2412,6 +2452,14 @@ pub(super) fn interpret(
     } else {
         return None;
     };
+    // The conversational reading knows who volunteered. For an
+    // objectless direction, bind its proposed action to that helper
+    // only. The engine also checks for competing witnessed duties.
+    let checked_execution = checked_execution.or_else(|| record.filter(|r| {
+        next == "perform" && !hazard && r.step == "accept"
+            && r.helper == scene.speaker && r.recipient.is_none()
+            && Engine::visual_duty_reference(draft, &r.helper_task)
+    }));
     if next == "ordinary" || next == "perform" && checked_execution.is_none() {
         return None;
     }

@@ -1521,6 +1521,26 @@ impl Engine {
         })
     }
 
+    /// An objectless imperative can refer back to the only visible visual
+    /// duty. A named target, question or condition needs its own reading.
+    pub fn visual_duty_reference(draft: &str, task: &str) -> bool {
+        if draft.contains(['?', '"', '“', '”', ':', ';', '\n'])
+            || !matches!(work_terms(Self::agreed_work_action(task)).first().map(String::as_str),
+                Some("watch" | "spot" | "look" | "observe" | "inspect" | "check"))
+        {
+            return false;
+        }
+        let terms = words(draft).collect::<Vec<_>>();
+        let terms = terms.iter().map(String::as_str).collect::<Vec<_>>();
+        let Some((start, end)) = terms.iter().position(|t| !matches!(*t, "yes" | "okay" | "ok" | "please" | "now"))
+            .zip(terms.iter().rposition(|t| !matches!(*t, "please" | "now")))
+            .filter(|(i,j)| i <= j) else { return false; };
+        let core = &terms[start..=end];
+        (terms.contains(&"now") || terms.contains(&"please"))
+            && (matches!(core, ["take" | "have", "a", "look"])
+                || matches!(core, ["look" | "check" | "watch" | "observe" | "inspect"] | ["check" | "watch" | "inspect", "it"]))
+    }
+
     // A short object reference may identify an existing duty. The caller
     // still checks that no other pending witnessed duty matches the same cue.
     pub fn explicit_referenced_work_cue(draft: &str, task: &str) -> bool {
@@ -1601,7 +1621,8 @@ impl Engine {
                         || (!omit_brief
                             && shortened
                             && recipe.referenced_work_cues()
-                            && Self::explicit_referenced_work_cue(original, task)))
+                            && (Self::explicit_referenced_work_cue(original, task)
+                                || Self::visual_duty_reference(original, task))))
             } else if shortened {
                 Self::shortened_work_cue(original, task)
             } else {

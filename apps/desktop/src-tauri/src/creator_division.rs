@@ -2267,38 +2267,55 @@ pub(super) fn replacement_parts(draft: &str) -> Option<(&str, &str)> {
     Some((lead, plan))
 }
 
+pub(super) fn replacement(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (lead, plan) = replacement_parts(draft)?;
+    // Don't infer a clean switch if the new task still refers back
+    // to an item. A failed action can never authorize its own use.
+    if named_parties::tokens(plan).iter().any(|w|
+        matches!(w.as_str(), "it" | "its" | "them" | "that" | "those" | "this"))
+    {
+        return None;
+    }
+    // The plain classification prompt returned the same intent for
+    // opposite requests. Give contrasting examples before extracting spans.
+    let prompt = format!(r#"Decide what the person means. If they want to take or need something, say keep. For example "I need the pen" = keep, "Leave the pen behind" = drop. {} ="#, json!(lead));
+    let raw = generate(Generation {
+        role: Role::Director, prompt, max_tokens: 57,
+        schema: Some(json!({"type":"object","properties":{"answer":{"type":"string","maxLength":121}},"required":["answer"],"additionalProperties":false})),
+    }).ok()?;
+    let answer: Value = serde_json::from_str(&raw).ok()?;
+    if !answer["answer"].as_str()?.trim().eq_ignore_ascii_case("drop") {
+        return None;
+    }
+    interpret_plan(scene, draft, profile, None, plan, generate, preview)
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
     profile: &str,
     checked: Option<&str>,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    interpret_plan(scene, draft, profile, checked, draft, generate, preview)
+}
+
+fn interpret_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    checked: Option<&str>,
+    plan: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     mut preview: impl FnMut(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let plan = if checked == Some("Keeper's decision") {
-        let (lead, plan) = replacement_parts(draft)?;
-        // Don't infer a clean switch if the new task still refers back
-        // to an item. A failed action can never authorize its own use.
-        if named_parties::tokens(plan).iter().any(|w|
-            matches!(w.as_str(), "it" | "its" | "them" | "that" | "those" | "this"))
-        {
-            return None;
-        }
-        // The plain classification prompt returned the same intent for
-        // opposite requests. Give contrasting examples before extracting spans.
-        let prompt = format!(r#"Decide what the person means. If they want to take or need something, say keep. For example "I need the pen" = keep, "Leave the pen behind" = drop. {} ="#, json!(lead));
-        let raw = generate(Generation {
-            role: Role::Director, prompt, max_tokens: 57,
-            schema: Some(json!({"type":"object","properties":{"answer":{"type":"string","maxLength":121}},"required":["answer"],"additionalProperties":false})),
-        }).ok()?;
-        let answer: Value = serde_json::from_str(&raw).ok()?;
-        if !answer["answer"].as_str()?.trim().eq_ignore_ascii_case("drop") {
-            return None;
-        }
-        plan
-    } else {
-        draft
-    };
     if let Some(turn) = relay_turn(scene, draft, profile, &mut generate, &mut preview) {
         return Some(turn);
     }

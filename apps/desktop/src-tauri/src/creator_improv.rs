@@ -1335,24 +1335,32 @@ pub(in super::super) fn discuss_terms(
             && !matches!(w.as_str(), "for" | "that" | "the" | "can" | "will" | "take" | "with" | "and" | "you")
     }).collect::<Vec<_>>();
     let (prompt, pattern) = if advice {
-        (format!("I am deciding whether to accept your invitation: {}. My question: {} Give me one concrete piece of advice in a sentence as my teacher. Leave the choice to me.", json!(terms), json!(draft)),
-            "^(You|If|Try|Consider|It|One|Only|Take|Think|There|We|Your|Before|Have|Ask)[a-zA-Z ,’'—-]{8,112}[.!]$")
+        (format!("Your priorities: {}. A pupil asks: {}. Speak as their teacher. Give one short reason for your advice and let them choose. One sentence under fifteen words.", scene.disposition, json!(draft)),
+            "^(You|If|Try|Consider|It|One|Only|Take|Think|There|We|Your|Before|Have|Ask|Finish|Let|Keep)[a-zA-Z ,’'—-]{8,154}[.!]$")
     } else {
-        (format!("I say: {}. You are {}. Ask me one short practical follow-up about my new idea, using a word from {}. No decision yet.", json!(draft), scene.speaker, json!(added)),
-            "^[A-Z][a-zA-Z ,’'—-]{8,112}[?]$")
+        (format!("Player: {}. Ask the player a simple follow-up question about {}. Use their words. Fewer than twelve words.", json!(draft), json!(added)),
+            "^(Who|What|Which|When|Where|How|Would|Could|Can|Is|Are|Do|Does|Why|Will) [a-zA-Z ,’'—-]{7,148}[?]$")
     };
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt,
-        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false})),
-        max_tokens: 76,
-    }).ok()?;
-    let data: Value = serde_json::from_str(&raw).ok()?;
-    let line = data["text"].as_str()?.trim();
-    if spoken_question::echoes_player(draft, line) || line.chars().any(char::is_control) {
-        return None;
+    for instruction in ["", " Make it shorter. Ask about the new detail itself."] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("{prompt}{instruction} Return JSON text."),
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":pattern}},"required":["text"],"additionalProperties":false})),
+            max_tokens: 86,
+        }).ok()?;
+        let data: Value = serde_json::from_str(&raw).ok()?;
+        let line = data["text"].as_str()?.trim();
+        let reply = named_parties::tokens(line);
+        if spoken_question::echoes_player(draft, line)
+            || line.chars().any(char::is_control)
+            || line.chars().count() >= 147
+            || (!advice && !added.is_empty() && !added.iter().any(|w| reply.contains(w)))
+        {
+            continue;
+        }
+        return Some((wire(draft, line)?, "Discuss the invitation"));
     }
-    Some((wire(draft, line)?, "Discuss the invitation"))
+    None
 }
 
 fn wire(draft: &str, line: &str) -> Option<String> {

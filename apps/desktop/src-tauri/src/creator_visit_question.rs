@@ -239,20 +239,37 @@ pub(super) fn speak(
             };
         }
     }
-    if let Some(i) = direct
-        .windows(2)
-        .position(|p| p[0] == "we" && matches!(p[1], "should" | "can" | "could" | "would"))
-    {
+    if let Some(i) = direct.windows(2).position(|p| {
+        matches!(p[0], "we" | "you")
+            && matches!(p[1], "should" | "can" | "could" | "would" | "will")
+    }) {
         direct.swap(i, i + 1);
     }
     let offered = preference(&topic);
     let subject = offered.clone().unwrap_or_else(|| direct.join(" "));
     let collective = direct.contains(&"we");
+    // A modal request already supplies the content of the question.
+    // Keep the addressee and conditional intact while letting the visitor
+    // phrase the rest, instead of pulling in an unrelated scene agenda.
+    let modal = match direct.as_slice() {
+        [wh @ ("how" | "where" | "what" | "why" | "which"), verb @ ("can" | "would" | "should" | "could" | "will"), "you", ..] => {
+            Some(format!(
+                "{}{} {verb} you",
+                wh[..1].to_ascii_uppercase(),
+                &wh[1..]
+            ))
+        }
+        _ => None,
+    };
     let question_schema = if let Some(ask) = &offered {
         // The companion can leave room for the listener to decline.
         json!({"enum":[format!("{ask}?"), format!("{ask}, if you feel like choosing?")]})
     } else {
-        json!({"type":"string","maxLength":160})
+        if let Some(prefix) = modal {
+            json!({"type":"string","pattern":format!("^{prefix} [A-Za-z][^.!?\\n]{{2,105}}\\?$")})
+        } else {
+            json!({"type":"string","maxLength":160})
+        }
     };
     let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});
@@ -505,7 +522,7 @@ pub(super) fn respond(
     let self_name = scene.speaker.split_whitespace().next()?;
     let (context, wording) = if pending {
         ("The visitor has just asked. You have not answered yet. Explain what you need to check before you can respond.",
-         r"^(I haven't answered yet|I haven't replied yet|Not yet|I haven't answered that yet)[,.] [a-zA-Z][^.!?\n]{8,108}\.$")
+         r"^(I haven't answered yet|I haven't replied yet|Not yet|I haven't answered that yet)[.] (I |We |The |Could |Let)[^.!?\n]{8,108}\.$")
     } else {
         (
             "The visitor wants your answer to the question you heard.",
@@ -529,7 +546,7 @@ pub(super) fn respond(
         );
         let prompt = if pending {
             format!(
-                "You are {}. A visitor just asked you {}. Someone asks whether you answered. You haven't. Begin with Not yet. Say what you need to check first. Use the topic word {} in your reply. Give only your spoken words.",
+                "You are {}. A visitor just asked you {}. Someone asks whether you answered. You haven't. Begin with Not yet. Continue with I need or I want. Say what you need to check first. Use the topic word {} in your reply. Give only your spoken words.",
                 scene.speaker, json!(question), json!(anchors)
             )
         } else {
@@ -624,7 +641,10 @@ pub(super) fn respond(
     }
     if pending {
         // Even a grounded alternative must say the answer is outstanding.
-        options = options.into_iter().map(|line| format!("Not yet. {line}")).collect();
+        options = options
+            .into_iter()
+            .map(|line| format!("Not yet. {line}"))
+            .collect();
     }
     let prompt = format!(
         "You are {}. {} Someone asked you {}. Pick your own next step. Keep the decision open. Select one line from {}.",

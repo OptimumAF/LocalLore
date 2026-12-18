@@ -259,6 +259,25 @@ fn react_to_move(
                 return Some(line);
             }
         }
+        let practical = [
+            "look for",
+            "missing",
+            "tell which",
+            "compare",
+            "measure",
+            "check",
+            "watch for",
+        ]
+        .iter()
+        .any(|s| draft.to_lowercase().contains(s));
+        if practical {
+            let prompt=format!("A friend asks {}. The method is to {}. Suggest one specific detail they could compare or look for. No reported outcome. Begin with Look. Under fourteen words.",json!(draft),motion);
+            if let Some(line) = speak("suggestion", prompt, &mut generate)
+                .filter(|s| !s.contains(" or Look") && !s.contains(" or look"))
+            {
+                return Some(line);
+            }
+        }
         let condition = if considering {
             "This is only an idea. Predict one specific effect of this movement. What might it suggest to a viewer? Use might or could."
         } else {
@@ -267,7 +286,9 @@ fn react_to_move(
         let prompt=format!("You are {speaker} at {room}. Movement under discussion: {motion}. Your friend's words: {}. {condition} Speak directly to them in under 16 words.",json!(question));
         let useful = |line: &String| {
             let l = line.to_lowercase();
-            !l.contains("could could")
+            !l.starts_with("what if")
+                && !l.starts_with("i ")
+                && !l.contains("could could")
                 && !l.contains("might might")
                 && !l.contains(motion)
                 && !l.contains("i saw")
@@ -454,7 +475,7 @@ pub(super) fn respond(
     let respond = |line: &str| {
         format!(
             "Open scene: {}",
-            json!({"act":"respond","expressive_cue":cue.motion,"original":draft,"line":line})
+            json!({"act":"respond","rehearsal":true,"expressive_cue":cue.motion,"original":draft,"line":line})
         )
     };
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
@@ -496,7 +517,7 @@ pub(super) fn respond(
             let line = format!("{stage} {words}").trim().to_owned();
             return Some(format!(
                 "Open scene: {}",
-                json!({"act":"respond","duet":true,"expressive_cue":cue.motion,"original":draft,"line":line})
+                json!({"act":"respond","rehearsal":true,"duet":true,"expressive_cue":cue.motion,"original":draft,"line":line})
             ));
         }
     }
@@ -553,6 +574,10 @@ pub(super) fn respond(
             return Some(respond(&format!("We only talked about it. {question}")));
         }
         CueReply::Explore | CueReply::Attempt(_) => return None,
+        CueReply::Reflect => {
+            let prompt=format!("You're {speaker}. Your friend is describing an idea, not performing it. They say {}. React to their image with a possible interpretation in twelve words.", json!(draft));
+            speak("possibility", prompt, &mut generate)?
+        }
         CueReply::Discuss => {
             let prompt=format!("You are {speaker}. Your partner says {}. No gesture happened. Respect their choice. Suggest a different way to suggest {image} in ten words.",json!(draft));
             speak("reply", prompt, &mut generate).or_else(|| {

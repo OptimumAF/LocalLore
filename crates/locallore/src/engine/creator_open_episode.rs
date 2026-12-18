@@ -56,6 +56,8 @@ struct PersonalWords {
 struct Proposed {
     act: Act,
     expressive_cue: Option<String>,
+    #[serde(default, rename = "rehearsal")]
+    _rehearsal: bool,
     #[serde(default)]
     duet: bool,
     audience_play: Option<String>,

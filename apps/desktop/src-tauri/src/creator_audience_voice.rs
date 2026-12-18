@@ -35,11 +35,13 @@ pub(super) fn respond(
             "We could let the audience decide between two directions. This is still a proposal."
                 .to_owned()
         }
+        "defer" => format!("This is an idea for a future performance. Nothing has happened yet. The proposal is {draft}"),
         "unknown" => format!("The visitor asks: {draft} You have no firsthand answer."),
         _ => format!("We are performing together. This already happened: {observation}"),
     };
     let prompt = match key.as_str() {
         "consider" => "Ask the visitor how to handle two conflicting votes. This is only a proposal.",
+        "defer" => "Ask how the visitor wants to prepare one specific part of that idea.",
         "unknown" => "Ask the visitor what they saw.",
         "follow" | "other" => "Ask what sound or movement might bring the next moment to life.",
         "recall" => "You remember the audience's choice. Ask if we should follow that choice or surprise them.",

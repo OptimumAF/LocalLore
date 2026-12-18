@@ -9,6 +9,7 @@ const RESPONSE: &str = "Answered the cue";
 pub enum CueReply {
     React,
     Explore,
+    Reflect,
     Attempt(u64),
     Discuss,
     RecalledDiscussion,
@@ -313,8 +314,34 @@ fn idea(draft: &str) -> Option<String> {
     } else {
         action
     };
+    let check = check
+        .split_once(" and leave ")
+        .filter(|(_, ending)| {
+            ending.ends_with(" open")
+                && tokens(ending).all(|w| {
+                    matches!(
+                        w,
+                        "a" | "one"
+                            | "both"
+                            | "the"
+                            | "an"
+                            | "small"
+                            | "wide"
+                            | "end"
+                            | "ends"
+                            | "gap"
+                            | "open"
+                            | "side"
+                    )
+                })
+        })
+        .map_or(check, |(start, _)| start);
     if !movement_clause(check)
-        || !(action.contains(" my ") || action.contains("in the air"))
+        || !(action.contains(" my ")
+            || action.contains("in the air")
+            || tokens(action).any(motion_part)
+                && !tokens(action)
+                    .any(|w| matches!(w, "his" | "her" | "your" | "someone" | "the" | "another")))
         || tokens(action).any(|w| {
             matches!(
                 w,
@@ -490,6 +517,15 @@ impl Engine {
             stage: None,
             recalled: None,
         };
+        if ["i think ", "i wish ", "i hope ", "i imagine ", "i wonder "]
+            .iter()
+            .any(|p| lower.starts_with(p))
+            && tokens(lower).any(motion_part)
+            && lower.contains(" like ")
+            && lower.len() < 150
+        {
+            return Some(cue(CueReply::Reflect, String::new()));
+        }
         if let Some(motion) = idea(lower) {
             return Some(cue(CueReply::Explore, motion));
         }
@@ -514,6 +550,22 @@ impl Engine {
         }
         let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
         let motion = parse(wire).ok()?.expressive_cue?;
+        if matches!(
+            lower
+                .trim_end_matches(['.', '!'])
+                .trim_start_matches("no, "),
+            "i won't do it"
+                | "i will not do it"
+                | "i won't"
+                | "never mind"
+                | "forget it"
+                | "let's drop it"
+                | "i changed my mind"
+                | "i won't try it"
+                | "i don't do it"
+        ) {
+            return Some(cue(CueReply::Discuss, motion));
+        }
         if let Some(action) = attempt(lower, &motion) {
             return Some(cue(CueReply::Attempt(beat.source), action));
         }
@@ -675,6 +727,16 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Option<ExpressiveCue> {
+        self.resolve_cue(speaker, audience, draft, true)
+    }
+
+    fn resolve_cue(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+        rehearsal: bool,
+    ) -> Option<ExpressiveCue> {
         if !audience.contains(speaker)
             || self.state.actors.get(speaker)?.location
                 != self.state.actors.get(&self.seed.player)?.location
@@ -682,8 +744,15 @@ impl Engine {
             return None;
         }
         let lower = draft.trim().to_lowercase().replace('’', "'");
-        if let Some(cue) = self.rehearsal(speaker, audience, &lower) {
-            return Some(cue);
+        if rehearsal {
+            if let Some(cue) = self.rehearsal(speaker, audience, &lower) {
+                return Some(cue);
+            }
+            if tokens(&lower).any(|w| matches!(w, "yesterday" | "tomorrow" | "previously"))
+                && !lower.contains(" now")
+            {
+                return None;
+            }
         }
         for prefix in [
             "i won't ",
@@ -826,7 +895,13 @@ impl Engine {
                 })
                 .max_by_key(|g| (asks_for_words || offers_floor) && g.title == RESPONSE)?;
             if effect.title == DISCUSSION || effect.title == PROPOSAL {
-                if !checks_performance {
+                if !checks_performance
+                    && !(rehearsal
+                        && lower.ends_with('?')
+                        && has(&["see", "saw", "did"])
+                        && has(&["my", "me", "i"])
+                        && tokens(&lower).any(motion_part))
+                {
                     return None;
                 }
                 return Some(ExpressiveCue {
@@ -1004,6 +1079,9 @@ struct Wire {
     expressive_cue: String,
     #[serde(default)]
     duet: bool,
+    // Unmarked receipts retain the earlier interpretation during replay.
+    #[serde(default)]
+    rehearsal: bool,
     original: String,
     line: String,
 }
@@ -1020,7 +1098,7 @@ pub(super) fn accept(
     let p: Wire = serde_json::from_str(text.strip_prefix(PREFIX).ok_or(Error::Rule)?)
         .map_err(|_| Error::Rule)?;
     let cue = engine
-        .expressive_cue(speaker, audience, &p.original)
+        .resolve_cue(speaker, audience, &p.original, p.rehearsal)
         .ok_or(Error::Rule)?;
     let line = p.line.trim();
     if p.act != Act::Respond
@@ -1051,14 +1129,16 @@ pub(super) fn accept(
             CueReply::RecalledDiscussion => (CreatorGameplayKind::Lead, "Discussion only"),
             CueReply::Quote(_) => (CreatorGameplayKind::Lead, "Recalled own performance"),
             CueReply::Remember => (CreatorGameplayKind::Lead, "Recalled gesture"),
-            CueReply::React | CueReply::Explore | CueReply::Attempt(_) | CueReply::Discuss => {
-                return Err(Error::Rule)
-            }
+            CueReply::React
+            | CueReply::Explore
+            | CueReply::Reflect
+            | CueReply::Attempt(_)
+            | CueReply::Discuss => return Err(Error::Rule),
         };
         turn.record(kind, title, line, source, Some(prior));
     } else if cue.reply == CueReply::Explore {
         turn.record(CreatorGameplayKind::Lead, PROPOSAL, line, source, None);
-    } else if cue.reply == CueReply::Discuss {
+    } else if matches!(cue.reply, CueReply::Discuss | CueReply::Reflect) {
         turn.record(CreatorGameplayKind::Lead, DISCUSSION, line, source, None);
     } else {
         turn.input_kind = CreatorInputKind::Mixed;

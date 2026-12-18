@@ -1053,10 +1053,24 @@ pub(super) fn orientation<'a>(
         if viewed_surface(&question).is_some_and(|surface| {
             surface.starts_with("back of ") || surface.starts_with("front of ")
         }) {
-            let (fact, object) = opening_object(opening, &question)?;
+            if let Some((fact, object)) = opening_object(opening, &question) {
+                return Some(OpeningAnswer {
+                    fact,
+                    options: [format!("It shows {object}."), format!("{object}.")],
+                });
+            }
+            let (side, item) = viewed_surface(&question)?.split_once(" of ")?;
+            let other = if side == "front" { "back" } else { "front" };
+            // If both sides occur in the source, a failed match is ambiguous.
+            if tokens(opening).any(|w|w.eq_ignore_ascii_case(side)) { return None; }
+            let opposite = format!("what can you see on the {other} of {item}");
+            let (fact, object) = opening_object(opening, &opposite)?;
             return Some(OpeningAnswer {
                 fact,
-                options: [format!("It shows {object}."), format!("{object}.")],
+                options: [
+                    format!("I can only speak for the {other}. It shows {object}."),
+                    format!("I saw {object} on the {other}. I can't tell you about the {side}."),
+                ],
             });
         }
         if !scene.recent.is_empty() && sender_question(&question) {

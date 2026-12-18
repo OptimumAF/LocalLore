@@ -129,6 +129,60 @@ fn voice_effect(
     })
 }
 
+// Only resolve a spoken preference. A reply here never performs the
+// requested action, allocates equipment or binds either participant.
+fn preference(
+    speaker: &str,
+    motion: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = question.trim_end_matches('?');
+    let lower = question.to_ascii_lowercase();
+    let (left, right) = lower.split_once(" or ")?;
+    let alternatives = left
+        .strip_prefix("would you ")
+        .or_else(|| left.strip_prefix("should i "))
+        .or_else(|| left.rsplit_once(" as ").map(|(_, s)| s))
+        .or_else(|| left.strip_prefix("is it "))?;
+    if [alternatives, right]
+        .iter()
+        .any(|s| s.trim().is_empty() || s.len() > 55 || s.contains(['"', ':', '?', '*']))
+        || right.contains(" or ")
+    {
+        return None;
+    }
+    let a = alternatives.replace(" my ", " your ");
+    let b = right.replace(" my ", " your ");
+    let prompt=format!("You are {speaker}. I {}. {}? Choose one option. Give one short reason based on what you saw. Speak to me directly.",motion.replace("your ","my "),question);
+    let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:90,schema:Some(json!({
+        "type":"object","properties":{"choice":{"type":"string","enum":[a,b]},"reason":{"type":"string","maxLength":116}},
+        "required":["choice","reason"],"additionalProperties":false
+    }))}).ok()?;
+    let data: Value = serde_json::from_str(&raw).ok()?;
+    let selected = data["choice"].as_str()?;
+    let reason = data["reason"].as_str()?.trim();
+    if (selected != a && selected != b)
+        || reason.len() < 7
+        || reason.chars().count() > 109
+        || reason.contains(['*', '"', '[', ']', ':', '?'])
+        || reason.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let pick = if lower.starts_with("would you ") {
+        format!("I'd {selected}")
+    } else {
+        let mut letters = selected.chars();
+        format!("{}{}", letters.next()?.to_uppercase(), letters.as_str())
+    };
+    let mut line = format!("{pick}. {reason}");
+    if !line.ends_with(['.', '!']) {
+        line.push('.')
+    }
+    Some(line)
+}
+
 // Give the model a concrete conversational task instead of treating an
 // unfamiliar action as a writing prompt. The witnessed part is not sampled.
 fn react_to_move(
@@ -158,6 +212,11 @@ fn react_to_move(
         return Some(format!("{evidence} {follow}"));
     }
     let choice = question.contains(" or ");
+    if choice {
+        if let Some(opinion) = preference(speaker, motion, question, generate) {
+            return Some(format!("{stage} {opinion}").trim().into());
+        }
+    }
     let practical = question.to_lowercase().split_whitespace().any(|w| {
         matches!(
             w,

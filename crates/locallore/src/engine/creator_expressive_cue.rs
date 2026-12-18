@@ -140,7 +140,7 @@ fn refers_to(part: &str, observed: &str) -> bool {
                 "hand",
                 "palm" | "finger" | "fingertip" | "thumb" | "knuckle" | "fist" | "nail"
             ) | ("finger", "fingertip" | "knuckle" | "nail")
-                | ("arm", "elbow" | "sleeve")
+                | ("arm", "forearm" | "elbow" | "sleeve")
                 | ("foot" | "feet", "heel" | "toe" | "foot" | "feet")
         )
 }
@@ -155,6 +155,10 @@ fn motion_part(w: &str) -> bool {
             "brow",
             "head",
             "fingerpad",
+            "forearm",
+            "palm",
+            "forefinger",
+            "torso",
             "nose",
             "pinky",
             "teeth",
@@ -183,18 +187,22 @@ fn movement_clause(action: &str) -> bool {
         "am", "have", "see", "watch", "feel", "hear", "like", "think", "know", "guess", "wonder",
         "remember", "need", "say", "tell", "want", "hope", "wish", "ask", "mean", "imagine",
         "pretend", "plan", "offer", "agree", "promise", "try", "refuse", "expect", "saw", "had",
-        "dream", "wish", "forget", "decide", "love", "hate",
+        "dream", "forget", "decide", "love", "hate",
     ];
     let other = [
         "if", "unless", "not", "never", "would", "should", "could", "can", "will", "might", "did",
-        "without", "before", "after", "you", "your", "his", "hers", "her", "their", "him", "them",
-        "she", "he", "they", "we", "our", "borrow", "lend", "handed", "give", "take", "return",
-        "buy", "offer", "trade", "release", "drop", "keep", "steal", "hold", "ask", "tell", "sign",
+        "without", "before", "after", "you", "your", "his", "hers", "her", "their", "him", "she",
+        "he", "they", "we", "our", "borrow", "lend", "handed", "give", "take", "return", "buy",
+        "offer", "trade", "release", "drop", "keep", "steal", "hold", "ask", "tell", "sign",
         "teach", "learn", "spend", "pay", "cast", "use", "accept", "agree", "unlock", "break",
         "cut", "hurt", "hit", "punch", "kill", "leave", "enter", "promise", "prove", "win",
         "claim", "read", "check", "inspect", "measure",
     ];
-    !verb.ends_with("ed")
+    let plural_self = action
+        .split_once(" them ")
+        .is_some_and(|(before, _)| tokens(before).any(|s| s.ends_with('s') && motion_part(s)));
+    (!tokens(action).any(|w| w == "them") || plural_self)
+        && !verb.ends_with("ed")
         && !mental.contains(&verb)
         && !tokens(action).any(|w| other.contains(&w))
         && (tokens(action).any(motion_part) || air)

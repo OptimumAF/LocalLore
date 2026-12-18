@@ -15,6 +15,9 @@ pub(in super::super) fn credit(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let question = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if let Some(answer) = recall_beat(scene, draft, &question, &mut generate) {
+        return Some(answer);
+    }
     if let Some(answer) = recall_cast(scene, draft, &question, &mut generate) {
         return Some(answer);
     }
@@ -958,6 +961,41 @@ pub(in super::super) fn change_part(
 }
 
 /// The host supplies only performances shared by the current audience.
+// The prop and its role aren't enough to answer "where did it go?".
+// Recover only dialogue this speaker contributed to this audience.
+fn recall_beat(
+    scene: &WayfindingScene,
+    draft: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let terms = named_parties::tokens(question);
+    if !terms.iter().any(|t| matches!(t.as_str(), "did" | "was" | "were" | "remember" | "happened")) {
+        return None;
+    }
+    let (name, account) = scene.shared_attempts.iter().find_map(|(action, account)| {
+        let setup = named_parties::tokens(action);
+        let name = scene.shared_improv.iter().find_map(|(turn, line)| {
+            let (_, part) = casting_record(turn, line)?;
+            let noun = named_parties::tokens(part).pop()?;
+            (terms.contains(&noun) && setup.contains(&noun)).then_some(noun)
+        })?;
+        Some((name, account))
+    })?;
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("In our play about the {name}, your exact answer was {}. They ask {}. Answer from this account alone in one short sentence. Keep the final outcome. If the requested detail is missing, acknowledge what you don't know.", json!(account), json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":190}},"required":["reply"]})),
+        max_tokens: 82,
+    }).ok()?;
+    let reply = spoken_line(&raw, draft, scene)?;
+    let answer = named_parties::tokens(&reply);
+    if !named_parties::tokens(account).iter().any(|w| w.len() > 3 && *w != name && answer.contains(w)) {
+        return None;
+    }
+    wire(draft, &reply)
+}
+
 /// A prop's part belongs to that fiction, not to physical state or consent.
 fn recall_cast(
     scene: &WayfindingScene,

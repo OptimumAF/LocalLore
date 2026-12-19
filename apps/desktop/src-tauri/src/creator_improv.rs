@@ -900,35 +900,12 @@ pub(in super::super) fn musical_request(
     None
 }
 
-// A proposal can distribute roles without enlisting anybody. Isolate the
-// prospective clauses so a small model needn't infer who "I" refers to
-// from a summary containing several people. Neither role becomes a fact.
-fn proposed_parts(text: &str) -> Option<(&str, &str)> {
-    let mut player = None;
-    let mut others = None;
-    for sentence in text.split(['.', '!', '?', ';', ',', '\n']) {
-        for part in sentence.split(" and ") {
-            let part = part.trim();
-            let low = part.to_lowercase().replace('’', "'");
-            let mut words = low.split_whitespace();
-            let subject = words.next().unwrap_or_default();
-            let modal = matches!(words.next(), Some("can" | "will" | "could" | "might"));
-            if subject == "i'll" || subject == "i" && modal {
-                player = Some(part);
-            } else if modal && matches!(subject, "they" | "she" | "he") {
-                others = Some(part);
-            }
-        }
-    }
-    Some((player?, others?))
-}
-
-fn plan_reply(
+pub(in super::super) fn plan_reply(
     scene: &WayfindingScene,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (offer, choice) = proposed_parts(draft)?;
+    let (offer, choice) = locallore::engine::Engine::proposed_parts(draft)?;
     let reading = generate(Generation {
         role: Role::Director, max_tokens: 20,
         prompt: format!("Read the whole message {}. Is the visitor suggesting an arrangement for several people to consider? Use proposal for a shared idea with optional roles. Use other for a deed happening now, promise, request for someone to act now, report of a past event, travel or new objective.", json!(draft)),
@@ -945,6 +922,7 @@ fn plan_reply(
     }).collect::<Vec<_>>().join(" ");
     if act.is_empty() {return None}
     for prompt in [
+        format!("Your friend wants to {act} in front of an audience. Give them a tip for making the shape clear from far away. One sentence. Address them as you."),
         format!("A visitor wants to {act}. Someone else gets a choice: {}. Give the visitor a short practical tip on their part of this scene. Address the visitor as you. One sentence.",json!(choice)),
         format!("How could someone {act}? Give one small practical tip about the movement. Address them directly in one sentence."),
     ] {
@@ -957,9 +935,9 @@ fn plan_reply(
             && !scene.assigns_self_as_other(&line)
             && scene.unsupported_object(draft,&line).is_none()
             && !spoken_question::echoes_player(draft,&line)
-            && named_parties::tokens(offer).iter().any(|word| word.len() >= 4 && reply.contains(word))
+            && named_parties::tokens(offer).iter().any(|word| word.len() >= 4 && reply.iter().any(|w| w.trim_end_matches('s') == word.trim_end_matches('s')))
         {
-            return wire(draft,&line);
+            return Some(line);
         }
     }
     None
@@ -971,7 +949,7 @@ pub(in super::super) fn answer(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
     if let Some(line) = plan_reply(scene, draft, &mut generate) {
-        return Some((line, "Improvise together"));
+        return Some((wire(draft,&line)?, "Improvise together"));
     }
     if asks_for_feedback(scene, draft) {
         return impression(scene, draft, &mut generate)

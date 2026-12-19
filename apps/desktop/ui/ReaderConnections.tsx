@@ -175,7 +175,9 @@ export function ReaderRelationships({
                                         <span>
                                             <strong>{item.title}</strong>
                                             <br />
-                                            {item.detail}
+                                            {item.trust?.kind === "confidence_given" && item.trust.subject
+                                                ? "You agreed to keep " + item.trust.subject + " private."
+                                                : item.detail}
                                             {!present && (
                                                 <small className="sheet-dim">
                                                     <br />
@@ -196,6 +198,7 @@ export function ReaderRelationships({
                                                 <CreatorSource
                                                     history={history}
                                                     source={item.trust.basis}
+                                                    context={actor.name + " · Before " + item.title}
                                                     onOpen={onOpen}
                                                 />
                                             </span>

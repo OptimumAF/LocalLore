@@ -369,7 +369,7 @@ function storyDifferences(incoming: ComparableTitle, existing: CreatorTitle, ign
 
 // This local comparison is advisory. Native export validates the proposed
 // edition's definition against the actual accepted seed before issuing a preview.
-export function editionCopyDifferences(incoming: CreatorTitle, existing: CreatorTitle) {
+export function editionCopyDifferences(incoming: ComparableTitle, existing: CreatorTitle) {
     const storyChanges = storyDifferences(incoming, existing, true);
     if (incoming.publication?.creator !== existing.publication?.creator ||
         incoming.publication?.creatorId !== existing.publication?.creatorId) storyChanges.push("creator identity");
@@ -380,9 +380,9 @@ function EditionDifferences({ incoming, existing }: { incoming: Definition; exis
     const basis = existing.publication!.edition;
     const edition = incoming.publication!.edition;
     const storyChanges = storyDifferences(incoming, existing);
+    const copyDifferences = editionCopyDifferences(incoming, existing);
     const listingChanges: string[] = [];
-    if (incoming.publication?.creator !== existing.publication?.creator ||
-        incoming.publication?.creatorId !== existing.publication?.creatorId) listingChanges.push("creator identity");
+    if (copyDifferences.includes("creator identity")) listingChanges.push("creator identity");
     if (incoming.publication?.credits !== existing.publication?.credits) listingChanges.push("credits");
     if (incoming.publication?.language !== existing.publication?.language) listingChanges.push("language");
     if (incoming.publication?.genre !== existing.publication?.genre) listingChanges.push("genre");
@@ -394,10 +394,10 @@ function EditionDifferences({ incoming, existing }: { incoming: Definition; exis
             {storyChanges.length > 0 && <p>Story or presentation differences from {editionLabel(basis)} include {storyChanges.join(", ")}.</p>}
             {listingChanges.length > 0 && <p>Listing differences from {editionLabel(basis)} include {listingChanges.join(", ")}.</p>}
             {!storyChanges.length && !listingChanges.length && <p>No differences were found in the compared title fields of {editionLabel(basis)}.</p>}
-            <p>{storyChanges.length
-                ? `Keep playing on ${editionLabel(basis)} to preserve your history. The changed story fields prevent a direct match.`
-                : "The compared story fields match. That alone cannot verify a saved campaign or permission to use this edition."} Importing the title leaves all your saves alone.</p>
-            {edition > basis && !storyChanges.length && !listingChanges.includes("creator identity") && (
+            <p>{copyDifferences.length
+                ? `Keep playing on ${editionLabel(basis)} to preserve your history. These differences prevent selecting this edition for an updated copy: ${copyDifferences.join(", ")}.`
+                : "The compared campaign fields and declared creator identity match. LocalLore still needs to verify your actual saved campaign and the selected edition. Confirm you have permission to use it."} Importing the title leaves all your saves alone.</p>
+            {edition > basis && !copyDifferences.length && (
                 <p>After adding this edition, open the older title and choose Export saved adventure to check whether an updated copy can travel to another Library.</p>
             )}
             {incoming.opening !== existing.opening && (

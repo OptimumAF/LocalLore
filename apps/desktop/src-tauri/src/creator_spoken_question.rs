@@ -2131,9 +2131,11 @@ fn sound_check(
     }).ok()?;
     let intent: Value = serde_json::from_str(&meaning).ok()?;
     if intent["kind"] != "sound" { return None; }
+    let unsourced = context.is_none();
     let detail = context.map(|s| format!("The visitor's previous words were {}.", json!(s))).unwrap_or_default();
     let sound = subject.strip_prefix("my ").map(|s| format!("your {s}")).unwrap_or_else(||subject.to_owned());
     for prompt in [
+        format!("An ordinary conversation with a friend. Tell them in everyday language you can’t hear {sound} clearly. Suggest another place to stand or a change to try. One short answer."),
         format!("You are {} in {}. Someone is testing whether you can hear {sound}. Tell them in your own words which noise wasn’t clear and suggest a small change for the next try. Be specific. One short line. No questions.", scene.speaker, scene.here),
         format!("You are {} at {}. {} {detail} A visitor asks {}. You can't make out the sound for certain. Answer the visitor directly and suggest a small adjustment to try. Mention the sound they asked about. One brief spoken line, first person.", scene.speaker, scene.here, scene.own_persona, json!(draft)),
         format!("A visitor asks {}. You are unsure. Tell them which sound you couldn't hear clearly. Speak in first person. One short sentence.", json!(draft)),
@@ -2144,9 +2146,13 @@ fn sound_check(
         }).ok()?;
         let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
         let normalized = line.to_lowercase().replace('’', "'");
+        // A question on its own supplies neither a location for the sound
+        // nor proof it occurred. Require a personal limit in that case.
+        if unsourced && !normalized.starts_with("i ") { continue; }
         if !subject.split_whitespace().any(|word| word.len() >= 3 && word != "the"
                 && normalized.contains(&word[..word.char_indices().nth(5).map_or(word.len(), |(i, _)| i)]))
             || normalized.contains("i can hear") || normalized.contains("i heard ")
+            || normalized.contains(" my ") || normalized.contains("i did hear")
             || normalized.contains("i could hear") || normalized.contains("i will ") || normalized.contains("i'll ")
             || !normalized.split(|c: char| !c.is_alphabetic() && c != '\'').any(|word|
                 word.ends_with("n't") || matches!(word, "unsure" | "unclear" | "cannot" | "not" | "hard" | "difficult" | "faint"))

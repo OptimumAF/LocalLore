@@ -1003,7 +1003,11 @@ export function App({
                     )}
                     {s.playV2 && v2 ? (
                         <div id="v2-play" tabIndex={-1}>
-                            <TurnDebugger controller={c} state={s} />
+                            <TurnDebugger
+                                controller={c}
+                                state={s}
+                                v2State={scoped === v2.get() ? scoped : null}
+                            />
                             <ModelPanel controller={c} state={s} />
                             <V2PlayPanel
                                 controller={v2}

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Controller } from "./controller";
-import type { State } from "./model";
+import { sameScope, type State } from "./model";
+import type { V2PlayState } from "./v2-play-controller";
 import { attemptKey, traceStages } from "./trace-model";
 const label = (value: string) => value.replaceAll("_", " ");
 const duration = (us: number) => `${(us / 1000).toFixed(2)} ms`;
@@ -30,10 +31,12 @@ export function TurnDebugger({
     controller: c,
     state: s,
     memoryStatus,
+    v2State,
 }: {
     controller: Controller;
     state: State;
     memoryStatus?: ReactNode;
+    v2State?: V2PlayState | null;
 }) {
     if (!s.trace.shown) return null;
     const currentState = s === c.get();
@@ -75,6 +78,48 @@ export function TurnDebugger({
             (privateLens && diagnostic.error === "Stale"),
         result = privateLens && !stale && query ? diagnostic.reply : null,
         validation = result?.status === "recorded" ? result.decision : null;
+    // Compare only the native receipt already visible in this same player lens.
+    // Candidate stages and replies from another session are not accepted history.
+    const v2Context = v2State?.context,
+        v2Candidate = v2State?.receipt,
+        v2End = v2Candidate?.events.at(-1)?.sequence,
+        v2Receipt =
+            !stale &&
+            currentState &&
+            s.playV2 &&
+            !s.play &&
+            s.view === "play" &&
+            s.observer === "player" &&
+            session &&
+            play &&
+            reply?.observer.kind === "player" &&
+            reply.head === play.revision &&
+            reply.base_revision === t.baseRevision &&
+            sameScope(reply.scope, play.scope) &&
+            selected?.outcome === "committed" &&
+            selected.identity.base_revision === t.baseRevision &&
+            selected.identity.observer === play.player.observer &&
+            sameScope(selected.identity.scope, play.scope) &&
+            sameScope(session.scope, play.scope) &&
+            v2Context?.view === "play" &&
+            v2Context.observer.kind === "player" &&
+            v2Context.session === session.id &&
+            v2Context.player === play.player.observer &&
+            v2Context.revision === play.revision &&
+            sameScope(v2Context.scope, play.scope) &&
+            v2State?.snapshot &&
+            sameScope(v2State.snapshot.scope, play.scope) &&
+            v2State.snapshot.revision === play.revision &&
+            v2State.snapshot.player.observer === play.player.observer &&
+            v2Candidate &&
+            sameScope(v2Candidate.request.scope, play.scope) &&
+            v2Candidate.request.turn === selected.identity.turn &&
+            v2Candidate.request.expected_revision === selected.identity.base_revision &&
+            v2End !== undefined &&
+            v2End > selected.identity.base_revision &&
+            v2End <= play.revision
+                ? v2Candidate
+                : null;
     const lens = !currentState
         ? "Unavailable"
         : s.view === "play"
@@ -309,9 +354,9 @@ export function TurnDebugger({
                 </p>
                 {s.playV2 && (
                     <p>
-                        Canonical receipt comparison and legacy inspection are
-                        unavailable through this metadata debugger for this
-                        timeline.
+                        Receipt comparison is limited to a retained native receipt
+                        in the original player view. Legacy inspection is
+                        unavailable for this timeline.
                     </p>
                 )}
             </section>
@@ -464,6 +509,36 @@ export function TurnDebugger({
                                     can use the same turn ID. Select a committed
                                     attempt to check for a matching receipt.
                                 </p>
+                            ) : v2Receipt ? (
+                                <div>
+                                    <h3>Separate accepted evidence</h3>
+                                    <p>
+                                        Matching native receipt at r
+                                        {v2Receipt.events.at(-1)?.sequence}.{" "}
+                                        {v2Receipt.events.length} accepted event(s).
+                                        Narration is display text, separate from
+                                        canonical effects.
+                                    </p>
+                                    <p>{v2Receipt.narration}</p>
+                                    <details>
+                                        <summary>Accepted proposal and events</summary>
+                                        <pre>
+                                            {JSON.stringify(
+                                                {
+                                                    proposal: v2Receipt.proposal,
+                                                    events: v2Receipt.events,
+                                                },
+                                                null,
+                                                2,
+                                            )}
+                                        </pre>
+                                    </details>
+                                    <p>
+                                        Use Inspect accepted turn changes in the
+                                        native receipt panel to view the permitted
+                                        state diff.
+                                    </p>
+                                </div>
                             ) : receipt ? (
                                 <div>
                                     <h3>Separate accepted evidence</h3>

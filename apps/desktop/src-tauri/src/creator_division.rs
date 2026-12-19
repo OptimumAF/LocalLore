@@ -183,7 +183,15 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
     let player = offered_part(action)
         .or_else(|| action.strip_prefix("I "))
         .or_else(|| action.strip_prefix("i "))?;
-    Some((exact(draft, request)?, exact(draft, player)?))
+    // When the question supplies both roles, the preceding action
+    // is a demonstration, not the player's part of the proposed work.
+    // Preserve that evidence separately on the original turn.
+    let (request, player) = if let Some(at) = request.to_ascii_lowercase().find(" while i ") {
+        (&request[..at], &request[at + " while i ".len()..])
+    } else {
+        (request, player)
+    };
+    Some((exact(draft, request.trim())?, exact(draft, player.trim())?))
 }
 
 /// A prospective addressed question and the player's own following commitment

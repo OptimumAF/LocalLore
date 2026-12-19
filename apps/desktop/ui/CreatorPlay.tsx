@@ -647,12 +647,16 @@ function CharacterDetails({
         const people = report.listeners.map(nameOf).filter(Boolean);
         return people.length ? "Shared with " + people.join(", ") : "Firsthand account";
     };
+    // A repeated private recollection of one demonstration needs a
+    // single entry here. Every exchange is still available in Timeline.
+    const recalled = new Set<string>();
     const records = (history?.exchanges ?? []).slice().reverse().filter(
         (exchange) => !exchange.arrival,
     ).flatMap(({ id, originalScope, creator, actor: addressed, listenerIds }) =>
         (creator?.gameplay ?? [])
             .filter(
-                ({ kind }) =>
+                ({ kind, testimony }) =>
+                    !!testimony ||
                     kind === "performed" ||
                     kind === "entrusted" ||
                     kind === "returned" ||
@@ -664,11 +668,24 @@ function CharacterDetails({
             .filter(({ testimony }) => testimony
                 ? testimony.observer === actor.id || testimony.listeners.includes(actor.id)
                 : addressed.id === actor.id || listenerIds?.includes(actor.id))
+            .filter(({ kind, testimony, agreement }) => {
+                if (kind !== "lead" || !testimony || agreement == null) return true;
+                const key = JSON.stringify([originalScope, agreement, testimony.observer,
+                    testimony.listeners, testimony.evidence]);
+                if (recalled.has(key)) return false;
+                recalled.add(key);
+                return true;
+            })
             .map(({ kind, title, detail, source, testimony }, index) => ({
                 key: `${id}-${source}-${index}`,
-                shared: kind === "shared",
+                // A private recollection is recorded as a lead. A refusal
+                // to demonstrate can include testimony too. Neither made
+                // the people hearing the report witnesses of the original.
+                shared: !!testimony || kind === "shared",
                 account: testimony ? accountLabel(testimony) : undefined,
-                text: detail || title,
+                text: testimony && (testimony.observer !== actor.id || kind === "lead")
+                    ? `“${testimony.evidence}”`
+                    : detail || title,
                 source,
                 originalScope,
             })),

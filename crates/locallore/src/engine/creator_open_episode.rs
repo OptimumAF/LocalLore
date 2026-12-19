@@ -748,6 +748,20 @@ impl Engine {
         })
     }
 
+    /// A question about one's part asks for an earlier offer, not
+    /// permission, an assignment or proof the work was performed.
+    pub fn part_question(draft: &str) -> bool {
+        let Some(query) = draft.trim().strip_suffix('?') else {return false};
+        if query.contains(['?', '.', '!', ';', '\n']) {return false;}
+        let q = words(query).collect::<Vec<_>>();
+        q.iter().any(|w| matches!(w.as_str(), "which" | "what"))
+            && q.windows(2).any(|w| w == ["was", "i"] || w == ["was", "my"] || w == ["was","mine"]
+                || w == ["did", "i"])
+            && (q.iter().any(|w| matches!(w.as_str(),"part" | "role" | "share"))
+                || q.windows(2).any(|w| w == ["going","to"] || w == ["offer","to"]))
+            && !q.iter().any(|w| matches!(w.as_str(),"actually" | "finish" | "perform" | "complete"))
+    }
+
     /// Limit word recall to a question about the player's own decision.
     /// A request for permission or to decide now has no historical source.
     pub fn declaration_question(draft: &str) -> Option<[String; 2]> {
@@ -778,7 +792,9 @@ impl Engine {
         draft: &str,
     ) -> Option<(u64, String)> {
         if !audience.contains(speaker) { return None; }
-        let address = Self::declaration_question(draft)?;
+        let role = Self::part_question(draft);
+        let address = Self::declaration_question(draft);
+        if !role && address.is_none() {return None;}
         for receipt in self.receipts().iter().rev().take(24) {
             for event in receipt.events() {
                 let Effect::Said(said) = event.outcome() else { continue; };
@@ -787,6 +803,19 @@ impl Engine {
                 {
                     continue;
                 }
+                if role {
+                    let Some((part, _)) = Self::proposed_parts(&said.text) else {continue};
+                    if part.len() > 155 || part.contains(['“', '”', '"']) {continue;}
+                    // A quoted offer must come from a verified proposal, not
+                    // another character, an unaccepted interpretation or a report.
+                    if receipt.events().iter().any(|e| audience.is_subset(e.witnesses())
+                        && matches!(e.outcome(), Effect::CreatorDialogue(fx) if fx.gameplay.iter()
+                            .any(|g| g.title == "Proposed gesture"))) {
+                        return Some((said.source, part.to_owned()));
+                    }
+                    continue;
+                }
+                let address = address.as_ref()?.as_slice();
                 let clause = said.text.split_inclusive(['.', '!', '?', ';', '\n']).next()?.trim();
                 if clause.ends_with('?') || clause.len() > 155 || clause.contains(['“', '”', '"']) {
                     continue;

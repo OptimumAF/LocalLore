@@ -1112,7 +1112,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial) {
                     let recall = attempt.generate(Generation {
                         role: Role::Director,
-                        prompt: format!("Question: {}. Does this earlier statement by the same player answer it? {}. Choose yes if these words identify the player’s own choice or proposed role.", json!(draft), json!(quote)),
+                        prompt: if locallore::engine::Engine::part_question(&draft) {
+                            format!("Earlier in a shared plan the visitor offered: {}. Now that same visitor asks: {}. Are they asking to be reminded of the part they offered to play? Yes if they want their proposed role. No for a different subject or proof an event already happened.", json!(quote), json!(draft))
+                        } else {
+                            format!("Question: {}. Does this earlier statement by the same player answer it? {}. Choose yes only if the player gave a choice.", json!(draft), json!(quote))
+                        },
                         schema: Some(json!({"type":"object","additionalProperties":false,
                             "properties":{"answer":{"enum":["yes","no"]}},"required":["answer"]})),
                         max_tokens: 14,

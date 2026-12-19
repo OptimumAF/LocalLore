@@ -751,15 +751,40 @@ impl Engine {
     /// A question about one's part asks for an earlier offer, not
     /// permission, an assignment or proof the work was performed.
     pub fn part_question(draft: &str) -> bool {
-        let Some(query) = draft.trim().strip_suffix('?') else {return false};
-        if query.contains(['?', '.', '!', ';', '\n']) {return false;}
+        let Some(query) = draft.trim().strip_suffix('?') else {
+            return false;
+        };
+        if query.contains(['?', '.', '!', ';', '\n']) {
+            return false;
+        }
         let q = words(query).collect::<Vec<_>>();
         q.iter().any(|w| matches!(w.as_str(), "which" | "what"))
-            && q.windows(2).any(|w| w == ["was", "i"] || w == ["was", "my"] || w == ["was","mine"]
-                || w == ["did", "i"])
-            && (q.iter().any(|w| matches!(w.as_str(),"part" | "role" | "share"))
-                || q.windows(2).any(|w| w == ["going","to"] || w == ["offer","to"]))
-            && !q.iter().any(|w| matches!(w.as_str(),"actually" | "finish" | "perform" | "complete"))
+            && q.windows(2).any(|w| {
+                w == ["was", "i"]
+                    || w == ["was", "my"]
+                    || w == ["was", "mine"]
+                    || w == ["did", "i"]
+                        && q.iter()
+                            .any(|s| matches!(s.as_str(), "offer" | "propose" | "suggest"))
+            })
+            && (q
+                .iter()
+                .any(|w| matches!(w.as_str(), "part" | "role" | "share"))
+                || q.windows(2)
+                    .any(|w| w == ["going", "to"] || w == ["offer", "to"]))
+            && !q.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "actually"
+                        | "finish"
+                        | "perform"
+                        | "complete"
+                        | "yesterday"
+                        | "last"
+                        | "choose"
+                        | "pick"
+                )
+            })
     }
 
     /// Limit word recall to a question about the player's own decision.

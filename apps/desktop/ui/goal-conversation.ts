@@ -49,14 +49,14 @@ function words(text: string): string {
     );
 }
 
-// An if-clause can describe a deed without asking the player to do it.
-function asksConditionalQuestion(text: string): boolean {
+// A condition or future activity can frame a question without performing it.
+function asksContextualQuestion(text: string): boolean {
     const utterance = text
         .trim()
         .replace(name, "")
         .replace(/^[\s,:“"]+/, "");
     return (
-        /^if\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
+        /^(?:if|before)\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
     );
 }
 
@@ -84,7 +84,7 @@ export function resolveDiscussionQuestion(
 ): ConversationTurn | null {
     const question =
         addressedQuestionAfterPlan(text) ??
-        (asksConditionalQuestion(text) ? text : undefined);
+        (asksContextualQuestion(text) ? text : undefined);
     return question
         ? resolveGoalConversation(text, play, people, "dialogue", question)
         : null;

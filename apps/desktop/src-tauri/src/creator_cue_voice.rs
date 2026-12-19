@@ -438,6 +438,9 @@ fn react_to_move(
             .map(|w| w.trim_end_matches('s').to_owned())
             .collect::<Vec<_>>()
     };
+    // A joint suggestion can follow a movement. The movement is already
+    // narrated in the stage line. Answer the decision rather than inviting
+    // the speaker to guess why the visitor made the gesture.
     let earlier = prior.filter(|_| practical).unwrap_or("");
     let anchors = words(&format!("{motion} {stage} {earlier} {question}"));
     let movement = words(motion);
@@ -483,7 +486,47 @@ fn react_to_move(
                 || (question.contains("next") && lower.starts_with("i'd")))
     };
     let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
-    let line = if practical && !earlier.is_empty() {
+    let plan = (question.ends_with('?') && !choice && earlier.is_empty()).then(|| {
+        let subject = words(question);
+        if subject.is_empty() {
+            return None;
+        }
+        let intent = generate(Generation {
+            role: Role::Director,
+            prompt: format!("Classify the question: {} Answer new if the speaker suggests a plan or asks how to proceed, past if they ask what happened earlier, other for meaning or appearance.", json!(question)),
+            schema: Some(json!({
+                "type":"object","properties":{"kind":{"enum":["new","past","other"]}},
+                "required":["kind"],"additionalProperties":false
+            })),
+            max_tokens: 15,
+        }).ok()?;
+        if serde_json::from_str::<Value>(&intent).ok()?["kind"] != "new" {
+            return None;
+        }
+        let reaction = format!(
+            "You are {speaker} at {room}. You watch your friend {}. They ask you: {} Give them one practical suggestion for their idea using what is here. Reply directly in under 18 words.",
+            motion.replace("your ", "their "), json!(question)
+        );
+        let alternative = format!(
+            "A friend asks: {} You have just seen them {}. Tell them one change you would suggest or what you would be concerned about. One brief spoken sentence.",
+            json!(question), motion.replace("your ", "their ")
+        );
+        let method = format!(
+            "A colleague asks {} How would you do it? Give one specific way of putting their suggestion into practice. Use one short sentence.",
+            json!(question)
+        );
+        [reaction, method, alternative].into_iter().find_map(|prompt| {
+            speak("suggestion", prompt, generate).filter(|s| {
+                let terms = words(s);
+                relevant(s) && !super::spoken_question::echoes_player(question, s)
+                    && terms.iter().any(|word| subject.contains(word))
+                    && terms.iter().any(|word| !subject.contains(word))
+            })
+        })
+    }).flatten();
+    let line = if plan.is_some() {
+        plan
+    } else if practical && !earlier.is_empty() {
         // Use the prior demonstration visible to this audience. A proposal
         // for a comparison is neither a finding nor another performed move.
         let prompt = format!(

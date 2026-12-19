@@ -291,8 +291,9 @@ impl Engine {
         let helper = input.get(prefix.len()..split)?.trim();
         let player = input.get(split + " while i ".len()..)?.trim();
         let short = |role: &str| role.chars().count() >= 3 && role.chars().all(char::is_alphabetic);
-        if !short(helper) && !short(player)
-            || helper.is_empty() || player.is_empty() || lower.contains(['.', ';', '?', '!', '\n', '"', '“', '”'])
+        if (!short(helper) && !short(player))
+            || [helper, player].iter().any(|role| !short(role) && role.split_whitespace().count() < 2)
+            || lower.matches(" while i ").count() != 1 || lower.contains("n't") || lower.contains("n’t") || lower.contains(['.', ';', '?', '!', '\n', '"', '“', '”'])
             || words(input).any(|word| matches!(word.as_str(),
                 "not" | "never" | "unless" | "if" | "was" | "did" | "were" | "had" | "instead" | "without"))
         {

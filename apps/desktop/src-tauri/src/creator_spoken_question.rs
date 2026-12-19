@@ -1871,6 +1871,29 @@ pub(super) fn answer_hypothetical(
             }
         }
     }
+    if pair.is_none() {
+        if let Some((helper, player)) = lower.strip_prefix("what if you ")
+            .and_then(|s| s.split_once(" while i "))
+        {
+            // Discussion has no work proposal on the wire. Keep the roles
+            // visible without assuming a commitment or the trial's result.
+            let prompt = format!("I {player}, you {helper}. If we did this, how could we tell if our results match? Give one short suggestion in first person.");
+            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
+                .filter(|s| {
+                    let terms = super::named_parties::tokens(s);
+                    terms.iter().any(|w| matches!(w.as_str(), "might" | "could" | "would"))
+                        && !s.contains("I'll") && !s.contains("I will")
+                        && scene.unsupported_object(draft, s).is_none()
+                })
+            {
+                let wire = json!({"act":"respond","original":draft,"line":line});
+                let text = format!("Open scene: {wire}");
+                if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                    return Some((text, "Consider what might happen"));
+                }
+            }
+        }
+    }
     let consultation = if pair.is_some() {
         // A question about a specific consequence needs its own reply.
         None

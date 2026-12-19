@@ -535,12 +535,13 @@ fn surroundings(
     // A past action is not part of a room description. Only use a
     // movement that everyone in the conversation actually witnessed.
     if words.windows(2).any(|w| w == ["see", "me"]) {
-        let direct = words.iter().filter(|w| w.as_str() != "actually")
-            .map(String::as_str).eq(["what", "did", "you", "see", "me", "do"]);
-        if direct {
+        let bare = words.iter().map(String::as_str)
+            .filter(|word| !matches!(*word, "actually" | "just" | "exactly"))
+            .collect::<Vec<_>>();
+        if bare == ["what", "did", "you", "see", "me", "do"] {
             let (_, motion) = scene.shared_demonstrations.first()?;
-            let query = words.iter().filter(|w| w.as_str() != "actually")
-                .cloned().collect::<Vec<_>>().join(" ");
+            let mut query = bare.join(" ");
+            query[..1].make_ascii_uppercase();
             return super::free_voice::firsthand(&scene.speaker, draft, motion, generate)
                 .or_else(|| super::free_voice::firsthand(&scene.speaker, &format!("{query}?"), motion, generate));
         }

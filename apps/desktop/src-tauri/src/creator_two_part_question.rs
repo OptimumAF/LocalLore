@@ -158,14 +158,15 @@ pub(super) fn rehearse(
     let known = observation_topic(evidence);
     if !known.iter().any(|w| related(w)) { return None; }
     for prompt in [
-        format!("You are {speaker}. Your own evidence is {}. You want to ask {} about {}. What do YOU want to learn from them about that subject? Write your exact proposed question as if speaking to them directly. Use the subject in the question. Stick to the facts you have.",json!(evidence),json!(recipient),json!(topic)),
+        format!("You are {speaker}. What you know: {}. What would you ask {} about {}? Return one direct question for them, phrased as if speaking to them. Ask about something you can see. Let them give it meaning.",json!(evidence),json!(recipient),json!(topic)),
         format!("Here is what you can see: {}. Ask {} a short question about {} using one visible detail. Speak directly to them as you. Let them tell you what it means.",json!(evidence),json!(recipient),json!(topic)),
     ] {
         let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:75,
-            schema:Some(json!({"type":"object","properties":{"ask":{"type":"string",
-                "pattern":r"^[A-Z][^.!?\n]{9,112}\?$"}},"required":["ask"],"additionalProperties":false}))}).ok()?;
-        let v: Value = serde_json::from_str(&raw).ok()?;
-        let ask = v["ask"].as_str()?.trim();
+            schema:Some(json!({"type":"object","properties":{"question":{"type":"string",
+                "pattern":r"^[A-Z][^.!?\n]{9,112}\?$"}},"required":["question"],"additionalProperties":false}))}).ok()?;
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else {continue};
+        let Some(ask) = v["question"].as_str().map(str::trim) else {continue};
+        if !ask.ends_with('?') || ask[..ask.len()-1].contains(['.','?','!','\n']) { continue; }
         let words = observation_topic(ask);
         if ask.chars().count() < 112 && supported_possessions(ask, evidence)
             && words.iter().any(|w| related(w) || known.contains(w))

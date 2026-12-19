@@ -1114,6 +1114,18 @@ pub(super) fn discuss_terms(
         if !scene.previous_consultation || question.split_whitespace().count() > 12 {
             return None;
         }
+        // Give the player a clean change of subject. Route unrelated and
+        // factual questions back through the normal evidence paths.
+        let topic = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("Identify what the question {} asks about. Is it a fact about the world, a new topic, or the possible arrangement {}? Return topic as fact, different or arrangement.", json!(draft),json!(proposal)),
+            schema: Some(json!({"type":"object","properties":{"topic":{"enum":["fact","different","arrangement"]}},
+                "required":["topic"],"additionalProperties":false})),
+            max_tokens: 18,
+        }).ok()?;
+        if serde_json::from_str::<Value>(&topic).ok()?["topic"] != "arrangement" {
+            return None;
+        }
         let focus = proposal.split_once(',')
             .filter(|(part, _)| part.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("if i ")))
             .map_or(proposal.as_str(), |(_, request)| request.trim());

@@ -2,6 +2,7 @@ import {
     decodeCuratedCatalog,
     decodeCuratedStatus,
     decodeCuratedEvidence,
+    pendingCuratedClient,
 } from "./evaluation-model";
 import type {
     CuratedCatalog,
@@ -379,22 +380,17 @@ export class EvaluationController {
         const epoch = this.epoch;
         try {
             const catalog = decodeCuratedCatalog(await this.curated("catalog"));
-            if (epoch === this.epoch) {
-                this.patch({ curatedCatalog: catalog, curatedError: null });
-                if (
-                    epoch === this.epoch &&
-                    !this.state.pendingClient &&
-                    typeof localStorage !== "undefined"
-                ) {
-                    try {
-                        const id = localStorage.getItem(
-                            "locallore.curated.pending.v1",
-                        );
-                        if (id && /^[a-f0-9-]{36}$/.test(id))
-                            this.patch({ pendingClient: id });
-                    } catch {}
-                }
+            if (epoch !== this.epoch) return;
+            let pendingClient = this.state.pendingClient;
+            try {
+                pendingClient ??= pendingCuratedClient(
+                    localStorage.getItem("locallore.curated.pending.v1"),
+                );
+            } catch {
+                // The current session can still recover without browser storage.
             }
+            // Do not briefly offer a new start before restoring the pending ID.
+            this.patch({ curatedCatalog: catalog, curatedError: null, pendingClient });
         } catch (error) {
             if (epoch === this.epoch) this.curatedFailure(error);
         }
@@ -406,6 +402,8 @@ export class EvaluationController {
     ) {
         if (!this.canReadCurated() || this.state.busy || this.state.curatedBusy)
             return;
+        // Starting, including a rerun, would replace the only recovery ID.
+        if (action === "start" && this.state.pendingClient) return;
         const epoch = ++this.epoch;
         this.evidenceEpoch++;
         this.patch({
@@ -473,7 +471,22 @@ export class EvaluationController {
                 );
             }
         } catch (error) {
-            if (epoch === this.epoch) this.curatedFailure(error);
+            if (epoch !== this.epoch) return;
+            // Only a negative lookup of this request in the retained library
+            // can retire an unacknowledged start. A failed poll is inconclusive.
+            if (
+                action === "lookup" &&
+                this.state.pendingClient === query.clientId &&
+                !this.state.curatedStatus &&
+                this.errorCode(error) === "UnknownEvaluationRun"
+            ) {
+                this.persistRecovery(null);
+                this.patch({
+                    pendingClient: null,
+                    curatedBusy: false,
+                    curatedError: "UnknownEvaluationRun",
+                });
+            } else this.curatedFailure(error);
         }
     }
     curatedStart(

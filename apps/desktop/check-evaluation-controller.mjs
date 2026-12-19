@@ -479,6 +479,12 @@ await cu.curatedShow();
 await cu.curatedStart("scripted");
 assert.equal(cu.get().pendingClient, originalClient);
 assert.equal(cu.get().curatedError, "EvaluationIo");
+const offeredOnce = curatedCalls.length;
+const pendingId = originalClient;
+await cu.curatedStart("scripted", null, "one");
+await cu.curatedStart("scripted", "spent-potion");
+assert.equal(curatedCalls.length, offeredOnce);
+assert.equal(cu.get().pendingClient, pendingId);
 await cu.curatedRecover();
 assert.equal(cu.get().curatedStatus.client_id, originalClient);
 assert.equal(cu.get().pendingClient, null);
@@ -586,6 +592,7 @@ const ownership = new EvaluationController(async (name, { action, query }) => {
         assert.equal(action, "lookup");
         return { ...curatedStatus, client_id: foreignRun };
     }
+    if (bindMode === "missing-request") throw Error("UnknownEvaluationRun");
     if (bindMode === "correct-lookup") {
         assert.equal(action, "lookup");
         return { ...curatedStatus, client_id: query.clientId };
@@ -660,6 +667,16 @@ await ownership.curatedOpen(id);
 await ownership.curatedResume();
 assert.equal(ownership.get().curatedStatus.run_id, id);
 assert.equal(ownership.get().curatedStatus.run_token, foreignRun);
+bindMode = "wrong-start-client";
+await ownership.curatedStart("scripted");
+const unconfirmed = ownership.get().pendingClient;
+assert.ok(unconfirmed);
+bindMode = "missing-request";
+await ownership.curatedOpen(id);
+assert.equal(ownership.get().pendingClient, unconfirmed);
+await ownership.curatedRecover();
+assert.equal(ownership.get().curatedError, "UnknownEvaluationRun");
+assert.equal(ownership.get().pendingClient, null);
 
 const curatedPollEntered = deferred(),
     curatedPoll = deferred(),

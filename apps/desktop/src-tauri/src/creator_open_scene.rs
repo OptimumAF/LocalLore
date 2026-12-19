@@ -427,6 +427,42 @@ const PURPOSE_PREFIXES: &[&str] = &[
     "i’d like to ",
 ];
 
+// A second reading can distinguish the deed in front of the speaker
+// from a longer-term change of plan. It can only remove an inferred
+// objective. The engine still owns the effects and the original text.
+fn present_action(
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let sentence = draft.trim().trim_end_matches(['.', '!']);
+    let (actor, action) = sentence.split_once(char::is_whitespace)?;
+    if !actor.eq_ignore_ascii_case("i")
+        || sentence.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
+        || action.split_whitespace().any(|word| matches!(word.to_ascii_lowercase().as_str(),
+            "could" | "might" | "would" | "will" | "want" | "plan" | "intend" | "need"
+            | "if" | "unless" | "don't" | "don’t" | "never" | "not" | "you" | "your"))
+    {
+        return None;
+    }
+    let prompt = format!("Choose the meaning of this line in a story. Is the writer describing their physical action at this moment (doing), choosing a continuing objective (goal), or thinking about an option (idea)? {}", json!(draft));
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt,
+        schema: Some(json!({"type":"object","properties":{"answer":{"enum":["doing","goal","idea"]}},
+            "required":["answer"],"additionalProperties":false})),
+        max_tokens: 40,
+    }).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "doing" {
+        return None;
+    }
+    Some(action.split_whitespace().map(|w| match w {
+        "my" => "your",
+        "me" => "you",
+        "myself" => "yourself",
+        other => other,
+    }).collect::<Vec<_>>().join(" "))
+}
+
 fn personal_purpose(draft: &str) -> Option<&str> {
     let text = draft.to_ascii_lowercase();
     for &prefix in PURPOSE_PREFIXES {
@@ -1231,8 +1267,12 @@ pub(super) fn propose(
         ""
     };
     let stated = WayfindingScene::stated_outcome(draft);
+    let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
+        && !performs_display && !scene.agreed_player_attempt
+        && proposed.purpose.trim().trim_end_matches(['.', '!']) == draft.trim().trim_end_matches(['.', '!']))
+        .then(|| present_action(draft, &mut generate)).flatten();
     let purpose =
-        if stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
+        if movement.is_some() || stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
             ""
         } else {
             explicit.unwrap_or_else(|| {
@@ -1354,6 +1394,8 @@ pub(super) fn propose(
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
+        } else if let Some(action) = &movement {
+            format!("I saw you {action}. You're curious about that movement. Ask them a short question about it. Address them as you.")
         } else {
             let prior = acknowledgment.as_ref().map_or_else(String::new, |line| {
                 format!(" Earlier shared exchange: {}.{recall}", json!(line))
@@ -1363,7 +1405,11 @@ pub(super) fn propose(
         let result = generate(Generation {
             role: Role::Narrator,
             prompt: request,
-            schema: Some(schema.clone()),
+            schema: Some(if pass > 0 && movement.is_some() {
+                json!({"type":"object","properties":{"reply":{"type":"string",
+                    "pattern":r"^(I (see|notice|can see|noticed|like) (a|the|your)|Your|That) [^.!?*:\n]{10,102}[.]$"}},
+                    "required":["reply"],"additionalProperties":false})
+            } else { schema.clone() }),
             max_tokens: 78,
         })
         .ok()?;

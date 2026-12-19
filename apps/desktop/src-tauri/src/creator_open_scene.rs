@@ -1094,36 +1094,45 @@ pub(super) fn discuss_terms(
     if question.contains(['.', '?', '!', ';', '\n']) {
         return None;
     }
-    let prior = if initial {
+    let who = question.to_lowercase().starts_with("who ");
+    let prompts = if initial {
         let lower = question.to_lowercase();
         if !lower.split_whitespace().any(|word| word == "if") {
             return None;
         }
-        String::new()
+        let (premise, request) = draft.split_once(',')
+            .filter(|_| lower.starts_with("if i "))
+            .map(|(part, rest)| (format!("The visitor proposes to {}. ", part[5..].trim()), rest.trim()))
+            .unwrap_or((String::new(), draft));
+        [
+            format!("You are {}. {}. {premise}They ask: {}. Say whether you would be willing to try this and why. One brief answer, as a suggestion. Keep the choice open for everyone.",scene.speaker,scene.own_persona,json!(request)),
+            format!("You are {}. {}. Answer in character. Visitor: {}. Say what you would prefer and why in one sentence. Keep their part separate from yours. Refer to the visitor as you. No narration.",scene.speaker,scene.own_persona,json!(draft)),
+        ]
     } else {
-        // Both halves must have been heard by everyone present.
         let proposal = scene.shared_cue_context.first()?;
         let reply = scene.shared_previous_reply.as_ref()?;
         if !scene.previous_consultation || question.split_whitespace().count() > 12 {
             return None;
         }
-        format!("They asked {} and you answered {}. Use this only if relevant.",json!(proposal),json!(reply))
+        let aim = if who { "Say who you would choose from the proposal and why, without committing them." }
+            else { "Explain one detail of your idea without deciding for anyone else." };
+        [
+            format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft)),
+            format!("Discuss a suggestion: {proposal} The visitor wants to know: {draft} Offer one specific recommendation. You previously said {}. Make a NEW point. One sentence.",json!(reply)),
+        ]
     };
-    let mut prompt = format!(
-        "You are {}. {} {} A visitor asks you {}. Answer their question with your opinion about the arrangement. Say who you would trust with which part, raise a concern or suggest different terms. Nobody has agreed or acted. Speak for yourself only in one brief first-person line.",
-        scene.speaker, scene.own_persona, prior, json!(draft));
-    for _ in 0..2 {
+    for prompt in prompts {
         let raw = generate(Generation {
-            role: Role::Narrator, prompt: prompt.clone(), max_tokens: 94,
+            role: Role::Narrator, prompt, max_tokens: 94,
             schema: Some(json!({"type":"object","properties":{"reply":{"type":"string"}},
                 "required":["reply"],"additionalProperties":false})),
         }).ok()?;
         if let Some(line) = spoken_line(&raw, draft, scene)
-            .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!']))
+            .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!'])
+                && !scene.shared_previous_reply.as_ref().is_some_and(|p| p.contains(s)))
         {
             return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
         }
-        prompt = format!("Write the first-person dialogue of {} alone. {prior} Player says {}. Answer with your own view or counteroffer. What would you be willing to try? No repetition or narration.",scene.speaker,json!(draft));
     }
     None
 }

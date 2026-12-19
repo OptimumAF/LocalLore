@@ -113,6 +113,32 @@ class StoryDeletionShellTest {
         assertTrue(second.state.value.stories.isEmpty())
         assertEquals(0, fresh.mutations)
     }
+    @Test fun lostAcknowledgementAndFailedRefreshHideStoryUntilReconciliation() = runTest(dispatcher) {
+        val stories = Stories().apply { refreshFailure = WorkspaceFailure("Full") }
+        val model = ShellViewModel(stories, deletionGateway = Deletes(stories)).also { owners.put("lost", it) }
+        advanceUntilIdle()
+        val before = PlayDraftScope(original.story, original.branch)
+        model.openDeletion(); advanceUntilIdle()
+        val controller = checkNotNull(model.deletionController)
+        controller.confirm(checkNotNull(controller.state.value.prepared)); advanceUntilIdle()
+        assertTrue(stories.empty)
+        assertNull(controller.state.value.deleted)
+        controller.dismiss(); advanceUntilIdle()
+        val failed = model.state.value
+        assertTrue(failed.recoveryRequired)
+        assertNull(failed.selectedStory)
+        assertTrue(failed.stories.isEmpty() && failed.awaitingDraftScope)
+        assertNull(navigationHintToSave(before, failed))
+        assertTrue(failed.notice.orEmpty().contains("Free storage space"))
+        assertFalse(failed.notice.orEmpty().contains("retained"))
+        assertFalse(failed.notice.orEmpty().contains("Deletion completed"))
+        stories.refreshFailure = null
+        model.recover(failed); advanceUntilIdle()
+        assertFalse(model.state.value.recoveryRequired || model.state.value.awaitingDraftScope)
+        assertTrue(model.state.value.stories.isEmpty())
+        assertEquals(2, stories.reconciles)
+        assertEquals(0, stories.mutations)
+    }
     @Test fun disposedOwnerClosesGatewayAndRetainedCallbacksCannotReopen() = runTest(dispatcher) {
         val stories = Stories(); val deletes = Deletes(stories)
         val model = ShellViewModel(stories, deletionGateway = deletes).also { owners.put("delete", it) }

@@ -3,6 +3,7 @@ package org.locallore.app
 
 enum class DemoAction { GIVE_POTION, TRY_ABILITY }
 enum class DemoMode { ACCEPTED, MALFORMED, REJECTED, DELAYED, FAILED }
+enum class DeletionRefresh { CONFIRMED, UNCONFIRMED }
 /** The player's addressees, distinct from the actual witnesses on each source event. */
 data class MessageAddress(val audience: String, val requestedSpeaker: String?)
 data class SceneMessage(
@@ -61,11 +62,14 @@ data class ShellState(
     /** Process-local response identity for UI cancellation; never serialized or gameplay authority. */
     internal val responseOwner: Any? = null,
     val localRestartRequired: Boolean = false,
-    /** Deletion was acknowledged. No cached selection is safe until the next Library read. */
-    internal val deletionRefreshPending: Boolean = false,
+    /** A deletion was attempted. No cached selection is safe until the next Library read. */
+    internal val deletionRefresh: DeletionRefresh? = null,
 ) {
+    internal val deletionRefreshPending: Boolean get() = deletionRefresh != null
+
     internal val awaitingDraftScope: Boolean
-        get() = persistent && selectedStory == null && !deletionRefreshPending && (busy || recoveryRequired)
+        get() = persistent && selectedStory == null && deletionRefresh != DeletionRefresh.CONFIRMED &&
+            (busy || recoveryRequired)
 }
 
 sealed interface DemoResult {

@@ -236,7 +236,7 @@ class ShellViewModel internal constructor(
             deleted != null -> "Timeline removed. Showing the retained saved history."
             else -> "Saved timelines refreshed from local storage."
         }
-        refreshAfterDeletion(deleted != null, notice)
+        refreshAfterDeletion(deleted != null, uncertain, notice)
     }
 
     fun openDeletion(rendered: ShellState = mutable.value) {
@@ -252,18 +252,23 @@ class ShellViewModel internal constructor(
         publish(before.copy(deletionActive = true))
         controller.open(root)
     }
-    private fun deletionClosed(deleted: StoryDeleted?) {
+    private fun deletionClosed(deleted: StoryDeleted?, uncertain: Boolean) {
         if (disposed) return
-        refreshAfterDeletion(deleted != null,
-            if (deleted == null) "Saved-story library refreshed." else "Story and all its timelines deleted.")
+        val notice = when {
+            uncertain -> "Deletion could not be confirmed. Check the refreshed library before trying again."
+            deleted != null -> "Story and all its timelines deleted."
+            else -> "Saved-story library refreshed."
+        }
+        refreshAfterDeletion(deleted != null, uncertain, notice)
     }
 
-    private fun refreshAfterDeletion(confirmed: Boolean, notice: String) {
+    private fun refreshAfterDeletion(confirmed: Boolean, uncertain: Boolean, notice: String) {
         val before = mutable.value
-        if (confirmed) {
-            // Drop the deleted projection and editor scope before I/O. The survivor list,
-            // including retained descendants, must come from the authoritative refresh.
-            publish(ShellState(busy = true, persistent = true, deletionRefreshPending = true,
+        if (confirmed || uncertain) {
+            // Losing the acknowledgment can happen after commit. Clear cached history
+            // before I/O. Only an authoritative refresh may reveal a surviving scope.
+            publish(ShellState(busy = true, persistent = true,
+                deletionRefresh = if (confirmed) DeletionRefresh.CONFIRMED else DeletionRefresh.UNCONFIRMED,
                 mode = before.mode, potionOwner = "", storageLocation = before.storageLocation,
                 schemaVersion = before.schemaVersion, databaseSchemaVersion = before.databaseSchemaVersion))
             navigationUpdates?.trySend(null)
@@ -382,7 +387,7 @@ class ShellViewModel internal constructor(
             playerProfile = saved.playerProfile?.detachedCopy(),
             textProvider = saved.textProvider,
             recoveryRequired = false, checkingCancellation = false, localRestartRequired = false,
-            deletionRefreshPending = false,
+            deletionRefresh = null,
             notice = if (saved.selectionRestoreUnavailable)
                 "Previously selected timeline is unavailable. Review the library before sending." else notice,
         )
@@ -813,7 +818,13 @@ class ShellViewModel internal constructor(
 private fun ShellState.savedRecoveryFailure(failure: Exception, fallback: String): ShellState {
     val restart = failure is LocalInferenceUncertain
     val notice = when {
-        deletionRefreshPending -> when {
+        deletionRefresh == DeletionRefresh.UNCONFIRMED -> when {
+            restart -> "Deletion may already have completed. Restart LocalLore to check the library."
+            failure is WorkspaceFailure && failure.category == "Full" ->
+                "Deletion may already have completed. Free storage space, then choose Recover saved progress."
+            else -> "Deletion may already have completed. Choose Recover saved progress to check the library."
+        }
+        deletionRefresh == DeletionRefresh.CONFIRMED -> when {
             restart -> "Deletion completed. Restart LocalLore to refresh the library."
             failure is WorkspaceFailure && failure.category == "Full" ->
                 "Deletion completed. Free storage space, then choose Recover saved progress to refresh the library."

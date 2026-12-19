@@ -85,23 +85,23 @@ pub(super) fn explicit_outcome(effect: Option<&str>) -> bool {
     })
 }
 
+fn withheld_action(lower: &str) -> Option<&str> {
+    ["i won't ", "i will not ", "i'm not going to ", "i am not going to ", "i refuse to "]
+        .iter().find_map(|prefix| lower.strip_prefix(prefix))
+}
+
 // A withheld action does not by itself establish a positive goal. A
 // separate clause can still name a replacement goal or a withdrawal.
 pub(super) fn negative_proposal(draft: &str) -> bool {
     let text = draft.trim().trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
-    !text.contains(['.', '?', ';', '!', '\n', ','])
-        && ["i won't ", "i will not ", "i'm not going to ", "i am not going to ", "i refuse to "]
-            .iter().any(|prefix| text.starts_with(prefix))
+    !text.contains(['.', '?', ';', '!', '\n', ',']) && withheld_action(&text).is_some()
 }
 
 // Check only the declined tactic with the physical parser. The affirmative
 // probe is never submitted or saved. A new priority needs its own wording.
 pub(super) fn declined_movement(draft: &str) -> bool {
     let lower = draft.trim_start().to_lowercase().replace('’', "'");
-    let Some(rest) = ["i won't ", "i will not ", "i'm not going to ", "i am not going to ", "i refuse to "]
-        .iter()
-        .find_map(|prefix| lower.strip_prefix(prefix))
-    else {
+    let Some(rest) = withheld_action(&lower) else {
         return false;
     };
     let first = rest.split(['.', ';', '!', '?', '\n']).next().unwrap_or("");

@@ -439,13 +439,15 @@ fn present_action(
     let full = draft.trim().trim_end_matches(['.', '!']);
     // A short exclamation may precede a performed action. Keep the
     // full turn for intent and narration. Never trim a second actor,
-    // conditions, or a separate first-person decision into an action.
+    // conditions, or a separate plan into an action.
     let sentence = full.split_once(['.', '!'])
         .filter(|(prefix, _)| {
             let words = prefix.split_whitespace();
+            let short = words.clone().count() == 2;
             words.clone().count() <= 3 && !prefix.contains(['?', ';', '"', '“', '”'])
-                && !words.into_iter().any(|word| matches!(word.to_ascii_lowercase().as_str(),
-                    "i" | "we" | "if" | "unless" | "you" | "they" | "he" | "she"))
+                && !words.clone().any(|word| matches!(word.to_ascii_lowercase().as_str(),
+                    "we" | "if" | "unless" | "you" | "they" | "he" | "she"))
+                && (short || !words.clone().any(|word| word.eq_ignore_ascii_case("i")))
         })
         .map_or(full, |(_, rest)| rest.trim());
     let (actor, action) = sentence.split_once(char::is_whitespace)?;
@@ -1442,7 +1444,8 @@ pub(super) fn propose(
         if let Some(spoken) = spoken_line(&result, draft, scene) {
             if movement.is_some() {
                 let answer = spoken.to_lowercase();
-                if !terms.iter().any(|word| answer.contains(word.trim_end_matches('s')))
+                if !movement.as_deref().is_some_and(|action| action.split_whitespace().any(|word|
+                        word.len() > 3 && answer.contains(word.to_lowercase().trim_end_matches('s'))))
                     || !answer.ends_with(['.', '!', '?'])
                     || answer.ends_with(",.")
                     || answer.contains("you felt")

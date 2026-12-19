@@ -545,10 +545,18 @@ pub(crate) async fn creator_turn_voice_for_player(
             .then_some((context.player_words(), "They are declining that approach. Ask what alternative they would prefer, taking their reason into account.")));
         if let (Some((subject, task)), Some(profile)) = (decision_question, attempt.profile()) {
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
-            if let Some(text) = free_voice::follow(context.speaker(), &context.speaking_style(), subject,
-                task, &mut |r| attempt.generate(r))
-                .filter(|s| !context.addresses_self(s) && context.ungrounded_prop(s).is_none()
-                    && !spoken_question::echoes_player(context.player_words(), s))
+            let relevant = |line: &String| !context.addresses_self(line)
+                && context.ungrounded_prop(line).is_none()
+                && !spoken_question::echoes_player(context.player_words(), line);
+            let suggestion = context.new_priority().and_then(|_| {
+                [false, true].into_iter().find_map(|repair|
+                    free_voice::priority(context.speaker(), &context.speaking_style(),
+                        context.player_words(), repair, &mut |r| attempt.generate(r))
+                        .filter(relevant)
+                        .filter(|line| context.blocks_proposal(line).is_none()))
+            });
+            if let Some(text) = suggestion.or_else(|| free_voice::follow(context.speaker(), &context.speaking_style(), subject,
+                task, &mut |r| attempt.generate(r)).filter(relevant))
             {
                 if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
                     return fallback(Fallback::Stale, None);

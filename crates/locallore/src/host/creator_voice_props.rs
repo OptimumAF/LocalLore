@@ -91,6 +91,14 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         {
             continue;
         }
+        // A timing clause in a suggestion ("before the lights dim")
+        // isn't a claim to see or use that prop. Continue scanning the
+        // clause for actual handling, instruments and spatial relations.
+        if proposal && !perception && matches!(pair[0].as_str(), "before" | "after" | "when" | "while")
+            && tokens.get(index + 3).is_some_and(|w| !in_list(w, BOUNDARY))
+        {
+            continue;
+        }
         let at = index + 1;
         // In "make the X more/less Y", Y describes the change. It isn't
         // the thing being changed. Still check X (including any modifiers).
@@ -106,6 +114,16 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         let Some(name) = head(noun) else {
             continue;
         };
+        // In “keep the wheel turning” the last word describes what
+        // the object is doing. Still verify the object, and don't
+        // reinterpret an isolated noun such as “the painting”.
+        let ongoing = matches!(pair[0].as_str(), "keep" | "keeps" | "keeping")
+            && name.ends_with("ing");
+        let name = if ongoing && !known(noun_key(name))
+        {
+            noun.iter().position(|token| token == name)
+                .and_then(|i| head(&noun[..i])).unwrap_or(name)
+        } else { name };
         let key = noun_key(name);
         if !in_list(key, ABSTRACT) && !known(key) && !introduced_in_proposal(&tokens, at, key) {
             return Some(name.to_owned());

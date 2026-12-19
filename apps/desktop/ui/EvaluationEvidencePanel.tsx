@@ -4,7 +4,7 @@ import type { EvaluationTurn } from "./evaluation-model";
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 const refusalReasons = new Map([
-    ["Inventory", "The required item was unavailable."],
+    ["Inventory", "Check who holds the item and whether its owner permits this action."],
     ["Location", "The action was not possible from this location."],
     ["Resource", "The player did not have enough of the required resource."],
     ["Ability", "The player did not have the required ability."],

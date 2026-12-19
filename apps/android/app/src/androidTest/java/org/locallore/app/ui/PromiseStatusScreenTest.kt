@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.ViewModelStore
 import org.junit.After
 import org.junit.Assert.*
@@ -101,6 +102,7 @@ class PromiseStatusScreenTest {
         assertTrue(h.model.storyRecord.value.entries.all { it.promiseStatus == StoryRecordPromiseStatus.OPEN })
         control("story-record-next").performClick()
         loaded(h.model) { it.cursor == SECOND_PAGE }
+        control("story-record-page").assertTextEquals("Page 2 · Showing 1 of 9 visible records")
         assertEquals(StoryRecordPromiseFilter.OPEN, h.gateway.reads.last().promiseFilter)
         assertEquals(9, h.model.storyRecord.value.total)
         assertEquals(1, h.model.storyRecord.value.entries.size)
@@ -111,6 +113,11 @@ class PromiseStatusScreenTest {
         loaded(h.model) { it.eventDetail == null && it.cursor == SECOND_PAGE }
         status(StoryRecordPromiseFilter.OPEN).assertIsSelected()
         assertEquals(9, h.model.storyRecord.value.total)
+        control("story-record-search").assert(hasImeAction(ImeAction.Search)).performClick()
+        control("story-record-search").performTextReplacement("gate")
+        control("story-record-search").performImeAction()
+        loaded(h.model) { it.search == "gate" }
+        assertEquals(1, h.model.storyRecord.value.pageNumber)
         control("story-record-search").performTextReplacement("open workshop")
         control("story-record-search-submit").performClick()
         loaded(h.model) { it.search == "open workshop" && it.promiseFilter == StoryRecordPromiseFilter.ALL }

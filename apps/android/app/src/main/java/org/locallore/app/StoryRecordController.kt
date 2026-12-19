@@ -207,6 +207,7 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
                     page.nextCursor.toByteArray(Charsets.UTF_8).size in 1..128))
                 pageBoundary = identity to (page.total to page.storyTime)
                 publish(mutable.value.copy(loading = false, storyTime = page.storyTime, total = page.total,
+                    pageNumber = previousPages.size + 1,
                     entries = page.entries.map(::freeze),
                     nextCursor = page.nextCursor, limitations = page.limitations.toList()))
             } catch (cancelled: CancellationException) { throw cancelled }

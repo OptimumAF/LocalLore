@@ -1812,8 +1812,8 @@ function CreatorConversation({
             editWordingButton.current?.focus();
             return;
         }
-        const splitting = !!remaining && selected === firstPart;
-        const part = splitting ? firstPart!.text : draft;
+        const splitting = remaining && selected === firstPart ? firstPart : undefined;
+        const part = splitting?.text ?? draft;
         const sendingDraft: ReaderDraft = asWritten
             ? { text: draft, pending: null }
             : readerDraft;
@@ -2014,7 +2014,7 @@ function CreatorConversation({
                           ) ? sendingDraft.text : "",
                           pending: null,
                       };
-            if (work.arrivalDraft && nextDraft.text !== work.arrivalDraft && !nextDraft.text.endsWith(work.arrivalDraft))
+            if (work.arrivalDraft && nextDraft.text !== work.arrivalDraft && (traveling || !nextDraft.text))
                 nextDraft.text = [nextDraft.text, work.arrivalDraft].filter(Boolean).join("\n\n");
             void saveDraft(nextDraft, draftKey.current, nextSpeaker, false, traveling ? [] : listeners);
         } catch (failure) {

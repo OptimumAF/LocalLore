@@ -196,6 +196,10 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
         return None;
     }
     let request = question.get(addressed(question)?.len()..)?.trim();
+    // Asking for a description of the move just made offers no future job.
+    if spoken_question::asks_witness(request) {
+        return None;
+    }
     // A courtesy suffix describes the beneficiary, not the job. The
     // original, including the beneficiary, remains on the exchange.
     let request = request.strip_suffix(" for me")

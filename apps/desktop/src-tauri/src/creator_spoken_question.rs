@@ -2244,6 +2244,14 @@ fn sound_check(
 /// Distinguish immediate sensory feedback from a request to take on
 /// work. The report is speech. Only the usual action validator can add
 /// a gesture, a job, or a finding to the receipt.
+pub(super) fn asks_witness(question: &str) -> bool {
+    let terms = super::named_parties::tokens(question);
+    terms.windows(3).any(|part| part[0] == "what" && part[1] == "you"
+        && matches!(part[2].as_str(), "saw" | "heard" | "noticed"))
+        && terms.iter().any(|w| w == "me")
+        && !terms.iter().any(|w| matches!(w.as_str(), "while" | "and" | "when" | "if" | "tomorrow"))
+}
+
 pub(super) fn immediate_feedback(
     scene: &WayfindingScene,
     draft: &str,
@@ -2271,6 +2279,7 @@ pub(super) fn immediate_feedback(
     {
         return None;
     }
+    let witness_query = asks_witness(question);
     let prompt = format!("Explain the meaning of the question \"{question}\" in a few words. Is it requesting an action (task) or asking what is detectable right now (observation)?");
     let decision = generate(Generation {
         role: Role::Director, prompt, max_tokens: 67,
@@ -2278,7 +2287,7 @@ pub(super) fn immediate_feedback(
     }).ok()?;
     let sense: Value = serde_json::from_str(&decision).ok()?;
     let meaning = sense["meaning"].as_str()?.to_lowercase();
-    if sense["kind"] != "observation"
+    if !witness_query && sense["kind"] != "observation"
         && !meaning.split(|c: char| !c.is_alphabetic()).any(|w| matches!(w,
             "seen" | "visible" | "detected" | "audible" | "perceive" | "heard"))
     {
@@ -2287,7 +2296,11 @@ pub(super) fn immediate_feedback(
     // A declined demonstration supplies neither a gesture nor an observation.
     let cue = scene.expressive_cue.as_ref().filter(|cue| !withheld &&
         cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
-    let prompts = if withheld {
+    let prompts = if witness_query && !withheld && (literal || cue.is_some()) {
+        let prompt = format!("My movement: {act}. Tell me what you saw me do in one brief sentence. Use I saw you.");
+        let limit = act.split_whitespace().count() + 4;
+        [prompt.clone(), format!("{prompt} Keep it under {limit} words.")]
+    } else if withheld {
         [
             format!("The speaker did NOT perform the action. Explain that lack of evidence in one short sentence. They said: {} Answer as the person watching. Start with I can't.", json!(draft)),
             format!("Someone asks: {question} You cannot. Explain in eight words why you are unsure."),
@@ -2306,6 +2319,11 @@ pub(super) fn immediate_feedback(
         let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
         let wording = line.to_lowercase();
         let subject = if withheld { question } else { act };
+        // A witness may describe the movement, but a second invented
+        // action is not part of the observation. Retry a shorter reading.
+        if witness_query && !withheld && wording.contains(" and ") && !action.contains(" and ") {
+            continue;
+        }
         if withheld && !wording.replace('’', "'").split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "cannot" | "unsure")) {
             continue;
         }
@@ -2343,6 +2361,47 @@ pub(super) fn check_perception(
         words.iter().any(|w| matches!(w.as_str(), "see" | "hear" | "feel" | "notice" | "tell" | "sense"))
             .then_some(who)
     });
+    // A player can ask about a family or crowd that has no cast slot.
+    // A mention does not place them here or add them as witnesses.
+    if observer.is_none() {
+        let query = question?.trim();
+        let terms = super::named_parties::tokens(query);
+        if !terms.iter().any(|word| matches!(word.as_str(), "see" | "hear" | "feel" | "notice" | "tell" | "sense"))
+            || terms.iter().take(2).any(|w| matches!(w.as_str(), "you" | "we" | "i"))
+        {
+            return None;
+        }
+        let raw = generate(request(Role::Director,
+            format!("Question: {query} Who is being asked to perceive something? Extract the person or group expected to see, hear or work something out. Copy only their exact name or noun phrase. Empty for the speaker or listener."),
+            json!({"observer":{"type":"string","maxLength":46}}), &["observer"])).ok()?;
+        let value: Value = serde_json::from_str(&raw).ok()?;
+        let group = value["observer"].as_str()?.trim();
+        let subject = super::named_parties::tokens(group);
+        if subject.is_empty() || subject.len() > 5
+            || !terms.windows(subject.len()).any(|w| w == subject)
+            || !group.chars().all(|c| c.is_alphabetic() || c == ' ')
+        {
+            return None;
+        }
+        let referent = subject.last()?;
+        let known = scene.evidence.first()?;
+        let prompts = [
+            format!("Scene: {known} {draft} How might you ask {group} to help? One sentence. Begin with We could ask {group} to."),
+            format!("Read this question: {query} Suggest a practical way to find out. Start with Let’s ask {group} to. Respond in 12 words."),
+            format!("Your friend asks: {query} Suggest a test. Ask {group} what they notice without giving the answer away. One short sentence."),
+        ];
+        return prompts.into_iter().find_map(|prompt| {
+            super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
+                let words = super::named_parties::tokens(line);
+                !line.contains(['…','“','”']) && !line.contains("...")
+                    && !line.contains(", '") && words.len() > subject.len() + 4
+                    && words.contains(referent)
+                    && words.iter().any(|s| matches!(s.as_str(), "ask" | "try" | "check" | "test" | "compare"))
+                    && !scene.assigns_self_as_other(line)
+                    && scene.unsupported_object(draft, line).is_none()
+            })
+        });
+    }
     let other = observer?;
     let available = if scene.present_helpers.contains(other) { "here" } else { "elsewhere" };
     let name = other.split_whitespace().next()?;

@@ -1917,6 +1917,12 @@ pub(super) fn assess_attempt(
         matches!(word, "might" | "would" | "could" | "will" | "if" | "unless" | "never" | "not")
             || word.ends_with("n't")
     });
+    if !tentative {
+        if let Some(line) = super::spoken_question::check_perception(scene, draft, attempt, &mut generate) {
+            let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
+        }
+    }
     let stance = if tentative {
         "Discuss the possibility only. They haven't performed it."
     } else {

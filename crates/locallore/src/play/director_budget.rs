@@ -400,8 +400,11 @@ impl DirectorEnvelopeV25 {
         // frame limit above and all scoped facts, but avoid repeating
         // storage identifiers near the small worker's context ceiling.
         // This projection is the same for the initial and repair passes.
+        // Only the bundled Qwen profile uses the compact event form.
+        // Other renderers keep their source-bound payloads byte for byte.
         if self.quay_location.is_none()
-            && self.profile.context_tokens <= STANDARD_PLAY_CONTEXT_TOKENS
+            && self.profile.id == "qwen3-0.6b-q8-cpu-v1"
+            && self.profile.context_tokens == STANDARD_PLAY_CONTEXT_TOKENS
             && serde_json::to_vec(&input).map_err(|_| Error::TooLarge)?.len()
                 > self.profile.context_tokens.saturating_sub(512) as usize * 3
         {

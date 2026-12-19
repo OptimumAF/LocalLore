@@ -432,6 +432,13 @@ internal fun LocalLoreScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            message.address?.let { address ->
+                                Text(
+                                    "Addressed to · ${address.audience}" +
+                                        (address.requestedSpeaker?.let { "\nAsked to answer · $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                             Text(
                                 message.text,
                                 modifier = Modifier.testTag("message-body-${message.id}"),
@@ -442,6 +449,9 @@ internal fun LocalLoreScreen(
                                     FontFamily.Serif
                                 },
                             )
+                            message.witnessedRecall?.let {
+                                Text("Recalled from this conversation · $it", style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                     item(key = "notice") {

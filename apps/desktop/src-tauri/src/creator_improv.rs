@@ -835,7 +835,7 @@ fn changed_plan(
 // A question can supply the subject and ask for a performance in
 // one breath. Keep both clauses. A literal queue or a line on paper
 // is not a song just because the player used the word "line".
-fn musical_request(
+pub(in super::super) fn musical_request(
     scene: &WayfindingScene,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
@@ -872,9 +872,10 @@ fn musical_request(
             .then(|| title.to_owned())
     };
     let title = identify(draft, generate).or_else(|| {
-        let earlier = scene.shared_cue_context.first()?;
-        let last = scene.shared_previous_reply.as_ref()?;
-        if !creative_cue(earlier, true) || last.is_empty() { return None; }
+        // Short follow-ups can come after an interruption. Look back only
+        // through consecutive utterances shared with the current audience.
+        let earlier = scene.shared_cue_context.iter().take(3)
+            .find(|turn| creative_cue(turn, true))?;
         identify(earlier, generate)
     })?;
     for prompt in [
@@ -902,9 +903,6 @@ pub(in super::super) fn answer(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    if let Some(line) = musical_request(scene, draft, &mut generate) {
-        return Some((line, "Improvise together"));
-    }
     if asks_for_feedback(scene, draft) {
         return impression(scene, draft, &mut generate)
             .map(|wire| (wire, "Discuss the performance"));

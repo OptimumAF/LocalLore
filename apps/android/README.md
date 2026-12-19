@@ -409,6 +409,12 @@ apply to the view that displayed them and discard stale clicks after a refresh.
 Cancel reconciles against accepted history: a commit that already won remains
 visible. Simulated delay is not a performance measurement.
 
+In **Write an original story**, check the guidance beside **Generate draft**
+or **Review changes**. It identifies a field to fix or shows the total size
+including formatting. Starting inputs must fit in 4096 UTF-8 bytes and the
+starting world in 8192. Review leaves the draft editable. Only **Create**
+saves the reviewed world.
+
 Transcript navigation is scoped to the current story and timeline. New replies
 follow when you had reached the previous transcript end; reading earlier history
 keeps your position. **Latest** returns to the newest message and is also available

@@ -49,15 +49,51 @@ internal fun originalText(value: String, bytes: Int, scalars: Int, empty: Boolea
             Character.isISOControl(it) || it in 0x2028..0x202e || it in 0x2066..0x2069 }
 } catch (_: Exception) { false }
 /** Presentation prechecks; encoded aggregate bounds and all domain invariants remain native gates. */
-internal fun validOriginalInput(v: OriginalInput): Boolean = originalText(v.premise,2048,1024) &&
-    validStoryPlayerName(v.playerName) && originalText(v.playerDescription,512,512,true) &&
-    v.profile in setOf("fantasy_v1","narrative_v1") && validStoryPresentation(v.presentation) && v.cast.size<=3 &&
-    v.cast.all { validStoryPlayerName(it.name) && originalText(it.description,512,512,true) } &&
-    (listOf(v.playerName)+v.cast.map { it.name }).map { it.lowercase(Locale.ROOT) }.toSet().size==v.cast.size+1
-internal fun validOriginalDraft(v: OriginalInput,p: OriginalProposal): Boolean = validOriginalInput(v) &&
-    p.locations.size in 1..4 && p.characters.size in 1..3 && p.playerLocation in p.locations.indices &&
-    p.routes.size<=8 && p.facts.size<=8 && p.beliefs.size<=6 && p.possessions.size<=4 &&
-    p.locations.all { validStoryPlayerName(it.name) && originalText(it.description,512,512) } &&
-    p.characters.all { validStoryPlayerName(it.name) && originalText(it.description,512,512) && it.location in p.locations.indices } &&
-    p.facts.all { originalText(it.text,512,512) } && p.beliefs.all { originalText(it.text,512,512) } &&
-    p.possessions.all { validStoryPlayerName(it.name) && originalText(it.description,512,512) }
+internal fun validOriginalInput(v: OriginalInput) = originalInputIssue(v) == null
+internal fun validOriginalDraft(v: OriginalInput, p: OriginalProposal) =
+    validOriginalInput(v) && originalWorldIssue(p) == null
+
+private fun nameIssue(field: String) = "$field needs 1–64 characters without line breaks or outer spaces."
+private fun paragraphIssue(field: String) = "$field needs one paragraph of up to 512 UTF-8 bytes without outer spaces."
+
+internal fun originalInputIssue(v: OriginalInput): String? {
+    if (!originalText(v.premise, 2048, 1024))
+        return "Enter a one-paragraph premise of up to 1024 characters and 2048 UTF-8 bytes without outer spaces."
+    if (!validStoryPlayerName(v.playerName)) return nameIssue("Player name")
+    if (!originalText(v.playerDescription, 512, 512, true)) return paragraphIssue("Player description")
+    if (v.profile !in setOf("fantasy_v1", "narrative_v1")) return "Choose a rule profile."
+    if (!validStoryPresentation(v.presentation))
+        return "Use up to eight distinct excluded phrases, one per line, with no blank lines or outer spaces. Keep each within 64 characters and the list within 1024 UTF-8 bytes."
+    if (v.cast.size > 3) return "Use up to three characters in the starting cast."
+    val names = mutableSetOf(v.playerName.lowercase(Locale.ROOT))
+    v.cast.forEachIndexed { i, c ->
+        if (!validStoryPlayerName(c.name)) return nameIssue("Character ${i + 1} name")
+        if (!originalText(c.description, 512, 512, true)) return paragraphIssue("Character ${i + 1} description")
+        if (!names.add(c.name.lowercase(Locale.ROOT)))
+            return "Character ${i + 1} repeats a name. Use a different name for each character, including the player."
+    }
+    return null
+}
+
+internal fun originalWorldIssue(p: OriginalProposal): String? {
+    if (p.locations.size !in 1..4 || p.characters.size !in 1..3 || p.playerLocation !in p.locations.indices)
+        return "Check the starting cast, locations and where the player starts."
+    if (p.routes.size > 8 || p.facts.size > 8 || p.beliefs.size > 6 || p.possessions.size > 4)
+        return "Use up to eight routes, eight facts, six beliefs and four possessions."
+    p.locations.forEachIndexed { i, place ->
+        if (!validStoryPlayerName(place.name)) return nameIssue("Location ${i + 1} name")
+        if (!originalText(place.description, 512, 512)) return paragraphIssue("Location ${i + 1} description")
+    }
+    p.characters.forEachIndexed { i, c ->
+        if (!validStoryPlayerName(c.name)) return nameIssue("Character ${i + 1} name")
+        if (!originalText(c.description, 512, 512)) return paragraphIssue("Character ${i + 1} description")
+        if (c.location !in p.locations.indices) return "Choose where character ${i + 1} starts."
+    }
+    p.facts.forEachIndexed { i, f -> if (!originalText(f.text, 512, 512)) return paragraphIssue("Fact ${i + 1}") }
+    p.beliefs.forEachIndexed { i, b -> if (!originalText(b.text, 512, 512)) return paragraphIssue("Belief ${i + 1}") }
+    p.possessions.forEachIndexed { i, item ->
+        if (!validStoryPlayerName(item.name)) return nameIssue("Possession ${i + 1} name")
+        if (!originalText(item.description, 512, 512)) return paragraphIssue("Possession ${i + 1} description")
+    }
+    return null
+}

@@ -27,6 +27,14 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
     onCreate: (OriginalStoryUiState,OriginalReview) -> Unit, exposeTestTags: Boolean) {
     val editable=!state.busy && !state.closing && !state.creating
     val input=state.input; val world=state.proposal
+    val inputIssue = OriginalStoryWire.generationIssue(input)
+    val reviewIssue = when {
+        world == null -> null
+        inputIssue != null -> inputIssue
+        !validStoryTitle(state.title) -> "Enter a save title of 1–80 characters without line breaks or outer spaces."
+        state.job == null -> "Regenerate a draft before requesting another review."
+        else -> OriginalStoryWire.worldIssue(world)
+    }
     fun text(field: OriginalTextField,value: String,row: Int=0)=onEdit(state,OriginalStoryEdit.Text(field,value,row))
     fun select(field: OriginalSelection,value: Int,row: Int=0)=onEdit(state,OriginalStoryEdit.Select(field,value,row))
     Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {
@@ -60,7 +68,8 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
                         }
                         if(input.cast.size<3) OriginalAction("Add cast hint",editable) { onEdit(state,OriginalStoryEdit.Add(OriginalRows.CAST)) }
                     }
-                    OriginalAction(if(world==null)"Generate draft" else "Regenerate from these inputs",editable && OriginalStoryWire.valid(input),"original-generate") { onGenerate(state) }
+                    if (world == null && inputIssue != null) OriginalGuidance(inputIssue)
+                    OriginalAction(if(world==null)"Generate draft" else "Regenerate from these inputs",editable && inputIssue == null,"original-generate") { onGenerate(state) }
                     if(world!=null) {
                         Text("Edit the starting world",style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics { heading() })
                         val locations=world.locations.mapIndexed { i,l -> "${i+1}. ${l.name}" }
@@ -128,8 +137,8 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    if(world!=null) OriginalAction("Review changes",editable && state.job!=null && validStoryTitle(state.title) && OriginalStoryWire.valid(input,world),"original-review") { onReview(state) }
-                    if(!OriginalStoryWire.valid(input,world)) Text("Complete the fields before generating or reviewing. Use a different name for each character, including the player. Keep names and descriptions short; check the locations and who knows each fact.",color=MaterialTheme.colorScheme.error)
+                    if (editable && reviewIssue != null) OriginalGuidance(reviewIssue)
+                    if(world!=null) OriginalAction("Review changes",editable && reviewIssue == null,"original-review") { onReview(state) }
                     state.review?.let { review ->
                         Text("Reviewed starting world",modifier=Modifier.semantics { heading() })
                         review.details.forEach { Text(it) }
@@ -142,6 +151,10 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
             }
         }
     }
+}
+@Composable private fun OriginalGuidance(message: String) {
+    Text(message, color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag("original-form-guidance").semantics { liveRegion = LiveRegionMode.Polite })
 }
 @Composable private fun OriginalField(label: String,value: String,tag: String,enabled: Boolean,onValue: (String)->Unit) {
     OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},enabled=enabled,modifier=Modifier.fillMaxWidth().testTag(tag))

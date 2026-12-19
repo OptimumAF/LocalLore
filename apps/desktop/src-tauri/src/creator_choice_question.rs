@@ -846,7 +846,7 @@ pub(super) fn earlier_preference(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
+) -> Option<(String, Option<u64>)> {
     let question = draft
         .trim()
         .strip_suffix('?')?
@@ -865,13 +865,29 @@ pub(super) fn earlier_preference(
     {
         return None;
     }
+    // A past preference refers to the answer, not to the reason someone
+    // suggested a pair in the first place. Reuse only the witnessed speaker.
+    if has("did") {
+        let (source, owner, reply) = scene.personal_words.as_ref()?;
+        if owner != &scene.speaker || reply.ends_with('?') {
+            return None;
+        }
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt: format!("You earlier said {}. The visitor asks {}. Is that earlier statement your own preference, directly answering this question?", json!(reply),json!(draft)),
+            schema: Some(json!({"type":"object","properties":{"answer":{"enum":["yes","no"]}},"required":["answer"],"additionalProperties":false})),
+            max_tokens: 18,
+        }).ok()?;
+        return (serde_json::from_str::<Value>(&raw).ok()?["answer"] == "yes")
+            .then(||(reply.clone(),Some(*source)));
+    }
     if scene.offered_options.is_empty() {
         if !has("two") {
             return None;
         }
         return super::free_voice::spoken_reply(&scene.speaker, draft,
             format!("Your friend asks {}. You don't know which two options they mean. Ask them to name both. One short question.",json!(draft)),&mut generate)
-            .filter(|line| line.ends_with('?'));
+            .filter(|line| line.ends_with('?')).map(|line|(line,None));
     }
     // Resolve a reference only against an answer that this speaker gave
     // in the hearing of this audience. Repeating the question or asking
@@ -921,7 +937,7 @@ pub(super) fn earlier_preference(
             let refers = named_parties::tokens(choices).iter().any(|word|
                 word.len() >= 4 && !matches!(word.as_str(),"name"|"like"|"what"|"would"|"have"|"then"|"could") && keys.contains(word));
             (refers && !scene.assigns_self_as_other(&line) && !spoken_question::echoes_player(draft, &line))
-                .then_some(line)
+                .then_some((line,None))
         })
 }
 

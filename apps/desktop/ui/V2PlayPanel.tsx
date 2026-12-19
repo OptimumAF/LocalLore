@@ -936,6 +936,9 @@ export function V2PlayPanel({
                         {displayedReceipt.request.expected_revision} → r
                         {displayedReceipt.events.at(-1)?.sequence}
                     </p>
+                    {listener?.received && (
+                        <p>Handed to {listener.speaker} · {listener.received.replace(/[-_]/g, " ")}</p>
+                    )}
                     {listener && (
                         <strong>
                             {listener?.speaker}

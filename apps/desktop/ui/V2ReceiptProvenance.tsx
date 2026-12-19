@@ -73,7 +73,10 @@ export function listenerAttribution(receipt: V2Receipt) {
     if (play.prompt_version === "locallore-recipient-reply-v1") {
         if (event.outcome.effect !== "given" || event.outcome.to !== play.narration.speaker ||
             event.outcome.quantity !== 1 || event.outcome.from === event.outcome.to ||
-            !event.witnesses.includes(String(event.outcome.from))) return null;
+            receipt.request.intent.kind !== "free_text" || receipt.request.intent.value.kind !== "action" ||
+            typeof event.outcome.item !== "string" || typeof event.outcome.from !== "string" ||
+            !event.witnesses.includes(event.outcome.from)) return null;
+        return { speaker: play.narration.speaker, quote: false, received: event.outcome.item };
     } else if (play.prompt_version !== "locallore-direct-listener-v1" ||
         event.outcome.effect !== "said" ||
         !Array.isArray(event.outcome.audience) ||
@@ -82,6 +85,7 @@ export function listenerAttribution(receipt: V2Receipt) {
     ) return null;
     return {
         speaker: play.narration.speaker,
+        received: null,
         quote: receipt.narration.startsWith("“") && receipt.narration.endsWith("”"),
     };
 }

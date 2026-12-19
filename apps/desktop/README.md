@@ -187,6 +187,14 @@ It appears only on a receipt matching the current timeline and revision.
 Asking about a return leaves the items with you. This inventory note does
 not represent an answer or agreement from the listener.
 
+On a corrected timeline with local replies, **Action** can return a loan.
+Name one carried item and the recipient in reach. Spaces work for an
+unambiguous compound item such as “brass key”. **Dialogue** is for talking
+about the handover. A recipient's question may offer a next move. Only
+the handover is recorded as an action. Check **Inspect accepted turn changes**
+for the item and witnesses. Keep a backup when switching versions. Older
+readers may not recognize the new `locallore-recipient-reply-v1` record.
+
 For the fixed synthetic native maintenance journey, set
 `LOCALLORE_M07_MEMORY_ARTIFACT_ROOT` and `LOCALLORE_M07_MEMORY_TARGET_DIR` to
 task-owned local directories, then run `node apps/desktop/memory-harness.mjs`.
@@ -287,8 +295,10 @@ It does not operate system dialogs or the desktop. The continued turn uses the
 synthetic provider, with no model execution. Inspect the generated images and
 restore the normal frontend/native build afterward. See the
 [Archive3 qualification and exact limits](../../docs/storage/M08_ARCHIVE3_COORDINATOR_QUALIFICATION_2026-10-23.md).
-Android's Archive3 decoder/labels are implemented. Corrected-timeline Android
-opening remains unavailable; bidirectional runtime parity is not demonstrated.
+The [physical Android round trip](https://github.com/OptimumAF/LocalLore/pull/654)
+opened a corrected timeline on Android 13 and matched the Windows archive
+after re-export. That result covers the recorded versions and their history.
+Check both readers before moving a campaign with newer reply records.
 
 See [ADR-0006](../../docs/adr/0006-desktop-host.md),
 [host-v1](../../docs/desktop/HOST_V1.md),

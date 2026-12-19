@@ -258,8 +258,20 @@ function ImportPreview({ definition, titleLabel, heading, editionNotice }: {
     );
 }
 
-function existingTitle(key: string) {
-    return creatorLibrary.get().titles.find((title) => title.id === key);
+async function existingTitle(selection: SelectedTitle) {
+    const { key, definition } = selection;
+    const installed = creatorLibrary.get().titles.find((title) => !title.rehearsalFor && title.id === key);
+    if (installed) return installed;
+
+    // A Studio publication keeps its local draft ID. Compare the same
+    // exportable definition used for the file, excluding campaigns and
+    // rehearsal state. A matching public ID alone never implies identity.
+    for (const title of relatedTitles(selection)) {
+        if (title.publication?.edition !== definition.publication?.edition) continue;
+        const storedKey = await portableEditionKey(title).catch(() => undefined);
+        if (storedKey === key && creatorLibrary.get().titles.includes(title)) return title;
+    }
+    return undefined;
 }
 
 function relatedTitles({ definition, key }: SelectedTitle) {
@@ -427,7 +439,7 @@ export function PortableTitleImport({
             await checkDefinitionImages(picked.definition);
             await recoverCreatorTitles();
             setFailure(undefined);
-            const existing = existingTitle(picked.key);
+            const existing = await existingTitle(picked);
             if (existing) {
                 const label = titleWithCopy(existing, creatorLibrary.get().titles);
                 setNotice(label + " is already in My Titles.");
@@ -457,7 +469,7 @@ export function PortableTitleImport({
         setFailure(undefined);
         try {
             await recoverCreatorTitles();
-            let title = existingTitle(key);
+            let title = await existingTitle(selection);
             const separateCopy = !title && hasInstalledEdition(selection);
             if (separateCopy && !selection.separateCopy) {
                 // If the edition appeared after the preview, ask again before installing.

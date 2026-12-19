@@ -709,6 +709,49 @@ pub(super) fn cost_answer(
     })
 }
 
+pub(super) fn new_idea(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (_, question, prior) = scene.alternative.as_ref()?;
+    // Offering a suggestion is not undertaking a job. Keep explicit
+    // invitations, performed actions and questions about past words separate.
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt: format!("Request: {}. Does my friend want me to suggest a new idea in words, or do something for them? Answer idea or action.", json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"request":{"enum":["idea","action"]}},
+            "required":["request"],"additionalProperties":false})),
+        max_tokens: 15,
+    }).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["request"] != "idea" { return None; }
+
+    let problem = question.trim_end_matches('?').rsplit(['.', '!', ';', '\n']).next()?.trim();
+    for prompt in [
+        format!("The problem: {problem}?\nYour friend asks: {draft}\nSuggest a simple idea, without technology. Answer in a single short sentence."),
+        format!("A friend asks: {draft} Think creatively. Give one suggestion. Answer briefly, with your idea only."),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({"type":"object","properties":{"idea":{"type":"string",
+                "pattern":"^[A-Za-z][a-zA-Z ,’'-]{4,144}[.!?]$"}},"required":["idea"],"additionalProperties":false})),
+            max_tokens: 78,
+        }).ok()?;
+        let parsed = serde_json::from_str::<Value>(&raw).ok()?;
+        let line = parsed["idea"].as_str()?.trim();
+        if super::spoken_question::echoes_player(draft, line)
+            || super::spoken_question::echoes_player(prior, line)
+            || line.ends_with(",?") { continue; }
+        if let Some(answer) = checked_advice(draft, line, "Suggest another idea", profile, &checked) {
+            return Some(answer);
+        }
+    }
+    None
+}
+
 pub(super) fn previous_idea(
     scene: &WayfindingScene,
     draft: &str,

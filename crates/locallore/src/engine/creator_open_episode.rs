@@ -757,10 +757,25 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Vec<(u64, String)> {
+        self.idea_context(speaker, audience, draft, true).into_iter()
+            .map(|(source, _, answer)| (source, answer)).collect()
+    }
+
+    /// Alternatives use the problem we discussed, never a quotation as the
+    /// new answer. Reuse the same topic, speaker and audience checks.
+    pub(crate) fn idea_context(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+        recall: bool,
+    ) -> Vec<(u64, String, String)> {
         let Some(question) = draft.trim().strip_suffix('?') else { return Vec::new(); };
         if question.contains(['?', '.', '!', ';', '\n'])
             || !words(question).any(|w| matches!(w.as_str(), "you" | "your"))
-            || !words(question).any(|w| matches!(w.as_str(), "did" | "was" | "were" | "had" | "again"))
+            || words(question).any(|w| matches!(w.as_str(), "did" | "was" | "were" | "had" | "again")) != recall
+            || !recall && !words(question).any(|w|
+                matches!(w.as_str(), "another" | "alternative" | "different" | "else" | "instead"))
         {
             return Vec::new();
         }
@@ -795,7 +810,7 @@ impl Engine {
                     .then_some(said)
             })?;
             words(&answer.text).filter_map(subject).any(|w| topic.contains(&w))
-                .then(|| (answer.source, answer.text.clone()))
+                .then(|| (answer.source, proposal.original, answer.text.clone()))
         }).take(4).collect()
     }
 

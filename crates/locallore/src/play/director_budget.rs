@@ -491,15 +491,30 @@ pub(super) fn named_dialogue_listener(
     let mut matches = engine.state().actors.iter().filter(|(id, actor)| {
         *id != &engine.seed().player && (addresses(id) || addresses(&actor.name.to_lowercase()))
     });
-    let Some((listener, actor)) = matches.next() else {
-        return Ok(None);
-    };
     let player = engine
         .state()
         .actors
         .get(&engine.seed().player)
         .ok_or(Error::UnknownReference)?;
-    if matches.next().is_some() || !actor.alive || actor.location != player.location {
+    let mut present = matches
+        .clone()
+        .filter(|(_, actor)| actor.alive && actor.location == player.location);
+    let Some((listener, actor)) = present.next() else {
+        return if matches.next().is_some() {
+            Err(Error::ClarificationRequired)
+        } else {
+            Ok(None)
+        };
+    };
+    // Only an out-of-scene namesake can be disregarded. An explicit
+    // additional ID or a different vocative still conflicts with this
+    // recipient, even when no one else is available to hear the line.
+    let name = actor.name.to_lowercase();
+    if present.next().is_some()
+        || matches.any(|(id, other)| {
+            id != listener && (addresses(id) || other.name.to_lowercase() != name)
+        })
+    {
         return Err(Error::ClarificationRequired);
     }
     Ok(Some(listener.clone()))

@@ -724,6 +724,21 @@ pub(crate) async fn creator_turn_voice_for_player(
                         },
                         "required":["lead","question"]
                     }));
+                } else if let Some((index, fact)) = next_move.as_ref()
+                    .and_then(ConversationMove::discussion_basis)
+                {
+                    request.prompt = format!(
+                        "Your friend says {}. Shared situation: {}. Ask them a short question about trying their idea in this situation. Mention the place or equipment involved. Choose lead {index}.",
+                        json!(context.player_words()), json!(fact)
+                    );
+                    request.schema = Some(json!({
+                        "type":"object", "additionalProperties":false,
+                        "properties":{
+                            "lead":{"type":"integer","minimum":index,"maximum":index},
+                            "question":{"type":"string","pattern":r"^(Could we|Can we|Could you|What if we) [^?!.\n]{8,149}[?]$"}
+                        },
+                        "required":["lead","question"]
+                    }));
                 } else {
                     if use_dialogue_retry {
                         request.prompt = context.retry_voice_prompt(direction.as_deref());

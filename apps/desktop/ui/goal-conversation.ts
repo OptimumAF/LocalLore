@@ -55,8 +55,15 @@ function asksContextualQuestion(text: string): boolean {
         .trim()
         .replace(name, "")
         .replace(/^[\s,:“"]+/, "");
+    const parts =
+        /^(if|before)\b[^,.;!?]+,\s*([^.!?;]+)\?\s*["\u201d]?$/i.exec(utterance);
+    if (!parts) return false;
+    // "Before ..., can you teach me?" may still be a real request.
+    const [, setup, question] = parts;
     return (
-        /^(?:if|before(?=[^,]+,\s*(?:who|whom|where|why|how|what|which|when)\b))\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
+        /^(?:who|whom|where|why|how|what|which|when)\b/i.test(question) ||
+        (/^if$/i.test(setup) &&
+            /^(?:can|could|would|is|are|did|do|does|have|will)\b/i.test(question))
     );
 }
 

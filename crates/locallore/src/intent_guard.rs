@@ -150,6 +150,33 @@ fn movement(engine: &Engine, verb: &str, arguments: &[&str]) -> Option<Command> 
     None
 }
 
+/// An explicit placement in a named recipient's hand is a give, not
+/// permission to infer what happens to an item merely placed nearby.
+/// Restrict apostrophes to the possessive boundary. All other quoting,
+/// contractions and compound inputs still fail closed.
+fn hand_delivery(engine: &Engine, verb: &str, arguments: &[&str]) -> Result<Command, Error> {
+    let invalid = Error::ClarificationRequired;
+    if !(word(verb, "put") || word(verb, "place") || word(verb, "slip")) {
+        return Err(invalid);
+    }
+    let (hand, body) = arguments.split_last().ok_or(Error::ClarificationRequired)?;
+    if !["hand", "hands", "palm", "palms"].iter().any(|part| word(hand, part)) {
+        return Err(invalid);
+    }
+    let (name, before) = body.split_last().ok_or(Error::ClarificationRequired)?;
+    let owner = name.strip_suffix("'s").or_else(|| name.strip_suffix("’s"))
+        .ok_or(Error::ClarificationRequired)?;
+    let stop = before.iter().position(|s| word(s, "in") || word(s, "into"))
+        .ok_or(Error::ClarificationRequired)?;
+    let (item, quantity) = item(&before[..stop])?;
+    let mut recipient = before[stop + 1..].to_vec();
+    recipient.push(owner);
+    if recipient.iter().any(|w| w.is_empty() || w.contains(['\'', '’'])) {
+        return Err(invalid);
+    }
+    Ok(Command::Give { item, quantity, to: actor(engine, &recipient)? })
+}
+
 /// Compile exactly one documented supported-English form. Unsupported syntax must be clarified;
 /// it is never guessed into a different valid command. This function does not mutate the Engine.
 pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
@@ -160,7 +187,7 @@ pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
         c.is_control()
             || matches!(
                 c,
-                '\'' | '"' | '`' | '“' | '”' | '‘' | '’' | ';' | ',' | '&'
+                '"' | '`' | '“' | '”' | '‘' | ';' | ',' | '&'
             )
     }) {
         return Err(Error::ClarificationRequired);
@@ -185,6 +212,9 @@ pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
     let Some((verb, arguments)) = words.split_first() else {
         return Err(Error::ClarificationRequired);
     };
+    if text.contains(['\'', '’']) {
+        return hand_delivery(engine, verb, arguments);
+    }
     if word(verb, "give") {
         let boundary = arguments
             .iter()

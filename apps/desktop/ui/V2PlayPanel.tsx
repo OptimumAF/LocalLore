@@ -580,7 +580,13 @@ export function V2PlayPanel({
                         from r{originalRequest.expected_revision}
                     </p>
                 )}
-                {state.error && <p role="alert">{state.error}</p>}
+                {state.error && (
+                    <p role="alert">
+                        {state.error === "ClarificationRequired"
+                            ? "No action taken. Which single action do you want to try? For a handoff, include the item and who should receive it. Choose Dialogue to discuss it first."
+                            : state.error}
+                    </p>
+                )}
                 {inspection && (
                     <p aria-label="Displayed inspection context">
                         Read-only {words(inspection.query.view)} · selected head
@@ -590,7 +596,7 @@ export function V2PlayPanel({
                     </p>
                 )}
             </header>
-            {state.notice && (
+            {state.notice && state.notice !== state.error && (
                 <p role="status">
                     {state.status && state.notice === state.status.phase
                         ? `Last Rust acknowledgement: ${state.notice}`

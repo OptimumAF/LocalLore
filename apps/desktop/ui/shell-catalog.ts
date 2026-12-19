@@ -148,6 +148,7 @@ export function authoredRecentBranch(key: string, title: CreatorTitle) {
 
 export type SessionPreview = {
     revision: number;
+    playerState?: string;
     place?: string;
     exchange?: string;
 };
@@ -185,6 +186,7 @@ export function readSessionPreviews(value: string | null) {
                 revision: preview.revision,
                 place: excerpt(preview.place, 80),
                 exchange: excerpt(preview.exchange, 112),
+                playerState: excerpt(preview.playerState, 160),
             });
         }
     } catch {
@@ -202,6 +204,7 @@ export function rememberSessionPreview(scope: Scope, preview: SessionPreview) {
         revision: preview.revision,
         place: excerpt(preview.place, 80),
         exchange: excerpt(preview.exchange, 112),
+        playerState: excerpt(preview.playerState, 160),
     };
     if (
         previous &&
@@ -209,7 +212,8 @@ export function rememberSessionPreview(scope: Scope, preview: SessionPreview) {
             (status !== "error" &&
                 previous.revision === next.revision &&
                 previous.place === next.place &&
-                previous.exchange === next.exchange))
+                previous.exchange === next.exchange &&
+                previous.playerState === next.playerState))
     )
         return;
     previews.delete(key);
@@ -490,7 +494,7 @@ export function sessionIdentity({
 }
 
 export function nativeSessionIdentity(save: NativeSave) {
-    return sessionIdentity({
+    const identity = sessionIdentity({
         ...save,
         place:
             save.revision === 0 && isAdventureStory(save.scope)
@@ -498,4 +502,6 @@ export function nativeSessionIdentity(save: NativeSave) {
                 : undefined,
         fallback: defaultTimelineName(save),
     });
+    const state = save.preview?.revision === save.revision && save.preview.playerState;
+    return state ? { ...identity, context: state } : identity;
 }

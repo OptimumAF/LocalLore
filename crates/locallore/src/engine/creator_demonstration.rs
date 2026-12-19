@@ -653,8 +653,37 @@ fn relative_pose(sentence: &str) -> Option<String> {
     Some(format!("you {past} your {surface}"))
 }
 
+// Only certify a motion, even when the player offers a new personal
+// reference. Seeing a tap says nothing about ownership, contact, sound,
+// or who might have heard it. This path requires an explicit model
+// proposal. Never infer a new observation when replaying old speech.
+fn personal_beat(tokens: &[String]) -> Option<String> {
+    let [subject, verb, target @ ..] = tokens else { return None };
+    if subject != "i" { return None; }
+    if !matches!(verb.as_str(), "tap" | "knock") { return None; }
+    let target = match target {
+        [prep, rest @ ..] if matches!(prep.as_str(), "against" | "on") => rest,
+        _ => target,
+    };
+    let noun = match target {
+        [my, noun] if my == "my" => noun,
+        [the, part, of, my, noun]
+            if the == "the" && surface_part(part) && of == "of" && my == "my" => noun,
+        _ => return None,
+    };
+    if !noun.chars().all(char::is_alphabetic) || personal_surface(noun) {
+        return None;
+    }
+    Some(format!("you {verb}"))
+}
+
+fn surface_part(word: &str) -> bool {
+    matches!(word, "edge" | "underside" | "side" | "top" | "rim" | "back")
+}
+
 fn bounded_motion(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
+    if let Some(motion) = personal_beat(&tokens) { return Some(motion); }
     let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
     if let Some(past) = contact_verb(verb) {
         let at = rest.iter().position(|s| matches!(s.as_str(), "once" | "twice"))?;
@@ -1050,10 +1079,7 @@ fn contact_clause(clause: &str) -> Option<String> {
         .trim_start_matches("against ")
         .strip_prefix("the ")?;
     let (target, suffix) = object.split_once(' ').unwrap_or((object, ""));
-    let is_part = matches!(
-        target,
-        "edge" | "underside" | "side" | "top" | "rim" | "back"
-    );
+    let is_part = surface_part(target);
     let explicit_surface = suffix
         .strip_prefix("of the ")
         .and_then(|s| s.split_whitespace().next());

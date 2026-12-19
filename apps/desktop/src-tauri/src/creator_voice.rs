@@ -2147,6 +2147,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             let checked_work = |text: &str, label: &str| {
                 let spoken = checked_answer(text, label)?;
+                if !speech_only && spoken.title == "Work account"
+                    && spoken_question::sound_audience(&draft).is_some()
+                {
+                    return None;
+                }
                 // An actor's latest job can be unrelated to the question.
                 // If the original words resolved a source (including no
                 // witness), a model paraphrase must report that same source.

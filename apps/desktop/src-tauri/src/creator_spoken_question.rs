@@ -1832,6 +1832,15 @@ pub(super) fn answer_hypothetical(
         // Answer the consequence, not the mere presence of a character or
         // object in the proposal. The checked result can only be speech.
         let question = question.trim();
+        if let Some(line) = sound_audience(question)
+            .and_then(|_| check_perception(scene, &format!("{question}?"), idea, &mut generate))
+        {
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            let text = format!("Open scene: {wire}");
+            if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                return Some((text, "Consider what might happen"));
+            }
+        }
         let premise = super::named_parties::tokens(idea);
         let perspective = super::named_parties::tokens(question);
         let first = if premise.iter().any(|s| s == "we")
@@ -2343,6 +2352,18 @@ pub(super) fn immediate_feedback(
     None
 }
 
+/// A prospective listener in a new question is not the helper whose
+/// voice happens to have been recorded on the preceding turn.
+pub(super) fn sound_audience(draft: &str) -> Option<String> {
+    let query = draft.trim_end_matches('?').rsplit(['?', '.', '!', ';', '\n']).next()?;
+    let words = super::named_parties::tokens(query);
+    let [modal, article, rest @ ..] = words.as_slice() else { return None; };
+    let end = rest.iter().position(|w| w == "hear")?;
+    (matches!(modal.as_str(), "can" | "could" | "will" | "would")
+        && article == "the" && (1..=3).contains(&end))
+        .then(|| rest[..end].join(" "))
+}
+
 pub(super) fn check_perception(
     scene: &WayfindingScene,
     draft: &str,
@@ -2370,6 +2391,29 @@ pub(super) fn check_perception(
             || terms.iter().take(2).any(|w| matches!(w.as_str(), "you" | "we" | "i"))
         {
             return None;
+        }
+        if let Some(audience) = sound_audience(query) {
+            let listener = audience.split_whitespace().last()?;
+            let prompts = [
+                format!("You are {}. {} Your friend says: {}. How could the {audience} test whether the sound carries? In a short sentence suggest what to listen for, without guessing that they heard. The visitor makes the sound.", scene.speaker, scene.disposition, json!(draft)),
+                format!("Suggest how to test the sound in {}. What could we ask the {audience} to compare? Use one short sentence.", json!(draft)),
+                format!("Give a practical suggestion in one short sentence. The {audience} can help test a sound by listening with their eyes closed. Suggest asking them to report how many sounds they hear. Start with We could ask the {audience} to."),
+            ];
+            for prompt in prompts {
+                if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
+                    .filter(|line| {
+                        let words = super::named_parties::tokens(line);
+                        words.iter().any(|w| w == listener)
+                            && words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare"))
+                            && words.iter().any(|w| matches!(w.as_str(), "listen" | "count" | "check" | "report" | "compare" | "identify"))
+                            && !words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already"))
+                            && !line.contains('…') && !line.contains("...")
+                            && scene.unsupported_object(draft, line).is_none()
+                    })
+                {
+                    return Some(line);
+                }
+            }
         }
         let raw = generate(request(Role::Director,
             format!("Question: {query} Who is being asked to perceive something? Extract the person or group expected to see, hear or work something out. Copy only their exact name or noun phrase. Empty for the speaker or listener."),

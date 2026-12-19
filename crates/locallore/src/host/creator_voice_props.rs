@@ -106,6 +106,15 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         let Some(name) = head(noun) else {
             continue;
         };
+        // In “keep the wheel turning” the last word describes what
+        // the object is doing. Still verify the object, and don't
+        // reinterpret an isolated noun such as “the painting”.
+        let name = if matches!(pair[0].as_str(), "keep" | "keeps" | "keeping")
+            && name.ends_with("ing") && !known(noun_key(name))
+        {
+            noun.iter().position(|token| token == name)
+                .and_then(|i| head(&noun[..i])).unwrap_or(name)
+        } else { name };
         let key = noun_key(name);
         if !in_list(key, ABSTRACT) && !known(key) && !introduced_in_proposal(&tokens, at, key) {
             return Some(name.to_owned());

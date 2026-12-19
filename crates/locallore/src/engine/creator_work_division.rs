@@ -2977,8 +2977,11 @@ impl Engine {
     /// A different movement or an ambiguous expression can prompt a question
     /// but cannot enable a performance, even if the model reads it as a cue.
     pub fn directed_work_gesture(role: &WorkDivisionView, draft: &str) -> Option<(String, bool)> {
-        let line = draft.trim().trim_end_matches(['.', '!']);
-        if !Self::simple_pair(role, draft) || line.contains(['.', '!', '\n']) {
+        // A wrapped conjunction can still join the same action and cue.
+        // Normalize only the grammar input, never the player's stored turn.
+        let normalized = draft.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = normalized.trim_end_matches(['.', '!']);
+        if !Self::simple_pair(role, draft) || line.contains(['.', '!']) {
             return None;
         }
         let (action, cue) = line.split_once(" and ").or_else(|| line.split_once(", "))?;

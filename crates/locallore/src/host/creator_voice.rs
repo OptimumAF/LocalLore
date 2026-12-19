@@ -380,6 +380,7 @@ pub struct CreatorVoiceContext {
     pub witnessed_motion: Option<(u64, String)>,
     #[serde(skip)]
     pub firsthand_motion: Option<String>,
+    pub indirect_observer: Option<String>,
     #[serde(skip)]
     pub witnessed_signal: Option<String>,
     #[serde(skip)]
@@ -2505,6 +2506,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut sourced_account = false;
     let mut witnessed_motion = None;
     let mut firsthand_motion = None;
+    let mut indirect_observer = None;
     let mut witnessed_signal = None;
     let mut decision = None;
     let mut trial_setup = None;
@@ -2739,6 +2741,9 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     .find(|t| &t.observer == speaker)
                     .and_then(|t| t.evidence.strip_prefix("I saw that ")?.strip_suffix('.'))
                     .map(str::to_owned);
+                if effects.gameplay.iter().any(|g| g.title == "Listener recalls the account" && g.agreement == Some(source)) {
+                    indirect_observer = engine.indirect_observer(speaker, &audience, source);
+                }
                 witnessed_motion = Some((source, reply.text.clone()));
             }
             sourced_account |= effects.gameplay.iter().any(|g| {
@@ -3003,6 +3008,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         sourced_account,
         witnessed_motion,
         firsthand_motion,
+        indirect_observer,
         witnessed_signal,
         trial_setup,
         set_aside,

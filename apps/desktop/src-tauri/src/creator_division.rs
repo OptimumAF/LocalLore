@@ -534,7 +534,7 @@ pub(super) fn follow_through(
 ) -> Option<(String, &'static str)> {
     if let Some((source, observer)) = &scene.received_motion_source {
         let intent = ask_model(
-            format!("Classify the question {}. Report means asking what someone told you about the visitor's gesture. Sound means asking about hearing the sound of something. Other means a new request or different subject.", json!(draft)),
+            format!("Classify the question {}. Your previous topic was a gesture described to you by someone else. Report means asking about that account or whether you personally saw the gesture. Sound means asking about hearing the sound of something. Other means a new request or different subject.", json!(draft)),
             "intent", &["report", "sound", "other"], 16, &mut generate,
         );
         if intent.as_deref() == Some("report") {

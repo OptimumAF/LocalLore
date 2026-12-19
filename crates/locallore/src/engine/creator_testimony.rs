@@ -16,12 +16,60 @@ pub struct Testimony {
 }
 
 impl Engine {
+    /// Trace the telling back to a witnessed demonstration. Having heard
+    /// a report doesn't rule out also seeing the gesture in person.
+    pub(crate) fn indirect_observer(
+        &self, speaker: &str, audience: &BTreeSet<String>, source: u64,
+    ) -> Option<String> {
+        let events = || self.receipts().iter().flat_map(|r| r.events());
+        let telling = events().find(|e| e.sequence() == source)?;
+        if !telling.witnesses().contains(speaker) || !audience.is_subset(telling.witnesses()) {
+            return None;
+        }
+        let Effect::CreatorDialogue(effect) = telling.outcome() else { return None; };
+        let account = effect.gameplay.iter().find(|g| g.title == "Demonstration recounted" && g.source == source)?;
+        let report = account.testimony.as_ref()?;
+        let original = account.agreement?;
+        let seen = events().find(|e| e.sequence() == original)?;
+        if seen.witnesses().contains(speaker) || !seen.witnesses().contains(&report.observer)
+            || !report.listeners.iter().any(|id| id == speaker)
+            || !report.evidence.starts_with("I saw that ")
+        {
+            return None;
+        }
+        Some(self.state.actors.get(&report.observer)?.name.clone())
+    }
+
     /// Find the other speaker behind a received movement. The listener's
     /// presence in the scene alone does not establish receipt.
     pub(crate) fn received_motion_source(
         &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
     ) -> Option<(u64, String)> {
         let question = draft.trim().strip_suffix('?')?;
+        // A short personal follow-up can point back only to the immediately
+        // shared topic. A named object, a new turn or a wider audience must
+        // never dig up a different private telling.
+        let terms = words(question).collect::<Vec<_>>();
+        if !question.contains(['?', '.', '!', ';', '\n'])
+            && terms.iter().any(|w| w == "you")
+            && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "there"))
+            && terms.iter().any(|w| matches!(w.as_str(), "see" | "saw" | "witness" | "present" | "there" | "firsthand"))
+            && terms.iter().all(|w| matches!(w.as_str(), "did" | "you" | "see" | "it" | "that" | "yourself"
+                | "in" | "person" | "firsthand" | "actually" | "really" | "witness" | "there"
+                | "were" | "when" | "happened" | "to" | "present" | "personally" | "saw" | "so"))
+        {
+            let previous = self.receipts().last()?.events().iter().find_map(|e| match e.outcome() {
+                Effect::CreatorDialogue(effect) if e.witnesses().contains(speaker)
+                    && audience.is_subset(e.witnesses()) => Some(effect),
+                _ => None,
+            })?;
+            let source = previous.gameplay.iter().find_map(|g| match g.title.as_str() {
+                "Listener recalls the account" => g.agreement,
+                "Demonstration recounted" => Some(g.source),
+                _ => None,
+            })?;
+            return Some((source, self.indirect_observer(speaker, audience, source)?));
+        }
         if question.contains(['?', '.', '!', ';', '\n'])
             // Hearing a body make a sound is a perception question.
             // Hearing *about* it may refer to a received report.

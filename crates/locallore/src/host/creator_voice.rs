@@ -117,6 +117,9 @@ fn allows_opening_voice(receipt: &Receipt) -> bool {
 /// epilogue, events on another branch, or an absent student's private answer.
 pub enum DecisionVoice {
     Confidence { subject: String },
+    AskInPrivate,
+    HeardDisclosure,
+    RespectSilence,
     Offer {
         tool: String,
         site: String,
@@ -208,6 +211,21 @@ fn decision_voice(
     let [action] = effects.gameplay.as_slice() else {
         return None;
     };
+    // A public reaction is about this conversation alone. In particular
+    // the listener gets neither the identity nor the terms of a prior promise.
+    if effects.notes.is_empty() && effects.scenes.is_empty() && effects.ending.is_none()
+        && action.source == effects.source
+    {
+        match (action.title.as_str(), action.kind) {
+            ("Private conversation needed", K::Setback) if audience.len() > 1 =>
+                return Some(DecisionVoice::AskInPrivate),
+            ("Confidence disclosed", K::Shared) if action.trust.as_ref()?.observer != speaker =>
+                return Some(DecisionVoice::HeardDisclosure),
+            ("Confidence protected", K::Fulfilled) if action.trust.as_ref()?.observer != speaker =>
+                return Some(DecisionVoice::RespectSilence),
+            _ => {}
+        }
+    }
     if !effects.notes.is_empty()
         || !effects.scenes.is_empty()
         || action.detail != reply

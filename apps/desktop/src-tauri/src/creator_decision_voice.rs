@@ -11,6 +11,21 @@ pub(super) fn speak(
 ) -> Result<String, Fallback> {
     use DecisionVoice::*;
     let (facts, instruction, start) = match decision {
+        AskInPrivate => (
+            json!({"others listening":true}),
+            "A visitor wants to make a private promise in front of others. Ask them to speak with you in private first.",
+            "(Let's|Can we|Could we|I'd like to|I would rather|Please)",
+        ),
+        HeardDisclosure => (
+            json!({"just heard":"a personal account"}),
+            "A visitor just told you something personal. Acknowledge what they chose to share without naming details or assuming how they feel.",
+            "(I appreciate|Thank you|Thanks|I'm glad|I hear)",
+        ),
+        RespectSilence => (
+            json!({"visitor":"chose silence"}),
+            "The visitor won't discuss something private. Respect that boundary without naming any details.",
+            "(I understand|I respect|I appreciate|Thanks|That's|We can)",
+        ),
         Confidence { subject } => (
             json!({"private subject":subject}),
             "The visitor has promised you discretion. React in your own voice, naming the subject. Say why you welcome their discretion. They have only just given their word. No one else knows about this conversation.",
@@ -68,6 +83,7 @@ pub(super) fn speak(
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '\''))
     };
     let tail = match decision {
+        AskInPrivate => r"(speak|talk|meet|discuss this) (alone|privately|in private)[^.!?\n]{0,56}[.?]".into(),
         Confidence { subject } if literal(subject) => {
             format!(r"[^.!?\n]{{0,38}}{} (private|confidential|secret|between us|to yourself)[^.!?\n]{{0,44}}[.!]", subject)
         }
@@ -128,6 +144,7 @@ pub(super) fn speak(
             match decision {
                 Offer { .. } => r"^[^.!?\n]{8,120}[?]$",
                 Private | Signed { .. } => r"^[^.!?\n]{6,80}[.][ ][^.!?\n]{6,85}[.!]$",
+                AskInPrivate => r"^[^.!?\n]{7,116}[.?]$",
                 _ => r"^[^.!?\n]{7,132}[.!]$",
             }
         } else {
@@ -136,13 +153,19 @@ pub(super) fn speak(
         let raw = generate(Generation {
             role: Role::Narrator,
             max_tokens: 90,
-            prompt: if let Confidence { subject } = decision {
+            prompt: match decision {
+                AskInPrivate => "You're in a crowd. Someone wants to make you a private promise. Speak directly to that person and ask to be alone with them first. One sentence, state why you need privacy.".to_string(),
+                RespectSilence => "You just heard a visitor decline to discuss something private. Show that you respect that boundary in a short sentence addressed to the visitor.".to_string(),
+                HeardDisclosure => "A visitor just told you something personal. Speak directly to them. Thank them for what they shared or express a hesitation. One short sentence. No new details or promises.".to_string(),
+                Confidence { subject } => {
                 if take == 0 {
                     format!("Your friend just gave their word to keep {} private. Tell them why their discretion matters to you. Name the subject. Speak directly to them in one short sentence.",json!(subject))
                 } else {
                     format!("A friend offered to keep {} private. In a single short sentence, thank them for keeping it private. Mention the subject by name.",json!(subject))
                 }
-            } else { prompt.clone() },
+                }
+                _ => prompt.clone(),
+            },
             schema: Some(
                 json!({"type":"object","properties":{"line":{"type":"string","pattern":grammar}},"required":["line"],"additionalProperties":false}),
             ),
@@ -306,6 +329,9 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
         return false;
     }
     match decision {
+        AskInPrivate => has(&["private", "alone", "just us"]) && !has(&["promise", "agree", "them", "already", "you must"]),
+        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand"]) && !has(&["i'll", "i will", "you shared", "for sharing", "i promise"]),
+        HeardDisclosure => has(&["hear", "thank", "appreciate", "shar", "telling"]) && !has(&["i'll", "i will", "i promise", "agreement", "promise", "betray"]),
         Confidence { subject } => {
             overlaps(&lower, subject)
                 && has(&["private", "confidential", "between us", "trust", "discretion", "secret", "quiet", "to yourself"])

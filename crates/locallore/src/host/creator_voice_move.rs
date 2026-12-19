@@ -59,6 +59,8 @@ impl PersonalHistory {
                 "anything you",
                 "completely",
                 "no longer need",
+                "the person asking",
+                "my friend",
                 "i decided to",
             ]
             .iter()

@@ -2677,8 +2677,9 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
             max_tokens: 105,
         });
     } else if let Some(history) = context.personal_checkin() {
-        let data = json!({"speaker":context.speaker(),"question":context.player_words(),"feeling":history.stance});
-        format!("Write the speaker's reply in this exchange: {data}. Put this specific feeling into first person. Address the person asking as you. Name only the kind of exchange that affected you. Do not invent other events or give new permissions. Keep it to one short spoken sentence. {focus} Return JSON with one field named text.")
+        let emotion = history.stance.replace("the person asking", "your friend");
+        let question = json!(context.player_words());
+        format!("You feel {emotion}. Your friend asks: {question}. Tell your friend directly how you feel and why. Use I for yourself and you for your friend. One short sentence. No new decisions. {focus} Return JSON with one field named text.")
     } else if let Some(limit) = context.limiting_fact() {
         let data = json!({"speaker":context.speaker(), "proposal":context.player_words(), "constraint":limit});
         format!("Speak as the person who knows this constraint: {data}. Explain in one short sentence why the suggested approach cannot proceed. Name the object and its actual limitation. Let the player choose a revision. Never invent a way to remove the constraint. {focus} Return JSON with one field named text.")

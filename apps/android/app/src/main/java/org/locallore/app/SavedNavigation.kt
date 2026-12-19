@@ -34,6 +34,6 @@ internal fun navigationHintToSave(previous: PlayDraftScope?, state: ShellState):
     if (!state.persistent) return null
     val selected = state.selectedStory
     val candidate = if (selected != null) PlayDraftScope(selected.story, selected.branch)
-        else if (state.busy || state.recoveryRequired) previous else null
+        else if (state.awaitingDraftScope) previous else null
     return candidate?.takeIf { encodeNavigationHint(it) != null }
 }

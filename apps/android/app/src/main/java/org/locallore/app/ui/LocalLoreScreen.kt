@@ -111,7 +111,7 @@ internal fun LocalLoreScreen(
     val renderedControls = remember { RenderedControlLifetime() }
     DisposableEffect(renderedControls) { onDispose { renderedControls.active = false } }
     val draftScope = if (state.persistent) renderedStory?.let { PlayDraftScope(it.story, it.branch) } else null
-    val draftPending = state.persistent && renderedStory == null && (state.busy || state.recoveryRequired)
+    val draftPending = state.awaitingDraftScope
     val observedDraft = playDraft
     val resolvedDraft = observedDraft.resolve(draftScope, draftPending)
     SideEffect {

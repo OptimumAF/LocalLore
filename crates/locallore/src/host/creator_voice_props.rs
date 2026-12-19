@@ -91,6 +91,14 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         {
             continue;
         }
+        // A timing clause in a suggestion ("before the lights dim")
+        // isn't a claim to see or use that prop. Continue scanning the
+        // clause for actual handling, instruments and spatial relations.
+        if proposal && !perception && matches!(pair[0].as_str(), "before" | "after" | "when" | "while")
+            && tokens.get(index + 3).is_some_and(|w| !in_list(w, BOUNDARY))
+        {
+            continue;
+        }
         let at = index + 1;
         // In "make the X more/less Y", Y describes the change. It isn't
         // the thing being changed. Still check X (including any modifiers).
@@ -109,13 +117,9 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         // In “keep the wheel turning” the last word describes what
         // the object is doing. Still verify the object, and don't
         // reinterpret an isolated noun such as “the painting”.
-        // Likewise, a temporal clause may contain a subject and a
-        // predicate ("before the lamps flicker"). Recognize the known
-        // subject without treating its predicate as a prop to fetch.
         let ongoing = matches!(pair[0].as_str(), "keep" | "keeps" | "keeping")
             && name.ends_with("ing");
-        let temporal = matches!(pair[0].as_str(), "before" | "after" | "when" | "while");
-        let name = if (ongoing || temporal) && !known(noun_key(name))
+        let name = if ongoing && !known(noun_key(name))
         {
             noun.iter().position(|token| token == name)
                 .and_then(|i| head(&noun[..i])).unwrap_or(name)

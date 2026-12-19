@@ -2316,6 +2316,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 |request| attempt.generate(request),
                 |text,original,label,profile| host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,text,
                     Some(locallore::contracts::DialogueInterpretation {original:original.into(),label:label.into(),model_profile:Some(profile.into())})))).flatten();
+            // This interpretation has the previous question and a checked
+            // reply. A second classifier looking only at the visitor's words
+            // can mistake an explanation for an unrelated invitation.
+            if direct.is_none() && speech_only
+                && open_candidate.as_ref().is_some_and(|reading| reading.answers_question())
+            {
+                if let Some(answer) = open_candidate {
+                    return if current() { answer.accepted(&profile) } else { fallback(Fallback::Stale) };
+                }
+            }
             match attempt.generate(wayfinding::generation(&scene,&draft,&meaning)) {
                 Ok(raw) => {
                     let route = serde_json::from_str::<wayfinding::Route>(&raw).ok();

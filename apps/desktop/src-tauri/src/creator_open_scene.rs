@@ -57,6 +57,7 @@ pub(super) struct SceneReading {
     performed: bool,
     has_purpose: bool,
     confirm_purpose: bool,
+    answers_question: bool,
     candidate: Option<CreatorActionCandidate>,
 }
 
@@ -66,6 +67,10 @@ impl SceneReading {
             && self.has_purpose
             && self.has_detail
             && placed_before_goal(draft).is_some()
+    }
+
+    pub fn answers_question(&self) -> bool {
+        self.answers_question && self.candidate.is_some() && self.act == Act::Respond
     }
 
     pub fn changes_course(&self) -> bool {
@@ -1278,7 +1283,25 @@ pub(super) fn propose(
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
-    let speech = asks_to_talk(draft) || hypothetical_question(draft) || awaits_reply(draft);
+    let answer = scene.last_question.as_deref().filter(|question| {
+        // Don't let a quoted aim or timing condition inside an answer
+        // replace the player's goal. Let mixed turns take the full route.
+        if elapsed_interval || personal_purpose(draft).is_some()
+            || draft.trim_end_matches(['.', '!']).contains(['?', '.', '!', ';', '\n'])
+            || scene.agreed_player_attempt || player_offers_view(scene, draft)
+        {
+            return false;
+        }
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt: format!("You asked {}. The visitor replies {}. Does this answer your question by explaining what something means or why? Choose explanation for an explanation ONLY. Choose other for a new direction, proposal, action, time passing, order or change of objective.",json!(question),json!(draft)),
+            schema: Some(json!({"type":"object","properties":{"kind":{"enum":["explanation","other"]}},"required":["kind"],"additionalProperties":false})),
+            max_tokens: 16,
+        });
+        raw.ok().and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            .is_some_and(|v| v["kind"] == "explanation")
+    });
+    let speech = answer.is_some() || asks_to_talk(draft) || hypothetical_question(draft) || awaits_reply(draft);
     let placement = placed_before_goal(draft);
     let proposed: Proposal = if let Some(deed) = placement {
         let choices = detail_slate(scene, deed, &shared);
@@ -1499,11 +1522,20 @@ pub(super) fn propose(
             .map(|(_, _, words)| words);
         prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
     }
+    if let Some(asked) = answer {
+        prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
+    }
     let mut line = None;
     let mut correction = String::new();
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
+        } else if let Some(asked) = answer {
+            let task = scene.division.as_ref()
+                .filter(|role| role.step == "accept" && role.helper == scene.speaker)
+                .map(|role| format!("You already agreed to {}. That is still pending.",role.helper_task))
+                .unwrap_or_default();
+            format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if let Some(action) = &movement {
             if action.contains(" for ") {
                 format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")
@@ -1600,6 +1632,7 @@ pub(super) fn propose(
             performed: false,
             has_purpose: false,
             confirm_purpose: true,
+            answers_question: false,
             candidate: None,
         });
     };
@@ -1617,6 +1650,7 @@ pub(super) fn propose(
                     performed: false,
                     has_purpose: false,
                     confirm_purpose: false,
+                    answers_question: false,
                     candidate: Some(CreatorActionCandidate {
                         label: label.into(),
                         text,
@@ -1642,6 +1676,7 @@ pub(super) fn propose(
         has_detail: !detail.is_empty(),
         performed: movement.is_some(),
         has_purpose: !purpose.is_empty(),
+        answers_question: answer.is_some(),
         confirm_purpose: !purpose.is_empty() && (explicit.is_none() || scene.has_player_goal()),
         candidate: Some(CreatorActionCandidate {
             label: if !purpose.is_empty() && scene.has_player_goal() {

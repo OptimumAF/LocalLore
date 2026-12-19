@@ -291,6 +291,22 @@ fn condition_only(
     !classification.is_some_and(|v| v["kind"] == "action")
 }
 
+// A question can contain both participants and a timing clause without
+// offering a job. Keep this in interpretation so older accepted divisions
+// still replay under their original recipe.
+fn past_question(draft: &str, speaker: &str) -> bool {
+    let Some(question) = super::opening_question::question_for_speaker(speaker, draft) else {
+        return false;
+    };
+    let mut words = question.split_whitespace();
+    if matches!(words.next().unwrap_or_default().to_ascii_lowercase().as_str(),
+        "what" | "when" | "where" | "why" | "how" | "who" | "which")
+    {
+        return Engine::asks_about_past_work(&format!("{}?", words.collect::<Vec<_>>().join(" ")), speaker);
+    }
+    false
+}
+
 fn terms(
     draft: &str,
     speaker: &str,
@@ -298,6 +314,7 @@ fn terms(
 ) -> Option<(String, String, Option<String>)> {
     if super::spoken_question::checks_shown_motion(draft)
         || Engine::asks_about_past_work(draft, speaker)
+        || past_question(draft, speaker)
         || super::spoken_question::asks_player_step(draft, speaker)
     {
         return None;
@@ -3179,7 +3196,19 @@ fn interpret_plan(
             _ => vec!["ordinary", "recall"],
         };
         let prompt=format!("Conversation so far: {}. New player message: {}. Classify ONLY the new message. ordinary = changing subject, moving, new goal or unrelated conversation. negotiate = discussing the prior terms. carry = cue helper to put their real question to the other person now. perform = cue agreed work now. choose = invite the recipient's own answer to the question already put. recall = asks for an account of the work. Choose from {}.",json!(r),json!(draft),json!(choices));
-        ask_model(prompt, "act", &choices, 14, &mut generate)?
+        let act = ask_model(prompt, "act", &choices, 14, &mut generate)?;
+        if act == "recall" && !past_question(draft, &scene.speaker) {
+            // The presence of a quotable agreement can bias a small model
+            // toward reciting it. Check the new turn without showing the quote.
+            let intent = ask_model(format!(
+                "Read only this new message: {}. Does the visitor want a report on something that was said, agreed or done earlier? Choose history for a request to remember, current for a new idea, a gesture or a request for advice.",
+                json!(draft)
+            ), "intent", &["current", "history"], 14, &mut generate)?;
+            if intent != "history" {
+                return None;
+            }
+        }
+        act
     } else {
         return None;
     };

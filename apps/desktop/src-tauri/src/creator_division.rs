@@ -2417,7 +2417,7 @@ pub(super) fn recall_aside(
         // This prompt receives no account, even as an example. Missing
         // evidence is different from permission to share a private aside.
         let prompt = if private {
-            format!("You are {}. Your friend asks: {} You don't have their private conversation to draw on. Answer your friend directly. Say you didn't hear them and ask them if they want to tell you. Mention no other facts.", scene.speaker, draft)
+            format!("You are {}. Your friend asks: {} You were not part of their conversation. Answer your friend directly. Say you didn't hear them and ask them if they want to tell you. Mention no other facts.", scene.speaker, draft)
         } else {
             format!("You are {}. A friend wants you to repeat a confidence in front of other people. Suggest speaking in private instead. Ask one short question.", scene.speaker)
         };
@@ -2425,6 +2425,9 @@ pub(super) fn recall_aside(
         [prompt, retry].into_iter().find_map(|p| {
             let reply = utter(p, &mut generate)?;
             let lower = reply.to_lowercase().replace('’', "'");
+            if lower.contains("i asked") || lower.contains("access that information") {
+                return None;
+            }
             let discreet = lower.contains("privat") || lower.contains("alone");
             let unknown = uncertain(&reply) || lower.contains("cannot confirm")
                 || lower.contains("n't hear") || lower.contains("n't catch");

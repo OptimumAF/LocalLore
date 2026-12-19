@@ -18,6 +18,8 @@ Extract your Windows candidate to a writable folder and open **LocalLore Desktop
 
 **Find what someone said on arrival.** In Tools → Timeline, search for the speaker or words you remember. Travel entries show the lines in the order you heard them. An authored greeting has an **Opening** label. Clear **Addressed to** and **Heard by** to include arrivals, since travel alone does not establish a conversation audience.
 
+**Trace a consequence.** One turn can have several outcomes. Timeline lists each by name and event number. Search for words in a finding or enter its event number to reveal the matching details, then open the exchange to read what led to it.
+
 **Invite someone along.** Ask whether they want to come. Once they agree, tell the reader where you’re going and who’s coming. A name or a short place name can work when it identifies one destination. If you include what you want to do there, check the arrival draft. Getting there leaves the next step up to you. If a line in this scene comes before a sentence like “I walk to the booth,” choose **Send the first part** to try it here or **Say the first part** to speak it as dialogue. Your departure stays in the composer until you send or change it.
 
 Invite someone to walk with you by addressing them directly. Other listeners can hear their decision. Only the person you ask can accept the visit. You still decide when and where to go.

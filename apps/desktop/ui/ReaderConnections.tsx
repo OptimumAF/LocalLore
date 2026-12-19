@@ -344,7 +344,21 @@ export function ReaderTimeline({
             const lines = reply ? [{ label: "Saved reply", text: reply }] : [];
             return { turn, words, lines };
         })
-        .filter(({ turn, words, lines }) => {
+        .map((entry) => {
+            // Match the player's receipt. A practical check displays its
+            // operation and limit in place of the underlying detail string.
+            const effects = entry.turn.creator?.gameplay?.map(
+                ({ title, detail, practical, source }) => ({
+                    title,
+                    source,
+                    detail: practical
+                        ? [practical.tool, practical.operation, practical.target, practical.limit].join(" · ")
+                        : detail,
+                }),
+            );
+            return { ...entry, effects };
+        })
+        .filter(({ turn, words, lines, effects }) => {
             if (!terms.length) return true;
             const text = [
                 turn.arrival ? turn.input : turn.actor.name,
@@ -354,7 +368,7 @@ export function ReaderTimeline({
                 ...(turn.witnesses ?? []),
                 ...lines.map(({ label, text }) => turn.arrival ? label + " " + text : text),
                 turn.response,
-                ...(turn.creator?.gameplay ?? []).map(
+                ...(effects ?? []).map(
                     (effect) => effect.title + " " + effect.detail,
                 ),
             ]
@@ -409,7 +423,7 @@ export function ReaderTimeline({
             )}
             {entries.length ? (
                 <ol className="sheet-records reader-timeline-list">
-                    {entries.map(({ turn, words, lines }) => (
+                    {entries.map(({ turn, words, lines, effects }) => (
                         <li key={turn.id}>
                             <button
                                 className="timeline-exchange"
@@ -433,11 +447,16 @@ export function ReaderTimeline({
                                           turn.witnesses.join(", ")
                                         : null}
                                 </small>
-                                {turn.creator?.gameplay?.[0] && (
-                                    <small>
-                                        {turn.creator?.gameplay?.[0]?.title}
+                                {effects?.map(({ title, source, detail }, i) => (
+                                    <small key={i}>
+                                        {title} · #{source}
+                                        {detail && terms.some((term) =>
+                                            /^#\d+$/.test(term)
+                                                ? source === Number(term.slice(1))
+                                                : detail.toLowerCase().includes(term),
+                                        ) && ` · ${detail}`}
                                     </small>
-                                )}
+                                ))}
                             </button>
                             {lines.map(({ label, text }, i) => (
                                 <p className="timeline-reply" key={i} id={`recorded-${turn.id}-${i}`}>

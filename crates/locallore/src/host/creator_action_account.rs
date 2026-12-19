@@ -28,12 +28,33 @@ fn related(a: &str, b: &str) -> bool {
         || (a.len().min(b.len()) > 3 && stem(a) == stem(b))
 }
 
+// An improvised role may have been named only in the speaker's
+// suggestion. Require a distinctive overlap with the follow-through,
+// including a subject also introduced by the player's question.
+pub(super) fn continues_idea(question: &str, suggestion: &str, action: &str) -> bool {
+    if !question.trim_end().ends_with('?') || !suggestion.trim_end().ends_with(['.', '!'])
+        || !words(suggestion).any(|term| matches!(term.as_str(), "could" | "might" | "would"))
+    {
+        return false;
+    }
+    let terms = |line: &str| words(line)
+        .filter(|word| voice_keyword(word))
+        .map(|word| noun_key(&word).to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    let (topic, idea, step) = (terms(question), terms(suggestion), terms(action));
+    // A short answer may name only the intended effect. The materials
+    // can come from the question. Require a common topic on all three.
+    step.intersection(&idea).any(|word| topic.contains(word))
+        && step.iter().filter(|word| topic.contains(*word) || idea.contains(*word)).count() >= 2
+}
+
 pub(super) struct ActionQuestion {
     action: Option<String>,
     anchors: Vec<String>,
     asks_means: bool,
     asks_material: bool,
     asks_result: bool,
+    asks_method: bool,
 }
 
 impl ActionQuestion {
@@ -63,6 +84,7 @@ impl ActionQuestion {
         let mut asks_material = false;
         let mut immediate = false;
         let mut asks_result = false;
+        let mut asks_method = false;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -91,6 +113,7 @@ impl ActionQuestion {
             ["how", "did", "i", verb, tail @ ..]
                 if matches!(tail.first(), Some(&("the" | "my" | "that" | "this" | "a" | "an"))) =>
             {
+                asks_method = true;
                 asks_result = matches!(*verb, "make" | "get");
                 action = Some((*verb).to_owned());
                 tail.to_vec()
@@ -133,7 +156,7 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material, asks_result })
+        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material, asks_result, asks_method })
     }
 
     pub(super) fn immediate(&self) -> bool {
@@ -153,6 +176,24 @@ impl ActionQuestion {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    // A previous suggestion can identify an account, never add deeds to
+    // it. Require the normal checks against an actual first-person span.
+    pub(super) fn tried_suggestion<'a>(
+        &self,
+        text: &'a str,
+        previous: &str,
+        suggestion: &str,
+    ) -> Option<&'a str> {
+        if !self.asks_method || !self.matches_subject(suggestion) {
+            return None;
+        }
+        let performed = Self {
+            action: None, anchors: Vec::new(), asks_means: false,
+            asks_result: false, asks_method: false, asks_material: false,
+        }.clause(text)?;
+        continues_idea(previous, suggestion, performed).then_some(performed)
     }
 
     // Use the subject of the adjacent exchange to *locate* the player's

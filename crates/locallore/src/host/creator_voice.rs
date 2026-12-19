@@ -3400,7 +3400,14 @@ fn shared_character_context(
                         (visible(e) && line.speaker == speaker && line.audience.contains(player))
                             .then_some(line.text.as_str())
                     })?;
-                    question.indirect_clause(account, previous, response)
+                    question.indirect_clause(account, previous, response).or_else(|| {
+                        let suggestion = earlier.events().iter().find_map(|e| {
+                            let Effect::Said(line) = e.outcome() else { return None; };
+                            (visible(e) && line.speaker == speaker && line.audience.contains(player))
+                                .then_some(line.text.as_str())
+                        })?;
+                        question.tried_suggestion(account, previous, suggestion)
+                    })
                 })?;
                 Some(WitnessedResult {
                     source: event.sequence(), detail: clause.to_owned(), practical: false,

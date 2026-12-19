@@ -1399,9 +1399,10 @@ pub(super) fn propose(
     let stated = WayfindingScene::stated_outcome(draft);
     let proposed_aim = quotes_from(draft, &proposed.purpose, 160);
     let demonstration_in_reply = demonstration.is_some();
+    let previous_idea = scene.suggestion_for(draft);
     let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
         && !performs_display && !scene.agreed_player_attempt
-        && (proposed_aim.is_empty() || {
+        && (previous_idea.is_some() || proposed_aim.is_empty() || {
             // A verbatim action without its pronoun is sometimes returned
             // as the purpose. Ask the director about the complete turn.
             let clause = action_clause(draft);
@@ -1543,7 +1544,10 @@ pub(super) fn propose(
             .map(|(_, _, words)| words);
         prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
     }
-    if movement.is_some() {
+    let suggestion = movement.as_ref().and(previous_idea);
+    if let Some(idea) = suggestion {
+        prompt = format!("What you just suggested: {} Their action: {}. Speak to them about the detail that catches your eye in their version. Up to 12 words. No narration.",json!(idea),json!(draft));
+    } else if movement.is_some() {
         prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
     } else if let Some(asked) = answer {
         prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
@@ -1560,7 +1564,7 @@ pub(super) fn propose(
                 .unwrap_or_default();
             format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if let Some(action) = &movement {
-            if !detail.is_empty() || demonstration_in_reply {
+            if !detail.is_empty() || demonstration_in_reply || suggestion.is_some() {
                 format!("React to what you see in front of you: I see you {action}. Give your reaction about that visible detail in one sentence.")
             } else if action.contains(" for ") {
                 format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")
@@ -1578,7 +1582,7 @@ pub(super) fn propose(
             prompt: request,
             schema: Some(if pass > 0 && movement.is_some() {
                 json!({"type":"object","properties":{"reply":{"type":"string",
-                    "pattern":r"^(I (see|notice|can see|noticed|like) (a|the|your)|Your|That) [^.!?*:\n]{10,102}[.]$"}},
+                    "pattern":r"^(I (see|notice|can see|noticed|like) (a|the|your)|Your|That) [^.!?*:\n]{10,174}[.]$"}},
                     "required":["reply"],"additionalProperties":false})
             } else { schema.clone() }),
             max_tokens: 78,
@@ -1622,7 +1626,7 @@ pub(super) fn propose(
                         .into();
                 continue;
             }
-            let context = answer.map(|asked| format!("{asked} {draft}"));
+            let context = answer.or(suggestion).map(|asked| format!("{asked} {draft}"));
             if let Some(object) = scene.unsupported_object(context.as_deref().unwrap_or(draft), &spoken) {
                 correction = format!("No shared evidence establishes {object:?}. Use only these shared facts: {}. If a prop is missing ask whether it is available.", json!(scene.evidence));
                 continue;

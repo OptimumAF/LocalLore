@@ -23,7 +23,7 @@ pub(super) fn speak(
         ),
         RespectSilence => (
             json!({"visitor":"chose silence"}),
-            "A visitor wants to stay silent. Speak directly to the visitor and say why you respect their privacy in one short sentence.",
+            "Someone tells you they prefer not to talk about something. How would you put them at ease? Talk to them as you. Mention their privacy. One short sentence.",
             "(I understand|I respect|I appreciate|Thanks|That's|We can)",
         ),
         Confidence { subject } => (
@@ -323,6 +323,17 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
             "you can't",
             "you cannot",
         ])
+    {
+        return false;
+    }
+    // These reactions address the other participant. An echoed stage
+    // direction about a visitor is not a spoken response.
+    if matches!(decision, RespectSilence | AskInPrivate | HeardDisclosure | Confidence { .. })
+        && (has(&["the visitor", "speak directly", "a visitor"])
+            || !lower.split_whitespace().any(|word| {
+                matches!(word.trim_matches(|c: char| !c.is_alphabetic()),
+                    "you" | "your" | "i" | "we" | "i'm" | "us" | "thanks" | "me")
+            }))
     {
         return false;
     }

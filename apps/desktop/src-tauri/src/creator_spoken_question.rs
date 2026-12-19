@@ -2280,19 +2280,19 @@ pub(super) fn check_perception(
     let available = if scene.present_helpers.contains(other) { "here" } else { "elsewhere" };
     let name = other.split_whitespace().next()?;
     let prompt = format!(
-        "You're {} at {}. {} Your friend says: {}. You saw the gesture ({motion}) but only {name} knows what {name} sensed. {name} is {available}. Propose a concrete way to find out together. Speak in first person.",
-        scene.speaker, scene.here, scene.own_persona, json!(speech),
+        "You are {}. Your friend asks: {}. {name} is {available}. Suggest a test. Your friend makes the movement, {name} reports what they notice. How would you involve {name} without giving away the cue? One spoken suggestion.",
+        scene.speaker, json!(speech),
     );
     let retry = format!(
-        "Your friend asks: {}. Suggest one way of testing that with {name}. Ask a question, without assuming the answer. Mention {name}.",
+        "A friend made this gesture: {motion}. They ask you: {}. Only {name} can answer. Suggest a practical way to find out together. Begin with Let's ask {name}.",
         json!(speech),
     );
     [prompt, retry].into_iter().find_map(|prompt| {
         super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
             let words = super::named_parties::tokens(line);
             words.contains(&name.to_lowercase())
-                && (line.ends_with('?') || words.iter().any(|w| matches!(w.as_str(),
-                    "ask" | "try" | "check" | "could" | "test" | "let" | "find" | "need" | "suggest")))
+                && words.iter().any(|w| matches!(w.as_str(),
+                    "ask" | "try" | "check" | "could" | "test" | "let" | "find" | "need" | "suggest" | "invite" | "compare"))
                 && !scene.assigns_self_as_other(line)
                 && scene.unsupported_object(draft, line).is_none()
         })

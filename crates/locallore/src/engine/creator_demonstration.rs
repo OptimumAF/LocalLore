@@ -1661,6 +1661,10 @@ pub(in crate::engine) fn record(
     }
 }
 
+fn asks_about_hand(word: &str, recipe: CreatorRecipe) -> bool {
+    word == "hand" || recipe.plural_hand_recall() && word == "hands"
+}
+
 fn topic(w: &str) -> &str {
     match w.trim_end_matches('s') {
         "hand" | "palm" | "finger" | "thumb" | "wrist" => "hand",
@@ -1727,7 +1731,7 @@ pub(super) fn relevant_account(query: &str, evidence: &str, recipe: CreatorRecip
     Some(asked.any(|w| {
         words(evidence).any(|part| {
             w.trim_end_matches('s') == part.trim_end_matches('s')
-                || w == "hand" && topic(&part) == "hand"
+                || asks_about_hand(w, recipe) && topic(&part) == "hand"
         })
     }))
 }
@@ -2128,7 +2132,7 @@ pub(super) fn find(
         let shares_body_part = identified.iter().any(|w| {
             significant.iter().any(|word| {
                 w.trim_end_matches('s') == word.trim_end_matches('s')
-                    || w.as_str() == "hand" && topic(word) == "hand"
+                    || asks_about_hand(w, recipe) && topic(word) == "hand"
             })
         });
         if !identified.is_empty() && !shares_body_part || overlap == 0 && !generic {

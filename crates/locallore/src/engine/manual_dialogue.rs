@@ -504,20 +504,26 @@ impl CreatorRecipe {
     // Only titles with an advancement course need the new interpretation.
     // Each recipe block reserves the same eleven equipment/assignment variants.
     pub(super) fn course_closure(self) -> bool {
-        matches!(self, Self::ScopedTrial(627..=637 | 649..=659 | 671..) | Self::CompoundPlacement(176..=186 | 198..=208 | 220..))
+        matches!(self, Self::ScopedTrial(627..=637 | 649..=659 | 671..=681 | 693..) | Self::CompoundPlacement(176..=186 | 198..=208 | 220..=230 | 242..))
     }
 
     // A spoken confidence does not require a title to have physical tools.
     // These variants cover titles without follow-on assignments. Keep historical unrecorded
     // promises inert, including on a branch containing both generations.
     pub(super) fn spoken_confidences(self) -> bool {
-        matches!(self, Self::ScopedTrial(638 | 639 | 649 | 650 | 660 | 661 | 671 | 672) | Self::CompoundPlacement(187 | 188 | 198 | 199 | 209 | 210 | 220 | 221))
+        matches!(self, Self::ScopedTrial(638 | 639 | 649 | 650 | 660 | 661 | 671 | 672 | 682 | 683 | 693 | 694) | Self::CompoundPlacement(187 | 188 | 198 | 199 | 209 | 210 | 220 | 221 | 231 | 232 | 242 | 243))
     }
 
     // A listener can quote a declined invitation, even if the answer does
     // not start with a standard preference. Old denials keep their source.
     pub(super) fn witnessed_personal_answers(self) -> bool {
         matches!(self, Self::ScopedTrial(660..) | Self::CompoundPlacement(209..))
+    }
+
+    // Previously "hands" could miss a witnessed palm or finger gesture.
+    // Keep the exact source (including an absence) on an earlier replay.
+    pub(super) fn plural_hand_recall(self) -> bool {
+        matches!(self, Self::ScopedTrial(682..) | Self::CompoundPlacement(231..))
     }
 
     pub(super) fn for_seed(seed: &Seed) -> Self {
@@ -534,14 +540,14 @@ impl CreatorRecipe {
                 .any(|c| c.action.is_some() && creator_gameplay::located_deed::placement(&c.phrase))
         });
         if placement {
-            let base = if course { 220 } else { 209 };
+            let base = if course { 242 } else { 231 };
             return match rules.filter(|r| r.follow_on.is_some()) {
                 Some(r) => Self::CompoundPlacement(base + 2 + r.later_assignments.len() as u8),
                 None if has_objects => Self::CompoundPlacement(base),
                 None => Self::CompoundPlacement(base + 1),
             };
         }
-        let base = if course { 671 } else { 660 };
+        let base = if course { 693 } else { 682 };
         match rules.filter(|r| r.follow_on.is_some()) {
             Some(rules) => Self::ScopedTrial(base + 2 + rules.later_assignments.len() as u16),
             None if has_objects => Self::ScopedTrial(base),
@@ -593,9 +599,9 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
-            (true, Some(version @ 1470..=1491)) => {
-                const ANSWERS: [CreatorRecipe; 22] = {
-                    let mut entries = [CreatorRecipe::ScopedTrial(660); 22];
+            (true, Some(version @ 1470..=1513)) => {
+                const ANSWERS: [CreatorRecipe; 44] = {
+                    let mut entries = [CreatorRecipe::ScopedTrial(660); 44];
                     let mut i = 0;
                     while i < entries.len() {
                         entries[i] = CreatorRecipe::ScopedTrial(660 + i as u16);
@@ -606,9 +612,9 @@ impl CreatorRecipe {
                 let i = (version - 1470) as usize;
                 &ANSWERS[i..=i]
             }
-            (true, Some(version @ 2209..=2230)) => {
-                const ANSWERS: [CreatorRecipe; 22] = {
-                    let mut entries = [CreatorRecipe::CompoundPlacement(209); 22];
+            (true, Some(version @ 2209..=2252)) => {
+                const ANSWERS: [CreatorRecipe; 44] = {
+                    let mut entries = [CreatorRecipe::CompoundPlacement(209); 44];
                     let mut i = 0;
                     while i < entries.len() {
                         entries[i] = CreatorRecipe::CompoundPlacement(209 + i as u8);
@@ -1871,6 +1877,8 @@ impl CreatorRecipe {
                         | 649
                         | 660
                         | 671
+                        | 682
+                        | 693
                 )
         )
     }
@@ -1954,6 +1962,8 @@ impl CreatorRecipe {
                         | 649
                         | 660
                         | 671
+                        | 682
+                        | 693
                 )
         )
     }
@@ -2036,6 +2046,8 @@ impl CreatorRecipe {
                         | 649
                         | 660
                         | 671
+                        | 682
+                        | 693
                 )
         )
     }
@@ -2117,6 +2129,8 @@ impl CreatorRecipe {
                         | 649
                         | 660
                         | 671
+                        | 682
+                        | 693
                 )
         )
     }
@@ -2223,6 +2237,8 @@ impl CreatorRecipe {
                         | 649
                         | 660
                         | 671
+                        | 682
+                        | 693
                 )
         )
     }
@@ -2335,11 +2351,13 @@ impl CreatorRecipe {
                         | 649
                         | 660
                         | 671
+                        | 682
+                        | 693
                 )
                 | Self::LocatedTitle
                 | Self::ClarifiedTitle
                 | Self::CompoundPlacement(
-                    0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220
+                    0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242
                 )
         )
     }

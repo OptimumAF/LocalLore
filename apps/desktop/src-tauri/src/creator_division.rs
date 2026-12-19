@@ -2467,9 +2467,8 @@ pub(super) fn interpret(
     interpret_plan(scene, draft, profile, checked, draft, generate, preview)
 }
 
-// Offer and condition belong to different people. Give the speaker a
-// chance to object before asking the director about recruitment. The
-// proposed task is context, never an executable action or a new agreement.
+// A player volunteering is not another character joining them. A
+// reaction can discuss the idea without performing it for either party.
 fn consider_volunteer(
     scene: &WayfindingScene,
     draft: &str,
@@ -2477,30 +2476,44 @@ fn consider_volunteer(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
     preview: &mut impl FnMut(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let (_, task) = draft.split_once(char::is_whitespace)?;
-    let (_, task) = task.trim_start().split_once(char::is_whitespace)?;
-    let (_, task) = task.trim_start().split_once(char::is_whitespace)?;
-    let task = task.trim().trim_end_matches(['.', '!']);
-    let scene_cue = scene.current_place.as_deref().unwrap_or(&scene.here);
+    let task = draft.split_whitespace().skip(3).collect::<Vec<_>>().join(" ");
+    let task = task.trim_end_matches(['.', '!']);
+    let place = scene.current_place.as_deref().unwrap_or(&scene.here);
     let outlook = &scene.disposition;
-    let prompt = format!("You are {}. {outlook}. Scene: {scene_cue}. Your colleague volunteers to {}. In a short reply addressed to them as you, explain why this might help or what concerns you. Mention a detail from their offer. Nothing has happened yet.", scene.speaker, json!(task));
-    let retry = format!("Your colleague offers to {}. {outlook}. Ask them a specific question about their method, naming a detail of their plan. One sentence.",json!(task));
-    let line = [prompt, retry].into_iter().find_map(|request| {
-        utter(request, generate).filter(|s| {
-            s.ends_with(['.', '?', '!'])
-                && shares_subject(s, task)
-                && !spoken_question::echoes_player(draft, s)
-                && !scene.assigns_self_as_other(s)
-                && scene.unsupported_object(draft, s).is_none()
-        })
+    let ask = format!("Your colleague volunteers to {}. Scene: {place}. {outlook}. Speak to your colleague. What could they try or watch out for? Name the object and address them as you.", json!(task));
+    let retry = format!("A friend offers to {}. Ask your friend how they would do it, using their name for the object. Keep it short.", json!(task));
+    let text = [
+        (ask, r"^[^.!?*:\n]{9,147}[.?]$"),
+        (retry, r"^(How|What|Where|Why|When) (would|could|will|do|might) you [^.!?*:\n]{9,101}[?]$"),
+    ].into_iter().find_map(|(prompt, pattern)| {
+        let raw = generate(Generation {
+            prompt,
+            role: Role::Narrator,
+            max_tokens: 90,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":pattern}},
+                "required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let line = spoken(&raw)?;
+        let lower = line.to_lowercase();
+        if !shares_subject(&line, task)
+            || !lower.contains("you")
+            || lower.contains("like me to")
+            || lower.contains("i'll ")
+            || lower.contains("i will ")
+            || spoken_question::echoes_player(draft, &line)
+            || scene.assigns_self_as_other(&line)
+            || scene.unsupported_object(draft, &line).is_some()
+        {
+            return None;
+        }
+        let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+        (preview(&text, "Respond to the offer").as_deref() == Some("Scene conversation")).then_some(text)
     })?;
-    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
     let label = "Respond to the offer";
-    (preview(&text, label).as_deref() == Some("Scene conversation"))
-        .then(|| CreatorInterpretation::LocalModel {
-            candidate: CreatorActionCandidate { text, label: label.into() },
-            model_profile: profile.into(),
-        })
+    Some(CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() },
+        model_profile: profile.into(),
+    })
 }
 
 fn interpret_plan(

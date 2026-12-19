@@ -1608,8 +1608,12 @@ pub(super) fn first_person_observation(line: String, speaker: &str) -> String {
 }
 
 pub(super) fn spoken_reply(raw: &str, draft: &str, speaker: &str) -> Option<String> {
+    spoken_field(raw, draft, speaker, "text")
+}
+
+fn spoken_field(raw: &str, draft: &str, speaker: &str, field: &str) -> Option<String> {
     let value: Value = serde_json::from_str(raw).ok()?;
-    let line = value["text"]
+    let line = value[field]
         .as_str()?
         .trim()
         .trim_matches(['"', '“', '”'])
@@ -2524,15 +2528,27 @@ pub(super) fn respond_to_motion(
     let mut line = None;
     for _ in 0..2 {
         let generation = if follow_through {
-            request(Role::Narrator, prompt.clone(),json!({"text":{"type":"string","maxLength":185}}), &["text"])
-        } else { request(
-            Role::Narrator,
-            prompt.clone(),
-            json!({"decision":{"enum":["accept","object","counter","answer"]}, "text":{"type":"string","minLength":8,"maxLength":165}}),
-            &["decision", "text"],
-        ) };
+            request(
+                Role::Narrator,
+                prompt.clone(),
+                json!({"reply":{"type":"string","maxLength":200}}),
+                &["reply"],
+            )
+        } else {
+            request(
+                Role::Narrator,
+                prompt.clone(),
+                json!({"decision":{"enum":["accept","object","counter","answer"]}, "text":{"type":"string","minLength":8,"maxLength":165}}),
+                &["decision", "text"],
+            )
+        };
         let Ok(raw) = generate(generation) else { break };
-        line = spoken_reply(&raw, draft, &scene.speaker);
+        line = if follow_through {
+            spoken_field(&raw, draft, &scene.speaker, "reply")
+                .filter(|s| scene.shared_previous_reply.as_ref() != Some(s))
+        } else {
+            spoken_reply(&raw, draft, &scene.speaker)
+        };
         if let Some(object) = line
             .as_deref()
             .and_then(|s| scene.unsupported_object(draft, s))

@@ -276,25 +276,28 @@ class ShellViewModel internal constructor(
         savedOperation(notice) { checkNotNull(gateway.reconcileSaved()) }
     }
 
-    fun openArchive() = openArchive(mutable.value)
+    // Selection-free import requires the explicit control on a confirmed Library frame.
+    fun openArchive() {
+        val current = mutable.value
+        if (current.selectedStory != null) openArchive(current)
+    }
 
     fun openArchive(rendered: ShellState) {
         val before = mutable.value
-        if (before !== rendered || disposed || workflowBlocksActions() || before.archiveActive ||
-            before.deletionActive || before.busy || before.recoveryRequired || !before.persistent) return
+        if (before !== rendered || disposed || workflowBlocksActions() || !before.canOpenArchive) return
         val controller = archiveController ?: return
-        val story = before.selectedStory ?: return
         diagnosticController.dismiss()
         recordController.dismiss()
         invalidateForkContext()
         publish(before.copy(archiveActive = true))
-        controller.open(story, before.stories)
+        controller.open(before.selectedStory, before.stories)
     }
     private fun archiveClosed(imported: ArchiveImported?) {
         if (disposed) return
-        publish(mutable.value.copy(archiveActive = false))
+        val unselected = mutable.value.selectedStory == null
+        publish(mutable.value.copy(archiveActive = false, catalogRefreshPending = unselected && imported == null))
         savedOperation(if (imported == null) "Saved-story library refreshed." else "Imported story opened from accepted history.") {
-            val saved = gateway.snapshot() ?: return@savedOperation null
+            val saved = if (unselected) gateway.unselectedCatalog() else checkNotNull(gateway.snapshot())
             if (imported == null) saved else {
                 val selected = saved.stories.firstOrNull { it.story == imported.story && it.branch == imported.branch }
                     ?: error("Imported story unavailable")
@@ -387,7 +390,7 @@ class ShellViewModel internal constructor(
             playerProfile = saved.playerProfile?.detachedCopy(),
             textProvider = saved.textProvider,
             recoveryRequired = false, checkingCancellation = false, localRestartRequired = false,
-            deletionRefresh = null,
+            deletionRefresh = null, catalogRefreshPending = false,
             notice = if (saved.selectionRestoreUnavailable)
                 "Previously selected timeline is unavailable. Review the library before sending." else notice,
         )
@@ -446,6 +449,7 @@ class ShellViewModel internal constructor(
             savedOperation("Saved progress recovered.") {
                 val saved = when {
                     before.deletionRefreshPending -> gateway.reconcileSaved()
+                    before.catalogRefreshPending -> gateway.unselectedCatalog()
                     before.storageLocation == null -> gateway.initialize()
                     else -> gateway.recoverSaved()
                 }

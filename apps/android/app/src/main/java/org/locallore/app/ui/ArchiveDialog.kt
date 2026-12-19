@@ -116,7 +116,7 @@ fun ArchiveDialog(
                             }
                         }
                     } else if (!state.refreshRequired) {
-                        key(actionKey) {
+                        if (state.selected != null) key(actionKey) {
                             OutlinedButton(onClick = onPrepareExport, enabled = ready,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-export-prepare")) {
                                 Text("Capture export preview")

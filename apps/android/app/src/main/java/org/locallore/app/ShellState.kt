@@ -64,7 +64,13 @@ data class ShellState(
     val localRestartRequired: Boolean = false,
     /** A deletion was attempted. No cached selection is safe until the next Library read. */
     internal val deletionRefresh: DeletionRefresh? = null,
+    /** A dismissed archive in an unselected Library must not implicitly open its first story. */
+    internal val catalogRefreshPending: Boolean = false,
 ) {
+    internal val canOpenArchive: Boolean
+        get() = persistent && !busy && !recoveryRequired && !archiveActive && !deletionActive &&
+            !forkActive && !creationActive && (selectedStory != null || schemaVersion != null)
+
     internal val deletionRefreshPending: Boolean get() = deletionRefresh != null
 
     internal val awaitingDraftScope: Boolean
@@ -92,6 +98,7 @@ fun interface DemoGateway {
         throw StoryRecordFailure(StoryRecordProblem.UNAVAILABLE)
     suspend fun initialize(): SavedSnapshot? = null
     suspend fun snapshot(): SavedSnapshot? = null
+    suspend fun unselectedCatalog(): SavedSnapshot = throw WorkspaceFailure("Unsupported")
     suspend fun commitAsync(result: DemoResult): DemoResult = commit(result)
     suspend fun createSaved(): SavedSnapshot? { reset(); return null }
     suspend fun resumeSaved(story: SavedStory): SavedSnapshot? = null

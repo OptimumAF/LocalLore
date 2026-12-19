@@ -99,7 +99,7 @@ internal class ArchiveController(
         if (renderedCurrent(rendered)) openImported(expected)
     }
 
-    fun open(story: SavedStory, library: List<SavedStory> = emptyList()) {
+    fun open(story: SavedStory?, library: List<SavedStory> = emptyList()) {
         if (disposed || mutable.value.visible || draining || picker != null || active != null) return
         generation++
         closeResult = null

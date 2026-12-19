@@ -27,6 +27,8 @@ class ArchiveShellTest {
         override val durable = true
         override val storyRecords = true
         var selected = original
+        var initiallyEmpty = false
+        var failCatalog = false
         var importedExists = false
         var mutations = 0
         var resumes = 0
@@ -38,13 +40,18 @@ class ArchiveShellTest {
         override suspend fun respond(action: DemoAction, revision: Long, mode: DemoMode): DemoResult {
             mutations++; return DemoResult.Rejected("Inventory")
         }
-        override suspend fun initialize() = saved()
+        override suspend fun initialize() = if (initiallyEmpty) saved().copy(
+            selected = null, stories = emptyList(), revision = 0) else saved()
+        override suspend fun unselectedCatalog(): SavedSnapshot {
+            if (failCatalog) throw WorkspaceFailure("Busy")
+            return saved().copy(selected = null, revision = 0)
+        }
         override suspend fun snapshot(): SavedSnapshot { snapshots++; return saved() }
         override suspend fun createSaved(): SavedSnapshot { mutations++; return saved() }
         override suspend fun resumeSaved(story: SavedStory): SavedSnapshot { resumes++; selected = story; return saved() }
         override suspend fun recoverSaved(): SavedSnapshot { mutations++; return saved() }
         private fun saved() = SavedSnapshot(selected.revision, "Not in your inventory", emptyList(),
-            "/synthetic/stories.sqlite3", 1, if (importedExists) listOf(original, imported) else listOf(original),
+            "/synthetic/stories.sqlite3", 1, listOfNotNull(original.takeUnless { initiallyEmpty }, imported.takeIf { importedExists }),
             selected, textProvider = TextProvider.SCRIPTED, databaseSchemaVersion = 2)
     }
     private inner class Archives(private val story: StoryGateway) : ArchiveGateway {
@@ -71,6 +78,64 @@ class ArchiveShellTest {
     }
     private fun model(story: StoryGateway, archives: Archives) =
         ShellViewModel(story, archiveGateway = archives).also { models.put("archive-shell", it) }
+
+    @Test fun emptyCatalogAllowsImportWithoutCreatingAPlaceholderOrAutoOpening() = runTest(dispatcher) {
+        val story = StoryGateway().apply { initiallyEmpty = true }
+        val archives = Archives(story)
+        val model = model(story, archives)
+        advanceUntilIdle()
+        val empty = model.state.value
+        assertNull(empty.selectedStory)
+        assertTrue(empty.canOpenArchive)
+        assertFalse(empty.copy(schemaVersion = null).canOpenArchive)
+        assertFalse(empty.copy(recoveryRequired = true).canOpenArchive)
+        model.openArchive(empty.copy())
+        assertFalse(model.archive.value.visible)
+        model.openArchive(empty)
+        assertTrue(model.archive.value.visible)
+        assertNull(model.archive.value.selected)
+        val controller = checkNotNull(model.archiveController)
+        controller.prepareExport()
+        advanceUntilIdle()
+        assertTrue(archives.exportRequests.isEmpty())
+        assertTrue(model.beginArchiveImportPicker())
+        model.completeArchiveImport { byteArrayOf(1) }; advanceUntilIdle()
+        assertEquals(0, archives.commits)
+        controller.confirmImport(checkNotNull(model.archive.value.prepared)); advanceUntilIdle()
+        story.failCatalog = true
+        controller.dismiss(); advanceUntilIdle()
+        assertTrue(model.state.value.recoveryRequired)
+        assertFalse(model.state.value.canOpenArchive)
+        story.failCatalog = false
+        model.recover(model.state.value); advanceUntilIdle()
+        assertEquals(1, archives.commits)
+        assertNull(model.state.value.selectedStory)
+        assertEquals(listOf(imported), model.state.value.stories)
+        assertEquals(0, story.resumes)
+        assertEquals(0, story.mutations)
+        assertEquals(0, story.snapshots)
+        model.resume(imported); advanceUntilIdle()
+        assertEquals(1, story.resumes)
+        assertEquals(imported, model.state.value.selectedStory)
+    }
+
+    @Test fun emptyCatalogCanExplicitlyOpenOnlyTheConfirmedArchive() = runTest(dispatcher) {
+        val story = StoryGateway().apply { initiallyEmpty = true }
+        val archives = Archives(story)
+        val model = model(story, archives)
+        advanceUntilIdle()
+        model.openArchive(model.state.value)
+        assertTrue(model.beginArchiveImportPicker())
+        model.completeArchiveImport { byteArrayOf(2) }; advanceUntilIdle()
+        val controller = checkNotNull(model.archiveController)
+        controller.confirmImport(checkNotNull(model.archive.value.prepared)); advanceUntilIdle()
+        assertEquals(0, story.resumes)
+        controller.openImported(checkNotNull(model.archive.value.imported)); advanceUntilIdle()
+        assertEquals(imported, model.state.value.selectedStory)
+        assertEquals(1, story.resumes)
+        assertEquals(0, story.mutations)
+        assertEquals(0, story.snapshots)
+    }
 
     @Test fun staleArchiveOpenerCannotBorrowAReplacementStory() = runTest(dispatcher) {
         val story = StoryGateway().apply { importedExists = true }

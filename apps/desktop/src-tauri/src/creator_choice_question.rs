@@ -841,6 +841,90 @@ fn witness_suggestion(
     None
 }
 
+
+pub(super) fn earlier_preference(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft
+        .trim()
+        .strip_suffix('?')?
+        .rsplit(['.', '!', ';', '\n'])
+        .next()?;
+    let lower = question.to_lowercase();
+    let tokens = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .collect::<Vec<_>>();
+    let has = |word: &str| tokens.contains(&word);
+    if has("or")
+        || !has("you")
+        || !has("which")
+        || !(has("like") || has("prefer") || has("pick") || has("choose"))
+        || !(has("two") || has("those") || has("these") || has("them") || has("one"))
+    {
+        return None;
+    }
+    if scene.offered_options.is_empty() {
+        if !has("two") {
+            return None;
+        }
+        return super::free_voice::spoken_reply(&scene.speaker, draft,
+            format!("Your friend asks {}. You don't know which two options they mean. Ask them to name both. One short question.",json!(draft)),&mut generate)
+            .filter(|line| line.ends_with('?'));
+    }
+    // Resolve a reference only against an answer that this speaker gave
+    // in the hearing of this audience. Repeating the question or asking
+    // about one's own new subject must not expose the old private pair.
+    let pair = scene
+        .offered_options
+        .iter()
+        .enumerate()
+        .max_by_key(|(idx, (setup, reply))| {
+            let offered = named_parties::tokens(reply);
+            let source = named_parties::tokens(setup);
+            let score = |list: &[String]| {
+                tokens
+                    .iter()
+                    .filter(|w| {
+                        w.len() >= 4
+                            && !matches!(
+                                **w,
+                                "what"
+                                    | "would"
+                                    | "could"
+                                    | "those"
+                                    | "this"
+                                    | "these"
+                                    | "that"
+                                    | "which"
+                                    | "like"
+                                    | "better"
+                                    | "prefer"
+                                    | "your"
+                            )
+                            && list
+                                .iter()
+                                .any(|t| t.trim_end_matches('s') == w.trim_end_matches('s'))
+                    })
+                    .count()
+            };
+            (score(&offered), score(&source), std::cmp::Reverse(*idx))
+        })
+        .map(|(_, pair)| pair);
+    pair.and_then(|(setup, choices)| {
+            let prompt = format!("A visitor asks {}. What you said earlier: {}. Answer in one short sentence. Say which option you personally like and why. Include its name.",json!(draft),json!(choices));
+            let line = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
+                .or_else(||super::free_voice::spoken_reply(&scene.speaker,draft,format!("Earlier: {} You suggested {}. Which would you pick? Use one of those exact names and say why in a single sentence. Begin with I.",json!(setup),json!(choices)),&mut generate))?;
+            if line.eq_ignore_ascii_case(choices) { return None; }
+            let keys = named_parties::tokens(&line);
+            let refers = named_parties::tokens(choices).iter().any(|word|
+                word.len() >= 4 && !matches!(word.as_str(),"name"|"like"|"what"|"would"|"have"|"then"|"could") && keys.contains(word));
+            (refers && !scene.assigns_self_as_other(&line) && !spoken_question::echoes_player(draft, &line))
+                .then_some(line)
+        })
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -987,30 +1071,6 @@ pub(super) fn answer(
             let first = first.rsplit(['.', '!', '?']).next().unwrap_or(first).trim();
             (first, second.trim().trim_end_matches('?'))
         });
-        // Resolve a reference only against an answer that this speaker gave
-        // in the hearing of this audience. Repeating the question or asking
-        // about one's own new subject must not expose the old private pair.
-        let pair = scene.offered_options.iter().enumerate().filter(|_| preference && alternatives.is_none()
-            && (has("two") || has("those") || has("these") || has("them") || has("one"))
-            && (has("which") || has("prefer") || has("better")))
-            .max_by_key(|(idx,(setup,reply))|{
-                let offered = named_parties::tokens(reply);
-                let source = named_parties::tokens(setup);
-                let score = |list:&[String]| tokens.iter().filter(|w| w.len()>=4
-                    && !matches!(**w,"what" | "would" | "could" | "those" | "this" | "these" | "that" | "which" | "like" | "better" | "prefer" | "your")
-                    && list.iter().any(|t| t.trim_end_matches('s') == w.trim_end_matches('s'))).count();
-                (score(&offered), score(&source), std::cmp::Reverse(*idx))
-            }).map(|(_,pair)|pair);
-        let prior = pair.and_then(|(setup, choices)| {
-            let prompt = format!("You are {}. Earlier someone asked {} and you proposed {}. Now they ask {}. Give YOUR preference between those options and a brief reason in one sentence. Name the option. Nothing has happened yet. Return only your spoken opinion.",scene.speaker,json!(setup),json!(choices),json!(draft));
-            let line = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)?;
-            if line.eq_ignore_ascii_case(choices) { return None; }
-            let keys = named_parties::tokens(&line);
-            let refers = named_parties::tokens(choices).iter().any(|word|
-                word.len() >= 4 && !matches!(word.as_str(),"name"|"like"|"what"|"would"|"have"|"then"|"could") && keys.contains(word));
-            (refers && !scene.assigns_self_as_other(&line) && !spoken_question::echoes_player(draft, &line))
-                .then_some(line)
-        });
         let (focus, grounded) = if let Some((first, second)) = alternatives {
             (format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second)), false)
         } else {
@@ -1077,7 +1137,7 @@ pub(super) fn answer(
         let suggestion = (grounded && advice && alternatives.is_none()
             && (applied || subject.is_some()) && (has("choose") || has("decide")))
             .then(|| witness_suggestion(scene, draft, &mut generate)).flatten();
-        let line = prior.or(suggestion).or_else(|| {
+        let line = suggestion.or_else(|| {
             let raw = generate(Generation {
                 role: Role::Narrator,
                 prompt,

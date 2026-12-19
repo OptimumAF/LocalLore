@@ -49,14 +49,21 @@ function words(text: string): string {
     );
 }
 
-// An if-clause can describe a deed without asking the player to do it.
-function asksConditionalQuestion(text: string): boolean {
+// A condition or future activity can frame a question without performing it.
+function asksContextualQuestion(text: string): boolean {
     const utterance = text
         .trim()
         .replace(name, "")
         .replace(/^[\s,:“"]+/, "");
+    const parts =
+        /^(if|before)\b[^,.;!?]+,\s*([^.!?;]+)\?\s*["\u201d]?$/i.exec(utterance);
+    if (!parts) return false;
+    // "Before ..., can you teach me?" may still be a real request.
+    const [, setup, question] = parts;
     return (
-        /^if\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
+        /^(?:who|whom|where|why|how|what|which|when)\b/i.test(question) ||
+        (/^if$/i.test(setup) &&
+            /^(?:can|could|would|is|are|did|do|does|have|will)\b/i.test(question))
     );
 }
 
@@ -84,7 +91,7 @@ export function resolveDiscussionQuestion(
 ): ConversationTurn | null {
     const question =
         addressedQuestionAfterPlan(text) ??
-        (asksConditionalQuestion(text) ? text : undefined);
+        (asksContextualQuestion(text) ? text : undefined);
     return question
         ? resolveGoalConversation(text, play, people, "dialogue", question)
         : null;
@@ -295,6 +302,14 @@ function followsScopedReply(
         return false;
     }
 
+    // A bare request for a place to look has no noun to match. Stay on
+    // the private thread only if the question introduces no new subject.
+    if (
+        /^where (?:should|could|can|do|would) (?:i|we) (?:look|check)(?: first| next)?$/.test(
+            question,
+        )
+    )
+        return true;
     const earlier = new Set(words(last.narration).split(" "));
     return Array.from(
         question.matchAll(/\b(?:the|that|this) ([a-z][a-z-]{2,})\b/g),

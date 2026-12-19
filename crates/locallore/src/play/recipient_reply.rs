@@ -23,7 +23,6 @@ pub fn command(engine: &Engine, request: &Request) -> Option<Command> {
 
 struct Handoff<'a> {
     recipient: &'a str,
-    name: &'a str,
     item: String,
     event: u64,
 }
@@ -53,7 +52,6 @@ fn handoff<'a>(engine: &'a Engine, stage: &'a StagedPlayV25) -> Result<Handoff<'
     }
     Ok(Handoff {
         recipient: to,
-        name: &engine.state().actors.get(to).ok_or(Error::Agency)?.name,
         item: item.replace(['-', '_'], " "),
         event: event.sequence(),
     })
@@ -159,18 +157,29 @@ pub(crate) fn prepare(
     let mut repairs = 0;
     let voice = loop {
         let overhead = trace.overhead;
-        let (bytes,_) = trace.generate(if repairs == 0 {Stage::Director} else {Stage::Repair},provider,cancel,|| {
-            let subject = json!(fact.item);
+        let pass = if repairs == 0 {
+            Stage::Director
+        } else {
+            Stage::Repair
+        };
+        let (bytes, _) = trace.generate(pass, provider, cancel, || {
+            // Use the approved object and direction only. A person's name
+            // in the prompt can make a small model address them as the giver.
+            let subject = &fact.item;
             let prompt = if repairs == 0 {
-                format!("Speak as {}. A visitor just handed you the {subject}. Ask the visitor a single short, practical question about what you could do next with the {subject}. Mention the object by name. No backstory or narration. JSON reply.",json!(fact.name))
+                format!("The {subject} is now in your hands. Ask a brief question about what to do with the {subject}. Use its full name. Speak in first person. JSON reply.")
             } else {
-                format!("You received the {subject}. Ask where to keep it. Include {subject} in your question. No statement. JSON reply.")
+                format!("You have the {subject}. Ask your friend how they want you to use it. Ask one question beginning with What, use the words {subject}. JSON reply.")
             };
-            let schema = json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false});
-            let mut call=role_request(request,profile,"director",prompt,schema,remaining(started,overhead,profile.deadline_ms)?);
-            call.schema=PROMPT_VERSION.into();
-            call.budget.max_output_tokens=call.budget.max_output_tokens.min(96);
-            call.budget.max_output_bytes=1600;
+            let schema = json!({
+                "type":"object","properties":{"reply":{"type":"string","maxLength":200}},
+                "required":["reply"],"additionalProperties":false
+            });
+            let mut call = role_request(request, profile, "director", prompt, schema,
+                remaining(started, overhead, profile.deadline_ms)?);
+            call.schema = PROMPT_VERSION.into();
+            call.budget.max_output_tokens = call.budget.max_output_tokens.min(96);
+            call.budget.max_output_bytes = 1600;
             Ok(call)
         })?;
         trace.capture(crate::turn_capture::Artifact::DirectorOutput(&bytes));

@@ -122,6 +122,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub present_helpers: Vec<String>,
     #[serde(skip)]
+    pub named_duty: Option<(String, bool, Option<(u64, String)>)>,
+    #[serde(skip)]
     pub direct_questions: Vec<(u64, String, [String; 2])>,
     #[serde(skip)]
     pub visit_listeners: Vec<String>,
@@ -1120,6 +1122,7 @@ impl Host {
             ),
             here: here_name,
             exits,
+            named_duty: engine.named_duty_account(speaker, &audience, draft),
             direct_questions: if draft.trim_end().ends_with('?') && draft.to_lowercase().contains("ask") {
                 engine.direct_questions(speaker, &audience)
             } else {

@@ -876,6 +876,32 @@ pub(super) fn question_receipt(
             query.remove(0);
         }
     }
+    if let Some((name, terms, receipt)) = &scene.named_duty {
+        let (line, source) = match receipt {
+            Some((source, answer)) => {
+                let perspective = ask_model(
+                    format!("As {} answer {}. You heard {name} say {}. Should you stress that you heard it yourself (witness), or simply quote the speaker (quote)?", scene.speaker,json!(draft), json!(answer)),
+                    "voice", &["witness", "quote"], 14, &mut generate,
+                )?;
+                let line = match perspective.as_str() {
+                    "witness" => format!("I heard {name} say, “{answer}”"),
+                    "quote" => format!("{name} said, “{answer}”"),
+                    _ => return None,
+                };
+                (line, Some(*source))
+            }
+            None => {
+                let subject = if *terms { "what was agreed" } else { "whether the work actually happened" };
+                let line = utter(
+                    format!("As {} reply to {}. You can't verify {subject} for {name}. A promise alone is not completion. Give one short sentence beginning I don't know or I can't say. Do not invent a task.",scene.speaker,json!(draft)),&mut generate,
+                )?;
+                (line, None)
+            }
+        };
+        let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+            "division":{"step":"named_account","source":source}});
+        return Some((format!("Open scene: {wire}"),source));
+    }
     let ask = query.iter().position(|s| matches!(*s, "ask" | "asked"))?;
     if !matches!(query.first()?, &"did" | &"has" | &"what") || ask < 2
         || query.get(ask + 1) != Some(&"you")

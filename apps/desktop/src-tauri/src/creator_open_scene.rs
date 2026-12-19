@@ -1757,7 +1757,19 @@ pub(super) fn assess_attempt(
     };
     let concern = scene.division.as_ref().filter(|role| role.speaker == scene.speaker)
         .map(|role| role.answer.as_str());
-    let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten();
+    // A short follow-up can omit the object entirely. The preceding
+    // gesture is useful here, but its trailing question is not a fact
+    // about the people named in it. Keep only the shared action clause.
+    let earlier = scene.shared_cue_context.first()
+        .filter(|_| scene.after_demonstration == 0 && scene.last_shared_movement.is_some()
+            && attempt.split_whitespace().count() <= 5 && question.split_whitespace().count() <= 6)
+        .and_then(|s| s.split_inclusive(['.', '!', ';', '?']).rev()
+            .find(|part| !part.ends_with('?') && part.trim_start().starts_with("I ")));
+    let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten()
+        .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
+            "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
+            before.trim(), attempt.replacen("I ", "You ", 1), question.trim(),
+        )));
     let schema = if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
     } else {
@@ -1776,6 +1788,8 @@ pub(super) fn assess_attempt(
         !scene.assigns_self_as_other(line)
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
+            && !lower.contains("the friend’s ")
+            && !lower.contains("the friend's ")
             && !lower.starts_with("your friend ")
     };
     let line = spoken_line(&raw, draft, scene).filter(responds).or_else(|| {

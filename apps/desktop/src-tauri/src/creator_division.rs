@@ -533,10 +533,14 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     if let Some((source, observer, undelivered)) = &scene.received_motion_source {
-        let relay = named_parties::tokens(draft).iter().any(|w| matches!(w.as_str(),
+        let tokens = named_parties::tokens(draft);
+        let receiving = tokens.windows(2).any(|p| matches!(p[0].as_str(), "tell" | "told") && p[1] == "you");
+        let relay = !receiving && tokens.iter().any(|w| matches!(w.as_str(),
             "tell" | "repeat" | "share" | "explain" | "say" | "pass"));
         let intent = if *undelivered {
             Some("status".to_owned())
+        } else if receiving {
+            Some("report".to_owned())
         } else if relay {
             // A request to reach an actual cast member must retain the
             // choice of recipient and any travel or permission checks.

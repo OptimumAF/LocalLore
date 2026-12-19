@@ -50,6 +50,9 @@ impl Engine {
         // shared topic. A named object, a new turn or a wider audience must
         // never dig up a different private telling.
         let terms = words(question).collect::<Vec<_>>();
+        let received = terms.windows(2).any(|pair| {
+            matches!(pair[0].as_str(), "tell" | "told") && pair[1] == "you"
+        }) && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "this"));
         let relay = terms.len() <= 23
             && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "this" | "heard"))
             && terms.iter().any(|w| matches!(w.as_str(), "tell" | "repeat" | "share" | "explain" | "say" | "pass"))
@@ -70,7 +73,7 @@ impl Engine {
             && terms.iter().any(|w| matches!(w.as_str(), "see" | "saw" | "witness" | "present" | "there" | "firsthand"))
             && terms.len() <= 11
             && !terms.iter().any(|w| matches!(w.as_str(), "and" | "or" | "if" | "my" | "the" | "a" | "your"));
-        if (personal || relay || delivery) && !question.contains(['?', '.', '!', ';', '\n'])
+        if (personal || relay || delivery || received) && !question.contains(['?', '.', '!', ';', '\n'])
             && terms.iter().any(|w| w == "you")
         {
             let previous = self.receipts().last()?.events().iter().find_map(|e| match e.outcome() {

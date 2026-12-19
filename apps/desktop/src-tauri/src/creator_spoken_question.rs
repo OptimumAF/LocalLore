@@ -2494,13 +2494,22 @@ pub(super) fn respond_to_motion(
         }
     }
     let mut prompt = if follow_through {
+        // Keep the instruction and the visitor's movement in distinct roles.
+        // Only the immediately shared line can complete an elliptical answer.
         let earlier = scene.shared_previous_reply.as_ref().map_or_else(String::new, |reply| {
-            format!("Your previous words to this player: {}. ", json!(reply))
+            format!("You said: {} ", json!(reply))
         });
-        format!(
-            "You are {} in {}. {} {earlier}The player replies and acts: {}. You saw that {}. Answer their proposal in your own words. Say what you could pick out or what you need to try differently. You have not moved or taken a job. Speak only for yourself in a short line.",
-            scene.speaker, scene.here, scene.own_persona, json!(draft), motion
-        )
+        let mut exchange = String::new();
+        for part in draft.split_inclusive(['.', '!', '?', ';', '\n']).map(str::trim) {
+            if let Some(action) = part.strip_prefix("I ").filter(|_| {
+                locallore::engine::Engine::proposed_bounded_motion(part).as_deref() == Some(motion)
+            }) {
+                exchange.push_str(&format!("You watch them {} ", action.replace(" my ", " their ")));
+            } else if !part.is_empty() {
+                exchange.push_str(&format!("Your friend says: {} ", json!(part)));
+            }
+        }
+        format!("{earlier}{exchange}Write a single sentence telling your friend what you're willing to try next. Mention one relevant detail.")
     } else if speech.contains('?') {
         format!(
             "You are {}, speaking to the visitor in {}. {}\nThe visitor just spoke to you: {}. Their gesture: {}.\nReply directly to them, in character. Make a choice about their proposal, or answer the question. Say what would help you, or what specific condition has to change. Speak only for yourself.",
@@ -2514,12 +2523,14 @@ pub(super) fn respond_to_motion(
     };
     let mut line = None;
     for _ in 0..2 {
-        let generation = request(
+        let generation = if follow_through {
+            request(Role::Narrator, prompt.clone(),json!({"text":{"type":"string","maxLength":185}}), &["text"])
+        } else { request(
             Role::Narrator,
             prompt.clone(),
             json!({"decision":{"enum":["accept","object","counter","answer"]}, "text":{"type":"string","minLength":8,"maxLength":165}}),
             &["decision", "text"],
-        );
+        ) };
         let Ok(raw) = generate(generation) else { break };
         line = spoken_reply(&raw, draft, &scene.speaker);
         if let Some(object) = line

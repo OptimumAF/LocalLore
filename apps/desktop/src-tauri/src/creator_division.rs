@@ -77,6 +77,27 @@ fn own_offer(task: &str, speaker: &str) -> [String; 2] {
     Engine::work_acceptance_lines(task, speaker)
 }
 
+fn voice_reciprocal(
+    speaker: &str,
+    task: &str,
+    retry: usize,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let phrase = Engine::reciprocal_task(task)?;
+    let speaker = speaker.split_whitespace().next()?;
+    let prompt = if retry == 0 {
+        format!("You are {speaker}. Write a line of dialogue where you agree to help. Use the exact phrase {} after \"I will\" or \"I'll\". One short sentence in your own voice.",json!(phrase))
+    } else {
+        format!("You are {speaker}. You are taking on this task: {phrase}. Start with I will. Keep the whole phrase {} exactly as written. Speak directly to your friend.",json!(phrase))
+    };
+    let line = utter_with_minimum(prompt, 3, generate)?;
+    let text = line.trim_end_matches(['.', '!']).to_lowercase();
+    let lead = text.strip_suffix(&phrase.to_lowercase())?;
+    // Never change the owner, add work or report a result in an acceptance.
+    (lead.ends_with(' ') && !lead.contains(['.', '!', '?', ';'])
+        && lead.split_whitespace().count() <= 5).then_some(line)
+}
+
 fn confirm_own_task(
     speaker: &str,
     motive: &str,
@@ -2948,13 +2969,40 @@ fn interpret_plan(
                     && !q.contains("tell us")
                     && scene.carried_job
             });
-        let line = if asked_to_act {
+        let completed = checked_execution.filter(|r| next == "perform" && r.recipient.is_none())
+            .and_then(|r| Engine::reciprocal_task(Engine::work_action_for_helper(&r.helper_task, &r.helper)));
+        let line = if let Some(expected) = completed {
+            let prompt = format!("In dialogue change \"I will {expected}.\" to the simple past. Say only what you did. Keep the same recipient and object.");
+            if retry == 0 {
+                utter(prompt, &mut generate)
+            } else {
+                // Only repair the reference after unrestricted generation
+                // changed it. The model must supply the action, and the engine
+                // must still verify the verb, pronouns and the whole agreement.
+                let (_, tail) = expected.split_once(' ')?;
+                if !tail.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-') {
+                    continue;
+                }
+                let pattern = format!("^I [A-Za-z-]{{2,22}} {tail}[.!]$");
+                let schema = json!({"type":"object","additionalProperties":false,
+                    "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 60,
+                }).ok()?;
+                spoken_with_minimum(&raw, 3)
+            }
+        } else if asked_to_act {
             let motive = if speaker == &scene.speaker {
                 scene.disposition.as_str()
             } else {
                 ""
             };
             answer_offer(retry > 0, speaker, &record?.answer, motive, &mut generate)
+        } else if next == "accept" && retry < 2
+            && proposal.as_ref().is_some_and(|(_, _, recipient)| recipient.is_none())
+            && Engine::reciprocal_task(own_task?).is_some()
+        {
+            voice_reciprocal(speaker, own_task?, retry, &mut generate)
         } else if next == "accept" && sequential && retry == 0 {
             let task = own_task?;
             utter(format!("You are {speaker}. {} Your new part is {}. Tell me in a single short sentence what you will do. Keep that exact action. Leave everyone else's decision open.", scene.disposition, json!(task)), &mut generate)
@@ -2972,6 +3020,15 @@ fn interpret_plan(
         let Some(line) = line else {
             continue;
         };
+        if next == "perform" {
+            let role = checked_execution?;
+            let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+            // The engine must still reopen earlier literal account records.
+            // On a new reply insist on the verified speaker perspective.
+            if role.recipient.is_none() && Engine::reciprocal_report(&line, task) == Some(false) {
+                continue;
+            }
+        }
         if indirect && !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you")) {
             continue;
         }

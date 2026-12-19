@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 type ReportTarget = {
     title: string;
     localReference: string;
+    packageTitleId?: string;
     publicEdition?: number | null;
     item?: string;
     problem?: never;
@@ -11,6 +12,7 @@ type ReportTarget = {
     problem: string;
     title?: never;
     localReference?: never;
+    packageTitleId?: never;
     publicEdition?: never;
 };
 
@@ -24,10 +26,12 @@ export function TitleReport(current: ReportTarget) {
         description: string;
     }>();
     const target = draft?.target ?? current;
-    const { title, localReference, publicEdition, item, problem } = target;
+    const { title, localReference, packageTitleId, publicEdition, item, problem } = target;
     const category = draft?.category ?? defaultReason;
     const description = draft?.description ?? "";
-    const changed = item !== current.item || localReference !== current.localReference || problem !== current.problem;
+    const changed = item !== current.item || localReference !== current.localReference ||
+        problem !== current.problem || title !== current.title ||
+        packageTitleId !== current.packageTitleId || publicEdition !== current.publicEdition;
 
     function edit(category: string, description: string) {
         setDraft(description || category !== defaultReason
@@ -47,7 +51,7 @@ export function TitleReport(current: ReportTarget) {
             {changed && (
                 <div>
                     <p role="status">
-                        The item changed. This report still describes the earlier copy.
+                        The report target changed. This report still describes the earlier title or import.
                         Starting a new report clears your notes.
                     </p>
                     <button
@@ -80,6 +84,7 @@ export function TitleReport(current: ReportTarget) {
                 Report preview
                 <textarea readOnly rows={5} value={[
                     title && `Title: ${title}`,
+                    packageTitleId && `Package title ID: ${packageTitleId}`,
                     publicEdition != null && `Public edition: ${publicEdition}`,
                     localReference && `Local title reference: ${localReference}`,
                     item && `Workshop item: ${item}`,

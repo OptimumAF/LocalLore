@@ -1639,6 +1639,7 @@ export function AuthoredDetails({
                     <TitleReport
                         key={title.id}
                         title={title.title}
+                        packageTitleId={title.publication?.titleId}
                         publicEdition={title.publication?.edition}
                         localReference={title.id}
                     />

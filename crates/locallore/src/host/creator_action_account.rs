@@ -60,6 +60,7 @@ impl ActionQuestion {
         let mut action = None;
         let mut asks_means = false;
         let mut asks_material = false;
+        let mut immediate = false;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -95,6 +96,15 @@ impl ActionQuestion {
                 action = Some((*verb).to_owned());
                 tail.to_vec()
             }
+            // With no object, the preceding player action is the only
+            // possible spoken source. Do not turn an empty topic into
+            // a wildcard search over old claims or completed work.
+            ["what", "did", "you", "see" | "watch" | "notice", "me", "do"]
+            | ["what", "did", "you", "just", "see" | "watch", "me", "do"]
+            | ["do", "you", "remember", "what", "i", "just", "did"] => {
+                immediate = true;
+                Vec::new()
+            }
             ["what", "did", "you", "see" | "watch", "me", "do", tail @ ..]
             | ["do", "you", "remember", "what", "i", "did", "with", tail @ ..] => tail.to_vec(),
             _ => return None,
@@ -111,7 +121,11 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (!anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material })
+        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material })
+    }
+
+    pub(super) fn immediate(&self) -> bool {
+        self.anchors.is_empty()
     }
 
     pub(super) fn matches_subject(&self, text: &str) -> bool {

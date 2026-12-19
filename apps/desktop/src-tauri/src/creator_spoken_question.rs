@@ -2102,6 +2102,60 @@ pub(super) fn answer_demonstration(
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }
 
+/// A request for auditory feedback does not itself make a sound.
+fn sound_check(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?;
+    let text = question.to_lowercase();
+    let (_, subject) = text.split_once("you hear ")?;
+    if question.contains(['?', '.', '!', ';', '\n', '"'])
+        || subject.starts_with("about ") || subject.starts_with("from ")
+        || !scene.perception_limits.is_empty() || scene.received_motion_source.is_some()
+        || text.split_whitespace().any(|w| matches!(w, "while" | "when" | "if" | "and" | "that" | "whether"))
+    {
+        return None;
+    }
+    let context = scene.shared_cue_context.first().filter(|previous| {
+        !previous.contains('?') && subject.split_whitespace().any(|word| {
+            word.len() > 3 && previous.to_lowercase().contains(word)
+        })
+    });
+    let meaning = generate(Generation {
+        role: Role::Director,
+        prompt: format!("What is the visitor asking you to hear in {}? Describe the requested sound. Choose sound for immediate auditory feedback, report for news or gossip, job for future work.", json!(draft)),
+        schema: Some(json!({"type":"object","properties":{"subject":{"type":"string","maxLength":72},"kind":{"enum":["sound","report","job"]}},"required":["subject","kind"],"additionalProperties":false})),
+        max_tokens: 56,
+    }).ok()?;
+    let intent: Value = serde_json::from_str(&meaning).ok()?;
+    if intent["kind"] != "sound" { return None; }
+    let detail = context.map(|s| format!("The visitor's previous words were {}.", json!(s))).unwrap_or_default();
+    for prompt in [
+        format!("You are {} at {}. {} {detail} A visitor asks {}. You can't make out the sound for certain. Answer the visitor directly and suggest a small adjustment to try. Mention the sound they asked about. One brief spoken line, first person.", scene.speaker, scene.here, scene.own_persona, json!(draft)),
+        format!("A visitor asks {}. You are unsure. Tell them which sound you couldn't hear clearly. Speak in first person. One short sentence.", json!(draft)),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 92,
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":190}},"required":["text"],"additionalProperties":false})),
+        }).ok()?;
+        let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
+        let normalized = line.to_lowercase().replace('’', "'");
+        if !subject.split_whitespace().any(|word| word.len() >= 3 && normalized.contains(word))
+            || !normalized.split(|c: char| !c.is_alphabetic() && c != '\'').any(|word|
+                word.ends_with("n't") || matches!(word, "unsure" | "unclear" | "cannot" | "not"))
+            || scene.assigns_self_as_other(&line)
+            || names_another_place(scene, draft, &line)
+        {
+            continue;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
+}
+
 /// Distinguish immediate sensory feedback from a request to take on
 /// work. The report is speech. Only the usual action validator can add
 /// a gesture, a job, or a finding to the receipt.
@@ -2110,7 +2164,9 @@ pub(super) fn immediate_feedback(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (act, question) = draft.trim().split_once(". ")?;
+    let Some((act, question)) = draft.trim().split_once(". ") else {
+        return sound_check(scene, draft, &mut generate);
+    };
     let question = question.trim();
     let lower = question.strip_suffix('?')?.to_lowercase();
     lower.strip_prefix("can you ").or_else(|| lower.strip_prefix("could you "))?;

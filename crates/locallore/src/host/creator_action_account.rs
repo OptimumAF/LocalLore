@@ -31,6 +31,7 @@ fn related(a: &str, b: &str) -> bool {
 pub(super) struct ActionQuestion {
     action: Option<String>,
     anchors: Vec<String>,
+    asks_means: bool,
 }
 
 impl ActionQuestion {
@@ -56,6 +57,7 @@ impl ActionQuestion {
         }
         let terms: Vec<_> = words(line).collect();
         let mut action = None;
+        let mut asks_means = false;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -63,6 +65,10 @@ impl ActionQuestion {
             .as_slice()
         {
             ["what", "did", "i", "do", "with", subject @ ..] => subject.to_vec(),
+            ["what", "did", "i", "use", "to", _, object @ ..] => {
+                asks_means = true;
+                object.to_vec()
+            }
             ["where", "did", "i", verb, tail @ ..]
             | ["what", "did", "i", verb, tail @ ..]
                 // The relation can be expressed many ways. Match the
@@ -92,7 +98,7 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (!anchors.is_empty()).then_some(Self { action, anchors })
+        (!anchors.is_empty()).then_some(Self { action, anchors, asks_means })
     }
 
     pub(super) fn matches_subject(&self, text: &str) -> bool {
@@ -146,9 +152,31 @@ impl ActionQuestion {
         Some(clause)
     }
 
+    // A second way to identify the player's account is its final
+    // spatial relation. "What did I ... around the ...?" can use
+    // different wording. Retrieve the clause, never the queried verb.
+    fn same_placement(&self, terms: &[String]) -> bool {
+        let [relation, target, ..] = self.anchors.as_slice() else { return false; };
+        if !matches!(relation.as_str(), "around" | "across" | "against" | "beside" | "under" | "onto" | "between" | "along") {
+            return false;
+        }
+        let Some(at) = terms.iter().position(|word| word == relation) else { return false; };
+        at >= 3 && !terms[..at].iter().any(|w| matches!(w.as_str(), "to" | "from" | "and"))
+            && terms[at + 1..].iter().any(|w| noun_key(w) == noun_key(target))
+    }
+
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {
         text.split_inclusive(['.', '!', '?'])
             .map(str::trim)
+            .map(|line| {
+                // A transition before the actor changes the plan, not
+                // the actor. Keep only the verbatim first-person span.
+                let Some((lead, tail)) = line.split_once(char::is_whitespace) else { return line; };
+                match lead.trim_end_matches(',').to_ascii_lowercase().as_str() {
+                    "instead" | "then" | "next" | "now" => tail.trim_start(),
+                    _ => line,
+                }
+            })
             .find(|clause| {
                 if clause.is_empty()
                     || clause.ends_with('?')
@@ -161,7 +189,10 @@ impl ActionQuestion {
                 let [actor, verb, ..] = terms.as_slice() else {
                     return false;
                 };
-                actor == "i"
+                // Contractions such as I'll or I'd are intentions. A
+                // statement about an attempt is not a statement of success.
+                actor == "i" && clause.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("i"))
+                    && verb.len() > 1 && !clause.replace('’', "'").to_lowercase().contains("n't ")
                     && !matches!(
                         verb.as_str(),
                         "said"
@@ -174,6 +205,7 @@ impl ActionQuestion {
                             | "am"
                             | "want"
                             | "can"
+                            | "try" | "tried" | "intend" | "expect" | "consider"
                             | "should"
                     )
                     && !terms.iter().any(|word| {
@@ -196,11 +228,14 @@ impl ActionQuestion {
                     // A purpose or an attempt ("I try to ...") is not
                     // the action itself. Keep coordinated player actions.
                     && self.action.as_ref().is_none_or(|v| {
-                        related(v, verb) || terms.windows(2).any(|pair| {
+                        related(v, verb) || self.same_placement(&terms) || terms.windows(2).any(|pair| {
                             pair[0] == "and" && related(v, &pair[1])
                         })
                     })
                     && self.matches_subject(clause)
+                    && (!self.asks_means || clause.rsplit_once(" to ").is_some_and(|(act, purpose)| {
+                        words(act).count() >= 4 && self.matches_subject(purpose)
+                    }))
             })
     }
 }
@@ -228,6 +263,18 @@ pub(super) fn supports(source: &str, answer: &str) -> bool {
     }
     let source: Vec<_> = words(source).collect();
     let answer: Vec<_> = words(answer).collect();
+    // A question can locate a statement by the spatial relation.
+    // It cannot substitute a different action for the one reported.
+    if !source.get(1).is_some_and(|verb| answer.iter().any(|w| related(verb, w))) {
+        return false;
+    }
+    // Retain the object a part belongs to. Dropping it after a
+    // possessive can make the part sound like part of the player.
+    if source.windows(3).any(|part| {
+        part[0] == "of" && part[1] == "my" && !answer.iter().any(|w| related(&part[2], w))
+    }) {
+        return false;
+    }
     // Permit tense and person changes, but no added object, actor or new deed.
     let common = "i you your my it the a an into on to with and in at of me heard remember saying said say told telling described describe mentioned that was were had have";
     let grounded = |word: &str| source.iter().any(|term| related(term, word));

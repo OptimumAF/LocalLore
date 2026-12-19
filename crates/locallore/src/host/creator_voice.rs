@@ -3283,16 +3283,18 @@ fn shared_character_context(
             // the same turn remains the player's account, never proof of the job.
             let mut observed = false;
             let mut negotiated = false;
+            let mut discussion = false;
             for event in prior.events().iter().filter(|event| visible(event)) {
                 let Effect::CreatorDialogue(effects) = event.outcome() else { continue; };
                 for effect in effects.gameplay.iter().filter(|effect| effect.source == event.sequence()) {
                     observed |= effect.kind == CreatorGameplayKind::Lead
                         && matches!(effect.title.as_str(), "Shared observation" | "Player claim");
+                    discussion |= effect.kind == CreatorGameplayKind::Lead && effect.title == "Scene conversation";
                     negotiated |= effect.division.as_ref().is_some_and(|role|
                         role.step == "accept" && role.origin == effect.source);
                 }
             }
-            if !(observed || negotiated) { return None; }
+            if !(observed || negotiated || discussion) { return None; }
             prior.events().iter().find_map(|event| {
                 let Effect::Said(claim) = event.outcome() else { return None; };
                 if !visible(event) || &claim.speaker != player || !claim.audience.contains(speaker)
@@ -3302,10 +3304,15 @@ fn shared_character_context(
                 let account = if observed {
                     claim.text.as_str()
                 } else {
-                    // Restrict this to the opening statement. Never
-                    // promote an assigned task or a proposed action to history.
-                    let end = claim.text.find(['.', '!', '?'])?;
-                    if claim.text[end + 1..].trim().is_empty() { return None; }
+                    // A question may follow more than one sentence. Only
+                    // statements before it are possible spoken accounts.
+                    // They do not become proof of an effect or completed task.
+                    let end = claim.text.rfind(['.', '!'])?;
+                    if !claim.text[end + 1..].trim().ends_with('?')
+                        || claim.text[..end].contains(['?', '"', '“', '”'])
+                    {
+                        return None;
+                    }
                     &claim.text[..=end]
                 };
                 let clause = question.clause(account).or_else(|| {

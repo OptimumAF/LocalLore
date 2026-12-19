@@ -2343,6 +2343,45 @@ pub(super) fn check_perception(
         words.iter().any(|w| matches!(w.as_str(), "see" | "hear" | "feel" | "notice" | "tell" | "sense"))
             .then_some(who)
     });
+    // A player can ask about a family or crowd that has no cast slot.
+    // A mention does not place them here or add them as witnesses.
+    if observer.is_none() {
+        let query = question?.trim();
+        let terms = super::named_parties::tokens(query);
+        if !terms.iter().any(|word| matches!(word.as_str(), "see" | "hear" | "feel" | "notice" | "tell" | "sense"))
+            || terms.iter().take(2).any(|w| matches!(w.as_str(), "you" | "we" | "i"))
+        {
+            return None;
+        }
+        let raw = generate(request(Role::Director,
+            format!("Question: {query} Who is being asked to perceive something? Extract the person or group expected to see, hear or work something out. Copy only their exact name or noun phrase. Empty for the speaker or listener."),
+            json!({"observer":{"type":"string","maxLength":46}}), &["observer"])).ok()?;
+        let value: Value = serde_json::from_str(&raw).ok()?;
+        let group = value["observer"].as_str()?.trim();
+        let subject = super::named_parties::tokens(group);
+        if subject.is_empty() || subject.len() > 5
+            || !terms.windows(subject.len()).any(|w| w == subject)
+            || !group.chars().all(|c| c.is_alphabetic() || c == ' ')
+        {
+            return None;
+        }
+        let referent = subject.last()?;
+        let known = scene.evidence.first()?;
+        let prompts = [
+            format!("You know: {known} Your friend: {draft} Suggest one question for {group}. Begin with We could ask {group}. Answer in 14 words."),
+            format!("Your friend asks: {query} Suggest a test. Ask {group} what they notice without giving the answer away. One short sentence."),
+        ];
+        return prompts.into_iter().find_map(|prompt| {
+            super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
+                let words = super::named_parties::tokens(line);
+                words.len() > subject.len() + 4
+                    && words.contains(referent)
+                    && words.iter().any(|s| matches!(s.as_str(), "ask" | "try" | "check" | "test" | "compare"))
+                    && !scene.assigns_self_as_other(line)
+                    && scene.unsupported_object(draft, line).is_none()
+            })
+        });
+    }
     let other = observer?;
     let available = if scene.present_helpers.contains(other) { "here" } else { "elsewhere" };
     let name = other.split_whitespace().next()?;

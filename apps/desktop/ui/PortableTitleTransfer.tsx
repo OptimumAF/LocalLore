@@ -433,7 +433,7 @@ export function PortableTitleImport({
     const [pending, setPending] = useState(false);
     const [notice, setNotice] = useState("");
     const [failure, setFailure] = useState<{ message: string; reportMessage?: string }>();
-    const [downloads, setDownloads] = useState<CachePage>();
+    const [downloads, setDownloads] = useState<CachePage & { stale?: boolean }>();
     const [downloadFailure, setDownloadFailure] = useState("");
     const panel = useRef<HTMLDivElement>(null);
     const importFile = useRef<HTMLButtonElement>(null);
@@ -474,6 +474,9 @@ export function PortableTitleImport({
             const page = await window.__TAURI__.core.invoke("portable_workshop_list", { after }) as CachePage;
             setDownloads(prev => ({ items: after ? [...(prev?.items ?? []), ...page.items] : page.items, more: page.more }));
         } catch (error) {
+            // Keep report drafts mounted, but don't offer the old results as
+            // ready. A failed next page doesn't invalidate the earlier pages.
+            if (!after) setDownloads(page => page && { ...page, stale: true });
             setDownloadFailure(presentFailure(error, "import"));
         } finally { setPending(false); }
     }
@@ -514,6 +517,21 @@ export function PortableTitleImport({
         } catch (error) {
             const message = presentFailure(error, "import");
             if (workshop) {
+                const code = error instanceof Error ? error.message : error;
+                if (code === "WorkshopEditionChanged" || code === "WorkshopDownloadUnavailable") {
+                    // The host rejected this exact preview. Keep other downloads
+                    // and the item's reporting route, but require a fresh scan.
+                    setDownloads(page => page && ({
+                        ...page,
+                        items: page.items.map(item =>
+                            item.id === workshop.id && item.edition === workshop.editionKey
+                                ? { id: item.id, error: code }
+                                : item),
+                    }));
+                    setDownloadFailure(`Item ${workshop.id} · ${message}`);
+                    nextFocus.current = "scan";
+                    return;
+                }
                 setDownloadFailure(message);
                 return;
             }
@@ -621,11 +639,12 @@ export function PortableTitleImport({
                 <button type="button" className="shell-secondary" ref={checkDownloads} disabled={pending}
                     onClick={(event) => void scanDownloads(event.currentTarget)}>Check downloads</button>
                 {downloadFailure && <p role="alert">{downloadFailure}</p>}
-                {!downloadFailure && downloads && !downloads.items.length && <p role="status">No downloaded LocalLore Workshop title files were found.</p>}
+                {downloads?.stale && <p>Check downloads again to refresh the list before previewing a title.</p>}
+                {!downloadFailure && downloads && !downloads.stale && !downloads.items.length && <p role="status">No downloaded LocalLore Workshop title files were found.</p>}
                 {!!downloads?.items.length && <ul>{downloads.items.map(({ id, title, edition, editionNumber, error }) =>
                     <li key={id}>{title && edition ? <>
-                        <button type="button" className="shell-secondary" disabled={pending} onClick={(event) => void select(event.currentTarget, { id, editionKey: edition })}>
-                            Preview {title}{editionNumber != null ? ` · Edition ${editionNumber}` : ""} · Item {id}
+                        <button type="button" className="shell-secondary" disabled={pending || downloads.stale} onClick={(event) => void select(event.currentTarget, { id, editionKey: edition })}>
+                            {downloads.stale ? "Last seen" : "Preview"} {title}{editionNumber != null ? ` · Edition ${editionNumber}` : ""} · Item {id}
                         </button>
                         <TitleReport
                             item={id}
@@ -638,7 +657,7 @@ export function PortableTitleImport({
                         <TitleReport item={id} problem={reportImportFailure(error)} />
                     </>}</li>
                 )}</ul>}
-                {downloads?.more && <button type="button" disabled={pending}
+                {downloads?.more && !downloads.stale && <button type="button" disabled={pending}
                     onClick={(event) => void scanDownloads(event.currentTarget, downloads.items.at(-1)?.id)}>Show more downloads</button>}
             </details>
             {ready && (

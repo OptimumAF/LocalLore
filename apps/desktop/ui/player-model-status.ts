@@ -1,5 +1,8 @@
 import type { ModelState } from "./model";
 
+export const modelPackageRecovery =
+    "Verify the installed files in Steam or use a complete standalone extraction in a separate folder. Keep your existing saves and player data.";
+
 const operationLabels: Record<string, string> = {
     choosing: "Waiting for you to choose a file",
     checking: "Verifying the model file",

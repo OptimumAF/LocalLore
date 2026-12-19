@@ -10,19 +10,34 @@ pub async fn model_status(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    model_status_for_player(window.label(), workspace.inner(), models.inner()).await
+    #[cfg(feature = "dev-harness")]
+    let file_picker_available = !crate::comparison_run_native_harness::scene_requested();
+    #[cfg(not(feature = "dev-harness"))]
+    let file_picker_available = cfg!(windows);
+    model_status_for_player(
+        window.label(),
+        workspace.inner(),
+        models.inner(),
+        file_picker_available,
+    )
+    .await
 }
 
 pub(crate) async fn model_status_for_player(
     label: &str,
     workspace: &WorkspaceState,
     models: &Arc<ModelManager>,
+    file_picker_available: bool,
 ) -> Result<Value, String> {
     workspace.lease.capture(label).map_err(str::to_owned)?;
     let manager = models.clone();
-    tauri::async_runtime::spawn_blocking(move || manager.status())
-        .await
-        .map_err(|_| "Internal".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut status = manager.status()?;
+        status["file_picker_available"] = Value::Bool(file_picker_available);
+        Ok(status)
+    })
+    .await
+    .map_err(|_| "Internal".to_owned())?
 }
 #[tauri::command]
 pub async fn model_cancel(

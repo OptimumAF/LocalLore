@@ -1,6 +1,6 @@
 import type { Controller } from "./controller";
 import type { ModelState, State } from "./model";
-import { activeModelBackend } from "./player-model-status";
+import { activeModelBackend, modelPackageRecovery } from "./player-model-status";
 
 export function importFailureMessage(
     model: ModelState,
@@ -48,6 +48,7 @@ export function ModelPanel({
 }) {
     if (!s.modelShown) return null;
     const model = s.model;
+    const pickerUnavailable = model?.file_picker_available === false;
     const loadLabel = model?.hardware_acceleration
         ? "Load model"
         : "Load CPU model";
@@ -61,18 +62,25 @@ export function ModelPanel({
                 Constrained English scene actions only. Quality and offline
                 qualification remain pending. No downloads or cloud fallback.
             </p>
-            <p>
-                Import copies approximately 640 MB into app-local storage. Only
-                the approved artifact is accepted; your source file stays
-                unchanged.
-            </p>
+            {model &&
+                (pickerUnavailable ? (
+                    <p>This session uses installed model files.</p>
+                ) : (
+                    <p>
+                        Import copies approximately 640 MB into app-local storage.
+                        Only the approved artifact is accepted; your source file
+                        stays unchanged.
+                    </p>
+                ))}
             <div className="export-actions">
-                <button
-                    disabled={s.modelBusy || model?.resident}
-                    onClick={() => void c.modelAction("model_import")}
-                >
-                    Choose GGUF & import local copy
-                </button>
+                {model && !pickerUnavailable && (
+                    <button
+                        disabled={s.modelBusy || model.resident}
+                        onClick={() => void c.modelAction("model_import")}
+                    >
+                        Choose GGUF & import local copy
+                    </button>
+                )}
                 <button
                     disabled={s.modelBusy || !model?.imported || model.resident}
                     onClick={() => void c.modelAction("model_load")}
@@ -110,6 +118,9 @@ export function ModelPanel({
                 {s.modelBusy ? ` - ${model?.percent ?? 0}%` : ""}
             </p>
             {backend && <p>Active backend: {backend}</p>}
+            {pickerUnavailable && !model?.imported && !model?.error && (
+                <p role="alert">{modelPackageRecovery}</p>
+            )}
             {s.modelBusy && (
                 <progress
                     max={100}
@@ -124,6 +135,15 @@ export function ModelPanel({
                             Local worker cleanup could not be confirmed. Choose
                             Unload model to retry cleanup before loading another
                             model.
+                        </>
+                    ) : pickerUnavailable ? (
+                        <>
+                            {model.error}.{" "}
+                            {model.resident
+                                ? "Unload the model to finish stopping it before loading again."
+                                : model.imported
+                                  ? "Retry loading after checking the installed runtime."
+                                  : modelPackageRecovery}
                         </>
                     ) : (
                         (importFailureMessage(model, undefined, loadLabel) ?? (

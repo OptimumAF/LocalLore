@@ -197,10 +197,12 @@ export function DialogueModelCards({
                         <h5>{model.name}</h5>
                         {model.preview && <p>Preview</p>}
                         <p>
-                            {model.selected
-                                ? "Selected"
-                                : model.installed
-                                  ? "Installed"
+                            {model.installed
+                                ? model.selected
+                                    ? "Selected"
+                                    : "Installed"
+                                : model.selected
+                                  ? "Selected · Not installed"
                                   : "Not installed"}
                             {" · "}
                             {formatBytes(model.bytes)}

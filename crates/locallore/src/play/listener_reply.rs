@@ -1,0 +1,292 @@
+//! Optional private listener voice for Domain2 Play. The generated words are
+//! presentation only. The player's original Say is the only approved action.
+use super::*;
+use crate::engine::staged_play::{ListenerQuestionV1, StagedPlayV25};
+
+pub const PROMPT_VERSION: &str = "locallore-direct-listener-v1";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    reply: String,
+}
+
+/// Select the candidate lane without calling a provider. Preparation rechecks
+/// the addressee and witness boundary against the exact staged event.
+pub fn addressed_listener(engine: &Engine, request: &Request) -> Result<Option<String>, Error> {
+    let Intent::FreeText {
+        kind: PlayInputKind::Dialogue,
+        text,
+    } = &request.intent
+    else {
+        return Ok(None);
+    };
+    if engine.domain_version() != 2 || !is_question(text) {
+        return Ok(None);
+    }
+    director_budget::named_dialogue_listener(engine, text)
+}
+
+/// Opt-in routing for natural vocatives. Leave unaddressed questions to
+/// normal Play rather than selecting a listener by proximity. A saved reply
+/// wins before checking current location or invoking the provider.
+pub fn prepare_addressed(
+    engine: &Engine,
+    request: &Request,
+    provider: &mut (impl InferenceProvider + ?Sized),
+    cancel: &Cancellation,
+    profile: &PlayProfile,
+    sink: Option<&mut dyn TraceSink>,
+) -> Result<Option<Receipt>, Error> {
+    if let Some(saved) = engine.recorded(request)? {
+        return Ok(saved
+            .play()
+            .is_some_and(|p| p.prompt_version == PROMPT_VERSION)
+            .then_some(saved));
+    }
+    let Some(listener) = addressed_listener(engine, request)? else {
+        return Ok(None);
+    };
+    prepare(engine, request, &listener, provider, cancel, profile, sink)
+}
+
+/// Prepare a non-mutating candidate for an explicitly selected addressee.
+/// The caller must obtain that ID from the player's selection or the validated
+/// Director proposal, never a guess at who might have been nearby. None leaves
+/// ineligible input to normal Play. A rejected answer leaves the draft intact.
+pub fn prepare(
+    engine: &Engine,
+    request: &Request,
+    listener: &str,
+    provider: &mut (impl InferenceProvider + ?Sized),
+    cancel: &Cancellation,
+    profile: &PlayProfile,
+    sink: Option<&mut dyn TraceSink>,
+) -> Result<Option<Receipt>, Error> {
+    if let Some(saved) = engine.recorded(request)? {
+        return if saved
+            .play()
+            .is_some_and(|p| p.prompt_version == PROMPT_VERSION && p.narration.speaker == listener)
+        {
+            Ok(Some(saved))
+        } else {
+            Err(Error::RetryMismatch)
+        };
+    }
+    let Intent::FreeText {
+        kind: PlayInputKind::Dialogue,
+        text,
+    } = &request.intent
+    else {
+        return Ok(None);
+    };
+    if engine.domain_version() != 2 || !is_question(text) {
+        return Ok(None);
+    }
+    let proposal = Proposal {
+        version: VERSION,
+        scope: request.scope.clone(),
+        turn: request.turn.clone(),
+        expected_revision: request.expected_revision,
+        commands: vec![Command::Say {
+            text: text.clone(),
+            audience: [listener.into()].into(),
+        }],
+    };
+    let cancelled = || cancel.is_cancelled();
+    let stage = engine.stage_play_v25(request, &proposal, &cancelled)?;
+    let Some(question) = engine.listener_question_v1(&stage, listener, &cancelled)? else {
+        return Ok(None);
+    };
+    let question = question.accounts();
+    profile.validate()?;
+    let mut trace = Trace {
+        sink,
+        overhead: Duration::ZERO,
+    };
+    let started = trace.clock();
+    let (bytes, _) = trace.generate(Stage::Director, provider, cancel, || {
+        let instruction = if question.only_promise() {
+            "The player made a promise to the listener. If asked about it, briefly remind them exactly what they promised. Address the player as You and yourself as me. Keep the original terms, no claims about whether they acted. Otherwise ask a practical question about their current subject instead. Do not add facts. Return JSON with reply."
+        } else if question.has_account() {
+            "Write one line of dialogue as the listener speaking to the player. The player is YOU in this reply. The listener is I. Echo no instructions. For a memory question, answer from earlier exchanges only. Attribute earlier player speech and promises to the player by beginning with You. If you received an item, say who gave what to whom. If the answer is missing, ask the player a concrete question about their idea. Start that question with What or How. Do not invent actions or facts. Return only JSON with reply."
+        } else {
+            "The listener has no prior information. Ask the player one practical follow-up question about a specific detail of their question. Start with What or How and end with a question mark. No assertions or invented details. Return JSON with reply."
+        };
+        let data = serde_json::to_string(&question).map_err(|_| Error::TooLarge)?;
+        let prompt = format!("{instruction}\n{data}");
+        crate::engine::check_json_budget(&prompt, MAX_ROLE_INPUT_BYTES)?;
+        let schema = json!({"type":"object","properties":{"reply":{"type":"string","maxLength":240}},"required":["reply"],"additionalProperties":false});
+        let mut call = role_request(request, profile, "director", prompt, schema, profile.deadline_ms);
+        call.schema = PROMPT_VERSION.into();
+        call.budget.max_output_bytes = 1600;
+        call.budget.max_output_tokens = call.budget.max_output_tokens.min(100);
+        Ok(call)
+    })?;
+    trace.capture(crate::turn_capture::Artifact::DirectorOutput(&bytes));
+    let answer: Answer = trace.run(Stage::Parsing, Outcome::Rejected, || {
+        crate::engine::parse_unique(&bytes)
+    })?;
+    let record = PlayRecord {
+        version: PLAY_VERSION,
+        prompt_version: PROMPT_VERSION.into(),
+        policy: stage.listener_policy(&question, &answer.reply)?,
+        profile: profile.clone(),
+        repairs: 0,
+        fallback: false,
+        interpretation: None,
+        narration: NarrationDocument {
+            speaker: listener.to_owned(),
+            event_ids: stage
+                .approved()
+                .events()
+                .iter()
+                .map(AcceptedEvent::sequence)
+                .collect(),
+            text: answer.reply,
+        },
+        stages: vec![StageTiming {
+            stage: "total".into(),
+            elapsed_ms: trace.elapsed(started).as_millis().min(120_000) as u64,
+        }],
+        context: None,
+        context_policy: None,
+        story_presentation: None,
+        scene: None,
+    };
+    let receipt = trace.run(Stage::Validation, Outcome::Rejected, || {
+        validated_receipt(engine, &stage, &record)
+    })?;
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    Ok(Some(receipt))
+}
+
+pub(crate) fn validated_receipt(
+    engine: &Engine,
+    staged: &StagedPlayV25,
+    record: &PlayRecord,
+) -> Result<Receipt, Error> {
+    record.profile.validate()?;
+    let question = engine
+        .listener_question_v1(staged, &record.narration.speaker, &|| false)?
+        .ok_or(Error::Agency)?
+        .accounts();
+    let mut approved = staged.approved().clone();
+    let text = &record.narration.text;
+    if record.version != PLAY_VERSION
+        || record.prompt_version != PROMPT_VERSION
+        || record.policy != staged.listener_policy(&question, text)?
+        || record.fallback
+        || record.repairs != 0
+        || record.interpretation.is_some()
+        || record.scene.is_some()
+        || record.story_presentation.is_some()
+        || record.context.is_some()
+        || record.context_policy.is_some()
+        || !matches!(record.stages.as_slice(), [timing] if timing.stage == "total" && timing.elapsed_ms <= 120_000)
+        || record.narration.event_ids != [approved.events()[0].sequence()]
+        || !supported(&question, text)
+    {
+        return Err(Error::Narration);
+    }
+    engine.validate_story_narration(text)?;
+    approved.narration = text.clone();
+    approved.play = Some(record.clone());
+    Ok(approved)
+}
+
+pub(crate) fn is_question(text: &str) -> bool {
+    text.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '”'))
+        .ends_with(['?', '？'])
+}
+
+// Preserve possessives and contractions when attributing exact words.
+fn words_in(text: &str) -> Vec<String> {
+    text.split(prose_word_boundary)
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn connective(word: &str) -> bool {
+    "a an the of for and to on from in is are this that you your using use length long stay you're asking reason current situation part do would like me want need mean what which when how where why"
+        .split_ascii_whitespace()
+        .any(|w| w == word)
+}
+
+// A narrow evidence check for this opt-in English voice. An open question
+// cannot assign a promise or transfer. Statements must attribute a complete
+// witnessed account to the player or describe the exact received item.
+fn supported(question: &ListenerQuestionV1<'_>, text: &str) -> bool {
+    if text.len() > 240 || text.trim() != text || text.chars().any(char::is_control) {
+        return false;
+    }
+    let Some(body) = text.strip_suffix(['?', '.']) else {
+        return false;
+    };
+    if body
+        .chars()
+        .any(|c| !c.is_alphanumeric() && !matches!(c, ' ' | '-' | '\'' | '’'))
+    {
+        return false;
+    }
+    let words = words_in(body);
+    let Some((first, rest)) = words.split_first() else {
+        return false;
+    };
+    if text.ends_with('?') {
+        let topic = words_in(question.player_words());
+        return matches!(
+            first.as_str(),
+            "what" | "where" | "which" | "how" | "when" | "why"
+        ) && words != topic
+            && rest
+                .iter()
+                .any(|w| w.len() > 2 && topic.contains(w) && !connective(w))
+            && rest.iter().all(|w| topic.contains(w) || connective(w));
+    }
+    if first != "you" {
+        return false;
+    }
+    let Some((verb, account)) = rest.split_first() else {
+        return false;
+    };
+    match verb.as_str() {
+        "said" | "told" => question.heard_words().any(|heard| {
+            let mut original = words_in(heard);
+            if original.first().map(String::as_str) == Some("i") {
+                original[0] = "you".into();
+            }
+            let claim = if verb == "told" {
+                account.strip_prefix(&["me".into()]).unwrap_or_default()
+            } else {
+                account
+            };
+            !claim.is_empty() && claim == original && heard.trim_end().ends_with('.')
+        }),
+        "gave" | "handed" => question.received_single_items().any(|item| {
+            let Some((me, tail)) = account.split_first() else {
+                return false;
+            };
+            let object = match tail {
+                [article, rest @ ..] if matches!(article.as_str(), "a" | "an" | "the") => rest,
+                _ => tail,
+            };
+            me == "me"
+                && !object.is_empty()
+                && object.join("-") == item.to_lowercase().replace(' ', "-")
+        }),
+        "promised" => question.promised_terms().any(|terms| {
+            let terms = words_in(terms);
+            !terms.is_empty()
+                && account
+                    .strip_prefix(&["me".into()])
+                    .unwrap_or(account)
+                    .strip_prefix(&["to".into()])
+                    == Some(terms.as_slice())
+        }),
+        _ => false,
+    }
+}

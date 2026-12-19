@@ -18,6 +18,7 @@ pub mod authored_scene_narration;
 pub(crate) mod director_budget;
 mod director_construction;
 pub(crate) mod lesson_action;
+pub mod listener_reply;
 mod literal_director;
 mod mechanical_fallback;
 mod quay_narration;

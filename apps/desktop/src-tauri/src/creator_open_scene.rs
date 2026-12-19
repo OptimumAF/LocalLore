@@ -429,18 +429,12 @@ const PURPOSE_PREFIXES: &[&str] = &[
     "i’d like to ",
 ];
 
-// A second reading can distinguish the deed in front of the speaker
-// from a longer-term change of plan. It can only remove an inferred
-// objective. The engine still owns the effects and the original text.
-fn present_action(
-    draft: &str,
-    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
+fn action_clause(draft: &str) -> &str {
     let full = draft.trim().trim_end_matches(['.', '!']);
     // A short exclamation may precede a performed action. Keep the
     // full turn for intent and narration. Never trim a second actor,
     // conditions, or a separate plan into an action.
-    let sentence = full.split_once(['.', '!'])
+    full.split_once(['.', '!'])
         .filter(|(prefix, _)| {
             let words = prefix.split_whitespace();
             let short = words.clone().count() == 2;
@@ -449,7 +443,17 @@ fn present_action(
                     "we" | "if" | "unless" | "you" | "they" | "he" | "she"))
                 && (short || !words.clone().any(|word| word.eq_ignore_ascii_case("i")))
         })
-        .map_or(full, |(_, rest)| rest.trim());
+        .map_or(full, |(_, rest)| rest.trim())
+}
+
+// A second reading can distinguish the deed in front of the speaker
+// from a longer-term change of plan. It can only remove an inferred
+// objective. The engine still owns the effects and the original text.
+fn present_action(
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let sentence = action_clause(draft);
     let (actor, action) = sentence.split_once(char::is_whitespace)?;
     if !actor.eq_ignore_ascii_case("i")
         || sentence.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
@@ -1285,7 +1289,15 @@ pub(super) fn propose(
     let proposed_aim = quotes_from(draft, &proposed.purpose, 160);
     let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
         && !performs_display && !scene.agreed_player_attempt
-        && (proposed_aim.is_empty() || proposed_aim == draft.trim().trim_end_matches(['.', '!'])))
+        && (proposed_aim.is_empty() || {
+            // A verbatim action without its pronoun is sometimes returned
+            // as the purpose. Ask the director about the complete turn.
+            let clause = action_clause(draft);
+            let aim = proposed_aim.trim_end_matches(['.', '!']);
+            aim == draft.trim().trim_end_matches(['.', '!']) || aim == clause
+                || clause.split_once(char::is_whitespace).is_some_and(|(actor, rest)|
+                    actor.eq_ignore_ascii_case("i") && rest.trim() == aim)
+        }))
         .then(|| present_action(draft, &mut generate)).flatten();
     // A material being sought isn't an established object. An incidental
     // noun phrase can also include part of the action ("a hand along").
@@ -1445,7 +1457,7 @@ pub(super) fn propose(
             if movement.is_some() {
                 let answer = spoken.to_lowercase();
                 if !movement.as_deref().is_some_and(|action| action.split_whitespace().any(|word|
-                        word.len() > 3 && answer.contains(word.to_lowercase().trim_end_matches('s'))))
+                        word.len() > 3 && word != "your" && answer.contains(word.to_lowercase().trim_end_matches('s'))))
                     || !answer.ends_with(['.', '!', '?'])
                     || answer.ends_with(",.")
                     || answer.contains("you felt")

@@ -6,6 +6,13 @@ use crate::engine::creator_scene_position::view_checks::{
     releases_scene_condition,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedDutyAccount {
+    pub helper: String,
+    pub asks_terms: bool,
+    pub receipt: Option<(u64, String)>,
+}
+
 fn supposes_waiting(question: &[String], recipe: CreatorRecipe) -> bool {
     question.first().is_some_and(|word| {
         matches!(word.as_str(), "what" | "would" | "how")
@@ -2263,6 +2270,64 @@ impl Engine {
             place: loc.clone(),
         })
     }
+
+    /// A named helper's commitment and performance are distinct speech
+    /// acts. Search only this audience's history, never the global task.
+    pub(crate) fn named_duty_account(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<NamedDutyAccount> {
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', '!', ';', '"', '“']) || !audience.contains(speaker) {
+            return None;
+        }
+        let terms: Vec<_> = words(question).collect();
+        let has = |word: &str| terms.iter().any(|w| w == word);
+        if !has("what") || !terms.iter().any(|w| matches!(w.as_str(), "did" | "had" | "has" | "was"))
+            || terms.iter().any(|w| matches!(w.as_str(), "if" | "instead" | "would" | "else" | "before" | "after" | "and"))
+        {
+            return None;
+        }
+        let asks_terms = terms.iter().any(|w| matches!(w.as_str(),
+            "agree" | "agreed" | "promise" | "promised" | "volunteer" | "volunteered" | "accept" | "accepted"));
+        if !asks_terms && !has("done") && !(has("do") && has("actually")) {
+            return None;
+        }
+        // Only the grammatical subject of this question. A helper named
+        // as a recipient ("what did you promise Jo?") isn't the author.
+        let start = terms.iter().position(|s| s == "what")?;
+        let subject = match &terms[start + 1..] {
+            [was, it, name, ..] if was == "was" && it == "it" => name,
+            [aux, name, ..] if matches!(aux.as_str(), "did" | "has" | "had") => name,
+            _ => return None,
+        };
+        let mut people = self.state.actors.iter().filter(|(id, a)| {
+            *id != &self.seed.player && id.as_str() != speaker &&
+                words(&a.name).next().as_ref() == Some(subject)
+        });
+        let (_, actor) = people.next().filter(|_| people.next().is_none())?;
+        let witnessed = self.division_history().find(|(r, seen)| {
+            r.speaker == actor.name && r.helper == actor.name && !r.answer.is_empty()
+                && seen.contains(&self.seed.player) && audience.is_subset(seen)
+                && matches!(r.step.as_str(), "accept" | "counter" | "decline" | "perform" | "carry")
+        }).map(|(r, _)| r);
+        let quoted = witnessed.and_then(|latest| {
+            if asks_terms {
+                self.division_history().find(|(r, seen)| r.origin == latest.origin
+                    && r.speaker == actor.name && r.helper == actor.name && !r.answer.is_empty()
+                    && seen.contains(&self.seed.player) && audience.is_subset(seen)
+                    && matches!(r.step.as_str(), "accept" | "counter" | "decline"))
+                    .map(|(r, _)| (r.source, r.answer.clone()))
+            } else {
+                matches!(latest.step.as_str(), "perform" | "carry")
+                    .then(|| (latest.source, latest.answer.clone()))
+            }
+        });
+        Some(NamedDutyAccount { helper: actor.name.clone(), asks_terms, receipt: quoted })
+    }
+
     fn division_history(&self) -> impl Iterator<Item = (&WorkDivisionView, &BTreeSet<String>)> {
         self.receipts()
             .iter()
@@ -6187,6 +6252,28 @@ pub(super) fn accept(
         if r.step == "cover" {
             return Err(Error::Rule);
         }
+    }
+    if r.step == "named_account" {
+        if r.helper_task.is_some() || r.player_task.is_some() || r.choice.is_some()
+            || r.recipient.is_some() || reference_reply.is_some() || r.paired_gesture
+        {
+            return Err(Error::Rule);
+        }
+        let NamedDutyAccount { helper: name, receipt, .. } = engine.named_duty_account(speaker, audience, original).ok_or(Error::Rule)?;
+        let valid = match receipt {
+            Some((prior, words)) => r.source == Some(prior) &&
+                line.strip_suffix(&format!("“{words}”")).is_some_and(|intro| {
+                    let who = intro.trim_end_matches([',', ':', ' ']);
+                    who == format!("{name} said") || who == format!("I heard {name} say")
+                }),
+            None => r.source.is_none() && unknown_account(line),
+        };
+        if !valid { return Err(Error::Rule); }
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.social_reply = true;
+        turn.reply = Some(line.into());
+        turn.record(CreatorGameplayKind::Lead, "Work account", line, source, r.source);
+        return Ok(turn);
     }
     if r.step == "recall" {
         return recall(engine, speaker, audience, r, original, line, source, recipe);

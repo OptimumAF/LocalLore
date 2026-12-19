@@ -876,6 +876,45 @@ pub(super) fn question_receipt(
             query.remove(0);
         }
     }
+    if let Some(account) = &scene.named_duty {
+        let name = &account.helper;
+        let (line, source) = match &account.receipt {
+            Some((source, answer)) => {
+                let perspective = ask_model(
+                    format!("As {} answer {}. You heard {name} say {}. Should you stress that you heard it yourself (witness), or simply quote the speaker (quote)?", scene.speaker,json!(draft), json!(answer)),
+                    "voice", &["witness", "quote"], 14, &mut generate,
+                )?;
+                let line = match perspective.as_str() {
+                    "witness" => format!("I heard {name} say, “{answer}”"),
+                    "quote" => format!("{name} said, “{answer}”"),
+                    _ => return None,
+                };
+                (line, Some(*source))
+            }
+            None => {
+                let subject = if account.asks_terms { "what was agreed" } else { "whether the work actually happened" };
+                // A three-word admission of uncertainty is a complete answer.
+                let line = utter_with_minimum(
+                    format!("As {} reply to {}. You can't verify {subject} for {name}. Answer briefly in first person beginning I don't know. Refer to {name} without inventing any task or result.",scene.speaker,json!(draft)),
+                    2, &mut generate,
+                )?;
+                // Keep the speaker's standalone uncertainty. A possible next
+                // step after it is neither a witnessed fact nor an agreement.
+                let answer = line.split([',', ';', '—', '.', '!']).next()?.trim();
+                let line = if ["i don't know", "i don’t know", "i can't say", "i’m not sure"]
+                    .iter().any(|s| answer.eq_ignore_ascii_case(s))
+                {
+                    format!("{answer}.")
+                } else {
+                    line
+                };
+                (line, None)
+            }
+        };
+        let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+            "division":{"step":"named_account","source":source}});
+        return Some((format!("Open scene: {wire}"),source));
+    }
     let ask = query.iter().position(|s| matches!(*s, "ask" | "asked"))?;
     if !matches!(query.first()?, &"did" | &"has" | &"what") || ask < 2
         || query.get(ask + 1) != Some(&"you")

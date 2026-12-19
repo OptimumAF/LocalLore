@@ -2359,7 +2359,10 @@ pub(super) fn consider_aside(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let words = named_parties::tokens(draft);
-    let words = words.strip_prefix(&[String::from("i")]).unwrap_or(&words);
+    let words = match words.as_slice() {
+        [first, rest @ ..] if first == "i" => rest,
+        words => words,
+    };
     let rest = match words {
         [verb, to, rest @ ..] if verb == "whisper" && to == "to" => rest,
         [how, verb, rest @ ..] if matches!(how.as_str(), "privately" | "confidentially")
@@ -2367,7 +2370,10 @@ pub(super) fn consider_aside(
         _ => return None,
     };
     let name = named_parties::tokens(&scene.speaker);
-    let body = rest.strip_prefix(name.as_slice()).or_else(|| rest.strip_prefix(name.get(..1)?))?;
+    let body = match rest {
+        [first, body @ ..] if first == "you" => body,
+        _ => rest.strip_prefix(name.as_slice()).or_else(|| rest.strip_prefix(name.get(..1)?))?,
+    };
     if body.first()?.as_str() != "that" || body.len() < 3
         || draft.trim_end_matches(['.', '!']).contains(['?', ';', '.', '!'])
     {

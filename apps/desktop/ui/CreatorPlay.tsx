@@ -1159,7 +1159,9 @@ function CreatorConversation({
     const remaining = firstPart
         ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
         : "";
-    const aside = !direct && !pending ? privateAddress(draft, cast, present) : undefined;
+    const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
+    const asideLabel = aside?.target ? `To ${aside.target.name} · private`
+        : aside?.problem ? "Private · check the listener" : undefined;
     const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
         !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
         !pending && (!session || waitingForModel));
@@ -2542,7 +2544,7 @@ function CreatorConversation({
                                 ? `Message ${actor.name}`
                                 : aloneHere ? "No one here to hear you · Choose a place to visit"
                                 : cast.length > 1
-                                  ? aside?.target ? `To ${aside.target.name} · private` : aside?.problem ?? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
+                                  ? asideLabel ?? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
                                   : "Your turn")
                         }
                         status={

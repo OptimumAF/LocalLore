@@ -1810,6 +1810,94 @@ fn placement_parts<'a>(
     })
 }
 
+/// Keep a visible property separate from a tactile one. These are questions
+/// about the current evidence, not attempts to handle or change the object.
+pub(super) fn perception(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    use locallore::host::creator_voice::{colour_term, texture_term};
+    let text = draft.trim().strip_suffix('?')?.to_lowercase();
+    let words: Vec<_> = tokens(&text).collect();
+    if text.contains(['!', ';', '"', '“', '”', '.'])
+        || text.matches('?').count() > 1
+        || !scene.perception_limits.is_empty()
+        || matches!(words.first().copied()?, "i" | "we" | "let")
+    {
+        return None;
+    }
+    let has = |term| words.contains(&term);
+    let touch = has("touch") || has("feel") || has("fingertip");
+    let paired = text.split_once('?').is_some_and(|(first, other)| {
+        tokens(first).any(|w| matches!(w, "colour" | "color"))
+            && matches!(tokens(other).next(), Some("how" | "can" | "could" | "what"))
+            && tokens(other).any(|w| matches!(w, "feel" | "tell" | "texture"))
+            && !tokens(other).any(|w| matches!(w, "will" | "should" | "may" | "borrow"))
+    }) && touch;
+    let about_hue = !text.contains('?') && has("feel")
+        && matches!(words.first().copied()?, "is" | "can" | "could")
+        && words.iter().any(|word| colour_term(word))
+        && !words.windows(2).any(|pair| pair[0] == "feel" && colour_term(pair[1]) && !has("something"));
+    let test = locallore::host::creator_voice::tactile_comparison(draft);
+    let (basis, prompt, label) = if paired || about_hue {
+        let mut observed = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
+            let mut terms = tokens(fact);
+            let hue = terms.find(|word| colour_term(word))?;
+            let named = terms.take(3).any(|next| {
+                words.iter().any(|t| {
+                    t.len() > 2 && !connective(t)
+                        && next.trim_end_matches('s').eq_ignore_ascii_case(t.trim_end_matches('s'))
+                })
+            });
+            (paired && named || about_hue && words.iter().any(|w| hue.eq_ignore_ascii_case(w))).then_some((fact, hue))
+        });
+        let (fact, hue) = observed.next()?;
+        if observed.next().is_some() || tokens(fact).any(texture_term) {
+            return None;
+        }
+        let prompt = if paired {
+            format!("Answer both questions in one spoken line. Visitor asks: {} Answer with this visible color: {hue}. Admit that you cannot tell the texture from looks.", json!(draft))
+        } else {
+            format!("{draft} Tell me in one short sentence why I can't. Use the word {hue}.")
+        };
+        (fact, prompt, "Ask about the evidence")
+    } else if test {
+        let fact = scene.advice_context.as_deref()?.split_inclusive('.')
+            .find(|s| tokens(s).any(texture_term))?.trim();
+        if fact.len() > 180 || fact.contains(['“', '”', '"'])
+            || super::spoken_question::names_another_place(scene, draft, fact)
+        {
+            return None;
+        }
+        let prompt = format!("How to use touch alone? {fact} Give one short instruction to compare surfaces by feel. Begin with Try.");
+        (fact, prompt, "Suggest a comparison")
+    } else {
+        return None;
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt, max_tokens: 82,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":170}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let data = serde_json::from_str::<Value>(&raw).ok()?;
+    let line = data["reply"].as_str()?.trim();
+    let lower = line.to_lowercase().replace('’', "'");
+    let supported = |word: &str| tokens(basis).any(|seen| word.eq_ignore_ascii_case(seen));
+    if tokens(line).any(|w| (texture_term(w) || colour_term(w)) && !supported(w)) {
+        return None;
+    }
+    if paired || about_hue {
+        if !tokens(line).any(colour_term) || !["can't", "don't", "cannot", " not ", "unable"].iter().any(|w| lower.contains(w)) {
+            return None;
+        }
+    } else if !lower.starts_with("try ") || !tokens(line).any(texture_term) {
+        return None;
+    }
+    let wire = json!({"act":"respond","basis":basis,"line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), label))
+}
+
 /// Keep the full observation for a linked question. Restrict pronouns
 /// to the immediately preceding account the current audience actually
 /// heard. The room may contain several other people and objects.

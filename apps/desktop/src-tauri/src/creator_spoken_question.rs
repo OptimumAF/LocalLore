@@ -638,7 +638,7 @@ pub(super) fn advice_kind(scene: &WayfindingScene, draft: &str) -> Option<Advice
     explains.then_some(Advice::Explanation)
 }
 
-fn names_another_place(scene: &WayfindingScene, draft: &str, line: &str) -> bool {
+pub(super) fn names_another_place(scene: &WayfindingScene, draft: &str, line: &str) -> bool {
     let draft = draft.to_lowercase();
     let line = line.to_lowercase();
     scene.exits.iter().any(|(place, _)| {

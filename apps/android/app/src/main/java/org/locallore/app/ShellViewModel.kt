@@ -404,11 +404,14 @@ class ShellViewModel internal constructor(
                 val saved = operation()
                 if (!disposed && ticket == generation && saved != null) publish(publishSaved(saved, notice))
             } catch (failure: Exception) {
-                // An interrupted read cannot undo an acknowledged delete. Keep a way
-                // back to Library if the view itself is still active.
-                if (failure is CancellationException && !mutable.value.deletionRefreshPending) throw failure
+                // A cancelled read on the current view is still an unconfirmed
+                // outcome. A replaced owner or disposed view must not publish it.
                 if (!disposed && ticket == generation) publish(mutable.value.savedRecoveryFailure(
-                    failure, "Saved progress could not be confirmed. Retry recovery; existing saves are retained.",
+                    failure, when {
+                        failure !is CancellationException -> "Saved progress could not be confirmed. Retry recovery; existing saves are retained."
+                        checkingCancellation -> "Cancellation could not be confirmed. Choose Recover saved progress and check the last reply before sending again."
+                        else -> "Loading saved progress was interrupted. Choose Recover saved progress to try again."
+                    },
                 ))
                 if (failure is CancellationException) throw failure
             } finally {
@@ -661,7 +664,16 @@ class ShellViewModel internal constructor(
                     if (result is DemoResult.Accepted) DiagnosticOutcome.ACCEPTED else DiagnosticOutcome.REJECTED,
                     elapsedMillis(start), if (result is DemoResult.Rejected) DiagnosticError.fromNative(result.category) else DiagnosticError.NONE)
             } catch (cancelled: CancellationException) {
-                if (!disposed) diagnosticLog.record(DiagnosticPhase.PREPARE, DiagnosticOutcome.CANCELLED, elapsedMillis(start))
+                // Explicit Cancel retires this ticket and starts its own reconciliation.
+                // Only an interrupted current owner needs to offer recovery here.
+                if (!disposed && ticket == generation && gateway.durable) {
+                    publish(before.savedRecoveryFailure(cancelled,
+                        "The turn was interrupted. Choose Recover saved progress and check the last reply before sending again."))
+                }
+                if (!disposed) diagnosticLog.record(
+                    if (committing) DiagnosticPhase.COMMIT else DiagnosticPhase.PREPARE,
+                    if (committing) DiagnosticOutcome.UNKNOWN else DiagnosticOutcome.CANCELLED,
+                    elapsedMillis(start))
                 throw cancelled
             } catch (failure: Exception) {
                 if (!disposed) diagnosticLog.record(if (committing) DiagnosticPhase.COMMIT else DiagnosticPhase.PREPARE,
@@ -709,8 +721,7 @@ class ShellViewModel internal constructor(
                         if (!disposed) diagnosticLog.record(DiagnosticPhase.CANCEL,
                             DiagnosticOutcome.COMPLETED, elapsedMillis(start))
                     }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) {
+                } catch (failure: Exception) {
                     if (!disposed) diagnosticLog.record(DiagnosticPhase.CANCEL,
                         DiagnosticOutcome.UNKNOWN, elapsedMillis(start),
                         if (failure is WorkspaceFailure) DiagnosticError.fromNative(failure.category)

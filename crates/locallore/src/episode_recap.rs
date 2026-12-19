@@ -1994,6 +1994,20 @@ pub fn project_with_suggestion(
             return None;
         }
         let companion = &state.actors.get(id)?.name;
+        // A one-visit invitation may only be the means of reaching the
+        // person we agreed to ask. On arrival prefer the player's part
+        // to the invitation's destination and incidental dialogue. Use the
+        // helper's current view: the acceptance was at a different place.
+        if let Some((work, _)) = latest_division.filter(|(work, _)| {
+            work.step == "accept" && work.source < partner.source
+                && work.helper == *companion && work.recipient.is_some()
+                && engine.witnessed_division(id, &BTreeSet::from([id.clone()]))
+                    .is_some_and(|current| current.source == work.source && current.recipient_here)
+        }) {
+            if let Some(part) = player_parts.get(&work.origin) {
+                return Some(format!("Your part is to {part}"));
+            }
+        }
         // An invitation can be a means to an earlier joint plan. Once
         // the message reaches its recipient, keep the player's own part
         // visible instead of asking the player to make the same trip again.

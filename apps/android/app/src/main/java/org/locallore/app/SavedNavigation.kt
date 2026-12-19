@@ -31,7 +31,7 @@ internal fun decodeStoredNavigationHint(bytes: ByteArray): PlayDraftScope? {
 
 /** An unresolved startup must not erase the restored hint before native validation. */
 internal fun navigationHintToSave(previous: PlayDraftScope?, state: ShellState): PlayDraftScope? {
-    if (!state.persistent) return null
+    if (!state.persistent || state.deletionRefreshPending) return null
     val selected = state.selectedStory
     val candidate = if (selected != null) PlayDraftScope(selected.story, selected.branch)
         else if (state.awaitingDraftScope) previous else null

@@ -224,6 +224,30 @@ class BranchDeletionShellTest {
         assertEquals(1, deletes.closes); assertEquals(1, stories.closes); assertTrue(deletes.requests.isEmpty())
     }
 
+    @Test fun lostAcknowledgementAndFailedRefreshHideBranchUntilReconciliation() = runTest(dispatcher) {
+        val stories = Stories().apply { failReconcile = true }
+        val deletes = Deletes(stories).apply { loseAcknowledgement = true }
+        val model = model(stories, deletes)
+        advanceUntilIdle(); model.openBranchDeletion(); advanceUntilIdle()
+        val controller = checkNotNull(model.branchDeletionController)
+        controller.confirm(checkNotNull(controller.state.value.prepared)); advanceUntilIdle()
+        assertTrue(stories.removed)
+        controller.dismiss(); advanceUntilIdle()
+        val failed = model.state.value
+        assertTrue(failed.recoveryRequired)
+        assertNull(failed.selectedStory)
+        assertTrue(failed.messages.isEmpty() && failed.timelines.isEmpty())
+        assertEquals(0, failed.uncommittedDrafts)
+        assertTrue(failed.notice.orEmpty().contains("may already have completed"))
+        assertFalse(failed.notice.orEmpty().contains("private"))
+        stories.failReconcile = false
+        model.recover(failed); advanceUntilIdle()
+        assertEquals(listOf("main", "child"), model.state.value.timelines.map { it.branch })
+        assertEquals(listOf(23L), deletes.commits)
+        assertEquals(2, stories.reconciles)
+        assertEquals(0, stories.mutations)
+    }
+
     @Test fun failedReconciliationKeepsLastConfirmedCanonAndRequiresAuthoritativeRecovery() = runTest(dispatcher) {
         val stories = Stories(); val deletes = Deletes(stories); val model = model(stories, deletes)
         advanceUntilIdle(); val before = model.state.value

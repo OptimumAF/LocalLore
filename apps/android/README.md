@@ -453,7 +453,9 @@ remains readable only for retained children; retired IDs cannot be reused. See
 the [retention contract](../../docs/native/PARENT_RETENTION_CONTRACT.md) and
 [catalog contract](../../docs/native/TIMELINE_CATALOG_CONTRACT.md).
 After you close a confirmed deletion, the app drops the previous selection
-and its draft before refreshing the library. If that refresh fails, use
+and its draft before refreshing the library. If confirmation was interrupted,
+the old history and draft stay hidden until the app checks which stories
+and timelines remain. If that refresh fails, use
 **Recover saved progress** to reload the remaining stories and timelines.
 This retries the library read without repeating the deletion.
 The displayed path is the actual database in app-private `noBackupFilesDir`,

@@ -95,6 +95,7 @@ data class StoryRecordPage(
     val entries: List<StoryRecordEntry>,
     val nextCursor: String?,
     val limitations: List<String> = emptyList(),
+    val lastTurnMemory: String? = null,
 )
 enum class StoryRecordProblem(val message: String) {
     STALE("The story changed. Close this view and recover saved progress before reopening it."),
@@ -126,6 +127,7 @@ data class StoryRecordState(
     val relationshipTarget: StoryRecordRelationshipTarget? = null,
     val knowledgeFilter: StoryRecordKnowledgeFilter = StoryRecordKnowledgeFilter.ALL,
     val pageNumber: Int = 1,
+    val lastTurnMemory: String? = null,
 )
 
 internal const val STORY_RECORD_PAGE_ROWS = 8

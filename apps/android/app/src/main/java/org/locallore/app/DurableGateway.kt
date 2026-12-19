@@ -44,6 +44,7 @@ internal class DurableGateway(
     private var latestSnapshotRead: Any = Any()
     private var coherentPlayerSnapshot = false
     private var playerBinding: PlayerSnapshotBinding? = null
+    private var lastTurnMemory: PlayerTurnMemory? = null
     private data class PlayerReadOwner(val attachment: Any,val session: String,val scopeObject: JSONObject,val scope: PlayDraftScope)
     private fun invalidatePlayerSnapshot() = synchronized(playerMetadataLock) { coherentPlayerSnapshot=false }
     /** Called under playerMetadataLock. No native call or suspension is permitted in this guard. */
@@ -118,7 +119,11 @@ internal class DurableGateway(
                 StoryRecordProblem.STALE else StoryRecordProblem.UNAVAILABLE)
         }
         if (!current()) throw StoryRecordFailure(StoryRecordProblem.STALE)
-        return StoryRecordWire.decode(data, query, binding.observer)
+        val page = StoryRecordWire.decode(data, query, binding.observer)
+        return synchronized(playerMetadataLock) {
+            if (!current()) throw StoryRecordFailure(StoryRecordProblem.STALE)
+            page.copy(lastTurnMemory = lastTurnMemory?.explanation)
+        }
     }
     private fun scoped(op: String, pending: Pending? = null): JSONObject = command(op)
         .put("session", pending?.session ?: checkNotNull(session))
@@ -271,6 +276,7 @@ internal class DurableGateway(
             if(closed.get())throw WorkspaceFailure("Closed")
             if (expectedAttachment != null && playerAttachment !== expectedAttachment) throw WorkspaceFailure("Stale")
             playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null
+            lastTurnMemory=null
             session=attachedSession; scope=attachedScope; revision=head; operation=null
             if (clearSelectionHint) {
                 pendingSelectionHint = null
@@ -320,7 +326,9 @@ internal class DurableGateway(
             inventory = presentation.inventory, playerProfile = presentation.playerProfile)
         synchronized(playerMetadataLock) {
             requireCurrentRead()
-            playerBinding = bindPlayerSnapshot(owner.session, owner.scope, nativeObserver, playerBinding)
+            val binding = bindPlayerSnapshot(owner.session, owner.scope, nativeObserver, playerBinding)
+            lastTurnMemory = lastTurnMemory?.takeIf { it.matches(binding, presentation) }
+            playerBinding = binding
             revision = playerRevision
             textProvider = provider
             coherentPlayerSnapshot = true
@@ -412,6 +420,16 @@ internal class DurableGateway(
             "committed" -> {
                 val receipt = data.getJSONObject("receipt")
                 check(sameJson(receipt.getJSONObject("request"), pending.request))
+                synchronized(playerMetadataLock) {
+                    if (operation === pending && scope === pending.scope && session == pending.session) {
+                        val binding = playerBinding
+                        val play = receipt.optJSONObject("play")
+                        lastTurnMemory = if (binding != null && pending.mode == null && play != null &&
+                            textProvider == TextProvider.LOCAL)
+                            PlayerTurnMemory.decode(play, binding, pending.request.getLong("expected_revision"), pending.turn)
+                        else null
+                    }
+                }
                 DemoResult.Accepted(pending.request.getLong("expected_revision") + 1, "", receipt.getString("narration"))
             }
             "cancelled", "failed", "stale" -> {
@@ -509,6 +527,7 @@ internal class DurableGateway(
         val detached=synchronized(playerMetadataLock) {
             if (expectedAttachment != null && playerAttachment !== expectedAttachment) throw WorkspaceFailure("Stale")
             playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null
+            lastTurnMemory=null
             Triple(playerAttachment,session,scope?.let { PlayDraftScope(it.getString("story"),it.getString("branch")) })
         }
         if (detached.second != null) {
@@ -668,7 +687,7 @@ internal class DurableGateway(
     }
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            synchronized(playerMetadataLock) { playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null }
+            synchronized(playerMetadataLock) { playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null; lastTurnMemory=null }
             operation?.cancelled=true; transport.close()
         }
     }

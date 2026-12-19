@@ -710,6 +710,13 @@ Use the keyboard's **Search** action or the **Search** button. The result headin
 shows the current page and how many visible records match. **Previous page**
 returns one page within the current search or filter.
 
+After a local provider commits a turn with supported memory metadata, open
+**Story record** to see whether the engine used player memory summaries or
+original records to prepare that turn. A verified summary can still have zero
+packets used. The counts do not tell you which facts shaped the reply.
+This detail is available for the latest matching turn in the current session.
+Reopening a save does not reconstruct it. Character memories remain private.
+
 Browsing never submits a turn, invokes inference, advances time, or changes accepted
 history. Closing, leaving the foreground, starting a turn, switching stories, recovery,
 and disposal revoke pending publication. An unavailable or stale read displays a fixed

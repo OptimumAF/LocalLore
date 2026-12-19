@@ -4,7 +4,7 @@ import type { EvaluationTurn } from "./evaluation-model";
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 const refusalReasons = new Map([
-    ["Inventory", "The required item was unavailable."],
+    ["Inventory", "Check who holds the item and whether its owner permits this action."],
     ["Location", "The action was not possible from this location."],
     ["Resource", "The player did not have enough of the required resource."],
     ["Ability", "The player did not have the required ability."],
@@ -15,8 +15,29 @@ const refusalReasons = new Map([
     ["ModelUnavailable", "The local model was unavailable."],
 ]);
 
-function turnOutcome(turn: EvaluationTurn, native: boolean): string {
+// Native checkpoints can surface a provider failure as Rule. Only
+// attribute it to inference when the same case and turn recorded a
+// failed adapter call. Never render the raw provider text.
+function nativeFailure(provenance: unknown, index: number, turn: EvaluationTurn) {
+    const object = (v: unknown): v is Record<string, unknown> =>
+        !!v && typeof v === "object" && !Array.isArray(v);
+    if (!object(provenance) || !Array.isArray(provenance.local_cases)) return;
+    const item: unknown = provenance.local_cases[index];
+    if (!object(item) || !Array.isArray(item.turns)) return;
+    const evidence = item.turns.find((t: unknown) => object(t) && t.id === turn.id);
+    if (!object(evidence) || evidence.execution !== "inference_failed" || !object(evidence.role_metrics)) return;
+    const calls = evidence.role_metrics.records;
+    if (!Array.isArray(calls)) return;
+    const failed: unknown = calls[calls.length - 1];
+    if (!object(failed) || failed.adapter_terminal !== "failed") return;
+    if (failed.adapter_error === "invalid_request")
+        return "The local model rejected the request. Check the input and context limit before rerunning this story.";
+    return "The local model call failed. Check the model and rerun this story when ready.";
+}
+
+function turnOutcome(turn: EvaluationTurn, native: boolean, failure?: string): string {
     if (turn.phase === "failed") {
+        if (native && failure) return `Turn failed. ${failure}`;
         const reason =
             typeof turn.error === "string" && refusalReasons.get(turn.error);
         return reason
@@ -346,6 +367,9 @@ export function EvaluationEvidencePanel({
                                     {turnOutcome(
                                         turn,
                                         status?.lane === "native",
+                                        selected && report
+                                            ? nativeFailure(report.provenance, report.cases.indexOf(selected), turn)
+                                            : undefined,
                                     )}
                                 </p>
                             )}

@@ -932,7 +932,11 @@ impl CreatorVoiceContext {
                 "i'm not sure",
             ]
             .iter()
-            .any(|start| line.starts_with(start));
+            .any(|start| line.starts_with(start))
+                || self.character.action_question && self.shared_audience()
+                    && line.strip_prefix("i ").and_then(|s| s.split_once(' '))
+                        .is_some_and(|(modal, rest)| matches!(modal, "can't" | "cannot" | "couldn't")
+                            && (rest.starts_with("answer ") || rest.starts_with("speak ")));
             // A statement of uncertainty cannot supply a positive identification
             // or number in the second half of the sentence.
             let common = "i me my we our you your here there from have has had don t do not haven can cannot couldn could say tell know yet enough information evidence seen checked personally counted count headcount number who how many anyone someone people that whether what if the a an of is are to at this hear heard waiting right now sure m s for about outside over been exactly";

@@ -504,7 +504,14 @@ impl CreatorRecipe {
     // Only titles with an advancement course need the new interpretation.
     // Each recipe block reserves the same eleven equipment/assignment variants.
     pub(super) fn course_closure(self) -> bool {
-        matches!(self, Self::ScopedTrial(627..) | Self::CompoundPlacement(176..))
+        matches!(self, Self::ScopedTrial(627..=637 | 649..) | Self::CompoundPlacement(176..=186 | 198..))
+    }
+
+    // A spoken confidence does not require a title to have physical tools.
+    // These variants cover titles without follow-on assignments. Keep historical unrecorded
+    // promises inert, including on a branch containing both generations.
+    pub(super) fn spoken_confidences(self) -> bool {
+        matches!(self, Self::ScopedTrial(638 | 639 | 649 | 650) | Self::CompoundPlacement(187 | 188 | 198 | 199))
     }
 
     pub(super) fn for_seed(seed: &Seed) -> Self {
@@ -524,15 +531,15 @@ impl CreatorRecipe {
             let base = if course { 176 } else { 165 };
             return match rules.filter(|r| r.follow_on.is_some()) {
                 Some(r) => Self::CompoundPlacement(base + 2 + r.later_assignments.len() as u8),
-                None if has_objects => Self::CompoundPlacement(base),
-                None => Self::CompoundPlacement(base + 1),
+                None if has_objects => Self::CompoundPlacement(base + 22),
+                None => Self::CompoundPlacement(base + 23),
             };
         }
         let base = if course { 627 } else { 616 };
         match rules.filter(|r| r.follow_on.is_some()) {
             Some(rules) => Self::ScopedTrial(base + 2 + rules.later_assignments.len() as u16),
-            None if has_objects => Self::ScopedTrial(base),
-            None => Self::ScopedTrial(base + 1),
+            None if has_objects => Self::ScopedTrial(base + 22),
+            None => Self::ScopedTrial(base + 23),
         }
     }
     pub(super) fn recorded_versions(input_kind: bool, version: Option<u64>) -> &'static [Self] {
@@ -580,6 +587,14 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
+            (true, Some(1448)) => &[Self::ScopedTrial(638)],
+            (true, Some(1449)) => &[Self::ScopedTrial(639)],
+            (true, Some(1459)) => &[Self::ScopedTrial(649)],
+            (true, Some(1460)) => &[Self::ScopedTrial(650)],
+            (true, Some(2187)) => &[Self::CompoundPlacement(187)],
+            (true, Some(2188)) => &[Self::CompoundPlacement(188)],
+            (true, Some(2198)) => &[Self::CompoundPlacement(198)],
+            (true, Some(2199)) => &[Self::CompoundPlacement(199)],
             (true, Some(version @ 700..=1447)) => {
                 const KINDS: [CreatorRecipe; 748] = {
                     let mut entries = [CreatorRecipe::WitnessedDuty(0); 748];
@@ -1820,6 +1835,8 @@ impl CreatorRecipe {
                         | 605
                         | 616
                         | 627
+                        | 638
+                        | 649
                 )
         )
     }
@@ -1899,6 +1916,8 @@ impl CreatorRecipe {
                         | 605
                         | 616
                         | 627
+                        | 638
+                        | 649
                 )
         )
     }
@@ -1977,6 +1996,8 @@ impl CreatorRecipe {
                         | 605
                         | 616
                         | 627
+                        | 638
+                        | 649
                 )
         )
     }
@@ -2054,6 +2075,8 @@ impl CreatorRecipe {
                         | 605
                         | 616
                         | 627
+                        | 638
+                        | 649
                 )
         )
     }
@@ -2156,6 +2179,8 @@ impl CreatorRecipe {
                         | 605
                         | 616
                         | 627
+                        | 638
+                        | 649
                 )
         )
     }
@@ -2264,11 +2289,13 @@ impl CreatorRecipe {
                         | 605
                         | 616
                         | 627
+                        | 638
+                        | 649
                 )
                 | Self::LocatedTitle
                 | Self::ClarifiedTitle
                 | Self::CompoundPlacement(
-                    0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176
+                    0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198
                 )
         )
     }
@@ -3854,7 +3881,9 @@ impl Engine {
             let invite = recipe.group_invitation()
                 && text.starts_with("I invite you to help with ")
                 && (text.ends_with(" [come along]") || text.ends_with(" [stay here]"));
-            if standard_group || group_equipment || group_status || group_account || invite {
+            if standard_group || group_equipment || group_status || group_account || invite
+                || recipe.spoken_confidences()
+            {
                 let mut candidate = staged
                     .creator
                     .clone()
@@ -3878,8 +3907,11 @@ impl Engine {
                             CreatorGameplayKind::GoalStarted | CreatorGameplayKind::GoalAbandoned
                         )
                     });
-                let relationship = recipe.trust_history()
-                    && turn.effects.iter().any(|effect| effect.trust.is_some());
+                let relationship = turn.effects.iter().any(|effect| {
+                    recipe.trust_history() && effect.trust.is_some()
+                        || recipe.spoken_confidences()
+                            && (effect.trust.is_some() || effect.title == "Private conversation needed")
+                });
                 let shared_position = local_position
                     && turn.effects.iter().any(|effect| {
                         matches!(
@@ -3941,6 +3973,7 @@ impl Engine {
                         });
                     if public_work
                         && (standard_group
+                            || relationship && recipe.spoken_confidences()
                             || group_status
                             || turn.practical
                             || shared_account

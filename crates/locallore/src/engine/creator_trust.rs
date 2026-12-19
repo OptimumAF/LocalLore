@@ -61,15 +61,15 @@ impl GameplayTurn {
 
 impl TrustRecord {
     /// First-person context for a later check-in by the same witness.
-    pub(crate) fn voice_stance(&self) -> Option<(&'static str, &'static str)> {
+    pub(crate) fn voice_stance(&self) -> Option<(&'static str, &'static str, &'static str)> {
         use TrustKind::*;
         Some(match self.kind {
-            ConfidenceProtected => ("relieved that the person asking kept your confidence", "I feel easier talking to you after you kept that between us."),
-            ConfidenceDisclosed => ("guarded about personal information because the person asking shared your confidence", "I feel exposed after that conversation traveled. I need a little room."),
-            LoanKept => ("pleased that the person asking kept the bargain about the borrowed item", "I feel easier about sharing the work after you kept our bargain."),
-            LoanDiverted => ("uneasy because the person asking changed the use of the borrowed item", "I'm still uneasy about where our loan ended up."),
-            PromiseBroken => ("wary after the person asking broke their promise to you", "I'm still wary about relying on that promise."),
-            TermsRevised => ("more at ease because the person asking discussed changing your agreement", "I appreciate that you brought the change to me."),
+            ConfidenceProtected => ("relieved", "you kept my secret", "I feel easier talking to you after you kept that between us."),
+            ConfidenceDisclosed => ("guarded", "you shared my secret", "I feel exposed after that conversation traveled. I need a little room."),
+            LoanKept => ("pleased", "you kept our bargain about the borrowed item", "I feel easier about sharing the work after you kept our bargain."),
+            LoanDiverted => ("uneasy", "you changed how you used the borrowed item", "I'm still uneasy about where our loan ended up."),
+            PromiseBroken => ("wary", "you broke your promise to me", "I'm still wary about relying on that promise."),
+            TermsRevised => ("more at ease", "you talked to me about changing our agreement", "I appreciate that you brought the change to me."),
             _ => return None,
         })
     }
@@ -766,6 +766,17 @@ impl Context<'_> {
         if input.contains(['\n', ';', '"', '“', '”']) {
             return None;
         }
+        if recipe.spoken_confidences() {
+            if input.contains(['.', '?', '!'])
+                || text.trim_end().ends_with('?')
+                || input.split_whitespace().any(|word| matches!(word, "if" | "unless" | "or" | "but" | "and"))
+            {
+                return None;
+            }
+            let normalized = personal_review::confidence_reading(state, &self.engine.seed.player, &input);
+            self.confidence(state, who, normalized.as_deref().unwrap_or(&input), source, &mut turn)?;
+            return Some(turn);
+        }
         let origin = self.origin()?;
         if recipe.job_credit()
             && !text.trim_end().ends_with('?')
@@ -1119,6 +1130,9 @@ impl Context<'_> {
                     "Speak with me privately before promising to hold a confidence.",
                     source,
                 );
+                if turn.recipe.spoken_confidences() {
+                    turn.effects.last_mut()?.title = "Private conversation needed".into();
+                }
                 return Some(());
             }
             if state.agreements.len() >= 24 {

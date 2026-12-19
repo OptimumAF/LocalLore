@@ -604,7 +604,19 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let opening_prompt = opening_narration
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
-                if let Some(account) = context.witnessed_result().filter(|result|
+                if let Some(history) = context.personal_checkin().filter(|_| use_dialogue_retry) {
+                    // The original audience check still applies. A scene recap
+                    // on retry can put a different event in the actor's mouth.
+                    request.prompt = format!(
+                        "Your reason for feeling this way, in your own words: \"I feel {} because {}.\" Put that in your own words. Explain the effect on trust in one sentence. Address the person as you, do not promise anything.",
+                        history.stance, history.cause
+                    );
+                    if let Some(schema) = &mut request.schema {
+                        schema["properties"]["text"]["pattern"] = json!(format!(
+                            r"^I (feel|am|still feel) {} [^.!?\n]{{7,106}}[.]$", history.stance
+                        ));
+                    }
+                } else if let Some(account) = context.witnessed_result().filter(|result|
                     use_dialogue_retry && result.player_account && context.observation_gap().is_none()
                 ) {
                     // The first attempt can copy a paraphrase from the
@@ -717,6 +729,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // This speaker and every listener heard both the original
+            // agreement and the later decision. The voice pass has that
+            // history. Do not replace it with an improvised scene observation.
+            if scene.personal_checkin && original.as_ref().is_some_and(|p|
+                !p.earns_ending && p.last_effect.is_none() && !p.practical && !p.witnessed_reply)
+            {
+                return fallback(Fallback::Grounded);
+            }
             // Answer from the witnessed clause during voice generation.
             // Reinterpreting the query as someone's choice would commit a
             // different, unrelated answer before dialogue even runs.
@@ -727,7 +747,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // A private invitation answer is already a binding choice, even
             // when a second sentence sounds like a direction for a play.
             if original.as_ref().is_some_and(|p| p.last_effect.as_ref()
-                .is_some_and(|(effect, _)| effect.title == "Invitation answered")) {
+                .is_some_and(|(effect, _)| matches!(effect.title.as_str(), "Invitation answered" | "Private conversation needed") || effect.trust.is_some())) {
                 return fallback(Fallback::Grounded);
             }
             if !scene.shared_improv.is_empty()
@@ -2669,8 +2689,8 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
             max_tokens: 105,
         });
     } else if let Some(history) = context.personal_checkin() {
-        let data = json!({"speaker":context.speaker(),"question":context.player_words(),"feeling":history.stance});
-        format!("Write the speaker's reply in this exchange: {data}. Put this specific feeling into first person. Address the person asking as you. Name only the kind of exchange that affected you. Do not invent other events or give new permissions. Keep it to one short spoken sentence. {focus} Return JSON with one field named text.")
+        let question = json!(context.player_words());
+        format!("Visitor: {question}. Speak directly to the visitor. Your feeling: {}. Your reason in your own words: '{}'. Say how that affects your trust in them in a single short sentence. Use I for yourself and you for the visitor. No new decisions. {focus} Return JSON with one field named text.", history.stance, history.cause)
     } else if let Some(limit) = context.limiting_fact() {
         let data = json!({"speaker":context.speaker(), "proposal":context.player_words(), "constraint":limit});
         format!("Speak as the person who knows this constraint: {data}. Explain in one short sentence why the suggested approach cannot proceed. Name the object and its actual limitation. Let the player choose a revision. Never invent a way to remove the constraint. {focus} Return JSON with one field named text.")

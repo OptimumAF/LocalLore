@@ -2890,7 +2890,7 @@ impl Engine {
                 return Ok(turn);
             }
         }
-        if recipe.trust_history() {
+        if recipe.trust_history() || recipe.spoken_confidences() {
             if let Some(turn) = (trust::Context {
                 engine: self,
                 audience,

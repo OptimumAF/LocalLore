@@ -3119,6 +3119,12 @@ fn interpret_plan(
             .any(|phrase| words.contains(phrase))
         && record
             .is_some_and(|r| r.helper == scene.speaker && shares_subject(draft, &r.helper_task));
+    let asks_previous_role = record.is_some_and(|r| {
+        let actor = r.speaker.split_whitespace().next().unwrap_or("").to_lowercase();
+        past_question(draft, &scene.speaker)
+            && tokens.contains(&actor.as_str())
+            && (tokens.contains(&"do") || shares_subject(draft, &r.helper_task))
+    });
     let accepts_terms = record.is_some_and(|role| {
         role.step == "counter"
             && role.helper == scene.speaker
@@ -3175,7 +3181,7 @@ fn interpret_plan(
         act.to_owned()
     } else if proposal.is_some() {
         "negotiate".to_owned()
-    } else if reviewing_duty || work_question(draft) {
+    } else if reviewing_duty || asks_previous_role || work_question(draft) {
         "recall".to_owned()
     } else if let Some(r) = record {
         let choices = match r.step.as_str() {
@@ -3197,14 +3203,15 @@ fn interpret_plan(
         };
         let prompt=format!("Conversation so far: {}. New player message: {}. Classify ONLY the new message. ordinary = changing subject, moving, new goal or unrelated conversation. negotiate = discussing the prior terms. carry = cue helper to put their real question to the other person now. perform = cue agreed work now. choose = invite the recipient's own answer to the question already put. recall = asks for an account of the work. Choose from {}.",json!(r),json!(draft),json!(choices));
         let act = ask_model(prompt, "act", &choices, 14, &mut generate)?;
-        if act == "recall" && !past_question(draft, &scene.speaker) {
-            // The presence of a quotable agreement can bias a small model
-            // toward reciting it. Check the new turn without showing the quote.
+        if act == "recall" && tokens.len() > 4 && !past_question(draft, &scene.speaker) {
+            // A quoted agreement can bias the director toward repeating it.
+            // Let it read a substantive new turn on its own. Short elliptical
+            // follow-ups still need the context from the first reading.
             let intent = ask_model(format!(
-                "Read only this new message: {}. Does the visitor want a report on something that was said, agreed or done earlier? Choose history for a request to remember, current for a new idea, a gesture or a request for advice.",
+                "A visitor says {}. What should the listener respond to? action = the visitor is doing something, idea = a suggestion about what to do, report = the visitor wants to recall past events, other = conversation. Classify.",
                 json!(draft)
-            ), "intent", &["current", "history"], 14, &mut generate)?;
-            if intent != "history" {
+            ), "focus", &["idea", "action", "report", "other"], 15, &mut generate)?;
+            if intent != "report" {
                 return None;
             }
         }

@@ -88,6 +88,32 @@ fn item(words: &[&str]) -> Result<(String, u16), Error> {
         _ => Err(Error::ClarificationRequired),
     }
 }
+// Player-facing lists show compound identifiers. A spaced rendering
+// can only denote a single carried object. Prefer the existing literal
+// and quantity syntax, including unavailable IDs and their engine errors.
+fn carried_item(engine: &Engine, words: &[&str]) -> Result<(String, u16), Error> {
+    if let Ok(original) = item(words) {
+        return Ok(original);
+    }
+    let words = article(words);
+    let (amount, parts) = words.split_first()
+        .and_then(|(first, rest)| number(first).map(|n| (n, rest)))
+        .unwrap_or((1, words));
+    if parts.len() < 2 || parts.iter().any(|s| literal(s).is_err()) {
+        return Err(Error::ClarificationRequired);
+    }
+    let name = parts.join(" ");
+    let mut matches = engine.state().items.iter().filter(|(id, object)| {
+        object.owner == engine.seed().player
+            && id.replace(['-', '_'], " ").eq_ignore_ascii_case(&name)
+    });
+    let (id, _) = matches.next().ok_or(Error::ClarificationRequired)?;
+    if matches.next().is_some() {
+        return Err(Error::ClarificationRequired);
+    }
+    Ok((id.clone(), amount))
+}
+
 fn ability(words: &[&str]) -> Result<String, Error> {
     let words = article(words);
     match words {
@@ -196,7 +222,7 @@ fn hand_delivery(engine: &Engine, verb: &str, arguments: &[&str]) -> Result<Comm
         .ok_or(Error::ClarificationRequired)?;
     let stop = before.iter().position(|s| word(s, "in") || word(s, "into"))
         .ok_or(Error::ClarificationRequired)?;
-    let (item, quantity) = item(&before[..stop])?;
+    let (item, quantity) = carried_item(engine, &before[..stop])?;
     let mut recipient = before[stop + 1..].to_vec();
     recipient.push(owner);
     if recipient.iter().any(|w| w.is_empty() || w.contains(['\'', '’'])) {
@@ -243,12 +269,27 @@ pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
     if text.contains(['\'', '’']) {
         return hand_delivery(engine, verb, arguments);
     }
-    if word(verb, "give") {
+    // Preserve "return back to the quay" and other established movement.
+    if let Some(command) = movement(engine, verb, arguments) {
+        return Ok(command);
+    }
+    if word(verb, "give") || word(verb, "hand") || word(verb, "return") {
         let boundary = arguments
             .iter()
             .position(|s| word(s, "to"))
             .ok_or(Error::ClarificationRequired)?;
-        let (item, quantity) = item(&arguments[..boundary])?;
+        let object = &arguments[..boundary];
+        let (item, quantity) = item(object).or_else(|_| {
+            let subject = match object {
+                [before @ .., back] if word(back, "back") => before,
+                [back, rest @ ..] if word(back, "back") => rest,
+                _ => object,
+            };
+            if subject != object && carried_item(engine, object).is_ok() {
+                return Err(Error::ClarificationRequired);
+            }
+            carried_item(engine, subject)
+        })?;
         if arguments[boundary + 1..].is_empty() {
             return Err(Error::ClarificationRequired);
         }
@@ -274,9 +315,6 @@ pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
         return Ok(Command::Learn {
             ability: ability(arguments)?,
         });
-    }
-    if let Some(command) = movement(engine, verb, arguments) {
-        return Ok(command);
     }
     if word(verb, "wait") {
         let arguments = if arguments.first().is_some_and(|s| word(s, "for")) {

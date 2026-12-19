@@ -807,6 +807,32 @@ impl Engine {
         Some([address[1].clone(), address[2].clone()])
     }
 
+    /// A proposed name is a subject for conversation, never a change to
+    /// a title, an item's identity or another participant's decision.
+    pub fn proposed_name(text: &str) -> Option<(&str, &str)> {
+        if text.contains(['“', '”', '"']) {return None;}
+        text.split_inclusive(['.', '!', '?', ';', '\n']).rev().find_map(|part| {
+            let clause = part.trim();
+            if clause.len() > 155 || clause.ends_with('?') { return None; }
+            let mut tokens = words(clause);
+            if tokens.next()?.as_str() != "i"
+                || tokens.any(|w| matches!(w.as_str(), "if" | "not" | "never" | "or" | "unless" | "whether" | "might" | "could" | "t" | "said" | "asked"))
+            { return None; }
+            let mut rest = clause.trim_end_matches(['.', '!', ';']);
+            while let Some((verb, tail)) = rest.split_once(char::is_whitespace) {
+                rest = tail.trim_start();
+                if verb.eq_ignore_ascii_case("call") || verb.eq_ignore_ascii_case("name") {
+                    let (it, subject) = rest.split_once(char::is_whitespace)?;
+                    let title = subject.trim();
+                    return (it.eq_ignore_ascii_case("it") && !title.is_empty() && title.len() <= 48
+                        && title.chars().all(|c| c.is_alphanumeric() || " -'’".contains(c)))
+                        .then_some((clause, title));
+                }
+            }
+            None
+        })
+    }
+
     /// Recall a declaration as the player's words, not proof that a
     /// requested action happened. Search only the current branch and
     /// require the entire present audience to have heard the statement.
@@ -815,6 +841,16 @@ impl Engine {
         speaker: &str,
         audience: &BTreeSet<String>,
         draft: &str,
+    ) -> Option<(u64, String)> {
+        self.declaration_for(speaker, audience, draft, true)
+    }
+
+    fn declaration_for(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+        include_name: bool,
     ) -> Option<(u64, String)> {
         if !audience.contains(speaker) { return None; }
         let role = Self::part_question(draft);
@@ -841,6 +877,13 @@ impl Engine {
                     continue;
                 }
                 let address = address.as_ref()?.as_slice();
+                if include_name && address[0] == "i" && (words(draft).any(|w| w == "name")
+                    || matches!(address[1].as_str(), "call" | "name"))
+                {
+                    if let Some((quote, _)) = Self::proposed_name(&said.text) {
+                        return Some((said.source, quote.to_owned()));
+                    }
+                }
                 let clause = said.text.split_inclusive(['.', '!', '?', ';', '\n']).next()?.trim();
                 if clause.ends_with('?') || clause.len() > 155 || clause.contains(['“', '”', '"']) {
                     continue;
@@ -1220,8 +1263,13 @@ pub(in crate::engine) fn accept(
             return Err(Error::Rule);
         }
         if p.player_declaration.is_some() {
-            let (prior, words) = engine.player_declaration(speaker, audience, &p.original).ok_or(Error::Rule)?;
-            if p.own_suggestion.is_some() || prior != original_source || line != format!("“{words}”") {
+            // Old archives may have quoted an earlier, first-clause declaration.
+            // Verify either selection against the same observer and source.
+            let prior = original_source;
+            if p.own_suggestion.is_some() || ![true, false].into_iter().any(|names| {
+                engine.declaration_for(speaker, audience, &p.original, names)
+                    .is_some_and(|(id, words)| id == prior && line == format!("“{words}”"))
+            }) {
                 return Err(Error::Rule);
             }
             let mut turn = GameplayTurn::recall(&p.original, recipe);

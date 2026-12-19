@@ -847,9 +847,21 @@ pub(in super::super) fn musical_request(
     {
         return None;
     }
-    let intent = generate(wayfinding::meaning(draft)).ok()?.to_lowercase();
-    if !named_parties::tokens(&intent).iter().any(|w|
-        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "verse" | "poetic" | "poem" | "lullaby"))
+    let subject = locallore::engine::Engine::proposed_name(draft);
+    let intent = if let Some((_, title)) = subject {
+        let raw = generate(Generation {
+            role: Role::Director, max_tokens: 16,
+            prompt: format!("Read this request {}. Do they want you to compose an opening line, lyric or verse for {} now? Use creative for a writing request, other for discussion, a physical line, queue, or another task.",json!(draft),json!(title)),
+            schema:Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"action":{"enum":["creative","other"]}},"required":["action"]})),
+        }).ok()?;
+        if serde_json::from_str::<Value>(&raw).ok()?["action"] != "creative" {return None;}
+        None
+    } else {
+        Some(generate(wayfinding::meaning(draft)).ok()?.to_lowercase())
+    };
+    if intent.as_deref().is_some_and(|intent| !named_parties::tokens(intent).iter().any(|w|
+        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "verse" | "poetic" | "poem" | "lullaby")))
     {
         return None;
     }
@@ -872,7 +884,7 @@ pub(in super::super) fn musical_request(
             && !matches!(title.to_lowercase().as_str(), "first line" | "the first line" | "song" | "line"))
             .then(|| title.to_owned())
     };
-    let title = identify(draft, generate).or_else(|| {
+    let title = subject.map(|(_, name)| name.to_owned()).or_else(|| identify(draft, generate)).or_else(|| {
         // Short follow-ups can come after an interruption. Look back only
         // through consecutive utterances shared with the current audience.
         let earlier = scene.shared_cue_context.iter().take(3)

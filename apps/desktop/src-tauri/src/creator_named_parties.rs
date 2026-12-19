@@ -221,7 +221,17 @@ fn at(words: &[String], name: &str) -> Option<usize> {
 // This selects an addressee, never an owner. Leave equipment and any
 // unresolved reference to the normal action and custody checks.
 fn offered_to<'a>(draft: &'a str, name: &str) -> Option<&'a str> {
-    let turn = draft.trim().trim_end_matches(['.', '!']);
+    let mut turn = draft.trim().trim_end_matches(['.', '!']);
+    if turn.ends_with('?') {
+        let (offer, question) = turn.split_once('.')?;
+        let words = tokens(question);
+        if question.contains(['.', '!', ',', ';']) || words.len() > 10
+            || !words.iter().any(|s| matches!(s.as_str(), "turn" | "try" | "go"))
+        {
+            return None;
+        }
+        turn = offer;
+    }
     if turn.contains(['?', '"', '“', '”', '.', '!', '\n', ';', ',']) {
         return None;
     }
@@ -233,13 +243,19 @@ fn offered_to<'a>(draft: &'a str, name: &str) -> Option<&'a str> {
     if !matches!(verb.to_ascii_lowercase().as_str(), "pass" | "offer" | "hand" | "hold" | "give") {
         return None;
     }
-    let (thing, target) = rest.rsplit_once(" to ")?;
-    let who = tokens(target);
-    let full = tokens(name);
-    if who != full && !(who.len() == 1 && who.first() == full.first()) {
-        return None;
+    let first = name.split_whitespace().next()?;
+    if let Some((thing, target)) = rest.rsplit_once(" to ") {
+        return (target.eq_ignore_ascii_case(name) || target.eq_ignore_ascii_case(first))
+            .then(|| thing.strip_suffix(" out").unwrap_or(thing));
     }
-    Some(thing.strip_suffix(" out").unwrap_or(thing))
+    for address in [name, first] {
+        if let Some((person, thing)) = rest.split_at_checked(address.len()) {
+            if person.eq_ignore_ascii_case(address) {
+                return thing.strip_prefix(' ');
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn offered_prop(
@@ -253,19 +269,26 @@ pub(super) fn offered_prop(
         return None;
     }
     let details = open_scene::detail_phrases(action);
-    let [_, item] = details.as_slice() else { return None };
-    let name = tokens(item);
     let subject = match reference.split_first()? {
         (s, tail) if matches!(s.as_str(), "the" | "my" | "this" | "that") => tail,
         _ => &reference[..],
     };
-    if name.is_empty() || subject.is_empty()
-        || !(subject == ["it"] || name.ends_with(subject))
-        || scene.props.iter().any(|(tool, _)| tokens(tool).last() == name.last())
+    let mut matches = details.into_iter().skip(1).filter(|item| {
+        !subject.is_empty() && (subject == ["it"] || tokens(item).ends_with(subject))
+    });
+    let item = matches.next()?;
+    if matches.next().is_some() || scene.present_helpers.iter()
+        .any(|other| other != &scene.speaker && offered_to(draft, other).is_some())
     {
         return None;
     }
-    Some(item.clone())
+    let noun = tokens(&item);
+    for (tool, _) in &scene.props {
+        if tokens(tool).last() == noun.last() {
+            return None;
+        }
+    }
+    Some(item)
 }
 
 fn label<'a>(person: &'a Person, roster: &[Person]) -> &'a str {

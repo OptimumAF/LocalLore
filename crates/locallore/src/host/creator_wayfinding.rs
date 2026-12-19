@@ -31,6 +31,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub recalls_player_action: bool,
     #[serde(skip)]
+    pub personal_checkin: bool,
+    #[serde(skip)]
     pub received_motion_source: Option<(u64, String)>,
     #[serde(skip)]
     pub last_shared_movement: Option<String>,
@@ -956,6 +958,9 @@ impl Host {
                 .map(|goal| goal.title.clone()),
             current_place: character.current_place,
             advice_context: character.advice_context,
+            personal_checkin: draft.trim_end().ends_with('?')
+                && !draft.trim_end().trim_end_matches('?').contains(['.', '!', '?', ';', '\n'])
+                && character.personal_history.as_ref().is_some_and(|h| h.addressed_by(draft)),
             recalls_player_action: character.action_question
                 && character.relevant_result.as_ref().is_none_or(|r| r.player_account),
             opening_evidence: character.opening_evidence,

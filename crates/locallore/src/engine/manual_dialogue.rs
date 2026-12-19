@@ -3907,8 +3907,11 @@ impl Engine {
                             CreatorGameplayKind::GoalStarted | CreatorGameplayKind::GoalAbandoned
                         )
                     });
-                let relationship = (recipe.trust_history() || recipe.spoken_confidences())
-                    && turn.effects.iter().any(|effect| effect.trust.is_some());
+                let relationship = turn.effects.iter().any(|effect| {
+                    recipe.trust_history() && effect.trust.is_some()
+                        || recipe.spoken_confidences()
+                            && (effect.trust.is_some() || effect.title == "Private conversation needed")
+                });
                 let shared_position = local_position
                     && turn.effects.iter().any(|effect| {
                         matches!(

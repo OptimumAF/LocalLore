@@ -68,6 +68,9 @@ pub(super) fn speak(
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '\''))
     };
     let tail = match decision {
+        Confidence { subject } if literal(subject) => {
+            format!(r"[^.!?\n]{{0,38}}{} (private|confidential|secret|between us|to yourself)[^.!?\n]{{0,44}}[.!]", subject)
+        }
         Signed{site,..}|Offer{site,..} if literal(site) => {
             let finish=if matches!(decision,Offer{..}){"[?]"}else{r"[.][ ](I|We|That|This|Let|It|My|No|Only|Just|Now|Nobody|One) [^.!?\n]{5,85}[.!]"};
             format!(r"(the|my|our|this) (report|record|account|statement|note)( (of|for|on|about) (our|my|the|that) (view|check|test|trial|observation|reading))? (at|from|by|near|on) the {}{finish}",site.to_lowercase())
@@ -133,7 +136,13 @@ pub(super) fn speak(
         let raw = generate(Generation {
             role: Role::Narrator,
             max_tokens: 90,
-            prompt: prompt.clone(),
+            prompt: if let Confidence { subject } = decision {
+                if take == 0 {
+                    format!("Your friend just gave their word to keep {} private. Tell them why their discretion matters to you. Name the subject. Speak directly to them in one short sentence.",json!(subject))
+                } else {
+                    format!("A friend offered to keep {} private. In a single short sentence, thank them for keeping it private. Mention the subject by name.",json!(subject))
+                }
+            } else { prompt.clone() },
             schema: Some(
                 json!({"type":"object","properties":{"line":{"type":"string","pattern":grammar}},"required":["line"],"additionalProperties":false}),
             ),

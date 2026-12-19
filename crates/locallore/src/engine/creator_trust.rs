@@ -1130,6 +1130,9 @@ impl Context<'_> {
                     "Speak with me privately before promising to hold a confidence.",
                     source,
                 );
+                if turn.recipe.spoken_confidences() {
+                    turn.effects.last_mut()?.title = "Private conversation needed".into();
+                }
                 return Some(());
             }
             if state.agreements.len() >= 24 {

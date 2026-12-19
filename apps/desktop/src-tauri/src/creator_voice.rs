@@ -717,6 +717,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // This speaker and every listener heard both the original
+            // agreement and the later decision. The voice pass has that
+            // history. Do not replace it with an improvised scene observation.
+            if scene.personal_checkin && original.as_ref().is_some_and(|p|
+                !p.earns_ending && p.last_effect.is_none() && !p.practical && !p.witnessed_reply)
+            {
+                return fallback(Fallback::Grounded);
+            }
             // Answer from the witnessed clause during voice generation.
             // Reinterpreting the query as someone's choice would commit a
             // different, unrelated answer before dialogue even runs.
@@ -727,7 +735,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // A private invitation answer is already a binding choice, even
             // when a second sentence sounds like a direction for a play.
             if original.as_ref().is_some_and(|p| p.last_effect.as_ref()
-                .is_some_and(|(effect, _)| effect.title == "Invitation answered" || effect.trust.is_some())) {
+                .is_some_and(|(effect, _)| matches!(effect.title.as_str(), "Invitation answered" | "Private conversation needed") || effect.trust.is_some())) {
                 return fallback(Fallback::Grounded);
             }
             if !scene.shared_improv.is_empty()

@@ -10,6 +10,38 @@ pub struct PersonalHistory {
 }
 
 impl PersonalHistory {
+    pub(super) fn addressed_by(&self, line: &str) -> bool {
+        let question = words(line).collect::<Vec<_>>();
+        let personal = question
+            .iter()
+            .any(|w| matches!(w.as_str(), "you" | "your" | "us"));
+        let feeling = question.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "feeling"
+                    | "feel"
+                    | "holding"
+                    | "okay"
+                    | "nervous"
+                    | "relieved"
+                    | "comfortable"
+                    | "afraid"
+                    | "coping"
+                    | "upset"
+                    | "trust"
+                    | "between"
+            )
+        });
+        let personal_question = matches!(
+            question.first().map(String::as_str),
+            Some("how" | "are" | "do" | "can" | "what" | "is")
+        ) || line
+            .split_inclusive(['.', '!'])
+            .next_back()
+            .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
+        personal && feeling && personal_question
+    }
+
     pub fn supports(&self, text: &str) -> bool {
         let line = text.to_lowercase().replace('’', "'");
         let first_person =
@@ -255,36 +287,7 @@ impl CreatorVoiceContext {
         if self.protected || self.fixed_gameplay_reply || !self.player_words.contains('?') {
             return None;
         }
-        let question = words(&self.player_words).collect::<Vec<_>>();
-        let personal = question
-            .iter()
-            .any(|w| matches!(w.as_str(), "you" | "your" | "us"));
-        let feeling = question.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "feeling"
-                    | "feel"
-                    | "holding"
-                    | "okay"
-                    | "nervous"
-                    | "relieved"
-                    | "comfortable"
-                    | "afraid"
-                    | "coping"
-                    | "upset"
-                    | "trust"
-                    | "between"
-            )
-        });
-        let personal_question = matches!(
-            question.first().map(String::as_str),
-            Some("how" | "are" | "do" | "can" | "what" | "is")
-        ) || self
-            .player_words
-            .split_inclusive(['.', '!'])
-            .next_back()
-            .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
-        (personal && feeling && personal_question).then_some(history)
+        history.addressed_by(&self.player_words).then_some(history)
     }
 
     pub fn remembered_event(&self) -> Option<u64> {

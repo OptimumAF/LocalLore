@@ -3123,7 +3123,8 @@ fn interpret_plan(
         let actor = r.speaker.split_whitespace().next().unwrap_or("").to_lowercase();
         past_question(draft, &scene.speaker)
             && tokens.contains(&actor.as_str())
-            && (tokens.contains(&"do") || shares_subject(draft, &r.helper_task))
+            && (tokens.iter().any(|word| matches!(*word, "do" | "doing" | "done"))
+                || shares_subject(draft, &r.helper_task))
     });
     let accepts_terms = record.is_some_and(|role| {
         role.step == "counter"
@@ -3466,6 +3467,10 @@ fn interpret_plan(
             let quoted = format!("'{}'", role.answer);
             if let Some(intro) = line.strip_suffix(&quoted) {
                 format!("{intro}“{}”", role.answer)
+            } else if let Some(intro) = line.strip_suffix(&format!("'{}.'", role.answer)) {
+                // Qwen supplied a sentence stop inside its quote. Keep the
+                // witnessed span exact, including any internal apostrophes.
+                format!("{intro}“{}.”", role.answer)
             } else {
                 line
             }

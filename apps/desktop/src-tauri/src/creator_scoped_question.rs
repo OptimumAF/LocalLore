@@ -729,7 +729,7 @@ pub(super) fn new_idea(
 
     let problem = question.trim_end_matches('?').rsplit(['.', '!', ';', '\n']).next()?.trim();
     for prompt in [
-        format!("The problem: {problem}?\nYour friend asks: {draft}\nSuggest a simple idea they could try with what they have. Answer in a single short sentence."),
+        format!("The problem: {problem}?\nYour friend asks: {draft}\nSuggest a simple idea, without technology. Answer in a single short sentence."),
         format!("A friend asks: {draft} Think creatively. Give one suggestion. Answer briefly, with your idea only."),
     ] {
         let raw = generate(Generation {

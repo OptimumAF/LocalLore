@@ -90,6 +90,7 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
         include_witnessed: bool,
+        include_personal_answers: bool,
     ) -> Option<ReportReply> {
         let actor = self.state.actors.get(speaker).filter(|actor| actor.alive)?;
         if !audience.contains(speaker)
@@ -331,7 +332,12 @@ impl Engine {
                     }
                     _ => None,
                 })?;
-            if !own_preference(line) && !line.to_ascii_lowercase().starts_with("i would like ") {
+            // Only quote the personal answer itself. General conversation
+            // and someone else's account cannot establish a new preference.
+            let direct = include_personal_answers
+                && matches!(decision.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.gameplay.iter().any(|entry| entry.title == "In their own words"));
+            if !direct && !own_preference(line) && !line.to_ascii_lowercase().starts_with("i would like ") {
                 return None;
             }
             let score = asks_about(line, &sought) * 3

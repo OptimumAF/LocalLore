@@ -899,7 +899,7 @@ impl Host {
                 .reported_preference(speaker, &audience, draft)
                 .or_else(|| engine.current_trial_report(speaker, draft)),
             report_reply: engine
-                .personal_choice_reply(speaker, &audience, draft, true)
+                .personal_choice_reply(speaker, &audience, draft, true, true)
                 .or_else(|| engine.report_reply(speaker, &audience, draft))
                 .or_else(|| engine.unsigned_handoff_reply(speaker, &audience, draft)),
             own_scene_statements,

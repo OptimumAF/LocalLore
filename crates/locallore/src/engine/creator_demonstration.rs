@@ -660,11 +660,7 @@ fn relative_pose(sentence: &str) -> Option<String> {
 fn personal_beat(tokens: &[String]) -> Option<String> {
     let [subject, verb, target @ ..] = tokens else { return None };
     if subject != "i" { return None; }
-    let movement = match verb.as_str() {
-        "tap" => "tapping",
-        "knock" => "knocking",
-        _ => return None,
-    };
+    if !matches!(verb.as_str(), "tap" | "knock") { return None; }
     let target = match target {
         [prep, rest @ ..] if matches!(prep.as_str(), "against" | "on") => rest,
         _ => target,
@@ -678,7 +674,7 @@ fn personal_beat(tokens: &[String]) -> Option<String> {
     if !noun.chars().all(char::is_alphabetic) || personal_surface(noun) {
         return None;
     }
-    Some(format!("you make a {movement} motion"))
+    Some(format!("you {verb}"))
 }
 
 fn surface_part(word: &str) -> bool {

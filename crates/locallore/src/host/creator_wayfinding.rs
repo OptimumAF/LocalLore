@@ -34,6 +34,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub reported_action: Option<String>,
     #[serde(skip)]
+    pub elsewhere_gesture: Option<String>,
+    #[serde(skip)]
     pub personal_checkin: bool,
     #[serde(skip)]
     pub received_motion_source: Option<(u64, String, bool)>,
@@ -966,6 +968,7 @@ impl Host {
             personal_checkin: draft.trim_end().ends_with('?')
                 && !draft.trim_end().trim_end_matches('?').contains(['.', '!', '?', ';', '\n'])
                 && character.personal_history.as_ref().is_some_and(|h| h.addressed_by(draft)),
+            elsewhere_gesture: engine.elsewhere_gesture(draft).map(str::to_owned),
             reported_action: character.relevant_result.as_ref()
                 .filter(|r| r.player_account).map(|r| r.detail.clone()),
             recalls_player_action: character.action_question

@@ -968,6 +968,40 @@ fn compared(draft: &str) -> Option<(&str, ExpressiveCue)> {
 }
 
 impl Engine {
+    /// An account of a gesture in another room gives the current audience
+    /// the visitor's words only. Do not consult the other room's history.
+    pub(crate) fn elsewhere_gesture<'a>(&self, draft: &'a str) -> Option<&'a str> {
+        let (claim, question) = draft.trim().split_once(['.', '!', ';', '\n'])?;
+        let question = question.trim().strip_suffix('?')?;
+        if question.is_empty() || question.contains(['?', '.', '!', ';'])
+            || claim.len() > 155 || claim.contains(['?', '"', '“', '”'])
+        {
+            return None;
+        }
+        let lower = claim.to_lowercase();
+        let words = tokens(&lower).collect::<Vec<_>>();
+        if !words.contains(&"i") || !words.contains(&"my")
+            || !words.iter().any(|word| body(word))
+            || words.iter().any(|w| matches!(*w, "if" | "unless" | "would" | "could" | "will" | "might" | "plan" | "pretend" | "imagine" | "never" | "not" | "here" | "now"))
+        {
+            return None;
+        }
+        let location = &self.state.actors.get(&self.seed.player)?.location;
+        let current = location.rsplit('-').next()?.parse::<usize>().ok()?;
+        let places = &self.seed.initial_world.as_ref()?.accepted.locations;
+        let named = |place: &str| {
+            let name = place.to_lowercase();
+            let parts = tokens(&name).collect::<Vec<_>>();
+            !parts.is_empty() && words.windows(parts.len() + 1).any(|span| {
+                matches!(span[0], "at" | "in" | "inside" | "by" | "the") && span[1..] == parts
+            })
+        };
+        if named(&places.get(current)?.name) {
+            return None;
+        }
+        places.iter().any(|place| named(&place.name)).then_some(claim.trim())
+    }
+
     pub(crate) fn expressive_cue(
         &self,
         speaker: &str,

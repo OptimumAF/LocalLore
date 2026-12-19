@@ -174,6 +174,29 @@ fn answer_after_report(
     }
 }
 
+pub(super) fn answer_elsewhere(
+    scene: &WayfindingScene, draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let claim = scene.elsewhere_gesture.as_ref()?;
+    let (_, question) = draft.split_once(['.', '!', ';', '\n'])?;
+    let prompt = format!(
+        "You are {} in {}. {} A visitor describes an earlier action elsewhere: {}. You weren't part of that demonstration. They ask: {}. Tell them what you would need to try it for yourself in one sentence. No past results.",
+        scene.speaker, scene.here, scene.own_persona, json!(claim), json!(question.trim()),
+    );
+    let retry = format!("A visitor asks {}. You've only heard their account. Suggest a new test or a practical limitation, in the first person. Start with I'd need.", json!(draft));
+    [prompt, retry].into_iter().find_map(|prompt| {
+        free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
+            .filter(|line| {
+                let lower = line.to_lowercase();
+                !scene.assigns_self_as_other(line)
+                    && !["i saw", "i felt", "i could feel", "i heard it", "i noticed", "i'll ", "i will "]
+                        .iter().any(|s| lower.contains(s))
+                    && scene.unsupported_object(draft, line).is_none()
+            })
+    })
+}
+
 pub(super) fn account(
     scene: &WayfindingScene,
     draft: &str,

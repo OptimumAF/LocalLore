@@ -35,6 +35,12 @@ impl ListenerQuestionV1<'_> {
         !self.earlier_exchanges.is_empty()
     }
 
+    pub(crate) fn has_transaction(&self) -> bool {
+        self.earlier_exchanges
+            .iter()
+            .any(|e| !matches!(e, Exchange::HeardPlayer { .. }))
+    }
+
     pub(crate) fn only_promise(&self) -> bool {
         matches!(
             self.earlier_exchanges.as_slice(),

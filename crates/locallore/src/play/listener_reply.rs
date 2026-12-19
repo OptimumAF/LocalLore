@@ -115,15 +115,19 @@ pub fn prepare(
                 "Write one line of dialogue as the listener speaking to the player. The player is YOU in this reply. The listener is I. Echo no instructions. For a memory question, answer from earlier exchanges only. Attribute earlier player speech and promises to the player by beginning with You. If you received an item, say who gave what to whom. If the answer is missing, ask the player a concrete question about their idea. Start that question with What or How. Do not invent actions or facts. Return only JSON with reply."
             };
             let data = serde_json::to_string(&question).map_err(|_| Error::TooLarge)?;
-            let prompt = if repairs > 0 && question.heard_words().next().is_some() {
+            // A completed account is a candidate for recall, not an
+            // instruction to quote it on every later subject. Reserve the
+            // repair for a new practical question if recall did not fit.
+            let has_words = question.heard_words().next().is_some();
+            let prompt = if repairs == 0 && has_words && !question.has_transaction() {
                 let earlier: Vec<_> = question.heard_words().collect();
                 format!("Their earlier words: {}. A visitor asks: {}. Copy their earlier words verbatim in quotation marks if this answers their question. Otherwise, ask a short relevant question.",
                     if earlier.len() == 1 { json!(earlier[0]) } else { json!(earlier) }, json!(question.player_words()))
-            } else if repairs > 0 {
+            } else if repairs > 0 && !has_words {
                 // A rejected line never enters the repair prompt. Ask about the
                 // player's reason, not about another person's facts or decisions.
                 format!("Your friend asks: {}. Ask about their purpose. Mention their object. Use at most eight words beginning with What or How. Return JSON with reply.", json!(question.player_words()))
-            } else if question.has_account() {
+            } else if repairs == 0 && question.has_account() {
                 format!("{instruction}\n{data}")
             } else {
                 format!("Someone asks {} You lack the facts. Ask what they need the object for. Use their noun. One short question starting with What. No extra details.", json!(question.player_words()))

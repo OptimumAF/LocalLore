@@ -813,15 +813,26 @@ pub(super) fn follow_through(
         }
     }
     let coordinated = role.helper == scene.speaker && Engine::joint_work_motion(role, draft).is_some();
-    if coordinated && Engine::directed_work_gesture(role, draft).is_some() {
+    if role.helper == scene.speaker && Engine::directed_work_gesture(role, draft).is_some() {
         // A look can invite the agreed action or mean something else.
         // Preserve an interruption or revision as the player's next move.
         let intent = ask_model(
             format!("Player agreed to {}. {} agreed to {}. Player now writes {}. Classify the whole turn. Cue means they do their part (possibly in different words) and signal the partner to take their turn. Change means a different act, a delay, or a signal to stop. Other means no cue.",json!(role.player_task),scene.speaker,json!(role.helper_task),json!(draft)),
             "intent", &["cue", "change", "other"], 16, &mut generate,
         )?;
-        if intent != "cue" {
-            return None;
+        if !coordinated || intent != "cue" {
+            let prompt = format!(
+                "You are {}. You agreed to {}. You expected your friend to {}. They do this instead: {}. You are holding off. Ask your friend just ONE short question about the change or whether you should wait. Mention your part or their gesture. Reply with your spoken question only.",
+                scene.speaker, json!(role.helper_task), json!(role.player_task), json!(draft)
+            );
+            let line = utter(prompt, &mut generate)?;
+            if !line.ends_with('?') || line.contains(['.', '!', '\n']) {
+                return None;
+            }
+            let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line});
+            let text = format!("Open scene: {wire}");
+            let label = "Check the cue";
+            return check(&text, label, "Scene conversation", None).then_some((text, label));
         }
     }
     let label = "Follow through";

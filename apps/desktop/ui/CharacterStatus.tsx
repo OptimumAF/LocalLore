@@ -16,10 +16,12 @@ export function CharacterStatus({
     const watch = history.creator?.watch;
     const effort = stats.find((stat) => stat.id === advancement.effort_stat);
     const progress = advancement.xp % advancement.xp_per_level;
-    const link = (source?: number) => (
+    const link = (source?: number, label?: string, context?: string) => (
         <CreatorSource
             history={history}
             source={source}
+            label={label}
+            context={context}
             onOpen={onOpenExchange}
         />
     );
@@ -105,17 +107,25 @@ export function CharacterStatus({
             )}
             <section className="sheet-section">
                 <h3>{advancement.ability}</h3>
+                {advancement.assessment_source && (
+                    <p>
+                        <strong>{advancement.assessment}</strong> · Complete{" "}
+                        {link(advancement.assessment_source, "View assessment", advancement.assessment)}
+                    </p>
+                )}
                 {advancement.rank ? (
                     <p>
                         <strong>Skill rank {advancement.rank}</strong> · Learned
-                        from {advancement.instructor}{" "}
-                        {link(advancement.training_source)}
+                        from {advancement.instructor}
+                    </p>
+                ) : advancement.assessment_source ? (
+                    <p>
+                        Training is available with {advancement.instructor}.
                     </p>
                 ) : (
                     <p>
-                        Training with {advancement.instructor} opens after{" "}
-                        {advancement.assessment}.{" "}
-                        {link(advancement.assessment_source)}
+                        Training{advancement.instructor && ` with ${advancement.instructor}`} opens after{" "}
+                        {advancement.assessment}.
                     </p>
                 )}
                 {effort && (
@@ -123,13 +133,31 @@ export function CharacterStatus({
                         Each use costs 1 {effort.name}. You have {effort.value}.
                     </p>
                 )}
-                {!!advancement.performance_source && (
+                {advancement.performance_source ? (
                     <p>
-                        Demonstrated on assignment.{" "}
-                        {link(advancement.performance_source)}
+                        Demonstrated at {advancement.assignment_place}.{" "}
+                        {link(advancement.performance_source, "View assignment", advancement.ability)}
                     </p>
-                )}
+                ) : advancement.training_source ? (
+                    <p>Assignment location · {advancement.assignment_place}</p>
+                ) : null}
             </section>
+            {/* The invitation text is present at enrollment but is only offered in the lesson. */}
+            {advancement.training_source && (
+                <section className="sheet-section">
+                    <h3>Invitation from {advancement.instructor}</h3>
+                    <p>
+                        {advancement.invitation}{" "}
+                        {link(advancement.training_source, "View lesson and invitation", advancement.ability)}
+                    </p>
+                    <p>
+                        {advancement.invitation_answer
+                            ? <>You {advancement.invitation_answer}.{" "}
+                                {link(advancement.invitation_source, "View answer", advancement.invitation)}</>
+                            : "Awaiting your answer"}
+                    </p>
+                </section>
+            )}
         </div>
     );
 }

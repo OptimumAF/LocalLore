@@ -1028,7 +1028,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 };
             }
             if original.as_ref().is_some_and(|p| !p.earns_ending && !p.runs_trial && !p.practical
-                && p.last_effect.as_ref().is_none_or(|(effect, _)| effect.demonstration.is_some()))
+                && (p.last_effect.as_ref().is_none_or(|(effect, _)| effect.demonstration.is_some())
+                    || scene.expressive_cue.is_some() && spoken_question::asks_witness(&draft)))
             {
                 if let Some(text) = spoken_question::immediate_feedback(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Ask what came through";

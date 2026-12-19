@@ -2244,6 +2244,14 @@ fn sound_check(
 /// Distinguish immediate sensory feedback from a request to take on
 /// work. The report is speech. Only the usual action validator can add
 /// a gesture, a job, or a finding to the receipt.
+pub(super) fn asks_witness(question: &str) -> bool {
+    let terms = super::named_parties::tokens(question);
+    terms.windows(3).any(|part| part[0] == "what" && part[1] == "you"
+        && matches!(part[2].as_str(), "saw" | "heard" | "noticed"))
+        && terms.iter().any(|w| w == "me")
+        && !terms.iter().any(|w| matches!(w.as_str(), "while" | "and" | "when" | "if" | "tomorrow"))
+}
+
 pub(super) fn immediate_feedback(
     scene: &WayfindingScene,
     draft: &str,
@@ -2271,8 +2279,7 @@ pub(super) fn immediate_feedback(
     {
         return None;
     }
-    let witness_query = lower.split_whitespace().any(|w| matches!(w, "saw" | "heard" | "noticed"))
-        && lower.contains("what you ");
+    let witness_query = asks_witness(question);
     let prompt = format!("Explain the meaning of the question \"{question}\" in a few words. Is it requesting an action (task) or asking what is detectable right now (observation)?");
     let decision = generate(Generation {
         role: Role::Director, prompt, max_tokens: 67,

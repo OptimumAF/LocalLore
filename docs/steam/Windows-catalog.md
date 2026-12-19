@@ -6,6 +6,7 @@ In **Discover** or **Library**, use **Language** to find editions whose creators
 - If you don't see a Language menu, none of the listed editions provide a language. Choose **All languages** to include unlabelled titles or editions with different labels.
 - Combine Language with Genre and a search such as an edition number. In Discover, use **Title source** to narrow the results to included titles or your own collection. Once you add an included story to My Titles, you can find it under either filter. **Ready to open** means it is included but has yet to be added.
 - Return from a title to keep browsing with the same filters. Discover and Library keep their selections separate during this session. Importing a title resets the Library filters to reveal the new arrival.
+- Search for **Edition 2** to find that published edition. When titles share a name, an older title without an edition number shows a local **Copy** label instead. Search for the whole label, such as **Copy 12345678**, to find its listing and saved episodes in Library.
 - If a search has no matches, clear the filters to keep the search text or clear the search to keep the filters. Filtering hides other editions and their saved episodes without changing them.
 
 [Back to the Windows guide](PLAY_AND_CREATE.md)

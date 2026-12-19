@@ -19,10 +19,13 @@ export function sharesListingName(title: LocalListing, other: LocalListing) {
 
 export function titleCopyLabel(title: LocalListing, catalog: readonly LocalListing[]) {
     if (title.id.startsWith("cast-") || title.rehearsalFor) return undefined;
-    const sameEdition = catalog.some((other) =>
-        sharesListingName(title, other) && other.publication?.edition === title.publication?.edition
+    // A legacy listing has no edition number. Keep its local copy label
+    // searchable even when all other titles with this name are numbered.
+    const needsCopy = catalog.some((other) =>
+        sharesListingName(title, other) &&
+        (!title.publication || other.publication?.edition === title.publication.edition)
     );
-    return sameEdition ? "Copy " + title.id.slice(-8) : undefined;
+    return needsCopy ? "Copy " + title.id.slice(-8) : undefined;
 }
 
 export function titleWithCopy(title: LocalListing, catalog: readonly LocalListing[]) {

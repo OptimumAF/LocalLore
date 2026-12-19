@@ -2220,7 +2220,7 @@ fn answer_offer(
         let focus = if retry { "Name your preferred option directly." } else { "" };
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("You are {speaker}. Your own role and concerns: {}. Earlier someone asked you {}. Now another person offers a choice: {}. Answer THIS person in one short sentence in first person. Which option would you prefer and why? You can decline both. {focus} Do not commit or claim to have acted.", json!(motive), json!(question), json!(latest)),
+            prompt: format!("Someone asks you: {} You are {speaker}. The following is your own biography: {}. Speak directly to them. Pick an option that suits you or suggest another. Explain why in a short first-person reply. Give your preference only. {focus}", json!(latest), json!(motive)),
             schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","minLength":8,"maxLength":155}},"required":["reply"],"additionalProperties":false})),
             max_tokens: 82,
         }).ok()?;
@@ -2229,8 +2229,7 @@ fn answer_offer(
         return (shares_subject(&line, latest)
             && !lower.contains("already")
             && !lower.contains("i will") && !lower.contains("i'll")
-            && ["i prefer ", "i would rather ", "i'd rather ", "i'd like ", "i choose ", "i don't ", "i can't "]
-                .iter().any(|start| lower.starts_with(start)))
+            && Engine::nonbinding_answer(&line, question))
             .then_some(line);
     }
     let focus = if retry {

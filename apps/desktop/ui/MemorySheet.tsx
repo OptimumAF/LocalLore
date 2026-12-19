@@ -220,6 +220,14 @@ function ScopedMemorySheet({
                                 : currentGoal || "No active goal."}
                         </p>
                     </section>
+                    {memory.goalSources.length > 0 && (
+                        <RecordList
+                            title="Goal history"
+                            entries={memory.goalSources}
+                            empty=""
+                            openTurn={openSource}
+                        />
+                    )}
                     <RecordList
                         title="Skills"
                         entries={memory.skills}

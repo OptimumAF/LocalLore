@@ -303,7 +303,22 @@ export function projectReaderMemory(play: PlayView) {
         };
     };
 
-    return { character, injuries, inventory, relationships, skills };
+    // Link only to a receipt the player saw in this branch. A revision
+    // that changes the approach can have a new start of its own.
+    const goalSources: MemoryEntry[] = [];
+    if (play.goal?.status === "active") {
+        const { started_at, updated_at } = play.goal;
+        for (const sequence of new Set([started_at, updated_at])) {
+            const source = sourceFor(sequence, observer);
+            if (!source) continue;
+            goalSources.push({
+                id: String(sequence),
+                text: sequence === started_at ? "Started" : "Latest change",
+                source,
+            });
+        }
+    }
+    return { character, injuries, inventory, relationships, skills, goalSources };
 }
 
 export const noteLimit = 12_000;

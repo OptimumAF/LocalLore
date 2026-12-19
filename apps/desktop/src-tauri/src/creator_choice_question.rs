@@ -874,7 +874,7 @@ pub(super) fn earlier_preference(
         }
         let raw = generate(Generation {
             role: Role::Director,
-            prompt: format!("You earlier said {}. The visitor asks {}. Is that earlier statement your own preference, directly answering this question?", json!(reply),json!(draft)),
+            prompt: format!("Question {}. Is this your answer? {}", json!(draft),json!(reply)),
             schema: Some(json!({"type":"object","properties":{"answer":{"enum":["yes","no"]}},"required":["answer"],"additionalProperties":false})),
             max_tokens: 18,
         }).ok()?;

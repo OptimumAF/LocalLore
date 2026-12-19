@@ -1330,19 +1330,25 @@ pub(super) fn discussion_of_duty(draft: &str) -> Option<bool> {
 fn shared_reminder(
     clause: &[&str],
     question: &str,
+    at_recipient: bool,
     task: &str,
     player: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    // A joint visit supplies a purpose even when nobody uses the word
+    // "plan". Distinguish it from looking around or asking about results.
+    let visit = at_recipient && clause.iter().any(|w| matches!(*w, "here" | "come" | "came" | "visit"));
     if clause.len() > 16 || !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
-        || !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
+        || !visit && !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
         || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "yet"))
-        || !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
+        || !visit && !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
             || matches!(*w, "split" | "roles" | "parts" | "jobs" | "plan"))
     {
         return None;
     }
-    let prompt = format!("What is the visitor asking? {} Label: agreement if asking to recall our own agreement, roles or split of tasks, result if asking what we have actually done, other if asking about anything else.",json!(question));
+    let prompt = if visit {
+        format!("We have arrived together to carry out our agreement. Classify {}. agreement = asking why we came or what we agreed to do here. result = asking what already happened. other = asking about the place, what we see, or a different topic.", json!(question))
+    } else { format!("What is the visitor asking? {} Label: agreement if asking to recall our own agreement, roles or split of tasks, result if asking what we have actually done, other if asking about anything else.",json!(question)) };
     if ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
         return None;
     }
@@ -1610,7 +1616,7 @@ pub(super) fn pending_answer(
             })
             .collect::<Vec<_>>();
         if role.condition.is_none() {
-            if let Some(line) = shared_reminder(&clause, draft, task, &role.player_task, &mut generate) {
+            if let Some(line) = shared_reminder(&clause, draft, role.recipient_here, task, &role.player_task, &mut generate) {
                 return agreement_reply(draft, profile, &line, preview);
             }
         }

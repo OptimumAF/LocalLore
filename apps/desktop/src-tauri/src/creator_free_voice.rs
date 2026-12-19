@@ -39,7 +39,7 @@ pub(super) fn priority(
     spoken_reply(speaker, words, prompt, generate)
 }
 
-fn spoken_reply(
+pub(super) fn spoken_reply(
     speaker: &str,
     words: &str,
     prompt: String,

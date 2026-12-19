@@ -579,12 +579,18 @@ fn open_floor(
     {
         return None;
     }
-    let style = format!("You are at {}. {}", scene.here, scene.own_persona);
-    free_voice::draft(&scene.speaker, &style, &format!("{q}?"),
-        "You can speak now or ask for time. Give your own opinion or say why you prefer to wait. Speak in the first person. No new deeds or promises.",
-        generate)
+    let audience = if scene.co_listeners.is_empty() {
+        "You are alone with a visitor".to_owned()
+    } else {
+        format!("{} can hear you. You are speaking to a visitor", scene.co_listeners.join(", "))
+    };
+    let prompt = format!(
+        "Your role: {}. {} {audience} who asks: {q}? Speak as yourself. Say what you'd like or what you'd rather keep to yourself. No other voices.",
+        scene.speaker, scene.own_persona,
+    );
+    free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
         .filter(|line| !scene.assigns_self_as_other(line)
-            && !spoken_question::echoes_player(draft, line)
+            && spoken_question::displayable_speech(line, &scene.own_persona)
             && scene.unsupported_object(draft, line).is_none())
 }
 

@@ -125,6 +125,7 @@ data class StoryRecordState(
     val promiseFilter: StoryRecordPromiseFilter = StoryRecordPromiseFilter.ALL,
     val relationshipTarget: StoryRecordRelationshipTarget? = null,
     val knowledgeFilter: StoryRecordKnowledgeFilter = StoryRecordKnowledgeFilter.ALL,
+    val pageNumber: Int = 1,
 )
 
 internal const val STORY_RECORD_PAGE_ROWS = 8

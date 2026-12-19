@@ -706,7 +706,9 @@ Statements, beliefs, discoveries, narration, and known world facts retain separa
 
 In **Promises**, choose **Open**, **Overdue** or **Fulfilled** to find an agreement
 by its recorded status. Entering a search instead looks across all statuses.
-**Previous page** returns one page within the current search or filter.
+Use the keyboard's **Search** action or the **Search** button. The result heading
+shows the current page and how many visible records match. **Previous page**
+returns one page within the current search or filter.
 
 Browsing never submits a turn, invokes inference, advances time, or changes accepted
 history. Closing, leaving the foreground, starting a turn, switching stories, recovery,

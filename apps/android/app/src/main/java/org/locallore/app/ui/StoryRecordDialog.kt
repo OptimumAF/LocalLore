@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -45,6 +48,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -233,6 +237,13 @@ fun StoryRecordDialog(
                         Text("Choose a visible target to focus, or search all relationships.",
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    val keyboard = LocalSoftwareKeyboardController.current
+                    val submitSearch: () -> Unit = {
+                        if (canQuery) act {
+                            keyboard?.hide()
+                            onSearch(searchDraft)
+                        }
+                    }
                     OutlinedTextField(
                         value = searchDraft,
                         onValueChange = { text -> act { searchDraft = text } },
@@ -243,11 +254,13 @@ fun StoryRecordDialog(
                             else -> "Search visible records"
                         }) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
                         modifier = Modifier.fillMaxWidth().testTag("story-record-search"),
                     )
                     key(actionKey) {
                         Button(
-                            onClick = { act { onSearch(searchDraft) } },
+                            onClick = submitSearch,
                             enabled = canQuery,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 .testTag("story-record-search-submit"),
@@ -286,14 +299,19 @@ fun StoryRecordDialog(
                             }
                         }
                         state.context != null -> {
-                            Text(
-                                "Matched visible records · ${state.total}",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Text(
-                                "This page · ${state.entries.size} records",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            if (state.entries.isNotEmpty()) {
+                                val count = if (state.total == 1) "1 visible record"
+                                    else "Showing ${state.entries.size} of ${state.total} visible records"
+                                Text(
+                                    "Page ${state.pageNumber} · $count",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.testTag("story-record-page")
+                                        .semantics {
+                                            heading()
+                                            liveRegion = LiveRegionMode.Polite
+                                        },
+                                )
+                            }
                             state.storyTime?.let { time ->
                                 Text("Story time · $time", style = MaterialTheme.typography.bodySmall)
                             }

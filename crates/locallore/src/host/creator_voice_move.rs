@@ -53,7 +53,9 @@ impl PersonalHistory {
             && !text.ends_with('?')
             && text.split_terminator(['.', '!', '?']).count() == 1
             && voice_relevance(&words, &context) >= 1
-            && (line.contains(self.stance) || line.contains(self.cause))
+            && line.contains(self.stance)
+            && (line.contains(self.cause)
+                || line.contains("you ") && voice_relevance(&words, self.cause) >= 2)
             && !line.contains("i shared")
             && !line.contains("i broke")
             && !line.contains("i kept")

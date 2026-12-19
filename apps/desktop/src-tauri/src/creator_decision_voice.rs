@@ -23,7 +23,7 @@ pub(super) fn speak(
         ),
         RespectSilence => (
             json!({"visitor":"chose silence"}),
-            "You just heard a visitor decline to discuss something private. Show that you respect that boundary in a short sentence addressed to the visitor.",
+            "A visitor wants to stay silent. Speak directly to the visitor and say why you respect their privacy in one short sentence.",
             "(I understand|I respect|I appreciate|Thanks|That's|We can)",
         ),
         Confidence { subject } => (
@@ -83,6 +83,7 @@ pub(super) fn speak(
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '\''))
     };
     let tail = match decision {
+        RespectSilence => r"[^.!?\n]{0,46}(privacy|private|silence|discretion|boundary|boundaries)[^.!?\n]{0,47}[.]".into(),
         AskInPrivate => r"(speak|talk|meet|discuss this) (alone|privately|in private)[^.!?\n]{0,56}[.?]".into(),
         Confidence { subject } if literal(subject) => {
             format!(r"[^.!?\n]{{0,38}}{} (private|confidential|secret|between us|to yourself)[^.!?\n]{{0,44}}[.!]", subject)
@@ -327,7 +328,7 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
     }
     match decision {
         AskInPrivate => has(&["private", "alone", "just us"]) && !has(&["promise", "agree", "them", "already", "you must"]),
-        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand"]) && !has(&["i'll", "i will", "shar", "telling", "i promise"]),
+        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand", "discretion", "boundar"]) && !has(&["i'll", "i will", "shar", "telling", "i promise"]),
         HeardDisclosure => has(&["hear", "thank", "appreciate", "shar", "telling"]) && !has(&["i'll", "i will", "i promise", "agreement", "promise", "betray"]),
         Confidence { subject } => {
             overlaps(&lower, subject)

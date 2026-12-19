@@ -608,8 +608,8 @@ pub(crate) async fn creator_turn_voice_for_player(
                     // The original audience check still applies. A scene recap
                     // on retry can put a different event in the actor's mouth.
                     request.prompt = format!(
-                        "Explain how you feel to the person who asks. One short sentence. The reason, from your point of view: '{}'. No new decisions or events.",
-                        history.cause
+                        "Your reason for feeling this way, in your own words: \"I feel {} because {}.\" Put that in your own words. Explain the effect on trust in one sentence. Address the person as you, do not promise anything.",
+                        history.stance, history.cause
                     );
                     if let Some(schema) = &mut request.schema {
                         schema["properties"]["text"]["pattern"] = json!(format!(

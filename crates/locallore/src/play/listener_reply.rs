@@ -3,6 +3,8 @@
 use super::*;
 use crate::engine::staged_play::{ListenerQuestionV1, StagedPlayV25};
 
+mod continuation;
+
 pub const PROMPT_VERSION: &str = "locallore-direct-listener-v1";
 
 #[derive(Deserialize)]
@@ -21,10 +23,20 @@ pub fn addressed_listener(engine: &Engine, request: &Request) -> Result<Option<S
     else {
         return Ok(None);
     };
-    if engine.domain_version() != 2 || !is_question(text) {
+    if engine.domain_version() != 2 {
         return Ok(None);
     }
-    director_budget::named_dialogue_listener(engine, text)
+    let listener = director_budget::named_dialogue_listener(engine, text)?;
+    Ok(listener.filter(|id| {
+        is_question(text)
+            || engine
+                .previous_listener_question(id)
+                .is_some_and(|previous| {
+                    engine.state().actors.get(id).is_some_and(|actor| {
+                        continuation::focus(previous, &actor.name, text).is_some()
+                    })
+                })
+    }))
 }
 
 /// Opt-in routing for natural vocatives. Leave unaddressed questions to
@@ -80,7 +92,9 @@ pub fn prepare(
     else {
         return Ok(None);
     };
-    if engine.domain_version() != 2 || !is_question(text) {
+    if engine.domain_version() != 2
+        || (!is_question(text) && addressed_listener(engine, request)?.as_deref() != Some(listener))
+    {
         return Ok(None);
     }
     let proposal = Proposal {
@@ -95,7 +109,7 @@ pub fn prepare(
     };
     let cancelled = || cancel.is_cancelled();
     let stage = engine.stage_play_v25(request, &proposal, &cancelled)?;
-    let Some(question) = engine.listener_question_v1(&stage, listener, &cancelled)? else {
+    let Some(question) = engine.listener_input(&stage, listener, true, &cancelled)? else {
         return Ok(None);
     };
     let question = question.accounts();
@@ -119,7 +133,11 @@ pub fn prepare(
             // instruction to quote it on every later subject. Reserve the
             // repair for a new practical question if recall did not fit.
             let has_words = question.heard_words().next().is_some();
-            let prompt = if repairs == 0 && has_words && !question.has_transaction() {
+            let prompt = if let Some(previous) = question.reply_to {
+                let focus = continuation::focus(previous, question.listener_name(), question.player_words())
+                    .ok_or(Error::Agency)?;
+                continuation::prompt(question.player_words(), &focus, repairs > 0)
+            } else if repairs == 0 && has_words && !question.has_transaction() {
                 let earlier: Vec<_> = question.heard_words().collect();
                 format!("Their earlier words: {}. A visitor asks: {}. Copy their earlier words verbatim in quotation marks if this answers their question. Otherwise, ask a short relevant question.",
                     if earlier.len() == 1 { json!(earlier[0]) } else { json!(earlier) }, json!(question.player_words()))
@@ -203,7 +221,7 @@ pub(crate) fn validated_receipt(
 ) -> Result<Receipt, Error> {
     record.profile.validate()?;
     let question = engine
-        .listener_question_v1(staged, &record.narration.speaker, &|| false)?
+        .listener_input(staged, &record.narration.speaker, true, &|| false)?
         .ok_or(Error::Agency)?
         .accounts();
     let mut approved = staged.approved().clone();
@@ -292,10 +310,17 @@ fn supported(question: &ListenerQuestionV1<'_>, text: &str) -> bool {
             first.as_str(),
             "what" | "where" | "which" | "how" | "when" | "why"
         ) && words != topic
+            && question.reply_to.is_none_or(|previous| {
+                continuation::advances(previous, question.listener_name(), &topic, rest)
+            })
             && rest
                 .iter()
                 .any(|w| w.len() > 2 && topic.contains(w) && !connective(w))
-            && rest.iter().all(|w| topic.contains(w) || connective(w));
+            && rest.iter().all(|w| {
+                topic.contains(w)
+                    || connective(w)
+                    || question.reply_to.is_some() && continuation::grammatical(w, &topic)
+            });
     }
     if first != "you" {
         return false;

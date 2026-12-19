@@ -1363,10 +1363,13 @@ pub(super) fn propose(
         Act::Respond
     } else if elapsed_interval {
         Act::Wait
-    } else if performs_display || demonstration.is_some() && matches!(proposed.act, Act::Respond | Act::Observe) {
+    } else if performs_display {
         Act::Observe
     } else {
-        directed_act(proposed.act, draft, selected, explicit)
+        match directed_act(proposed.act, draft, selected, explicit) {
+            Act::Respond if demonstration.is_some() => Act::Observe,
+            other => other,
+        }
     };
     if retiring_tactic && act == Act::Withdraw
         || super::wayfinding::only_questions(draft) && matches!(act, Act::Withdraw | Act::Finish | Act::Wait)
@@ -1546,7 +1549,9 @@ pub(super) fn propose(
                 .unwrap_or_default();
             format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if let Some(action) = &movement {
-            if action.contains(" for ") {
+            if !detail.is_empty() {
+                format!("React to what you see in front of you: I see you {action}. Give your reaction about that visible detail in one sentence.")
+            } else if action.contains(" for ") {
                 format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")
             } else {
                 format!("I saw you {action}. What detail stands out? Answer in one short phrase.")

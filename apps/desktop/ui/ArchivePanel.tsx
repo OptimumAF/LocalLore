@@ -37,6 +37,7 @@ export function ArchivePanel({
     context,
     allowed,
     onOpenImportedStory,
+    onOpenExistingStory,
     exportStory,
 }: {
     archive: ArchiveController;
@@ -50,6 +51,7 @@ export function ArchivePanel({
     context: string;
     allowed: boolean;
     onOpenImportedStory?: (scope: Scope) => void;
+    onOpenExistingStory?: (story: string) => void;
 }) {
     const current = useSyncExternalStore(c.subscribe, c.get, c.get);
     const s = useSyncExternalStore(a.subscribe, a.get, a.get),
@@ -334,11 +336,28 @@ export function ArchivePanel({
                               : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
                     </p>
                     {collision ? (
-                        <p role="status">
-                            This library already has this campaign. Your current
-                            save will stay as it is. Choose another file above,
-                            or use a different library to play this snapshot.
-                        </p>
+                        <>
+                            <p role="status">
+                                This library already has this campaign. Your current
+                                save will stay as it is. Choose another file above,
+                                or use a different library to play this snapshot.
+                            </p>
+                            {onOpenExistingStory && (
+                                <button
+                                    type="button"
+                                    className="shell-secondary"
+                                    disabled={s.busy || !!current.pending}
+                                    onClick={() => {
+                                        if (!currentPreview() || c.get().pending || c.get().disposed) return;
+                                        const story = p.story_id;
+                                        if (c.get().workspace?.stories.some(row => row.scope.story === story))
+                                            onOpenExistingStory(story);
+                                    }}
+                                >
+                                    Continue my local campaign
+                                </button>
+                            )}
+                        </>
                     ) : (
                         <>
                             {player && <p>Confirm within ten minutes of previewing.</p>}

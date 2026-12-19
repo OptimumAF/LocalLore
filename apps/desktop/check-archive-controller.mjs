@@ -14,7 +14,7 @@ const file = path.join(output, `archive-${randomUUID()}.cjs`),
     result = await build({
         stdin: {
             contents:
-                'export {ArchiveController} from "./ui/archive-controller";export {ArchivePanel} from "./ui/ArchivePanel";export {decodePreview,decodeStatus,decodeArchiveCompletion} from "./ui/archive-model";export {BrokerRetention} from "./ui/broker-retention";export {initializePlayerPreferences,getPlayerPreferenceGeneration,getPlayerPreference,writePlayerPreference} from "./ui/desktop-preferences";export {createElement} from "react";export {renderToStaticMarkup} from "react-dom/server";',
+                'export {ArchiveController} from "./ui/archive-controller";export {ArchivePanel} from "./ui/ArchivePanel";export {decodePreview,decodeStatus,decodeArchiveCompletion} from "./ui/archive-model";export {BrokerRetention} from "./ui/broker-retention";export {initializePlayerPreferences,getPlayerPreferenceGeneration,getPlayerPreference,getPlayerPreferenceEdit,writePlayerPreference} from "./ui/desktop-preferences";export {createElement} from "react";export {renderToStaticMarkup} from "react-dom/server";',
             resolveDir: root,
             loader: "tsx",
         },
@@ -34,6 +34,7 @@ const {
     initializePlayerPreferences,
     getPlayerPreferenceGeneration,
     getPlayerPreference,
+    getPlayerPreferenceEdit,
     writePlayerPreference,
     createElement,
     renderToStaticMarkup,
@@ -619,7 +620,7 @@ assert.match(
     playerHtml,
     /I reviewed this archive and want to import the full private story/,
 );
-assert.doesNotMatch(playerHtml, /Payload SHA256|Preview private export/);
+assert.doesNotMatch(playerHtml, /Payload SHA256|Preview private export|Selected restore file SHA-256|Original saved identity/);
 await playerArchive.confirm();
 assert.equal(playerCalls.length, 1);
 playerArchive.consent(true);
@@ -639,6 +640,31 @@ const restorePreview = {
 };
 const oldKey = "locallore.reader-notes.v1.story:synthetic";
 const draftKey = 'locallore.reader.draft.v1:["synthetic","main","player"]';
+const voiceKey = 'locallore.reader.response.v1.["authored-model-v2","synthetic","main","player","turn",0,1]';
+const oldScopedKeys = [
+    'locallore.timeline-name.v1:["synthetic","main"]',
+    'locallore.reader.persona.v1:["synthetic","main"]',
+    'locallore.reader.bookmark.v1:["synthetic","main","player"]',
+    'locallore.reader.response.v1.["reply-length","synthetic","main"]',
+    'locallore.reader.response.v1.["synthetic","main","player","speaker","turn",0,1]',
+    'locallore.reader.response.v1.["authored-interpretation-v1","synthetic","main","player","turn",0,1]',
+    "locallore.imported-episode.v1:synthetic",
+];
+const unrelatedKeys = [
+    "locallore.reader-notes.v1.story:synthetic-neighbor",
+    'locallore.reader.draft.v1:["neighbor","synthetic","player"]',
+    "locallore.reader-notes.v1.title:synthetic",
+];
+const recentKey = "locallore.recent-sessions.v1";
+const previewsKey = "locallore.session-previews.v1";
+const restoredRecent = 'native:["synthetic","main"]';
+const attemptedRecent = 'native:["synthetic","old"]';
+const unrelatedRecent = 'native:["neighbor","new"]';
+const stalePreview = ['["synthetic","old"]', { revision: 2, place: "Stale", exchange: "Stale draft" }];
+const restoredPreview = ['["synthetic","main"]', { revision: 1, place: "Restored", exchange: "Accepted" }];
+const neighborPreview = ['["neighbor","main"]', { revision: 4, place: "Neighbor", exchange: "Accepted" }];
+let releaseOldDraft;
+const oldDraftGate = new Promise((resolve) => { releaseOldDraft = resolve; });
 let generation = 3;
 let values = { [oldKey]: "stale local value" };
 const restoreCalls = [];
@@ -647,6 +673,14 @@ const restoreInvoke = async (command, args) => {
     restoreCalls.push({ command, args });
     if (command === "player_preferences") {
         if (args.changes) {
+            if (args.generation === 3) {
+                if (Object.hasOwn(args.changes, draftKey)) {
+                    await oldDraftGate;
+                    assert.equal(generation, 4);
+                    throw Error("StaleWriteGeneration");
+                }
+                throw Error("WriteFailed");
+            }
             assert.equal(args.generation, 4);
             Object.assign(values, args.changes);
             return values;
@@ -672,7 +706,12 @@ const restoreInvoke = async (command, args) => {
             restoreFileSha256: exactFile,
         });
         generation = 4;
-        values = {};
+        values = {
+            [voiceKey]: "Authoritative restored reply",
+            [recentKey]: JSON.stringify([restoredRecent, 'native:["neighbor","old"]']),
+            [previewsKey]: JSON.stringify([restoredPreview, neighborPreview]),
+        };
+        releaseOldDraft();
         return {
             version: 1,
             operation_id: 10,
@@ -694,6 +733,13 @@ const restoreInvoke = async (command, args) => {
 await initializePlayerPreferences(restoreInvoke);
 assert.equal(getPlayerPreferenceGeneration(), 3);
 assert.equal(getPlayerPreference(oldKey), "stale local value");
+for (const key of [oldKey, voiceKey, ...oldScopedKeys, ...unrelatedKeys]) {
+    await assert.rejects(writePlayerPreference(key, "Failed edit"), /WriteFailed/);
+    assert.deepEqual(getPlayerPreferenceEdit(key), { value: "Failed edit", status: "error" });
+}
+await assert.rejects(writePlayerPreference(recentKey, JSON.stringify([attemptedRecent, unrelatedRecent])), /WriteFailed/);
+await assert.rejects(writePlayerPreference(previewsKey, JSON.stringify([stalePreview, neighborPreview])), /WriteFailed/);
+const oldDraft = assert.rejects(writePlayerPreference(draftKey, "Old delayed draft"), /StaleWriteGeneration/);
 const restoreArchive = new ArchiveController(restoreInvoke, async () => {
     restoreRefreshed++;
 });
@@ -710,6 +756,21 @@ const restoreHtml = renderToStaticMarkup(
     }),
 );
 assert.match(restoreHtml, /disabled="">Restore original adventure<\/button>/);
+assert.match(restoreHtml, /Review original adventure restore: Lantern Quay backup/);
+assert.match(restoreHtml, /Original saved identity<\/dt><dd><code>synthetic<\/code>/);
+assert.match(restoreHtml, /Original root branch<\/dt><dd>main<\/dd>/);
+assert.match(restoreHtml, /Root revision<\/dt><dd>1<\/dd>/);
+assert.match(restoreHtml, new RegExp(`Selected restore file SHA-256<\\/dt><dd><code[^>]*>${exactFile}`));
+assert.doesNotMatch(restoreHtml, /Import adds a story only/);
+const labRestoreHtml = renderToStaticMarkup(createElement(ArchivePanel, {
+    archive: restoreArchive,
+    controller: { get: () => ({}), selected: () => null },
+    context: "restore|library",
+    allowed: true,
+}));
+assert.match(labRestoreHtml, /Payload SHA256/);
+assert.match(labRestoreHtml, new RegExp(`Selected restore file SHA-256<\\/dt><dd><code[^>]*>${exactFile}`));
+assert.doesNotMatch(labRestoreHtml, /Existing story identity always conflicts/);
 await restoreArchive.confirm();
 assert.equal(
     restoreCalls.filter((x) => x.command === "archive_import").length,
@@ -717,13 +778,33 @@ assert.equal(
 );
 restoreArchive.consent(true);
 await restoreArchive.confirm();
+await oldDraft;
 assert.equal(restoreArchive.get().result.status, "restored");
 assert.equal(restoreArchive.get().restoreNeedsReopen, false);
 assert.equal(restoreRefreshed, 1);
 assert.equal(getPlayerPreferenceGeneration(), 4);
 assert.equal(getPlayerPreference(oldKey), undefined);
+for (const key of [oldKey, draftKey, ...oldScopedKeys]) {
+    assert.deepEqual(getPlayerPreferenceEdit(key), { value: null, status: "saved" });
+}
+assert.deepEqual(getPlayerPreferenceEdit(voiceKey), { value: "Authoritative restored reply", status: "saved" });
+for (const key of unrelatedKeys) {
+    assert.deepEqual(getPlayerPreferenceEdit(key), { value: "Failed edit", status: "error" });
+}
+assert.deepEqual(getPlayerPreferenceEdit(recentKey), {
+    value: JSON.stringify([restoredRecent, unrelatedRecent]), status: "error",
+});
+assert.deepEqual(getPlayerPreferenceEdit(previewsKey), {
+    value: JSON.stringify([restoredPreview, neighborPreview]), status: "saved",
+});
+assert.equal(restoreCalls.filter(({ command, args }) => command === "player_preferences" && args.changes && args.generation === 4).length, 0);
 await writePlayerPreference(draftKey, "New first line.\nNew second line.");
 assert.equal(values[draftKey], "New first line.\nNew second line.");
+await writePlayerPreference(unrelatedKeys[0], getPlayerPreferenceEdit(unrelatedKeys[0]).value);
+assert.deepEqual(getPlayerPreferenceEdit(unrelatedKeys[0]), { value: "Failed edit", status: "saved" });
+await writePlayerPreference(recentKey, getPlayerPreferenceEdit(recentKey).value);
+assert.deepEqual(JSON.parse(values[recentKey]), [restoredRecent, unrelatedRecent]);
+assert.doesNotMatch(values[recentKey], /"old"/);
 const incorrect = decodeStatus({
     version: 1,
     operation_id: 11,

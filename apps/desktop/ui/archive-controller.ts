@@ -219,7 +219,7 @@ export class ArchiveController {
                 if (epoch !== this.epoch) return;
             } else if (result.status === "restored") {
                 try {
-                    await refreshRestoredReaderPreferences();
+                    await refreshRestoredReaderPreferences(result.root!.story);
                 } catch {
                     wordingLoaded = false;
                 }

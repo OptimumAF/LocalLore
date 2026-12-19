@@ -68,6 +68,7 @@ export function ArchivePanel({
             </button>
         );
     const p = s.preview?.preview;
+    const restoreDigest = s.preview?.restore_file_sha256;
     const currentPanel = () => a.matchesContext(context) && a.get().shown;
     const currentPreview = () =>
         currentPanel() && !a.get().busy && a.get().preview === s.preview;
@@ -244,9 +245,11 @@ export function ArchivePanel({
             {p && (
                 <div className="archive-preview">
                     <h3>
-                        {player
-                            ? p.title
-                            : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
+                        {restoreDigest
+                            ? `Review original adventure restore: ${p.title}`
+                            : player
+                              ? p.title
+                              : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
                     </h3>
                     {player ? (
                         <dl>
@@ -332,13 +335,35 @@ export function ArchivePanel({
                             )}
                         </>
                     )}
+                    {restoreDigest && (
+                        <dl>
+                            {player && (
+                                <>
+                                    <dt>Original saved identity</dt>
+                                    <dd>
+                                        <code>{p.story_id}</code>
+                                    </dd>
+                                    <dt>Original root branch</dt>
+                                    <dd>{p.root_branch}</dd>
+                                    <dt>Root revision</dt>
+                                    <dd>{p.branch_heads[p.root_branch]}</dd>
+                                </>
+                            )}
+                            <dt>Selected restore file SHA-256</dt>
+                            <dd>
+                                <code style={{ overflowWrap: "anywhere" }}>{restoreDigest}</code>
+                            </dd>
+                        </dl>
+                    )}
                     <p>{p.privacy_warning}</p>
                     <p>
-                        {exportStory
-                            ? "Import into a library that has never opened this title. Notes, draft messages and custom artwork live in your Player Data folder."
-                            : player
-                              ? "Import adds a story only if it is new to this library. Your existing saves stay as they are."
-                              : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
+                        {restoreDigest
+                            ? "Restore returns this previously removed adventure to its original saved identity in this library, using this exact private backup. Other saved adventures remain as they are."
+                            : exportStory
+                              ? "Import into a library that has never opened this title. Notes, draft messages and custom artwork live in your Player Data folder."
+                              : player
+                                ? "Import adds a story only if it is new to this library. Your existing saves stay as they are."
+                                : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
                     </p>
                     {player && <p>Confirm within ten minutes of previewing.</p>}
                     <label>

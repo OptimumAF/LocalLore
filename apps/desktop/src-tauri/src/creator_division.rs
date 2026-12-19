@@ -824,10 +824,19 @@ pub(super) fn follow_through(
     } else {
         let task = if coordinated {
             let decision = ask_model(
-                format!("You are {}. {} You agreed to {} while the player would {}. The player now says {}. Choose act to take your turn if this is your cue, or wait if they asked for a pause or you have an objection.",scene.speaker,scene.own_persona,json!(role.helper_task),json!(role.player_task),json!(draft)),
-                "action", &["act", "wait"], 16, &mut generate,
+                format!("You are {}. {} You agreed to {} while the player would {}. The player now says {}. The other person has finished their share. It's your turn. Will you fulfill the agreement, or is there a specific obstacle?",scene.speaker,scene.own_persona,json!(role.helper_task),json!(role.player_task),json!(draft)),
+                "action", &["fulfill", "obstacle"], 16, &mut generate,
             )?;
-            if decision != "act" {
+            if decision == "obstacle" {
+                let line = utter(format!(
+                    "As {} you agreed to {}. {} Explain one practical concern in first person and ask for what you need. The other person has acted: {}. You haven't performed yet.",
+                    scene.speaker,json!(role.helper_task),scene.own_persona,json!(draft)),&mut generate)?;
+                let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line});
+                let text = format!("Open scene: {wire}");
+                return (line.ends_with('?') && check(&text, label, "Scene conversation", None))
+                    .then_some((text, label));
+            }
+            if decision != "fulfill" {
                 return None;
             }
             &role.helper_task

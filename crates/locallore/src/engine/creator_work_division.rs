@@ -2926,8 +2926,6 @@ impl Engine {
         (on_topic && !changed_pose && !changed_fixture).then_some((role.source, motion))
     }
 
-    /// Recognize the player’s part without treating their words as proof that
-    /// the physical attempt succeeded. The witness still owes their part.
     /// A performed share followed by a cue addressed to the other
     /// participant. Doing one's own job alone never supplies that cue.
     pub fn joint_work_motion(role: &WorkDivisionView, draft: &str) -> Option<String> {
@@ -2942,7 +2940,7 @@ impl Engine {
         let task = work_terms(&role.player_task);
         let Some((first, rest)) = input.split_first() else { return None; };
         if first != "i" || task.len() < 2 || !rest.starts_with(&task)
-            || task.iter().chain(rest[task.len()..].iter()).any(|word| matches!(word.as_str(),
+            || rest.iter().any(|word| matches!(word.as_str(),
                 "if" | "not" | "never" | "unless" | "without" | "instead" | "before"
                 | "pretend" | "spend" | "pay" | "borrow" | "lend" | "return" | "give"
                 | "hand" | "sell" | "buy" | "trade" | "unlock" | "transfer"))
@@ -2969,6 +2967,8 @@ impl Engine {
             .unwrap_or_else(|| role.player_task.clone())))
     }
 
+    /// Recognize the player’s part without treating their words as proof that
+    /// the physical attempt succeeded. The witness still owes their part.
     pub fn attempting_agreed_part(
         &self,
         speaker: &str,

@@ -492,9 +492,31 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
             .filter(|a| matches!(a.status,
                 crate::engine::CreatorAgreementStatus::Agreed
                 | crate::engine::CreatorAgreementStatus::Proposed))
+            .collect::<Vec<_>>();
+        let current_agreement_sources = open_agreements.iter()
             .map(|a| a.source)
             .collect::<BTreeSet<_>>();
-        for source in active_goal.chain(open_agreements.into_iter().rev()) {
+        // Establishing an agreement and later changing it are distinct events.
+        // Prioritize the existing active goal and current terms first; only use
+        // remaining citation slots for original agreements. Recent outcomes
+        // may still need their original promise when only the outcome is recent.
+        let open_origins = open_agreements.iter()
+            .filter(|a| a.id != a.source)
+            .map(|a| a.id)
+            .collect::<BTreeSet<_>>();
+        let recent_sources = visible[start..].iter()
+            .filter(|receipt| receipt.complete())
+            .flat_map(|receipt| receipt.events.iter().map(AcceptedEvent::sequence))
+            .collect::<BTreeSet<_>>();
+        let recently_changed_origins = creator.agreements.iter()
+            .filter(|a| a.id != a.source && recent_sources.contains(&a.source))
+            .map(|a| a.id)
+            .collect::<BTreeSet<_>>();
+        for source in active_goal
+            .chain(current_agreement_sources.into_iter().rev())
+            .chain(open_origins.into_iter().rev())
+            .chain(recently_changed_origins.into_iter().rev())
+        {
             if selected.len() >= MAX_CITED_TURNS {
                 break;
             }
@@ -561,5 +583,82 @@ mod tests {
         let eligible = BTreeSet::new();
         assert!(!whole_visible([], &eligible));
         assert!(!whole_visible([(&scope, 1)], &eligible));
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_recently_broken_agreement_cites_its_older_original_on_the_same_lineage() {
+        use crate::story_authoring::{
+            CreatorKindV1, InitialStoryInputV1, InitialWorldOriginV1, InitialWorldProposalV1,
+        };
+
+        let input: InitialStoryInputV1 = serde_json::from_value(json!({
+            "version": 1, "premise": "Two friends meet in a garden.",
+            "player_name": "You", "player_description": "A visitor.",
+            "cast": [
+                {"name": "Fern", "description": "A gardener."},
+                {"name": "River", "description": "A neighbor."}
+            ],
+            "profile": "narrative_v1",
+            "presentation": {"version": 1, "tone": "plain", "excluded_phrases": []}
+        })).unwrap();
+        let proposal: InitialWorldProposalV1 = serde_json::from_value(json!({
+            "version": 1, "player_location": 0,
+            "locations": [{"name": "Garden", "description": "A quiet garden."}],
+            "characters": [
+                {"name": "Fern", "description": "A gardener.", "location": 0, "known_by": [0, 1]},
+                {"name": "River", "description": "A neighbor.", "location": 0, "known_by": [0, 2]}
+            ],
+            "routes": [], "facts": [], "beliefs": [], "possessions": []
+        })).unwrap();
+        let origin = InitialWorldOriginV1::manual(
+            &input, &proposal, "Garden confidence", Some(CreatorKindV1::Story), None,
+        ).unwrap();
+        let scope = Scope { story: "agreement-source-test".into(), branch: "main".into() };
+        let seed = crate::story_authoring::materialize(&origin, scope.clone()).unwrap();
+        let mut engine = Engine::new(seed).unwrap();
+        let actor = |name: &str| engine.seed().actors.iter()
+            .find(|(_, actor)| actor.name == name).unwrap().0.clone();
+        let fern = actor("Fern");
+        let river = actor("River");
+
+        fn speak(engine: &mut Engine, turn: &str, listener: &str, text: &str) {
+            let request = engine.request(turn, Intent::Dialogue {
+                text: text.into(), audience: [listener.to_owned()].into(), interpretation: None,
+            });
+            let proposal = Engine::proposal(&request).unwrap();
+            let receipt = engine.preview(&request, &proposal).unwrap();
+            engine.commit_prepared(&receipt).unwrap();
+        }
+
+        speak(&mut engine, "promise", &fern, "I promise to keep the blue envelope private.");
+        let original = engine.state().creator.as_ref().unwrap().agreements[0].id;
+        for index in 0..=DISPLAY_TURNS {
+            speak(&mut engine, &format!("garden-{index}"), &river, "How is the garden today?");
+        }
+        let mut alternate = engine.fork("alternative", engine.revision()).unwrap();
+        speak(&mut engine, "disclosure", &river, "I disclose the blue envelope.");
+        let agreement = &engine.state().creator.as_ref().unwrap().agreements[0];
+        assert_eq!(agreement.id, original);
+        assert_ne!(agreement.source, original);
+        assert_eq!(agreement.status, crate::engine::CreatorAgreementStatus::Broken);
+        let view = project(&engine).unwrap();
+        let citations = view["cited_turns"].as_array().unwrap();
+        assert!(citations.len() <= MAX_CITED_TURNS);
+        assert!(citations.iter().any(|turn| turn["turn"] == "promise"
+            && turn["original_scope"] == json!(scope)
+            && turn["intent"]["value"]["audience"] == json!([fern])
+            && turn["event_ids"].as_array().unwrap().contains(&json!(original))));
+        let turns = view["turns"].as_array().unwrap();
+        assert!(!turns.iter().any(|turn| turn["turn"] == "promise"));
+        assert!(turns.iter().any(|turn| turn["turn"] == "disclosure"
+            && turn["intent"]["value"]["audience"] == json!([river])));
+
+        speak(&mut alternate, "alternate-conversation", &river, "How is the garden today?");
+        let alternate_view = project(&alternate).unwrap();
+        assert_eq!(alternate_view["player"]["creator"]["agreements"][0]["status"], "agreed");
+        assert!(alternate_view["cited_turns"].as_array().unwrap().iter().any(|turn|
+            turn["turn"] == "promise" && turn["original_scope"] == json!(scope)));
+        assert!(!alternate_view.to_string().contains("disclosure"));
     }
 }

@@ -1325,6 +1325,60 @@ pub(super) fn discussion_of_duty(draft: &str) -> Option<bool> {
         && !tokens.iter().any(|w| matches!(*w, "i" | "instead" | "and" | "but"))).then_some(pause)
 }
 
+// A reminder is speech, not permission to carry out the job. Work from
+// the active helper's witnessed terms, not from an occupation or goal.
+fn shared_reminder(
+    clause: &[&str],
+    question: &str,
+    task: &str,
+    player: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    if clause.len() > 16 || !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
+        || !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
+        || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "yet"))
+        || !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
+            || matches!(*w, "split" | "roles" | "parts" | "jobs" | "plan"))
+    {
+        return None;
+    }
+    let prompt = format!("What is the visitor asking? {} Label: agreement if asking to recall our own agreement, roles or split of tasks, result if asking what we have actually done, other if asking about anything else.",json!(question));
+    if ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
+        return None;
+    }
+    let own = task.trim_end_matches(['.', '!']);
+    let theirs = player.trim_end_matches(['.', '!']);
+    if own.is_empty() || theirs.is_empty() || Engine::agreed_work_action(theirs) != theirs {
+        return None;
+    }
+    // The stored terms were spoken by the visitor. Translate possessives
+    // only on word boundaries and only for this person's reminder.
+    let perspective = |s: &str| s.split_whitespace().map(|word| match word {
+        "my" => "your",
+        "your" => "my",
+        "me" => "you",
+        _ => word,
+    }).collect::<Vec<_>>().join(" ");
+    let own = perspective(own);
+    let theirs = perspective(theirs);
+    let prompts = [
+        format!("Your friend asks what you agreed. Your role: {}. Their role: {}. Reply in character, making it clear that I will do my task and you will do yours. Keep the exact task words. One sentence, no extra details.", json!(own), json!(theirs)),
+        format!("Question: {question} Remind your friend of your agreement using both phrases: 'I agreed to {own}' and 'you would {theirs}'. One natural sentence."),
+    ];
+    // Keep the model's wording only when both roles are still assigned
+    // to the right parties. A partial answer must not imply completion.
+    prompts.into_iter().find_map(|prompt| {
+        let line = utter(prompt, generate)?;
+        let answer = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+        let (start, rest) = answer.split_once(&own.to_lowercase())?;
+        let join = rest.strip_suffix(&theirs.to_lowercase())?.trim_matches([',', '.', ' ']);
+        let other = join.strip_prefix("and ").or_else(|| join.strip_prefix("while ")).unwrap_or(join);
+        (matches!(start, "i agreed to " | "i will " | "i'll " | "my part is to ")
+            && matches!(other, "you would" | "you'd" | "you will" | "you'll" | "your part is to"))
+            .then_some(line)
+    })
+}
+
 fn asks_for_role(
     clause: &[&str],
     draft: &str,
@@ -1555,6 +1609,11 @@ pub(super) fn pending_answer(
                 other => Some(other),
             })
             .collect::<Vec<_>>();
+        if role.condition.is_none() {
+            if let Some(line) = shared_reminder(&clause, draft, task, &role.player_task, &mut generate) {
+                return agreement_reply(draft, profile, &line, preview);
+            }
+        }
         if matches!(
             clause.as_slice(),
             ["what", "did", "you", "agree" | "commit", "to"]

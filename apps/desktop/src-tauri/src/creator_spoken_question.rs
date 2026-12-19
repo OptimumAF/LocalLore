@@ -1827,22 +1827,21 @@ pub(super) fn answer_hypothetical(
             })
         })
         .collect::<Vec<_>>();
-    let pair = lower.split_once('?').filter(|(_, tail)| !tail.trim().is_empty());
+    let pair = draft.trim().trim_end_matches('?').split_once('?').filter(|(_, tail)| !tail.trim().is_empty());
     if let Some((idea, question)) = pair {
         // Answer the consequence, not the mere presence of a character or
         // object in the proposal. The checked result can only be speech.
-        let kind = generate(request(
-            Role::Director,
-            format!("Read both questions: {}. Does the second ask about special treatment or authorization (permission), or what one could see, feel or hear (effect)?",json!(draft)),
-            json!({"kind":{"enum":["effect","permission"]}}),
-            &["kind"],
-        )).ok()?;
-        let first = if serde_json::from_str::<Value>(&kind).ok()?["kind"] == "permission" {
-            format!("A friend asks: {draft} No special treatment or priority is allowed. Tell your friend why or why not in one short sentence.")
+        let question = question.trim();
+        let shared = named_parties::tokens(idea).iter().any(|s| s == "we");
+        let perspective = named_parties::tokens(question);
+        let first = if shared && perspective.iter().any(|s| s == "us" || s == "we") {
+            format!("Speak to a friend. They ask {draft} Respect the roles: we = you and your friend. Give a short conditional answer. Don't promise anything.")
+        } else if perspective.iter().any(|s| s == "me") {
+            format!("A friend asks: {draft} That alone would not confer any privileges. Explain why in a few words.")
         } else {
             format!("A friend asks: {draft} Answer yes, no, or maybe and explain why. Only a single spoken sentence. No special privileges.")
         };
-        let second = format!("You are {} at {}. Imagine {}. A friend asks {}? Give one practical reason for or against the idea. No agreement yet. One brief spoken reply.", scene.speaker, scene.here, json!(idea), question.trim());
+        let second = format!("You are {} at {}. Imagine {}. A friend asks {}? Give one practical reason for or against the idea. No agreement yet. One brief spoken reply.", scene.speaker, scene.here, json!(idea), question);
         for prompt in [first, second] {
             let raw = generate(request(Role::Narrator, prompt,
                 json!({"text":{"type":"string","maxLength":176}}), &["text"])).ok()?;

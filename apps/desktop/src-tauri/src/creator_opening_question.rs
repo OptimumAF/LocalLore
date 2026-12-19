@@ -1810,6 +1810,95 @@ fn placement_parts<'a>(
     })
 }
 
+/// Keep the full observation for a linked question. Restrict pronouns
+/// to the immediately preceding account the current audience actually
+/// heard. The room may contain several other people and objects.
+pub(super) fn paired_detail(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let (lead, rest) = draft.split_at(draft.find('?')? + 1);
+    let first = question_for_speaker(&scene.speaker, lead)?.to_lowercase();
+    let opening = scene.opening_evidence.as_deref()?;
+    // Resolve the pronoun before parsing. Keep the common target
+    // parser strict for callers without access to witnessed history.
+    let prior = if rest.trim().is_empty() {
+        let line = scene.shared_previous_reply.as_deref()?.trim_end_matches('.');
+        let prior = placement_parts(line, None, None)?;
+        let (_, object) = first.split_once(' ')?;
+        let (_, reference) = object.split_once(' ')?;
+        if !matches!(reference, "it" | "it there") {
+            return None;
+        }
+        Some(prior)
+    } else {
+        None
+    };
+    let resolved = prior.map(|(_, _, object, _)| first.replacen(" it", &format!(" {object}"), 1));
+    let (target, place, PlacementQuestionKind::Actor) = placement_question(resolved.as_deref().unwrap_or(&first))? else {
+        return None;
+    };
+    if prior.is_none() {
+        let second = question_for_speaker(&scene.speaker, rest.trim())?.to_lowercase();
+        // A separate decision, hypothetical, or request must still pass
+        // through whole-turn interpretation.
+        if !matches!(tokens(&second).next()?, "what" | "which" | "how")
+            || !tokens(&second).any(|w| w == "it" || w == "its")
+            || tokens(&second).any(|w| matches!(w, "you" | "i" | "we" | "would" | "can" | "could" | "should" | "if"))
+        {
+            return None;
+        }
+        // A visible arrival can establish appearance without identifying a sender.
+        if let Some(answer) = attributed_arrival(opening, &first) {
+            let line = answer.speak(&scene.speaker, lead, generate).ok()?;
+            let wire = json!({"act":"respond","basis":answer.fact,"line":line,"original":draft});
+            return Some((format!("Open scene: {wire}"), "Ask about the opening"));
+        }
+    }
+    let mut candidates = opening_sentences(opening).filter_map(|fact| {
+        let parts = placement_parts(fact.strip_suffix('.')?, None, place)?;
+        // A description may leave out a middle modifier. Every
+        // supplied modifier still has to belong to this one noun,
+        // in order. The noun itself is never optional.
+        let known = without_determiner(parts.2).to_lowercase();
+        let mut available = tokens(&known);
+        if tokens(target).last() != tokens(&known).last()
+            || !tokens(target).all(|word| available.any(|token| token == word))
+            || prior.is_some_and(|source| source != parts)
+        {
+            return None;
+        }
+        Some((fact, parts))
+    });
+    let (fact, (actor, past, object, location)) = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    let direction = if prior.is_some() {
+        format!("{} Who put it there? Reply only with the person’s name.", json!(fact))
+    } else {
+        format!("Tell someone what happened. Use the past tense of {} Start with the same name, keep every detail.", json!(fact))
+    };
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: direction,
+        max_tokens: 68,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":160}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let data = serde_json::from_str::<Value>(&raw).ok()?;
+    let line = data["reply"].as_str()?.trim();
+    let claim = line.trim_end_matches(['.', '!']);
+    if !(prior.is_some() && claim.eq_ignore_ascii_case(actor))
+        && placement_parts(claim, None, place) != Some((actor, past, object, location))
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","basis":fact,"line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), "Ask about the opening"))
+}
+
 // Resolve either end of a single relation. The player need not repeat
 // every adjective. Only the source's words can describe the actual object.
 pub(super) fn placed_detail(

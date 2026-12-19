@@ -885,7 +885,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
             });
             let discussion = orientation.and_then(|answer|
                 opening_question::line_for(answer, &scene, &draft, |r| attempt.generate(r))
-            ).or_else(|| opening_question::placed_detail(&scene, &draft, |r| attempt.generate(r)))
+            ).or_else(|| speech_only.then(||
+                opening_question::paired_detail(&scene, &draft, |r| attempt.generate(r))
+            ).flatten()).or_else(|| opening_question::placed_detail(&scene, &draft, |r| attempt.generate(r)))
             .or_else(|| {
                 if !conversational { return None; }
                 open_scene::improv::discuss_terms(&scene, &draft, |r| attempt.generate(r))

@@ -2480,10 +2480,14 @@ fn consider_volunteer(
     let place = scene.current_place.as_deref().unwrap_or(&scene.here);
     let outlook = &scene.disposition;
     let ask = format!("Your colleague volunteers to {}. Scene: {place}. {outlook}. Speak to your colleague. What could they try or watch out for? Name the object and address them as you.", json!(task));
-    let retry = format!("You have just heard a proposal: I could {task}. Ask the proposer what they want to achieve by doing that. Use their exact wording for the task. One question.");
+    let retry = if task.split_whitespace().any(|w| w.eq_ignore_ascii_case("so")) {
+        format!("A volunteer offers to {task}. Ask how they would do it in one specific question. Name the activity.")
+    } else {
+        format!("You have just heard a proposal: I could {task}. Ask the proposer what they want to achieve by doing that. Use their exact wording for the task. One question.")
+    };
     let text = [
         (ask, r"^[^.!?*:\n]{9,147}[.?]$"),
-        (retry, r"^(What|How|Where|Why) (would|do|will|could) you [^.!?*\n]{7,105}[?]$"),
+        (retry, r"^(What|How|Why) (do you plan to|will you|could you|do you hope to) [^.!?*\n]{7,105}[?]$"),
     ].into_iter().find_map(|(prompt, pattern)| {
         let raw = generate(Generation {
             prompt,
@@ -2496,7 +2500,7 @@ fn consider_volunteer(
         let lower = line.to_lowercase();
         if !shares_subject(&line, task)
             || !lower.contains("you")
-            || lower.contains("like me to")
+            || lower.contains("me to ")
             || lower.contains("your friend")
             || lower.contains("i'll ")
             || lower.contains("i will ")

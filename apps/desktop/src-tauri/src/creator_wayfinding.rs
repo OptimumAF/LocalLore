@@ -620,7 +620,7 @@ pub(super) fn grounded_route(
     let starts_with_i = words.first().is_some_and(|s| s == "i");
     // A missed voice must not reverse who volunteered. Named invitations
     // and a separate request to the other person keep their own readings.
-    if picked == Intent::Recruit && volunteer_task(draft).is_some() {
+    if matches!(picked, Intent::Recruit | Intent::Goal) && volunteer_task(draft).is_some() {
         return Intent::Talk;
     }
     let asks_about = [

@@ -517,11 +517,27 @@ fn surroundings(
     )?;
     if question != "view" { return None; }
     let place = scene.current_place.as_deref().unwrap_or(&scene.here);
-    let prompt = format!("Speak as {}. Place: {}. Your own role: {}. Your visitor asks {}. What is close enough to see? Mention a nearby detail from the place or your role. Only say what is visible to you now. No decisions or other people's actions. One short spoken sentence.", scene.speaker, place, scene.own_persona, json!(draft));
-    utter(prompt, generate).filter(|line| {
-        !scene.assigns_self_as_other(line)
-            && (shares_subject(line, place) || (!scene.own_persona.is_empty() && shares_subject(line, &scene.own_persona)))
-    })
+    let nearby: Vec<_> = scene.props.iter().map(|(name, _)| name.as_str()).collect();
+    let person = scene.present_helpers.iter().find(|name| {
+        named_parties::tokens(name).iter().any(|word| words.contains(word))
+    });
+    // Use physical presence, not the earlier conversation, to describe
+    // the view. Being here by itself doesn't establish anyone's actions.
+    let prompt = if let Some(person) = person {
+        format!("A visitor asks about {person}: {}. You are {}. You see {person} here at {place}, but you can't tell what they're doing. Give a brief, candid first-person answer. No guesses.", json!(draft), scene.speaker)
+    } else {
+        format!("Answer as {}. A visitor asks {}. You are looking around {place}. Also present: {}. Nearby objects: {}. Describe this view to the visitor. Mention a person or object by name. One short spoken sentence. No new actions.", scene.speaker, json!(draft), json!(scene.present_helpers), json!(nearby))
+    };
+    let line = utter(prompt, generate)?;
+    if scene.assigns_self_as_other(&line) || line.contains('?') { return None; }
+    let spoken = named_parties::tokens(&line);
+    let mentions = |s: &str| named_parties::tokens(s).iter()
+        .any(|word| word.chars().count() >= 3 && spoken.contains(word));
+    if let Some(name) = person {
+        return (mentions(name) && uncertain(&line)).then_some(line);
+    }
+    (mentions(place) || scene.present_helpers.iter().any(|name| mentions(name))
+        || nearby.iter().any(|name| mentions(name))).then_some(line)
 }
 
 /// Direct the next beat from receipts, keeping the player's half and

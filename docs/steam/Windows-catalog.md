@@ -2,7 +2,8 @@
 
 In **Discover** or **Library**, use **Language** to find editions whose creators supplied that label. A word in a title, description or transcript may appear in a text search for English. Only editions labelled English match the English filter. Creators supply this information, and the filter does not translate a story or change the local model.
 
-- **Official · Free** identifies a bundled story. **Added locally · Store status unknown** identifies a local creator copy. Its presence in My Titles gives no information about a store price or entitlement.
+- **Official · Free** identifies a LocalLore original. Other stories packaged with a custom edition say **Included**. **Added locally · Store status unknown** identifies a local creator copy. Its presence in My Titles gives no information about a store price or entitlement.
+- In the free Windows edition, choose **English** to find both original stories. Look under **Mystery** for *The Last Seat Under Saturn* or **Drama** for *When the River Runs Backwards*. Open either title to check the subject matter before you begin.
 - If you don't see a Language menu, none of the listed editions provide a language. Choose **All languages** to include unlabelled titles or editions with different labels.
 - Combine Language with Genre and a search such as an edition number. In Discover, use **Title source** to narrow the results to included titles or your own collection. Once you add an included story to My Titles, you can find it under either filter. **Ready to open** means it is included but has yet to be added.
 - Return from a title to keep browsing with the same filters. Discover and Library keep their selections separate during this session. Importing a title resets the Library filters to reveal the new arrival.

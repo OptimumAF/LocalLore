@@ -7,7 +7,7 @@ import type { CreatorDraft, CreatorTitle } from "./creator-library";
 import { isAdventureStory } from "./model";
 import { CastDirectory, sceneCast } from "./CastDirectory";
 import { titleCover } from "./title-art";
-import { featuredStory, shelfTitles } from "./featured-story";
+import { featuredStory, includedTitle, officialListing, shelfTitles } from "./featured-story";
 import { EpisodePersonaPicker, type Persona } from "./AuthoredPersona";
 import { OpeningPreview } from "./OpeningPreview";
 import { EarlierCampaignOpening } from "./EndingLinks";
@@ -182,10 +182,11 @@ function matchesSearch(
 
 function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
     const publication = title.publication;
+    const listing = officialListing(title) ?? publication;
     return [
         publication && editionLabel(publication.edition),
-        publication?.genre, publication?.creator, publication?.creatorId,
-        publication?.language, publication?.advisories,
+        listing?.genre, listing?.creator, publication?.creatorId,
+        listing?.language, listing?.advisories,
         ...storyFocus(title),
     ];
 }
@@ -203,12 +204,13 @@ function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyL
     );
 }
 
-type PublishedTitle = Pick<CreatorDraft, "publication">;
+type PublishedTitle = CreatorDraft | CreatorTitle;
 type PublicationFilters = Pick<DiscoverOptions, "genre" | "language">;
 
 function matchesPublication(title: PublishedTitle | undefined, { genre, language }: PublicationFilters) {
-    return (!genre || title?.publication?.genre === genre) &&
-        (!language || title?.publication?.language === language);
+    if (!genre && !language) return true;
+    const listing = title && (officialListing(title) ?? title.publication);
+    return (!genre || listing?.genre === genre) && (!language || listing?.language === language);
 }
 
 function PublicationPickers({ titles, options, onChange }: {
@@ -218,7 +220,7 @@ function PublicationPickers({ titles, options, onChange }: {
 }) {
     return <>
         {(["genre", "language"] as const).map((field) => {
-            const values = [...new Set(titles.map((title) => title.publication?.[field])
+            const values = [...new Set(titles.map((title) => (officialListing(title) ?? title.publication)?.[field])
                 .filter((value): value is string => Boolean(value)))].sort();
             if (!options[field] && !values.length) return null;
             const label = field === "genre" ? "Genre" : "Language";
@@ -335,18 +337,20 @@ function titleCategory(title: CreatorTitle) {
     return "Published title";
 }
 
-function bundledStatus(added: boolean) {
-    return added ? "Official · Free · Added to My Titles" : "Official · Free · Ready to open";
+function bundledStatus(title: PublishedTitle, added: boolean) {
+    const source = officialListing(title) ? "Official · Free" : "Included";
+    return source + (added ? " · Added to My Titles" : " · Ready to open");
 }
 
 function installedTitleStatus(title: CreatorTitle) {
-    const bundled = title.id === featuredStory.id || shelfTitles.some((entry) => entry.id === title.id);
-    return bundled ? bundledStatus(true) : "Added locally · Store status unknown";
+    const bundled = includedTitle(title);
+    return bundled ? bundledStatus(bundled, true) : "Added locally · Store status unknown";
 }
 
 function titleSource(title: CreatorTitle) {
-    if (title.id === featuredStory.id) return "Featured in this edition";
-    if (shelfTitles.some((entry) => entry.id === title.id)) return "Included in this edition";
+    const bundled = includedTitle(title);
+    if (bundled === featuredStory) return "Featured in this edition";
+    if (bundled) return "Included in this edition";
     return "Local creator title";
 }
 
@@ -691,8 +695,10 @@ export function Discover({
     const { playStyle, genre, language, source, alphabetical } = options;
     const [expanded, setExpanded] = useState(false);
     const searchInput = useRef<HTMLInputElement>(null);
-    const filterTitles = [featuredStory, ...shelfTitles,
-        ...titles.filter((title) => !title.id.startsWith("cast-"))];
+    const filterTitles = [
+        ...[featuredStory, ...shelfTitles].filter(entry => !titles.some(title => title.id === entry.id)),
+        ...titles.filter((title) => !title.id.startsWith("cast-")),
+    ];
     const includeBundled = source !== "local";
     const includeLocal = source !== "included";
     const activeStyle = filter === "characters" ? "" : playStyle;
@@ -745,6 +751,8 @@ export function Discover({
     );
     const installedFeature = titles.find(({ id }) => id === featuredStory.id);
     const feature = installedFeature ?? featuredStory;
+    const featureStatus = installedFeature
+        ? installedTitleStatus(installedFeature) : bundledStatus(featuredStory, false);
     // Match Library's identity even when one of two same-name editions
     // is represented by a bundled card rather than a local TitleCard.
     const bundledCategory = (category: string, entry: CreatorDraft | CreatorTitle) =>
@@ -759,6 +767,7 @@ export function Discover({
     // Keep a single official card and open its matching local campaign.
     const showStory =
         (includeBundled || Boolean(installedFeature)) &&
+        (includeLocal || !!includedTitle(feature)) &&
         filter !== "characters" &&
         !shelfTitles.some(({ id }) => id === feature.id) &&
         matchesStyle(feature) &&
@@ -780,25 +789,29 @@ export function Discover({
             key={feature.id}
             id={featuredFocusId}
             title={feature.title}
-            category={bundledCategory("Featured in this edition", feature)}
-            status={bundledStatus(Boolean(installedFeature))}
+            category={bundledCategory(installedFeature ? titleSource(installedFeature) : "Featured in this edition", feature)}
+            status={featureStatus}
             description={feature.description}
             image={titleCover(feature)}
             onClick={openFeature}
         />
     );
     const shelfCards = shelfTitles
+        .map((bundled) => {
+            const installed = titles.find(title => title.id === bundled.id);
+            return { bundled, installed, entry: installed ?? bundled };
+        })
         .filter(
-            (entry) =>
-                (includeBundled || titles.some((title) => title.id === entry.id)) &&
+            ({ entry, installed }) =>
+                (includeBundled || !!installed) &&
+                (includeLocal || !!includedTitle(entry)) &&
                 (filter === "all" ||
-                    (filter === "stories") === (entry.kind === "story")) &&
+                    (filter === "characters") === (entry.kind === "character")) &&
                 matchesStyle(entry) &&
                 matchesPublication(entry, options) &&
                 matchesTitle(words, entry, titleCopyLabel(entry, titles)),
         )
-        .map((entry) => {
-            const installed = titles.find((title) => title.id === entry.id);
+        .map(({ entry, installed, bundled }) => {
             const returnFocusId = `catalog-title-${entry.id}`;
             return {
                 name: entry.title,
@@ -809,15 +822,16 @@ export function Discover({
                         title={entry.title}
                         description={entry.description}
                         image={titleCover(entry)}
-                        status={bundledStatus(Boolean(installed))}
+                        status={installed ? installedTitleStatus(installed) : bundledStatus(entry, false)}
                         category={bundledCategory(
-                            entry.kind === "character" ? "Included character chat" : "Included story",
-                            installed ?? entry,
+                            !includedTitle(entry) ? "Local creator title" :
+                                entry.kind === "character" ? "Included character chat" : "Included story",
+                            entry,
                         )}
                         onClick={() =>
                             installed
                                 ? onTitle(installed, returnFocusId)
-                                : onFeaturedStory(entry, returnFocusId)
+                                : onFeaturedStory(bundled, returnFocusId)
                         }
                     />
                 ),
@@ -972,9 +986,10 @@ export function Discover({
                 >
                     <Cover image={titleCover(feature)} title={feature.title} />
                     <div className="shell-feature-copy">
-                        <small>{latest ? "Featured story" : "Recommended first story"}</small>
+                        <small>{!includedTitle(feature) ? "Your local version" :
+                            latest ? "Featured story" : "Recommended first story"}</small>
                         <h2 id="shell-feature-title">{feature.title}</h2>
-                        <small>{bundledStatus(Boolean(installedFeature))}</small>
+                        <small>{featureStatus}</small>
                         <p>{feature.description}</p>
                         {!latest && <div className="discover-start-hint">Describe what you do or say in your own words.</div>}
                         <div className="shell-actions">
@@ -1547,10 +1562,11 @@ export function AuthoredDetails({
     const [selectedOpening, setSelectedOpening] = useState("");
     const alternatives = creatorOpenings(title);
     const stats = title.creator_rules?.stats ?? [];
+    const official = officialListing(title);
     const byline = [
         titleSource(title),
         title.publication && `Edition ${title.publication.edition}`,
-        title.publication?.creator,
+        official?.creator ?? title.publication?.creator,
         titleCopyLabel(title, catalog),
     ]
         .filter(Boolean)
@@ -1573,7 +1589,7 @@ export function AuthoredDetails({
                     <h1 id="shell-title-heading">{title.title}</h1>
                     <p>{title.description}</p>
                     <p>{byline} · {installedTitleStatus(title)}</p>
-                    <ListingMetadata title={title} />
+                    <ListingMetadata title={title} fieldsFromCatalog={official} />
                     <DetailSessions
                         resume={resume}
                         catalog={catalog}

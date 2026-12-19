@@ -54,8 +54,14 @@ export function storyFocus({ kind, creator_rules: rules }: Listing) {
     return focus;
 }
 
-export function ListingMetadata({ title }: { title: Listing }) {
-    const publication = title.publication;
+export function ListingMetadata({
+    title,
+    fieldsFromCatalog,
+}: {
+    title: Listing;
+    fieldsFromCatalog?: Partial<NonNullable<Listing["publication"]>>;
+}) {
+    const publication = fieldsFromCatalog ?? title.publication;
     const fields = [
         ["Play style", storyFocus(title).join(" · ")],
         ["Public creator ID", publication?.creatorId],

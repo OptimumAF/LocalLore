@@ -30,6 +30,8 @@ This original progression title includes three speaking roles, two locations, a 
 
 ## Free candidate selection
 
+`windows-listings.json` keys the catalog descriptions to the full SHA-256 digest of each original title definition calculated in `apps/desktop/build.mjs`. These fields stay outside the v1 title files so existing campaigns keep their original IDs. A changed title needs another editorial review and a matching digest before it can carry the same listing.
+
 Two originals are present in the Windows package. *Saturn* introduces conversation, conflicting viewpoints, and the consequences of sharing a witnessed claim. Juni and Eli are independently addressable at the north door. She can answer for herself and decide whether to accompany the visitor. *River* gives players a practical lesson to earn and spend in a live performance. Each title has a free authored closing scene. A third relationship-led original remains a separate selection for the owner after unfamiliar players have tried these two. In particular, observe whether players discover the family visit or Fern’s lesson without seeing a script.
 
 On December 1, 2026 the signed-out **Top 100 → Daily → All** view placed *Lumencia Academy* first, *Sharing an apartment with the popular girl* second and *Reincarnated With an OP Skill* third. Daily placement was the observed popularity signal. The mixture suggests testing a social hook alongside a progression hook. It does not measure whether LocalLore players enjoy either story. [OOC public rankings](https://ooc.ai/?pageId=69bcedfbe6b17e0785eff417&setId=6a34c51636663c739320643f&setType=total_ranking)

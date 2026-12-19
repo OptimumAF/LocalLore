@@ -57,6 +57,7 @@ pub(super) struct SceneReading {
     performed: bool,
     has_purpose: bool,
     confirm_purpose: bool,
+    answers_question: bool,
     candidate: Option<CreatorActionCandidate>,
 }
 
@@ -66,6 +67,10 @@ impl SceneReading {
             && self.has_purpose
             && self.has_detail
             && placed_before_goal(draft).is_some()
+    }
+
+    pub fn answers_question(&self) -> bool {
+        self.answers_question && self.candidate.is_some() && self.act == Act::Respond
     }
 
     pub fn changes_course(&self) -> bool {
@@ -1518,7 +1523,11 @@ pub(super) fn propose(
         prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
     }
     if let Some(asked) = answer {
-        prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
+        let responsibility = scene.division.as_ref()
+            .filter(|role| role.step == "accept" && role.helper == scene.speaker)
+            .map(|role| format!("Your part is to {}. Keep it pending. Don't substitute another task.", role.helper_task))
+            .unwrap_or_default();
+        prompt = format!("You are {}. {} {responsibility} You asked {}. Your visitor explains {}. Respond to the explanation with one practical suggestion or concern about that point, in your own voice. No work has happened. Use one brief sentence.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
     }
     let mut line = None;
     let mut correction = String::new();
@@ -1621,6 +1630,7 @@ pub(super) fn propose(
             performed: false,
             has_purpose: false,
             confirm_purpose: true,
+            answers_question: false,
             candidate: None,
         });
     };
@@ -1638,6 +1648,7 @@ pub(super) fn propose(
                     performed: false,
                     has_purpose: false,
                     confirm_purpose: false,
+                    answers_question: false,
                     candidate: Some(CreatorActionCandidate {
                         label: label.into(),
                         text,
@@ -1663,6 +1674,7 @@ pub(super) fn propose(
         has_detail: !detail.is_empty(),
         performed: movement.is_some(),
         has_purpose: !purpose.is_empty(),
+        answers_question: answer.is_some(),
         confirm_purpose: !purpose.is_empty() && (explicit.is_none() || scene.has_player_goal()),
         candidate: Some(CreatorActionCandidate {
             label: if !purpose.is_empty() && scene.has_player_goal() {

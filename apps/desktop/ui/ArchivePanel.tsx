@@ -7,6 +7,8 @@ function playerArchiveError(error: string) {
     switch (error) {
         case "Conflict":
             return "This campaign is already in your library. Your existing save was kept. Choose another file or open this one in a different library.";
+        case "IncompatibleEdition":
+            return "LocalLore could not verify this edition against your saved adventure. Choose its original edition to export the existing history.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";
@@ -41,6 +43,7 @@ export function ArchivePanel({
     controller: Controller;
     exportStory?: {
         title: string;
+        editionCopyLabel?: string;
         capture: () => Promise<void>;
         preparing: boolean;
     };
@@ -237,6 +240,9 @@ export function ArchivePanel({
                             ? p.title
                             : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
                     </h3>
+                    {exportStory?.editionCopyLabel && (
+                        <p>Edition in this private archive: {exportStory.editionCopyLabel}. Your original adventure stays on its current edition.</p>
+                    )}
                     {player ? (
                         <dl>
                             <dt>Timelines</dt>
@@ -349,7 +355,9 @@ export function ArchivePanel({
                                     }}
                                 />{" "}
                                 {exportStory
-                                    ? "I reviewed this private save and want to export all timelines."
+                                    ? exportStory.editionCopyLabel
+                                        ? `I reviewed this private save and want to export all timelines with ${exportStory.editionCopyLabel}.`
+                                        : "I reviewed this private save and want to export all timelines."
                                     : player
                                       ? "I reviewed this archive and want to import the full private story."
                                       : "I reviewed this full-private snapshot and understand its identity and exclusions."}

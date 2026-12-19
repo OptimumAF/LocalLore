@@ -17,7 +17,7 @@ type Invoke = (
     name: string,
     args?: Record<string, unknown>,
 ) => Promise<unknown>;
-type ExportBasis = { session: string; scope: Scope; expectedRevision: number };
+type ExportBasis = { session: string; scope: Scope; expectedRevision: number; editionStory?: string };
 export class ArchiveController {
     private state = {
         shown: false,
@@ -240,12 +240,18 @@ export class ArchiveController {
             if (epoch === this.epoch) this.patch({ busy: false });
         }
     }
-    previewExport(session: string, scope: Scope, expectedRevision: number) {
+    previewExport(session: string, scope: Scope, expectedRevision: number, editionStory?: string) {
         return this.action("archive_export_preview", {
             session,
             scope: { ...scope },
             expectedRevision,
+            ...(editionStory ? { editionStory } : {}),
         });
+    }
+    discardPreview() {
+        if (this.state.busy || !this.state.preview) return;
+        this.discard(this.state.preview.token);
+        this.patch({ preview: null, consent: false, status: null, error: null, notice: "" });
     }
     previewImport() {
         return this.action("archive_import_preview");

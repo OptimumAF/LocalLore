@@ -113,6 +113,9 @@ pub(crate) async fn player_transfer(
             let rev = args["expectedRevision"]
                 .as_u64()
                 .ok_or("InvalidArchiveInput")?;
+            let target = args.get("editionStory").map(|value| {
+                value.as_str().filter(|s| s.len() <= 64).map(str::to_owned).ok_or("InvalidArchiveInput")
+            }).transpose()?;
             if session.len() > 128
                 || scope.story.len() > 64
                 || scope.branch.len() > 64
@@ -124,7 +127,7 @@ pub(crate) async fn player_transfer(
             let path = workspace.path.clone();
             broker.start(lease, epoch, move |work| {
                 archive_commands::authorize_export(&host, &session, &scope, rev)?;
-                archive::capture(work, &path, &scope.story, &scope.branch, rev)
+                archive::capture_edition(work, &path, &scope.story, &scope.branch, rev, target.as_deref())
             })
         }
         "archive_import_preview" => {

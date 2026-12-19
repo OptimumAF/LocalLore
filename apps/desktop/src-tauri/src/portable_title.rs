@@ -746,6 +746,30 @@ pub(crate) fn archive_title(
     Some(file.clone())
 }
 
+/// Only a local presentation can change. Verify against the source seed
+/// again, not just the edition numbers or a renderer-provided comparison.
+pub(crate) fn compatible_presentation(
+    original: &str,
+    revised: &str,
+    seed: &locallore::contracts::Seed,
+    story_title: &str,
+) -> bool {
+    let (Ok(previous), Ok(next)) = (decode(original.as_bytes()), decode(revised.as_bytes())) else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (&previous.definition.publication, &next.definition.publication) else {
+        return false;
+    };
+    a.title_id == b.title_id
+        && a.creator == b.creator
+        && a.creator_id == b.creator_id
+        && a.edition < b.edition
+        && previous.definition.cast_directory.iter().map(|p| (&p.name, &p.role))
+            .eq(next.definition.cast_directory.iter().map(|p| (&p.name, &p.role)))
+        && validate_archived_title(original, seed, story_title).is_ok()
+        && validate_archived_title(revised, seed, story_title).is_ok()
+}
+
 pub(crate) fn validate_archived_title(
     file: &str,
     seed: &locallore::contracts::Seed,

@@ -337,11 +337,16 @@ function castForComparison({ supportingCharacter, ensemble = [], place }: Pick<D
     );
 }
 
-function EditionDifferences({ incoming, existing }: { incoming: Definition; existing: CreatorTitle }) {
-    const basis = existing.publication!.edition;
-    const edition = incoming.publication!.edition;
+type ComparableTitle = Omit<Definition, "kind"> & { kind?: CreatorDraft["kind"] };
+
+function storyDifferences(incoming: ComparableTitle, existing: CreatorTitle, ignoreArtwork = false) {
     const storyChanges: string[] = [];
-    const listingChanges: string[] = [];
+    const cast = (title: ComparableTitle) => castForComparison(title).map(person =>
+        ignoreArtwork && person ? { ...person, portrait: undefined } : person,
+    );
+    const directory = (title: ComparableTitle) => (title.castDirectory ?? []).map(person =>
+        ignoreArtwork ? { ...person, portrait: undefined } : person,
+    );
     if ((incoming.kind ?? "story") !== (existing.kind ?? "story")) storyChanges.push("title type");
     if (incoming.title !== existing.title) storyChanges.push("title name");
     if (incoming.description !== existing.description) storyChanges.push("premise");
@@ -350,15 +355,32 @@ function EditionDifferences({ incoming, existing }: { incoming: Definition; exis
     if (incoming.world !== existing.world || !!incoming.sharedWorld !== !!existing.sharedWorld) storyChanges.push("world");
     if (incoming.characterName !== existing.characterName || incoming.persona !== existing.persona ||
         incoming.confidence !== existing.confidence ||
-        !sameTitleFields(castForComparison(incoming), castForComparison(existing)) ||
-        !sameTitleFields(incoming.castDirectory ?? [], existing.castDirectory ?? [])) storyChanges.push("cast details");
+        !sameTitleFields(cast(incoming), cast(existing)) ||
+        !sameTitleFields(directory(incoming), directory(existing))) storyChanges.push("cast details");
     const { alternate_openings: nextOpenings = [], ...nextRules } = incoming.creator_rules ?? {};
     const { alternate_openings: oldOpenings = [], ...oldRules } = existing.creator_rules ?? {};
     if (!sameTitleFields(nextOpenings, oldOpenings)) storyChanges.push("alternate openings");
     if (!sameTitleFields(incoming.endingLinks ?? [], existing.endingLinks ?? [])) storyChanges.push("ending links");
     if (!sameTitleFields(nextRules, oldRules)) storyChanges.push("story rules");
-    if (incoming.portrait !== existing.portrait ||
-        !sameTitleFields(incoming.sceneImages ?? [], existing.sceneImages ?? [])) storyChanges.push("artwork");
+    if (!ignoreArtwork && (incoming.portrait !== existing.portrait ||
+        !sameTitleFields(incoming.sceneImages ?? [], existing.sceneImages ?? []))) storyChanges.push("artwork");
+    return storyChanges;
+}
+
+// This local comparison is advisory. Native export validates the proposed
+// edition's definition against the actual accepted seed before issuing a preview.
+export function editionCopyDifferences(incoming: CreatorTitle, existing: CreatorTitle) {
+    const storyChanges = storyDifferences(incoming, existing, true);
+    if (incoming.publication?.creator !== existing.publication?.creator ||
+        incoming.publication?.creatorId !== existing.publication?.creatorId) storyChanges.push("creator identity");
+    return storyChanges;
+}
+
+function EditionDifferences({ incoming, existing }: { incoming: Definition; existing: CreatorTitle }) {
+    const basis = existing.publication!.edition;
+    const edition = incoming.publication!.edition;
+    const storyChanges = storyDifferences(incoming, existing);
+    const listingChanges: string[] = [];
     if (incoming.publication?.creator !== existing.publication?.creator ||
         incoming.publication?.creatorId !== existing.publication?.creatorId) listingChanges.push("creator identity");
     if (incoming.publication?.credits !== existing.publication?.credits) listingChanges.push("credits");

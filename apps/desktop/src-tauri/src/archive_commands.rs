@@ -72,7 +72,11 @@ pub async fn archive_export_preview(
     session: String,
     scope: Value,
     expected_revision: u64,
+    edition_story: Option<String>,
 ) -> Result<Value, String> {
+    if edition_story.as_ref().is_some_and(|s| s.len() > 64) {
+        return Err("InvalidArchiveInput".into());
+    }
     if session.len() > 128 || expected_revision > 9_007_199_254_740_991 {
         return Err("InvalidArchiveInput".into());
     }
@@ -90,7 +94,7 @@ pub async fn archive_export_preview(
             // Existing trusted Host private authorization and exact live session scope.
             // The archive subsequently checks its own coherent captured branch head.
             authorize_export(&host, &session, &scope, expected_revision)?;
-            archive::capture(work, &path, &scope.story, &scope.branch, expected_revision)
+            archive::capture_edition(work, &path, &scope.story, &scope.branch, expected_revision, edition_story.as_deref())
         })
     })
     .await

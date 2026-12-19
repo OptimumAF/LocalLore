@@ -665,9 +665,13 @@ function CharacterDetails({
             )
             // An exchange may include a wider audience than the account itself.
             // Explicit testimony supersedes the exchange's participant list.
-            .filter(({ testimony }) => testimony
-                ? testimony.observer === actor.id || testimony.listeners.includes(actor.id)
-                : addressed.id === actor.id || listenerIds?.includes(actor.id))
+            .filter(({ testimony, event_witness_ids, heard_question_by }) => {
+                if (testimony)
+                    return testimony.observer === actor.id || testimony.listeners.includes(actor.id);
+                if (heard_question_by === actor.id) return true;
+                if (event_witness_ids) return event_witness_ids.includes(actor.id);
+                return addressed.id === actor.id || listenerIds?.includes(actor.id);
+            })
             .filter(({ kind, testimony, agreement }) => {
                 if (kind !== "lead" || !testimony || agreement == null) return true;
                 const key = JSON.stringify([originalScope, agreement, testimony.observer,
@@ -676,14 +680,17 @@ function CharacterDetails({
                 recalled.add(key);
                 return true;
             })
-            .map(({ kind, title, detail, source, testimony }, index) => ({
+            .map(({ kind, title, detail, source, testimony, division, heard_question_by }, index) => ({
                 key: `${id}-${source}-${index}`,
                 // A private recollection is recorded as a lead. A refusal
                 // to demonstrate can include testimony too. Neither made
                 // the people hearing the report witnesses of the original.
-                shared: !!testimony || kind === "shared",
-                account: testimony ? accountLabel(testimony) : undefined,
-                text: testimony && (testimony.observer !== actor.id || kind === "lead")
+                shared: !!testimony || kind === "shared" || heard_question_by === actor.id,
+                account: testimony ? accountLabel(testimony)
+                    : heard_question_by === actor.id ? "Asked by " + addressed.name : undefined,
+                text: !testimony && division && heard_question_by === actor.id
+                    ? `“${division.answer}”`
+                    : testimony && (testimony.observer !== actor.id || kind === "lead")
                     ? `“${testimony.evidence}”`
                     : detail || title,
                 source,
@@ -793,7 +800,7 @@ function CharacterDetails({
                         })}
                     </ul>
                 ) : (
-                    <p className="sheet-dim">{older ? "No dialogue witnessed in recent turns." : "No accepted dialogue yet."}</p>
+                    <p className="sheet-dim">{older ? "No dialogue witnessed in recent turns." : "No direct exchange with you yet."}</p>
                 )}
             </section>
         </>

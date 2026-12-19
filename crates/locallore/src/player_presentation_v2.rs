@@ -151,9 +151,9 @@ pub(crate) fn player_action_witnesses<'a>(
 
 fn display_action_witnesses<'a>(
     engine: &'a Engine,
-    shown: &DisplayReceipt<'_>,
+    shown: &'a DisplayReceipt<'_>,
     source: u64,
-) -> Option<Vec<&'a str>> {
+) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
     let (_, speaker, audience) = shown
         .receipt
         .request()
@@ -165,21 +165,21 @@ fn display_action_witnesses<'a>(
         .iter()
         .find(|event| event.sequence() == source)?;
     let player = &engine.seed().player;
-    let names = player_action_witnesses(player, speaker, audience, event.witnesses())
+    let (ids, names): (Vec<_>, Vec<_>) = player_action_witnesses(player, speaker, audience, event.witnesses())
         .into_iter()
         .filter_map(|id| {
             if id == player {
-                Some("You")
+                Some((id, "You"))
             } else {
                 engine
                     .state()
                     .actors
                     .get(id)
-                    .map(|actor| actor.name.as_str())
+                    .map(|actor| (id, actor.name.as_str()))
             }
         })
-        .collect::<Vec<_>>();
-    (!names.is_empty()).then_some(names)
+        .unzip();
+    Some((ids, names))
 }
 
 fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Error> {
@@ -269,8 +269,26 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
                     row["title"] = json!("Player claim");
                 }
                 if effect.demonstration.is_some() || effect.practical.is_some() {
-                    if let Some(names) = display_action_witnesses(engine, shown, effect.source) {
+                    if let Some((ids, names)) = display_action_witnesses(engine, shown, effect.source) {
                         row["event_witnesses"] = json!(names);
+                        row["event_witness_ids"] = json!(ids);
+                    } else {
+                        row["event_witness_ids"] = json!([]);
+                    }
+                }
+                // A helper can carry a question out of a private conversation.
+                // Identify only the named, witnessed recipient of the public
+                // line. The visitor's private instruction has its own audience.
+                if let Some(job) = effect.division.as_ref().filter(|job| job.step == "carry" && shown.complete()) {
+                    if let (Some(name), Some(event)) = (job.recipient.as_ref(),
+                        shown.events.iter().find(|e| e.sequence() == effect.source && e.witnesses().contains(player)))
+                    {
+                        let mut matching = event.witnesses().iter().filter(|id| {
+                            *id != player && engine.state().actors.get(*id).is_some_and(|actor| &actor.name == name)
+                        });
+                        if let (Some(recipient), None) = (matching.next(), matching.next()) {
+                            row["heard_question_by"] = json!(recipient);
+                        }
                     }
                 }
                 if let Some(work) = row.get_mut("division").and_then(Value::as_object_mut) {

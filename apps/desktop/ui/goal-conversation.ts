@@ -56,7 +56,7 @@ function asksContextualQuestion(text: string): boolean {
         .replace(name, "")
         .replace(/^[\s,:“"]+/, "");
     return (
-        /^(?:if|before)\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
+        /^(?:if|before(?=[^,]+,\s*(?:who|whom|where|why|how|what|which|when)\b))\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
     );
 }
 
@@ -295,6 +295,14 @@ function followsScopedReply(
         return false;
     }
 
+    // A bare request for a place to look has no noun to match. Stay on
+    // the private thread only if the question introduces no new subject.
+    if (
+        /^where (?:should|could|can|do|would) (?:i|we) (?:look|check)(?: first| next)?$/.test(
+            question,
+        )
+    )
+        return true;
     const earlier = new Set(words(last.narration).split(" "));
     return Array.from(
         question.matchAll(/\b(?:the|that|this) ([a-z][a-z-]{2,})\b/g),

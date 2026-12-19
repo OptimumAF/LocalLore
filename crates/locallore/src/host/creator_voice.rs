@@ -945,7 +945,7 @@ impl CreatorVoiceContext {
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
-                            || self.shared_audience() && matches!(w.as_str(), "answer" | "front" | "everyone" | "group" | "speak" | "whole")
+                            || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")
                             || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))
                 });

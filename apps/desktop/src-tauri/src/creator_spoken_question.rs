@@ -1766,10 +1766,12 @@ pub(super) fn possible_gesture(
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
     let Some(body) = text.strip_suffix('?') else { return false; };
-    if body.contains(['.', '!', ';', '\n']) { return false; }
+    if body.contains(['.', '!', ';', '\n']) {
+        return false;
+    }
     if let Some((_, consequence)) = body.trim_end_matches('?').split_once('?') {
-        // Two questions can form one conditional. Keep invitations and
-        // unrelated interruptions out of a purely speculative turn.
+        // Two questions can form one conditional. Keep direct invitations
+        // out of a purely speculative turn.
         let mut words = consequence.split_whitespace();
         if consequence.contains('?')
             || !matches!(words.next(), Some("would" | "could" | "might"))
@@ -1779,14 +1781,14 @@ pub(super) fn hypothetical_question(draft: &str) -> bool {
         }
     }
     [
-            "what would happen if ",
-            "what could happen if ",
-            "what happens if ",
-            // A bystander, object, group or circumstance can be the subject.
-            "what if ",
-        ]
-        .iter()
-        .any(|prefix| text.starts_with(prefix))
+        "what would happen if ",
+        "what could happen if ",
+        "what happens if ",
+        // A bystander, object, group or circumstance can be the subject.
+        "what if ",
+    ]
+    .iter()
+    .any(|prefix| text.starts_with(prefix))
 }
 
 pub(super) fn answer_hypothetical(
@@ -1829,13 +1831,23 @@ pub(super) fn answer_hypothetical(
     if let Some((idea, question)) = pair {
         // Answer the consequence, not the mere presence of a character or
         // object in the proposal. The checked result can only be speech.
-        let first = format!("Speak as {} at {}. {}. Your friend asks {}. Answer the SECOND question in a short sentence. Explain one reason. A suggestion grants no special rights or priority. No one has acted or agreed. Speak directly to your friend without stage directions.", scene.speaker, scene.here, scene.disposition, json!(draft));
-        let second = format!("Imagine {}. A friend asks {}? Give one practical reason for or against the idea. No agreement yet. One brief spoken reply.", json!(idea), question.trim());
+        let kind = generate(request(
+            Role::Director,
+            format!("Read both questions: {}. Does the second ask about special treatment or authorization (permission), or what one could see, feel or hear (effect)?",json!(draft)),
+            json!({"kind":{"enum":["effect","permission"]}}),
+            &["kind"],
+        )).ok()?;
+        let first = if serde_json::from_str::<Value>(&kind).ok()?["kind"] == "permission" {
+            format!("A friend asks: {draft} No special treatment or priority is allowed. Tell your friend why or why not in one short sentence.")
+        } else {
+            format!("A friend asks: {draft} Answer yes, no, or maybe and explain why. Only a single spoken sentence. No special privileges.")
+        };
+        let second = format!("You are {} at {}. Imagine {}. A friend asks {}? Give one practical reason for or against the idea. No agreement yet. One brief spoken reply.", scene.speaker, scene.here, json!(idea), question.trim());
         for prompt in [first, second] {
             let raw = generate(request(Role::Narrator, prompt,
                 json!({"text":{"type":"string","maxLength":176}}), &["text"])).ok()?;
             let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
-            if scene.assigns_self_as_other(&line) || line.ends_with('?')
+            if scene.assigns_self_as_other(&line) || line.contains('?')
                 || line.contains("I will ") || line.contains("I'll ")
             { continue; }
             let wire = json!({"act":"respond","original":draft,"line":line});
@@ -1966,14 +1978,12 @@ pub(super) fn answer_hypothetical(
     // The speaker and all listeners must share this context. Earlier ideas
     // are alternatives, not evidence that any of them were carried out.
     let exchange = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
-    let revised = if let Some((idea, consequence)) = pair {
-        Some(format!("Speak as {} in {}. {}. An idea under discussion: {}. Answer this follow-up directly: {}? Explain whether the idea could have that effect, and why. No rule or special permission has been established. No one has acted. Give one short spoken sentence.", scene.speaker,scene.here,scene.disposition,json!(idea),consequence.trim()))
-    } else { (!exchange.is_empty() && trip.is_empty()).then(|| {
+    let revised = (!exchange.is_empty() && trip.is_empty()).then(|| {
         format!(
             "You are {}. {} In your last exchange (most recent first): {}. The visitor now asks {}. What difference would this new idea make? Give one practical consequence, reason or reservation. No one has acted. Speak directly in one short sentence, without repeating the question.",
             scene.speaker, scene.disposition, json!(exchange), json!(draft),
         )
-    }) };
+    });
     let situated = || format!(
         "You are {}, at {}. {}\nWhat you can see: {}. {trip}\nThe visitor asks about an action that hasn't happened: {}. Give one practical possibility or limitation in character. Answer using could, might, or would. Do not assign work, agree to a task, or say that anyone did it. Answer in one brief sentence.",
         scene.speaker, scene.here, scene.disposition, json!(scene.evidence), json!(draft),

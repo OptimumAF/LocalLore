@@ -110,7 +110,7 @@ fn supported_possessions(question: &str, evidence: &str) -> bool {
 }
 /// A request to suggest a question is addressed to this speaker. Quoting the
 /// question here does not deliver it to its eventual recipient.
-fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
+pub(super) fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
     let question = draft
         .trim_end()
         .strip_suffix('?')?
@@ -118,24 +118,79 @@ fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
         .next()?
         .trim();
     let lower = question.to_ascii_lowercase();
-    let lead = [
-        "what do you want to ask ",
-        "what would you like to ask ",
-        "what would you ask ",
-        "what will you ask ",
-        "what might you ask ",
-        "which question would you ask ",
-    ]
-    .iter()
-    .find(|lead| lower.starts_with(**lead))?;
-    let (recipient, _) = lower[lead.len()..].split_once(" about ")?;
-    if recipient.is_empty() || recipient.split_whitespace().count() > 6 {
+    let (frame, rest) = lower.split_once(" ask ")?;
+    let (modal, complement) = frame.split_once(" you")?;
+    let (what, auxiliary) = modal.rsplit_once(' ')?;
+    if !matches!(what, "what" | "which question")
+        || !matches!(
+            auxiliary,
+            "do" | "would" | "will" | "might" | "could" | "should"
+        )
+        || !matches!(
+            complement.split_whitespace().collect::<Vec<_>>().as_slice(),
+            [] | ["want" | "like" | "hope" | "choose", "to"]
+        )
+    {
         return None;
     }
-    let end = lead.len() + recipient.len();
-    let topic = &question[end + 7..];
+    let (recipient, _) = rest.split_once(" about ")?;
+    if recipient.trim().is_empty() || recipient.split_whitespace().count() > 6 {
+        return None;
+    }
+    let start = frame.len() + " ask ".len();
+    let end = start + recipient.len();
+    let topic = question[end + " about ".len()..].trim();
     (!topic.is_empty() && topic.split_whitespace().count() <= 12)
-        .then_some((&question[lead.len()..end], topic))
+        .then_some((&question[start..end], topic))
+}
+
+// The proposed question is a rehearsal, never a delivery. Use the same
+// speaker-visible detail both before Send and when voicing an already
+// committed first exchange. A retry must not append another receipt.
+pub(super) fn rehearse(
+    speaker: &str,
+    place: &str,
+    draft: &str,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    // Do not let the tail of a multi-part turn replace its other acts.
+    if draft
+        .trim()
+        .strip_suffix('?')?
+        .contains(['.', '!', '?', ';', '\n', ','])
+    {
+        return None;
+    }
+    let (recipient, topic) = question_for_someone(draft)?;
+    if matches!(recipient.to_ascii_lowercase().as_str(), "me" | "us") {
+        return None;
+    }
+    let subject = observation_topic(topic);
+    let related = |word: &str| {
+        subject
+            .iter()
+            .any(|t| stem(t) == stem(word) || stem(t).len() >= 4 && word.starts_with(stem(t)))
+    };
+    let evidence = opening_question::opening_sentences(place)
+        .filter(|fact| fact.split_whitespace().count() >= 4)
+        .max_by_key(|fact| {
+            observation_topic(fact)
+                .iter()
+                .filter(|w| related(w))
+                .count()
+        })?;
+    let known = observation_topic(evidence);
+    if !known.iter().any(|w| related(w)) {
+        return None;
+    }
+    let (ask, _) = spoken_question::phrase_question(speaker, draft, evidence, true, generate)?;
+    let words = observation_topic(&ask);
+    (ask.chars().count() <= 135
+        && supported_possessions(&ask, evidence)
+        && words.iter().any(|w| related(w) || known.contains(w))
+        && !spoken_question::echoes_player(draft, &ask)
+        && spoken_question::displayable_speech(&ask, ""))
+    .then(|| format!("I'd ask {recipient}: {ask}"))
 }
 
 pub(super) fn answer(
@@ -164,6 +219,15 @@ pub(super) fn answer(
     ]
     .iter()
     .any(|q| lower.contains(q));
+    if let Some(reply) = rehearse(
+        &scene.speaker,
+        scene.current_place.as_deref()?,
+        draft,
+        &mut generate,
+    ) {
+        let wire = json!({"act":"respond","original":draft,"line":reply});
+        return Some((format!("Open scene: {wire}"), "Rehearse a question"));
+    }
     let proposed_question = question_for_someone(draft);
     if paired.is_none() && proposed_question.is_none() && !(contextual && perspective) {
         return None;

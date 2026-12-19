@@ -1618,8 +1618,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
                 && speech_only
             {
-                let assessment = open_scene::assess_attempt(&scene, &draft, |r| attempt.generate(r))
-                    .map(|(text, effect)| (text, "Discuss the attempt", effect));
+                let assessment = open_scene::improv::musical_request(&scene, &draft, &mut |r| attempt.generate(r))
+                    .map(|text| (text, "Improvise together", "Scene conversation"))
+                    .or_else(|| open_scene::assess_attempt(&scene, &draft, |r| attempt.generate(r))
+                        .map(|(text, effect)| (text, "Discuss the attempt", effect)));
                 if let Some((text, label, effect)) = assessment.or_else(|| {
                     open_scene::improv::answer(&scene, &draft, |r| attempt.generate(r))
                         .map(|(text, label)| (text, label, "Scene conversation"))

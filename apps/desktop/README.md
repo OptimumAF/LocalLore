@@ -181,6 +181,12 @@ even if debugger metadata was off. The compiler can accept a player memory
 proof and still use zero cached packets. Counts describe context preparation
 and cannot tell which details influenced the model's answer.
 
+After private V2 dialogue with a lender, **Open loans with this listener**
+shows the items still in your inventory that must go back to that listener.
+It appears only on a receipt matching the current timeline and revision.
+Asking about a return leaves the items with you. This inventory note does
+not represent an answer or agreement from the listener.
+
 For the fixed synthetic native maintenance journey, set
 `LOCALLORE_M07_MEMORY_ARTIFACT_ROOT` and `LOCALLORE_M07_MEMORY_TARGET_DIR` to
 task-owned local directories, then run `node apps/desktop/memory-harness.mjs`.

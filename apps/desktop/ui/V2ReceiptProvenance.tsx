@@ -1,4 +1,62 @@
 import type { V2Receipt } from "./v2-play-controller";
+import type { PlaySnapshotV2 } from "./v2-view-model";
+
+// A private utterance is not an answer from the lender. Read only the
+// player's inventory at this exact turn, never a later snapshot as history.
+export function ReceiptLoans({
+    receipt,
+    snapshot,
+}: {
+    receipt: V2Receipt;
+    snapshot: PlaySnapshotV2;
+}) {
+    const [event] = receipt.events;
+    const { intent } = receipt.request;
+    if (
+        receipt.events.length !== 1 ||
+        event.sequence !== snapshot.revision ||
+        intent.kind !== "free_text" ||
+        intent.value.kind !== "dialogue"
+    )
+        return null;
+    const { outcome, witnesses } = event;
+    const player = snapshot.player.observer;
+    if (
+        outcome.effect !== "said" ||
+        outcome.speaker !== player ||
+        outcome.source !== event.sequence ||
+        outcome.text !== intent.value.text ||
+        !Array.isArray(outcome.audience) ||
+        outcome.audience.length !== 1
+    )
+        return null;
+    const [listener] = outcome.audience;
+    if (
+        typeof listener !== "string" ||
+        listener === player ||
+        witnesses.length !== 2 ||
+        !witnesses.includes(player) ||
+        !witnesses.includes(listener)
+    )
+        return null;
+    const loans = Object.entries(snapshot.inventory).filter(
+        ([, item]) => item.owner === player && item.return_to === listener && item.quantity > 0,
+    );
+    if (!loans.length) return null;
+    return (
+        <aside aria-label="Open loans with this listener">
+            <h4>Open loans with this listener · r{snapshot.revision}</h4>
+            <ul>
+                {loans.map(([id, item]) => (
+                    <li key={id}>
+                        {id} · quantity {item.quantity} · return to {listener}
+                    </li>
+                ))}
+            </ul>
+            <p>Still in your inventory. This turn records no return or lender decision.</p>
+        </aside>
+    );
+}
 
 export function V2ReceiptProvenance({ receipt }: { receipt: V2Receipt }) {
     const play = receipt.play;

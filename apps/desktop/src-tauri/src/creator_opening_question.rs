@@ -1831,10 +1831,14 @@ pub(super) fn perception(
     let touch = has("touch") || has("feel") || has("fingertip");
     let paired = text.split_once('?').is_some_and(|(first, other)| {
         tokens(first).any(|w| matches!(w, "colour" | "color"))
+            && matches!(tokens(other).next(), Some("how" | "can" | "could" | "what"))
             && tokens(other).any(|w| matches!(w, "feel" | "tell" | "texture"))
             && !tokens(other).any(|w| matches!(w, "will" | "should" | "may" | "borrow"))
     }) && touch;
-    let about_hue = !text.contains('?') && has("feel") && words.iter().any(|word| colour_term(word));
+    let about_hue = !text.contains('?') && has("feel")
+        && matches!(words.first().copied()?, "is" | "can" | "could")
+        && words.iter().any(|word| colour_term(word))
+        && !words.windows(2).any(|pair| pair[0] == "feel" && colour_term(pair[1]) && !has("something"));
     let test = locallore::host::creator_voice::tactile_comparison(draft);
     let (basis, prompt, label) = if paired || about_hue {
         let mut observed = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
@@ -1861,7 +1865,9 @@ pub(super) fn perception(
     } else if test {
         let fact = scene.advice_context.as_deref()?.split_inclusive('.')
             .find(|s| tokens(s).any(texture_term))?.trim();
-        if fact.len() > 180 || fact.contains(['“', '”', '"']) {
+        if fact.len() > 180 || fact.contains(['“', '”', '"'])
+            || super::spoken_question::names_another_place(scene, draft, fact)
+        {
             return None;
         }
         let prompt = format!("How to use touch alone? {fact} Give one short instruction to compare surfaces by feel. Begin with Try.");

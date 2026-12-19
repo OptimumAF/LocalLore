@@ -1004,7 +1004,7 @@ pub fn tactile_comparison(question: &str) -> bool {
         "touch" | "feel" | "fingertip" | "dark" | "darkness"
     ));
     (no_sight || tactile)
-        && (has("apart") || has("hand") || has("compare"))
+        && (has("apart") || has("compare") || has("hand") && (has("one") || has("single")))
         && (has("how") || has("what") && has("do"))
 }
 

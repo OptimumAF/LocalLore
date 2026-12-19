@@ -728,8 +728,8 @@ pub(crate) async fn creator_turn_voice_for_player(
                     .and_then(ConversationMove::discussion_basis)
                 {
                     request.prompt = format!(
-                        "Your friend says {}. Shared situation: {}. Ask them a short question about trying their idea in this situation. Mention the place or equipment involved. Choose lead {index}.",
-                        json!(context.player_words()), json!(fact)
+                        "{} I say: {} How will you and I know if that works? Include the place in one short question.",
+                        fact, json!(context.player_words())
                     );
                     request.schema = Some(json!({
                         "type":"object", "additionalProperties":false,

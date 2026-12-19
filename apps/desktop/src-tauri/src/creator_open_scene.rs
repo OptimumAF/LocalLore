@@ -1581,6 +1581,8 @@ pub(super) fn propose(
     let suggestion = movement.as_ref().and(previous_idea);
     if let Some(idea) = suggestion {
         prompt = format!("What you just suggested: {} Their action: {}. Speak to them about the detail that catches your eye in their version. Up to 12 words. No narration.",json!(idea),json!(draft));
+    } else if handling && movement.is_some() {
+        prompt = format!("You are at the {}. A visitor just did this in front of you: {} Ask them a short question about that specific action in the second person.",scene.here,json!(draft));
     } else if movement.is_some() {
         prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
     } else if let Some(asked) = answer {

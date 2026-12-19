@@ -313,6 +313,23 @@ export function ReaderTimeline({
         .filter(turn => !listener || turn.listenerIds?.includes(listener))
         .filter(turn => !addressed || (turn.listenerIds && turn.actor.id === addressed))
         .map((turn) => {
+            // Travel records point to the destination's default resident.
+            // Only the voices shown at arrival identify who actually spoke.
+            if (turn.arrival) {
+                const lines = (turn.earlierArrivalVoices ?? []).map(
+                    ({ actor, text }) => ({ label: actor.name, text }),
+                );
+                if (turn.arrivalVoice) {
+                    const { actor, text } = turn.arrivalVoice;
+                    lines.push({ label: actor.name, text });
+                } else if (turn.firstMeeting && turn.actor.opening) {
+                    lines.push({
+                        label: turn.actor.name + " · Opening",
+                        text: turn.actor.opening,
+                    });
+                }
+                return { turn, words: "Arrived at " + turn.actor.place, lines };
+            }
             const words = historyWords(scope, player, turn);
             // Search the original reply. Regeneration does not create a witnessed
             // turn. Prefer the accepted line and never substitute a sibling's.
@@ -324,17 +341,18 @@ export function ReaderTimeline({
                   )
                 : undefined;
             const reply = voicesDecision(voice, turn) ? voice?.text : turn.witnessedAnswer ?? voice?.text;
-            return { turn, words, reply };
+            const lines = reply ? [{ label: "Saved reply", text: reply }] : [];
+            return { turn, words, lines };
         })
-        .filter(({ turn, words, reply }) => {
+        .filter(({ turn, words, lines }) => {
             if (!terms.length) return true;
             const text = [
-                turn.actor.name,
+                turn.arrival ? turn.input : turn.actor.name,
                 turn.exchangePlace,
                 words,
                 turn.interpretation?.label,
                 ...(turn.witnesses ?? []),
-                reply,
+                ...lines.map(({ label, text }) => turn.arrival ? label + " " + text : text),
                 turn.response,
                 ...(turn.creator?.gameplay ?? []).map(
                     (effect) => effect.title + " " + effect.detail,
@@ -391,23 +409,21 @@ export function ReaderTimeline({
             )}
             {entries.length ? (
                 <ol className="sheet-records reader-timeline-list">
-                    {entries.map(({ turn, words, reply }) => (
+                    {entries.map(({ turn, words, lines }) => (
                         <li key={turn.id}>
                             <button
                                 className="timeline-exchange"
-                                aria-describedby={reply ? "recorded-" + turn.id : undefined}
+                                aria-describedby={lines.length
+                                    ? lines.map((_, i) => `recorded-${turn.id}-${i}`).join(" ")
+                                    : undefined}
                                 type="button"
                                 onClick={() => onOpen(turn.after)}
                             >
                                 <strong>
-                                    {turn.actor.name}{" "}
-                                    {turn.exchangePlace && <span>· {turn.exchangePlace}</span>}
+                                    {turn.arrival ? "Travel" : turn.actor.name}{" "}
+                                    {!turn.arrival && turn.exchangePlace && <span>· {turn.exchangePlace}</span>}
                                 </strong>
-                                <span>
-                                    {turn.arrival
-                                        ? "Arrived at " + turn.actor.place
-                                        : words}
-                                </span>
+                                <span>{words}</span>
                                 <small>
                                     {turn.eventIds
                                         .map((id) => "#" + id)
@@ -423,11 +439,11 @@ export function ReaderTimeline({
                                     </small>
                                 )}
                             </button>
-                            {reply && (
-                                <p className="timeline-reply" id={"recorded-" + turn.id}>
-                                    <strong>Saved reply</strong> {reply}
+                            {lines.map(({ label, text }, i) => (
+                                <p className="timeline-reply" key={i} id={`recorded-${turn.id}-${i}`}>
+                                    <strong>{label}</strong> {text}
                                 </p>
-                            )}
+                            ))}
                         </li>
                     ))}
                 </ol>

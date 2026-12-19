@@ -67,6 +67,7 @@ import {
     writePlayerPreference,
 } from "./desktop-preferences";
 import type { ForkController } from "./fork-controller";
+import { projectGoalWorld } from "./goal-world";
 import {
     LANTERN_ADVENTURE_SEED,
     projectLanternAdventure,
@@ -847,6 +848,14 @@ export function ProductionShell({
             revision: play.revision,
             place,
             exchange,
+            // Keep the player's direction on the card even after an aside.
+            // Read the lead from the same player-scoped projection as Tools.
+            playerState: project && play.goal?.status === "active"
+                ? [
+                      `Goal · ${play.goal.text}`,
+                      projectGoalWorld(play, project)?.lead?.split(/(?<=[.!?])\s+/u, 1)[0],
+                  ].filter(Boolean).join(" · ")
+                : undefined,
         });
     }, [s.workspace, s.view, s.play, selected]);
 

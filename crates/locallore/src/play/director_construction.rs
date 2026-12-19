@@ -15,6 +15,7 @@ struct MemoryDirector {
     forwarded: ForwardedEstimateV1,
 }
 struct LiteralDirector {
+    named_listener: Option<String>,
     source: LiteralTranscriptSourceV1,
     initial: RenderedLiteralDirectorV1,
 }
@@ -111,7 +112,15 @@ impl PreparedDirector {
                     DirectorPassV25::Initial,
                     &|| cancel.is_cancelled(),
                 )?;
+                // Preserve the literal comparison prompt. The same safety
+                // check applies to its live proposal before any staging.
+                let named_listener = match &request.intent {
+                    Intent::FreeText { kind: PlayInputKind::Dialogue, text } =>
+                        director_budget::named_dialogue_listener(engine, text)?,
+                    _ => None,
+                };
                 Ok(Self(Body::Literal(Box::new(LiteralDirector {
+                    named_listener,
                     source,
                     initial,
                 }))))
@@ -166,7 +175,7 @@ impl PreparedDirector {
     pub(super) fn validate_proposal(&self, proposal: &Proposal) -> Result<(), Error> {
         match &self.0 {
             Body::Memory(m) => m.frame.validate_proposal(proposal),
-            Body::Literal(_) => Ok(()),
+            Body::Literal(l) => director_budget::validate_listener(l.named_listener.as_ref(), proposal),
         }
     }
     pub(super) fn render(

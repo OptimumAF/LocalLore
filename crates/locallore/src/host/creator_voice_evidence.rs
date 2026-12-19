@@ -982,6 +982,16 @@ fn descriptive_question(line: &str) -> bool {
     .any(|prefix| line.starts_with(prefix))
 }
 
+const COLOUR_TERMS: &str = "color colour hue red orange yellow green blue indigo violet purple pink white black gray grey brown silver gold crimson teal ochre amber copper";
+pub fn colour_term(word: &str) -> bool {
+    COLOUR_TERMS.split_whitespace().skip(3).any(|term| term.eq_ignore_ascii_case(word))
+}
+
+const TEXTURE_TERMS: &str = "grain texture rough smooth ridged polished pitted splintered worn coarse fine ridges grooves groove soft hard prickly slick sticky fuzzy";
+pub fn texture_term(word: &str) -> bool {
+    TEXTURE_TERMS.split_whitespace().skip(2).any(|term| term.eq_ignore_ascii_case(word))
+}
+
 // A question about one attribute needs evidence for that attribute on the
 // requested object. Its location, owner or role cannot stand in for a texture.
 fn physical_property(query: &[String]) -> Option<&'static str> {
@@ -991,9 +1001,9 @@ fn physical_property(query: &[String]) -> Option<&'static str> {
             .any(|word| terms.split_whitespace().any(|term| term == word))
     };
     if has("grain texture thumb rough smooth ridges surface") || has("feel") && has("like") {
-        Some("grain texture rough smooth ridged polished pitted splintered worn coarse fine ridges grooves groove soft hard prickly slick sticky fuzzy")
+        Some(TEXTURE_TERMS)
     } else if has("color colour hue") {
-        Some("color colour hue red orange yellow green blue indigo violet purple pink white black gray grey brown silver gold crimson teal ochre amber copper")
+        Some(COLOUR_TERMS)
     } else if has("material") || has("made") && has("of from") {
         Some("made material wood wooden oak pine cedar metal iron bronze brass steel aluminum aluminium glass stone clay ceramic porcelain paper cloth wool silk leather resin plastic")
     } else {

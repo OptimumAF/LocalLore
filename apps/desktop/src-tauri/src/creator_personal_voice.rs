@@ -831,6 +831,23 @@ pub(super) fn follow_offer(
     accepted_words(draft, chosen.clone(), Some(*source), profile, &checked)
 }
 
+// An unquoted “my …” in a witness's reply now belongs to the
+// witness. Catch accidental transfers from a heard first-person line.
+fn borrowed_possession(source: &str, speech: &str) -> bool {
+    let owned = |s: &str| {
+        let words = s.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        words.windows(2)
+            .filter(|pair| pair[0] == "my")
+            .map(|pair| pair[1].clone())
+            .collect::<Vec<_>>()
+    };
+    let from = owned(source);
+    owned(speech).iter().any(|word| from.contains(word))
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
@@ -1113,6 +1130,10 @@ pub(super) fn interpret(
                 && witness_voice::same_statement(&spoken, words))
             {
                 request.prompt.push_str(" That is what you said before. Address what they just asked with one new detail.");
+                continue;
+            }
+            if let Some((_, name, _)) = other.filter(|(_, _, original)| borrowed_possession(original, &spoken)) {
+                request.prompt.push_str(&format!(" In the earlier quote, ‘my’ means {name}'s. Refer to it as theirs. Explain what YOU hoped would happen, in fresh words."));
                 continue;
             }
             if scene.assigns_self_as_other(&spoken) {

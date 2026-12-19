@@ -631,7 +631,27 @@ pub(super) fn offered_preference(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    if let Some([ready, pause]) = timing_options(scene, draft) {
+    // A composer line break inside a single question isn't a second
+    // direction. Fold it only for interpretation. The original text and
+    // audience still go through validated recording, unchanged.
+    let folded;
+    let question = if draft.contains(['\n', '\r']) {
+        folded = draft.split_whitespace().collect::<Vec<_>>().join(" ");
+        let addressed = opening_question::question_for_speaker(&scene.speaker, &folded)?;
+        let terms = named_parties::tokens(addressed);
+        // Leave a leading player action, quoted speech, a new speaker
+        // or multiple requests to the compound route.
+        if addressed.contains(['"', '“', '”', ':', ','])
+            || terms.get(1).is_none_or(|w| w != "you")
+            || terms.iter().any(|w| matches!(w.as_str(), "i" | "we" | "then"))
+        {
+            return None;
+        }
+        folded.as_str()
+    } else {
+        draft
+    };
+    if let Some([ready, pause]) = timing_options(scene, question) {
         let options = [ready, pause, "I'd rather not do that.".to_owned()];
         let prompt=format!("You are {}. Your motives: {}. Your visitor asks {}. Decide for yourself whether you're ready, would like a pause or want to decline. Nothing has happened yet. Choose your reply.",scene.speaker,scene.own_persona,json!(draft));
         let raw=generate(Generation {role:Role::Narrator, prompt, max_tokens:80,
@@ -642,7 +662,7 @@ pub(super) fn offered_preference(
             .find(|s| Some(s.as_str()) == result["reply"].as_str())?;
         return record_preference(draft, line, profile, checked);
     }
-    if let Some(line) = open_floor(scene, draft, &mut generate) {
+    if let Some(line) = open_floor(scene, question, &mut generate) {
         return record_preference(draft, &line, profile, checked);
     }
     let (first, second, leads) = alternatives(draft)?;

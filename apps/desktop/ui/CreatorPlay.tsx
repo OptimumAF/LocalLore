@@ -2892,6 +2892,10 @@ function CreatorConversation({
                                     session={session}
                                     playerId={history.playerId}
                                     title={title}
+                                    onContinue={boundary => {
+                                        closeSheet();
+                                        onFork({ session, boundary, kind: "continue", subject: `event #${boundary}` });
+                                    }}
                                 />
                             )}
                             <ReaderTimeline

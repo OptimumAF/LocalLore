@@ -4,6 +4,7 @@ import { sameScope, type State } from "./model";
 import type { V2PlayState, V2Receipt } from "./v2-play-controller";
 import { attemptKey, traceStages } from "./trace-model";
 import { V2ReceiptProvenance } from "./V2ReceiptProvenance";
+import { fixtureActorLenses } from "./inspection-lenses";
 const label = (value: string) => value.replaceAll("_", " ");
 const duration = (us: number) => `${(us / 1000).toFixed(2)} ms`;
 const tokens = (value: { value: number; basis: string } | null) =>
@@ -329,9 +330,9 @@ export function TurnDebugger({
                                 Omniscient · original player attempts
                             </option>
                             <option value="player">Player</option>
-                            {["mira", "sable", "oren"].map((id) => (
+                            {fixtureActorLenses.map(({ id, label }) => (
                                 <option key={id} value={id}>
-                                    {id} · own attempts only
+                                    {label} · own attempts only
                                 </option>
                             ))}
                         </select>

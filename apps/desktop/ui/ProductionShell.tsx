@@ -1931,6 +1931,17 @@ export function ProductionShell({
                         onOpenImportedStory={(scope) =>
                             void openImportedSave(scope)
                         }
+                        onOpenExistingStory={(story) => {
+                            if (busy.current || creatorSending) return;
+                            // Use local Continue ordering. The snapshot may
+                            // designate a different branch or an older revision.
+                            const item = library.items.find(({ title, save }) =>
+                                (title ?? save).scope.story === story,
+                            );
+                            closeOverlay();
+                            if (item) resume(item, { page: "library" });
+                            else navigate({ page: "library" });
+                        }}
                     />
                     <SaveArchiveExport
                         archive={archive}

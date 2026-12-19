@@ -865,6 +865,27 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            // A boundary before a shared task is not recruitment. Existing
+            // work and explicit cancellations keep their own transition.
+            if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial
+                    && p.last_effect.is_none() && !p.witnessed_reply)
+                && scene.division.as_ref().is_none_or(|r| r.step != "accept")
+            {
+                if let Some(line) = free_voice::respect_boundary(&scene, &draft, &mut |r| attempt.generate(r)) {
+                    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                    let label = "Respect the boundary";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
+                        &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation")
+                    {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate { text, label:label.into() }, model_profile:profile,
+                        };
+                    }
+                }
+            }
             if let Some(text) = division::recall_aside(&scene, &draft, listeners.is_empty(), |r| attempt.generate(r)) {
                 let label = "Recall the aside";
                 let reading = locallore::contracts::DialogueInterpretation {

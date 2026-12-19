@@ -298,7 +298,7 @@ fn condition_only(
 // A question can contain both participants and a timing clause without
 // offering a job. Keep this in interpretation so older accepted divisions
 // still replay under their original recipe.
-fn past_question(draft: &str, speaker: &str) -> bool {
+pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     let Some(question) = super::opening_question::question_for_speaker(speaker, draft) else {
         return false;
     };
@@ -324,7 +324,7 @@ fn terms(
         return None;
     }
     let action_first = action_and_request(draft);
-    let sequential = sequential_roles(draft).or(action_first);
+    let sequential = sequential_roles(draft).or(action_first).or_else(|| Engine::short_work_roles(draft));
     let low = draft.to_ascii_lowercase();
     let boundaries = [
         " while i",
@@ -530,6 +530,21 @@ fn surroundings(
         || !words.iter().any(|w| matches!(w.as_str(), "see" | "visible" | "view" | "around" | "surroundings"))
         || words.len() > 10
     {
+        return None;
+    }
+    // A past action is not part of a room description. Only use a
+    // movement that everyone in the conversation actually witnessed.
+    if words.windows(2).any(|w| w == ["see", "me"]) {
+        let bare = words.iter().map(String::as_str)
+            .filter(|word| !matches!(*word, "actually" | "just" | "exactly"))
+            .collect::<Vec<_>>();
+        if bare == ["what", "did", "you", "see", "me", "do"] {
+            let (_, motion) = scene.shared_demonstrations.first()?;
+            let mut query = bare.join(" ");
+            query[..1].make_ascii_uppercase();
+            return super::free_voice::firsthand(&scene.speaker, draft, motion, generate)
+                .or_else(|| super::free_voice::firsthand(&scene.speaker, &format!("{query}?"), motion, generate));
+        }
         return None;
     }
     let question = ask_model(

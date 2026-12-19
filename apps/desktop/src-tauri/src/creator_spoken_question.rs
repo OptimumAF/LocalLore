@@ -1871,6 +1871,29 @@ pub(super) fn answer_hypothetical(
             }
         }
     }
+    if pair.is_none() {
+        if let Some((helper, player)) = lower.strip_prefix("what if you ")
+            .and_then(|s| s.split_once(" while i "))
+        {
+            // Discussion has no work proposal on the wire. Keep the roles
+            // visible without assuming a commitment or the trial's result.
+            let prompt = format!("Imagine I {player} while you {helper}. What could we figure out together? Start with We could. One short sentence.");
+            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
+                .filter(|s| {
+                    let terms = super::named_parties::tokens(s);
+                    terms.iter().any(|w| matches!(w.as_str(), "might" | "could" | "would"))
+                        && !s.contains("I'll") && !s.contains("I will")
+                        && scene.unsupported_object(draft, s).is_none()
+                })
+            {
+                let wire = json!({"act":"respond","original":draft,"line":line});
+                let text = format!("Open scene: {wire}");
+                if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                    return Some((text, "Consider what might happen"));
+                }
+            }
+        }
+    }
     let consultation = if pair.is_some() {
         // A question about a specific consequence needs its own reply.
         None
@@ -2186,6 +2209,38 @@ pub(super) fn answer_demonstration(
 }
 
 /// A request for auditory feedback does not itself make a sound.
+pub(super) fn unverified_count(
+    scene: &WayfindingScene,
+    draft: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    // A described attempt does not establish an auditory measurement.
+    // Do not feed the proposed count to the model as an observed result.
+    let query = super::named_parties::tokens(question);
+    if query.iter().any(|w| w == "hear")
+        && query.iter().any(|w| w == "you")
+        && query.iter().any(|w| w == "many" || w == "count")
+    {
+        let prompt = format!("A friend describes an attempt: {draft}. Explain why you can't confirm how many you heard. One concise sentence in first person.");
+        let repair = "You have no verified count. Say why you can't confirm how many you heard. One concise sentence in first person.";
+        for task in [prompt, repair.to_owned()] {
+            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, task, generate)
+                .filter(|s| {
+                    let lower = s.to_lowercase().replace('’', "'");
+                    lower.starts_with("i ") && (lower.contains("can't") || lower.contains("cannot"))
+                        && !lower.contains(" but ") && !lower.contains("you heard")
+                        && !lower.contains("i heard ") && s.matches('.').count() == 1
+                        && scene.unsupported_object(draft, s).is_none()
+                })
+            {
+                return Some(line);
+            }
+        }
+    }
+    None
+}
+
 fn sound_check(
     scene: &WayfindingScene,
     draft: &str,

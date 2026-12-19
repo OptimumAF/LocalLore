@@ -916,9 +916,8 @@ pub(super) fn interpret(
         // Let the work interpreter decide both parts before a witnessed
         // quotation supplies an answer to a question nobody asked.
         if player_part.starts_with(" while i ")
-            && ["will you ", "can you ", "would you ", "could you "]
-                .iter()
-                .any(|lead| request.contains(lead))
+            && request.split_whitespace().any(|w| w == "you")
+            && !super::division::past_question(draft, &scene.speaker)
             && !["could you see ", "could you hear ", "do you remember "]
                 .iter()
                 .any(|lead| request.contains(lead))

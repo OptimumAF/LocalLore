@@ -279,9 +279,39 @@ fn quoted_part(text: &str, span: Option<&str>) -> Result<String, Error> {
         .map(str::to_owned)
         .ok_or(Error::Rule)
 }
+impl Engine {
+    /// A short role can stand alone when its full boundaries and both
+    /// participants are explicit. Don't accept fragments of a longer job.
+    pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
+        let input = original.trim().strip_suffix('?')?.trim_end();
+        let lower = input.to_ascii_lowercase();
+        let prefix = ["how about you ", "can you ", "could you ", "would you ", "will you "]
+            .into_iter().find(|p| lower.starts_with(p))?;
+        let split = lower.find(" while i ")?;
+        let helper = input.get(prefix.len()..split)?.trim();
+        let player = input.get(split + " while i ".len()..)?.trim();
+        let short = |role: &str| role.chars().count() >= 3 && role.chars().all(char::is_alphabetic);
+        if (!short(helper) && !short(player))
+            || [helper, player].iter().any(|role| !short(role) && role.split_whitespace().count() < 2)
+            || lower.matches(" while i ").count() != 1 || lower.contains("n't") || lower.contains("n’t") || lower.contains(['.', ';', '?', '!', '\n', '"', '“', '”'])
+            || words(input).any(|word| matches!(word.as_str(),
+                "not" | "never" | "unless" | "if" | "was" | "did" | "were" | "had" | "instead" | "without"))
+        {
+            return None;
+        }
+        Some((helper, player))
+    }
+}
+
 // A model may copy a sentence after the quoted responsibility. Retain the
 // contiguous job clause alone; an unrelated question remains in the player turn.
 fn task_span(original: &str, proposed: Option<&str>, player: bool) -> Result<String, Error> {
+    if let Some((helper, actor)) = Engine::short_work_roles(original) {
+        let role = if player { actor } else { helper };
+        if !role.contains(char::is_whitespace) && proposed.is_some_and(|s| role.eq_ignore_ascii_case(s)) {
+            return Ok(role.to_owned());
+        }
+    }
     let quoted = quoted_part(original, proposed)?;
     let task = quoted
         .split(['.', '!', '?', ';', '\n'])

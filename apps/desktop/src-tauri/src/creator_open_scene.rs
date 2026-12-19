@@ -1923,6 +1923,10 @@ pub(super) fn assess_attempt(
             return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
     }
+    if let Some(line) = super::spoken_question::unverified_count(scene, draft, question, &mut generate) {
+        let wire = json!({"act":Act::Respond,"original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
+    }
     let stance = if tentative {
         "Discuss the possibility only. They haven't performed it."
     } else {

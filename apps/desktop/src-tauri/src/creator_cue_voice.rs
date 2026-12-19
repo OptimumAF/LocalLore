@@ -663,6 +663,9 @@ pub(super) fn respond(
     {
         if matches!(cue.reply, CueReply::React) {
             if let Some((_, question)) = draft.trim().rsplit_once(['.', '!', ';', '\n']) {
+                if let Some(line) = super::spoken_question::unverified_count(scene, draft, question, &mut generate) {
+                    return Some(respond(&line));
+                }
                 if let Some(line) = super::open_scene::recommend(scene, draft, question, &mut generate) {
                     return Some(respond(format!("{stage} {line}").trim()));
                 }

@@ -463,10 +463,10 @@ pub(super) fn follow_through(
         && !draft.trim().trim_end_matches('?').contains(['?', '.', ';', '!', '\n'])
     {
         let relation = ask_model(
-            format!("You were asked {}. The visitor now says {}. Classify ONLY the new question. revision = proposes another way to do this job or offers options for your role. original = invites you to answer the same request without proposing changes. unrelated = new topic, a fact, or another job.", json!(role.answer), json!(draft)),
-            "intent", &["revision", "original", "unrelated"], 16, &mut generate,
+            format!("Which question does this resemble? {} options = offers a method or asks for a preference between options; floor = asks you for your opinion of a previous proposal; information = asks what you know or see.", json!(draft)),
+            "intent", &["options", "floor", "information"], 16, &mut generate,
         );
-        if relation.as_deref() == Some("unrelated") {
+        if relation.as_deref() == Some("information") && !responding_to_offer(scene, draft) {
             // Scope only this prediction. A short invitation with no strong
             // subject words otherwise matches *every* later question. Leave
             // the witnessed request open in the campaign for a return to it.
@@ -474,7 +474,7 @@ pub(super) fn follow_through(
             scene.carried_job = false;
             return None;
         }
-        if relation.as_deref() == Some("revision") {
+        if relation.as_deref() == Some("options") {
             for instruction in ["Pick one option and say why.", "Name the option you like best in your own words."] {
                 let prompt = format!("You are {} at {}. Your concerns: {}. You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. {instruction} You can disagree. No promises, past actions or stage directions.", scene.speaker, scene.here, scene.disposition, json!(role.answer), json!(draft));
                 let Some(line) = utter(prompt, &mut generate) else { continue; };
@@ -491,6 +491,10 @@ pub(super) fn follow_through(
                     return Some((text, label));
                 }
             }
+            // Never turn rejected wording for a revision into consent to the old terms.
+            scene.division = None;
+            scene.carried_job = false;
+            return None;
         }
     }
     if role.step == "choose" && role.speaker != scene.speaker && !role.answer.is_empty()

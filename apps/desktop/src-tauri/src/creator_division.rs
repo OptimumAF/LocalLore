@@ -479,6 +479,22 @@ pub(super) fn follow_through(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
+    if let Some((source, observer)) = &scene.received_motion_source {
+        let intent = ask_model(
+            format!("Classify the question {}. Report means asking what someone told you about the visitor's gesture. Sound means asking about hearing the sound of something. Other means a new request or different subject.", json!(draft)),
+            "intent", &["report", "sound", "other"], 16, &mut generate,
+        );
+        if intent.as_deref() == Some("report") {
+            // Use the existing recall operation, including its original
+            // audience and gesture checks. A stale match must not substitute
+            // another testimony for the source found in this turn.
+            let text = format!("Recall a received account: {observer} — {draft}");
+            let label = "Ask where the account came from";
+            if check(&text, label, "Listener recalls the account", Some(*source)) {
+                return Some((text, label));
+            }
+        }
+    }
     let role = scene.division.as_ref()?;
     // An alternative offered to the person who actually heard the invitation
     // continues this exchange. Generic preference Q&A would lose its source.
@@ -544,7 +560,14 @@ pub(super) fn follow_through(
                 format!("Someone asks you {}. You heard {name} say {}. Choose account if asked to report their response or decision. Choose other for an unrelated subject, a new request or an action.",json!(draft),json!(role.answer)),
                 "intent", &["account","other"], 16, &mut generate,
             );
-            if intent.as_deref() == Some("account") {
+            // Verbatim content can identify a preference even when
+            // the model understands "account" as a request for a summary.
+            let said = named_parties::tokens(&role.answer);
+            let quotes_choice = words.windows(3).any(|phrase| {
+                phrase.iter().any(|word| word.len() >= 4)
+                    && said.windows(3).any(|known| known == phrase)
+            });
+            if intent.as_deref() == Some("account") || quotes_choice {
                 // The name and quotation are part of the evidence. A
                 // generated introduction could itself change their meaning.
                 let line = format!("{} said, “{}”", role.speaker, role.answer);

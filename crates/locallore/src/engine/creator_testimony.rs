@@ -15,6 +15,40 @@ pub struct Testimony {
     pub reaction: String,
 }
 
+impl Engine {
+    /// Find the other speaker behind a received movement. The listener's
+    /// presence in the scene alone does not establish receipt.
+    pub(crate) fn received_motion_source(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String)> {
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', '!', ';', '\n'])
+            || !words(question).any(|w| matches!(w.as_str(), "hear" | "heard"))
+            || !words(question).any(|w| w == "my")
+        {
+            return None;
+        }
+        let recipe = CreatorRecipe::for_seed(&self.seed);
+        self.receipts().iter().rev().flat_map(|r| r.events().iter().rev()).find_map(|event| {
+            if !event.witnesses().contains(speaker) || !audience.is_subset(event.witnesses()) {
+                return None;
+            }
+            let Effect::CreatorDialogue(effect) = event.outcome() else { return None; };
+            effect.gameplay.iter().rev().find_map(|entry| {
+                let report = entry.testimony.as_ref()?;
+                if report.observer == speaker || !report.listeners.iter().any(|id| id == speaker)
+                    || !report.evidence.starts_with("I saw that ")
+                    || demonstration::relevant_account(draft, &report.evidence, recipe) != Some(true)
+                {
+                    return None;
+                }
+                let observer = &self.state.actors.get(&report.observer)?.name;
+                Some((entry.source, observer.clone()))
+            })
+        })
+    }
+}
+
 fn topic_words(text: &str) -> Vec<String> {
     words(text)
         .filter(|w| {

@@ -1082,6 +1082,52 @@ pub(super) fn discuss_reported_plan(
 
 // Asking to talk, even with a following preference, does not perform an
 // observation. Leave actions and less explicit wording to ordinary planning.
+/// Keep an exploratory question in speech. No prop, goal, permission
+/// or undertaking may be attached to the model's answer here.
+pub(super) fn discuss_terms(
+    scene: &WayfindingScene,
+    draft: &str,
+    initial: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['.', '?', '!', ';', '\n']) {
+        return None;
+    }
+    let prior = if initial {
+        let lower = question.to_lowercase();
+        if !lower.split_whitespace().any(|word| word == "if") {
+            return None;
+        }
+        String::new()
+    } else {
+        // Both halves must have been heard by everyone present.
+        let proposal = scene.shared_cue_context.first()?;
+        let reply = scene.shared_previous_reply.as_ref()?;
+        if !scene.previous_consultation || question.split_whitespace().count() > 12 {
+            return None;
+        }
+        format!("They asked {} and you answered {}. Use this only if relevant.",json!(proposal),json!(reply))
+    };
+    let mut prompt = format!(
+        "You are {}. {} {} A visitor asks you {}. Answer their question with your opinion about the arrangement. Say who you would trust with which part, raise a concern or suggest different terms. Nobody has agreed or acted. Speak for yourself only in one brief first-person line.",
+        scene.speaker, scene.own_persona, prior, json!(draft));
+    for _ in 0..2 {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt: prompt.clone(), max_tokens: 94,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string"}},
+                "required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        if let Some(line) = spoken_line(&raw, draft, scene)
+            .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!']))
+        {
+            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+        }
+        prompt = format!("Write the first-person dialogue of {} alone. {prior} Player says {}. Answer with your own view or counteroffer. What would you be willing to try? No repetition or narration.",scene.speaker,json!(draft));
+    }
+    None
+}
+
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_ascii_lowercase();
     let Some(question) = text.strip_suffix('?') else {

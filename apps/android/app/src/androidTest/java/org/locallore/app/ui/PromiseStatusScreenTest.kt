@@ -149,6 +149,10 @@ class PromiseStatusScreenTest {
         status(StoryRecordPromiseFilter.OPEN).performClick()
         loaded(h.model) { it.promiseFilter == StoryRecordPromiseFilter.OPEN }
         assertEquals(B.story, h.gateway.reads.last().context.story.story)
+        status(StoryRecordPromiseFilter.FULFILLED).performClick()
+        loaded(h.model) { it.promiseFilter == StoryRecordPromiseFilter.FULFILLED }
+        status(StoryRecordPromiseFilter.FULFILLED).assertIsSelected()
+        assertEquals(StoryRecordPromiseStatus.FULFILLED, h.model.storyRecord.value.entries.single().promiseStatus)
         status(StoryRecordPromiseFilter.ALL).performClick()
         loaded(h.model) { it.promiseFilter == StoryRecordPromiseFilter.ALL }
         assertEquals("", h.gateway.reads.last().search)
@@ -197,7 +201,7 @@ class PromiseStatusScreenTest {
             val status = when (query.promiseFilter) {
                 StoryRecordPromiseFilter.OPEN -> StoryRecordPromiseStatus.OPEN
                 StoryRecordPromiseFilter.OVERDUE -> StoryRecordPromiseStatus.OVERDUE
-                StoryRecordPromiseFilter.ALL -> StoryRecordPromiseStatus.FULFILLED
+                StoryRecordPromiseFilter.ALL, StoryRecordPromiseFilter.FULFILLED -> StoryRecordPromiseStatus.FULFILLED
             }
             val firstOpen = query.promiseFilter == StoryRecordPromiseFilter.OPEN && query.cursor == null
             val count = if (firstOpen) 8 else 1

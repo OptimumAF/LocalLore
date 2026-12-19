@@ -36,6 +36,7 @@ enum class StoryRecordPromiseFilter(val label: String, val status: StoryRecordPr
     ALL("All", null),
     OPEN("Open", StoryRecordPromiseStatus.OPEN),
     OVERDUE("Overdue", StoryRecordPromiseStatus.OVERDUE),
+    FULFILLED("Fulfilled", StoryRecordPromiseStatus.FULFILLED),
 }
 
 /** Existing native player-visible record types; observations are not current world truth. */

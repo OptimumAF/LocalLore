@@ -103,6 +103,12 @@ internal fun StoryEventDetail(
                         Text("Turn · ${event.turn}", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(entry.text, style = MaterialTheme.typography.bodyMedium)
+                    entry.attendance?.let { people ->
+                        Text("Involved · ${people.participants}", style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("story-event-participants"))
+                        Text("Witnessed by · ${people.witnesses}", style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("story-event-witnesses"))
+                    }
                     Text(
                         if (entry.sources.isEmpty()) "Source · none recorded"
                         else "Sources · ${entry.sources.joinToString(" · ")}",

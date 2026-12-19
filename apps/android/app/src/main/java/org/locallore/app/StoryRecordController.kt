@@ -288,7 +288,7 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
             if (query.version == 1) check(event.originalScope == null && entry.eventSources == listOf(event.sequence))
             else check(event.originalScope != null &&
                 entry.scopedEventSources == listOf(StoryRecordScopedEvent(event.originalScope, event.sequence)))
-        } else check(entry.event == null)
+        } else check(entry.event == null && entry.attendance == null)
     }
 }
 

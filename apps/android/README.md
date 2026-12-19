@@ -730,6 +730,9 @@ already executing may finish on their IO worker after dismissal; their results a
 
 Use **Open event #N** on a visible record to read its eligible accepted event at the
 same story/head. Event story time and the frozen accepted head have separate labels.
+**Involved** lists the participant IDs. **Witnessed by** lists only the witnesses
+on that event, with your own ID marked **(you)**. A return can involve a lender
+without them seeing the later ledger update. Check each source separately.
 **Back to records** or platform Back restores the same section, search and page;
 **Close** dismisses the whole record. Seed and withheld sources have no event link.
 Opening the source of a statement or belief shows its recorded origin, without

@@ -216,6 +216,15 @@ impl Session {
                 .await
                 .map_err(|_| "EvaluationInternal".to_owned())?
             }
+            "memory_maintenance_start" => {
+                crate::memory_maintenance_commands::start_for_session(
+                    l,
+                    w,
+                    &self.archive,
+                    arg!("request"),
+                )
+                .await
+            }
             "author_context" => w.author_context_value(self.epoch).await,
             "author_prepare_start" => response(
                 author_ipc::author_prepare_start_for_player(l, w, &self.archive, arg!("request"))

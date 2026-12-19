@@ -2113,7 +2113,7 @@ pub(super) fn immediate_feedback(
     let (act, question) = draft.trim().split_once(". ")?;
     let question = question.trim();
     let lower = question.strip_suffix('?')?.to_lowercase();
-    let verb = lower.strip_prefix("can you ").or_else(|| lower.strip_prefix("could you "))?;
+    lower.strip_prefix("can you ").or_else(|| lower.strip_prefix("could you "))?;
     let actor = act.split_whitespace().take(2).any(|word| word.eq_ignore_ascii_case("i"));
     if !actor || act.contains(['?', '!', ';', '"', '“', '”']) || lower.contains(['.', '?', '!', ';', '"'])
         || lower.split_whitespace().any(|w| matches!(w, "while" | "and" | "when" | "if" | "tomorrow"))
@@ -2134,24 +2134,42 @@ pub(super) fn immediate_feedback(
         schema: Some(json!({"type":"object","properties":{"meaning":{"type":"string","maxLength":123},"kind":{"enum":["task","observation"]}},"required":["meaning","kind"],"additionalProperties":false})),
     }).ok()?;
     let sense: Value = serde_json::from_str(&decision).ok()?;
-    if sense["kind"] != "observation" && !verb.starts_with("see where ") {
-        return None;
-    }
-    let prompt = format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence.");
-    let raw = generate(Generation {
-        role: Role::Narrator, prompt, max_tokens: 94,
-        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":200}},"required":["text"],"additionalProperties":false})),
-    }).ok()?;
-    let line = spoken_reply(&raw, draft, &scene.speaker)?;
-    let wording = line.to_lowercase();
-    if !wording.starts_with("i ") || wording.contains(" my ") || wording.contains(" will ")
-        || !act.split(|c: char| !c.is_alphabetic()).any(|word| word.len() > 3 && wording.contains(&word.to_lowercase()))
-        || names_another_place(scene, draft, &line)
+    let meaning = sense["meaning"].as_str()?.to_lowercase();
+    if sense["kind"] != "observation"
+        && !meaning.split(|c: char| !c.is_alphabetic()).any(|w| matches!(w,
+            "seen" | "visible" | "detected" | "audible" | "perceive" | "heard"))
     {
         return None;
     }
-    let wire = json!({"act":"respond","original":draft,"line":line});
-    Some(format!("Open scene: {wire}"))
+    let cue = scene.expressive_cue.as_ref().filter(|cue|
+        cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
+    let prompts = [
+        format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence."),
+        format!("You are {}. Your friend says {}. They are doing the action, you are only watching. Tell them what you can notice about their movement, in one short sentence. Begin with I.", scene.speaker, json!(draft))
+    ];
+    for prompt in prompts {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 94,
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":200}},"required":["text"],"additionalProperties":false})),
+        }).ok()?;
+        // An answer can share the subject of the demonstration and the
+        // question without copying the visitor's side of the dialogue.
+        let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
+        let wording = line.to_lowercase();
+        if !wording.starts_with("i ") || wording.contains(" my ") || wording.contains(" will ")
+            || !act.split(|c: char| !c.is_alphabetic()).any(|word| word.len() > 3 && wording.contains(&word.to_lowercase()))
+            || names_another_place(scene, draft, &line)
+        {
+            continue;
+        }
+        let wire = if let Some(cue) = cue {
+            json!({"act":"respond","rehearsal":true,"interrupted":true,"expressive_cue":cue.motion,"original":draft,"line":line})
+        } else {
+            json!({"act":"respond","original":draft,"line":line})
+        };
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
 }
 
 pub(super) fn respond_to_motion(

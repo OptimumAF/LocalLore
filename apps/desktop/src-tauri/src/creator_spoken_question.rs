@@ -2386,6 +2386,7 @@ pub(super) fn check_perception(
         let referent = subject.last()?;
         let known = scene.evidence.first()?;
         let prompts = [
+            format!("Your friend asks: {query} They show you a movement: {motion}. Suggest how to test that exact movement without telling {group} what to expect. Include a detail of the action. Begin with We could ask {group} to."),
             format!("Scene: {known} {draft} How might you ask {group} to help? One sentence. Begin with We could ask {group} to."),
             format!("Read this question: {query} Suggest a practical way to find out. Start with Let’s ask {group} to. Respond in 12 words."),
             format!("Your friend asks: {query} Suggest a test. Ask {group} what they notice without giving the answer away. One short sentence."),

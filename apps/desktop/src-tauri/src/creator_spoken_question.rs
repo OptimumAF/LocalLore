@@ -2102,6 +2102,88 @@ pub(super) fn answer_demonstration(
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }
 
+/// Distinguish immediate sensory feedback from a request to take on
+/// work. The report is speech. Only the usual action validator can add
+/// a gesture, a job, or a finding to the receipt.
+pub(super) fn immediate_feedback(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (act, question) = draft.trim().split_once(". ")?;
+    let question = question.trim();
+    let lower = question.strip_suffix('?')?.to_lowercase();
+    lower.strip_prefix("can you ").or_else(|| lower.strip_prefix("could you "))?;
+    let actor = act.split_whitespace().take(2).any(|word| word.eq_ignore_ascii_case("i"));
+    if !actor || act.contains(['?', '!', ';', '"', '“', '”']) || lower.contains(['.', '?', '!', ';', '"'])
+        || lower.split_whitespace().any(|w| matches!(w, "while" | "and" | "when" | "if" | "tomorrow"))
+        || !scene.perception_limits.is_empty()
+        || scene.surface_contact.is_some()
+    {
+        return None;
+    }
+    let literal = locallore::engine::Engine::visible_player_action(draft).is_some();
+    let action = act.to_lowercase().replace('’', "'");
+    let withheld = action.split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "never" | "refuse" | "cannot"));
+    if !literal && action.split_whitespace().any(|w| matches!(w,
+        "if" | "could" | "might" | "would" | "will" | "promise" | "pretend" | "locked"))
+    {
+        return None;
+    }
+    let prompt = format!("Explain the meaning of the question \"{question}\" in a few words. Is it requesting an action (task) or asking what is detectable right now (observation)?");
+    let decision = generate(Generation {
+        role: Role::Director, prompt, max_tokens: 67,
+        schema: Some(json!({"type":"object","properties":{"meaning":{"type":"string","maxLength":123},"kind":{"enum":["task","observation"]}},"required":["meaning","kind"],"additionalProperties":false})),
+    }).ok()?;
+    let sense: Value = serde_json::from_str(&decision).ok()?;
+    let meaning = sense["meaning"].as_str()?.to_lowercase();
+    if sense["kind"] != "observation"
+        && !meaning.split(|c: char| !c.is_alphabetic()).any(|w| matches!(w,
+            "seen" | "visible" | "detected" | "audible" | "perceive" | "heard"))
+    {
+        return None;
+    }
+    // A declined demonstration supplies neither a gesture nor an observation.
+    let cue = scene.expressive_cue.as_ref().filter(|cue| !withheld &&
+        cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
+    let prompts = if withheld {
+        [
+            format!("The speaker did NOT perform the action. Explain that lack of evidence in one short sentence. They said: {} Answer as the person watching. Start with I can't.", json!(draft)),
+            format!("Someone asks: {question} You cannot. Explain in eight words why you are unsure."),
+        ]
+    } else { [
+        format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence."),
+        format!("You are {}. Your friend says {}. They are doing the action, you are only watching. Tell them what you can notice about their movement, in one short sentence. Begin with I.", scene.speaker, json!(draft))
+    ] };
+    for prompt in prompts {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 94,
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":200}},"required":["text"],"additionalProperties":false})),
+        }).ok()?;
+        // An answer can share the subject of the demonstration and the
+        // question without copying the visitor's side of the dialogue.
+        let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
+        let wording = line.to_lowercase();
+        let subject = if withheld { question } else { act };
+        if withheld && !wording.replace('’', "'").split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "cannot" | "unsure")) {
+            continue;
+        }
+        if !wording.starts_with("i ") || wording.contains(" my ") || wording.contains(" will ")
+            || !subject.split(|c: char| !c.is_alphabetic()).any(|word| word.len() > 3 && wording.contains(&word.to_lowercase()))
+            || names_another_place(scene, draft, &line)
+        {
+            continue;
+        }
+        let wire = if let Some(cue) = cue {
+            json!({"act":"respond","rehearsal":true,"interrupted":true,"expressive_cue":cue.motion,"original":draft,"line":line})
+        } else {
+            json!({"act":"respond","original":draft,"line":line})
+        };
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
+}
+
 pub(super) fn respond_to_motion(
     scene: &WayfindingScene,
     draft: &str,

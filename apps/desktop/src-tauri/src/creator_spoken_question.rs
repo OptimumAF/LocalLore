@@ -22,7 +22,9 @@ pub(super) fn own_statement(
 ) -> Option<(String, &'static str)> {
     // Selecting one old line as the entire answer to several questions
     // can silently drop a decision, permission check or second subject.
+    // A possible assignment is not a question of historical identity.
     if scene.own_scene_statements.is_empty()
+        || draft.split_whitespace().any(|w| matches!(w.to_ascii_lowercase().as_str(), "would" | "should"))
         || !draft.trim_end().ends_with('?')
         || draft.matches('?').count() > 1
     {

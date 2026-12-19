@@ -265,6 +265,37 @@ pub(crate) async fn creator_turn_voice_for_player(
             };
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
+            if let Some(observer) = &context.indirect_observer {
+                let request = Generation {
+                    role: Role::Narrator, max_tokens: 75,
+                    schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
+                    prompt: format!("Reply to {} in your own words. Your firsthand perspective: I missed the gesture. I heard about it from {}. In one short line say I and name the source. No new facts.",
+                        json!(context.player_words()), observer),
+                };
+                let raw = match attempt.generate(request) {
+                    Ok(raw) => raw, Err(reason) => return fallback(reason),
+                };
+                if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                    return fallback(Fallback::Stale);
+                }
+                let Some(text) = spoken_question::spoken_reply(&raw, context.player_words(), context.speaker())
+                    .and_then(|line| {
+                        // Stop at the attribution. A model may keep going and
+                        // assign a motive to a movement the listener missed.
+                        let first = observer.split_whitespace().next()?;
+                        let end = line.find(first)?;
+                        let last = line[end..].find(['.', '!', '?'])?;
+                        let reply = &line[..=end+last];
+                        let plain = reply.to_lowercase().replace('’', "'");
+                        let missed = ["i didn't see", "i did not see", "i missed", "i didn't witness", "i wasn't there", "i only heard"]
+                            .iter().any(|term| plain.contains(term));
+                        (missed && (plain.contains("heard") || plain.contains("told me"))
+                            && !["i saw", "i witnessed", "we saw", "i told", "you told", "?", "you didn't"].iter().any(|term| plain.contains(term))
+                            && context.ungrounded_prop(reply).is_none()).then(|| reply.to_owned())
+                    }) else { return fallback(Fallback::WordingRejected); };
+                return CreatorVoice::LocalModel {text,model_profile:profile,
+                    presentation:None,suggested_lead:None,witnessed_event:Some(*source)};
+            }
             if let Some(next) = spoken_question::question_after_recall(context.player_words()) {
                 // Visibility of a private cue isn't evidence that the room was empty.
                 if matches!(next.to_ascii_lowercase().as_str(),

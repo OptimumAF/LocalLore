@@ -366,12 +366,14 @@ export function librarySessions(
         names,
         recent,
         continuation,
+        importedEpisodes = new Map<string, string>(),
     }: {
         catalogs: ReadonlyMap<string, TimelineCatalog>;
         previews: ReadonlyMap<string, SessionPreview>;
         names: ReadonlyMap<string, string>;
         recent: readonly string[];
         continuation: SavedScope | null;
+        importedEpisodes?: ReadonlyMap<string, string>;
     },
 ) {
     const order = new Map(recent.map((key, index) => [key, index]));
@@ -395,6 +397,8 @@ export function librarySessions(
                 item.save.alternate ||
                 position(item) < recent.length,
         );
+    const preferred = new Map<string, string>();
+    const pendingHints = new Set(importedEpisodes.keys());
     for (const title of titles) {
         const remembered = recent.flatMap(
             (key) => authoredRecentBranch(key, title) ?? [],
@@ -410,6 +414,19 @@ export function librarySessions(
                       revision: 0,
                   }),
               );
+        // The imported marker is a fallback for this adventure only. The
+        // catalog must confirm a live branch, and later actual play wins.
+        const hint = importedEpisodes.get(title.scope.story);
+        if (catalog) {
+            pendingHints.delete(title.scope.story);
+            if (
+                hint &&
+                branches.some(({ scope }) => scope.branch === hint) &&
+                !branches.some(({ scope }) => remembered.includes(scope.branch))
+            ) {
+                preferred.set(title.scope.story, hint);
+            }
+        }
         for (const row of branches) {
             const { scope } = row;
             const key = scopeKey(scope);
@@ -428,6 +445,7 @@ export function librarySessions(
                 !revision &&
                 !name &&
                 !remembered.includes(scope.branch) &&
+                preferred.get(title.scope.story) !== scope.branch &&
                 !title.id.startsWith("cast-")
             )
                 continue;
@@ -447,7 +465,26 @@ export function librarySessions(
             Number(right.recentKey === continuationKey) -
                 Number(left.recentKey === continuationKey),
     );
-    return { items, latest: items[0] };
+    // Keep the story in its existing Library position and move only the
+    // validated imported episode ahead of its own siblings.
+    for (const [story, branch] of preferred) {
+        const first = items.findIndex(
+            (item) => item.title?.scope.story === story,
+        );
+        const selected = items.findIndex((item) =>
+            item.title && item.title.scope.story === story && item.branch === branch,
+        );
+        if (first >= 0 && selected > first) {
+            [items[first], items[selected]] = [items[selected], items[first]];
+        }
+    }
+    // Before catalog/title recovery, keep named episodes available but avoid
+    // offering an unverified original branch as the imported Continue target.
+    const latest = items.find((item) =>
+        position(item) < recent.length ||
+        !pendingHints.has(item.title ? item.title.scope.story : item.save.scope.story),
+    );
+    return { items, latest };
 }
 
 export function defaultTimelineName({

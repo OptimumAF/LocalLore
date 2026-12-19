@@ -238,6 +238,29 @@ pub(super) fn revises_offered_role(scene: &WayfindingScene, draft: &str) -> bool
     }) && sequential_roles(draft).is_some()
 }
 
+// In a conditional offer the second person may be the beneficiary,
+// with no work of their own. Interpret that clause independently before
+// turning the two verbatim spans into a binding assignment.
+fn condition_only(
+    draft: &str,
+    helper: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> bool {
+    let lower = draft.to_ascii_lowercase();
+    let Some((_, condition)) = lower.rsplit_once(" if you ") else { return false };
+    if !condition.starts_with(&helper.to_ascii_lowercase()) {
+        return false;
+    }
+    let schema = json!({"type":"object","additionalProperties":false,
+        "properties":{"description":{"type":"string","maxLength":68},"kind":{"enum":["condition","action"]}},
+        "required":["description","kind"]});
+    let prompt = format!("Explain in plain English what this describes and why: {} Identify the verb and its tense, then label this phrase action for a voluntary action or condition for a state of mind, preference, need, circumstance or past event.",json!(format!("If you {helper}.")));
+    let classification = generate(Generation {
+        role: Role::Director, prompt, schema: Some(schema), max_tokens: 49,
+    }).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    !classification.is_some_and(|v| v["kind"] == "action")
+}
+
 fn terms(
     draft: &str,
     speaker: &str,
@@ -2673,6 +2696,21 @@ fn interpret_plan(
         } else {
             terms(draft, &scene.speaker, &mut generate)
         };
+    if let Some((helper, _, _)) = proposal.as_ref() {
+        if !sequential && condition_only(plan, helper, &mut generate) {
+            let prompt = format!("You are {}. {} Your friend offers: {}. Tell them whether that would help you and why. Speak directly in one short sentence. They haven't done it yet, and you haven't taken on any work.", scene.speaker,scene.own_persona,json!(draft));
+            let line = utter(prompt, &mut generate)
+                .filter(|s| !spoken_question::echoes_player(draft, s)
+                    && scene.unsupported_object(draft, s).is_none())?;
+            let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+            let label = "Respond to the offer";
+            return (preview(&text, label).as_deref() == Some("Scene conversation"))
+                .then(|| CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+        }
+    }
     let mut next = if sequential {
         "negotiate".to_owned()
     } else if accepts_terms {

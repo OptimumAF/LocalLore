@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EvaluationController } from "./evaluation-controller";
 import type { EvaluationCheck, EvaluationTurn } from "./evaluation-model";
 const json = (value: unknown) => JSON.stringify(value, null, 2);
@@ -71,15 +71,25 @@ export function EvaluationEvidencePanel({
         turn = selected?.turns.find((entry) => entry.id === s.curatedTurn);
     const [lane, setLane] = useState<"scripted" | "native">("scripted"),
         [consent, setConsent] = useState(false);
+    const focusCheck = useRef<EvaluationCheck | null>(null);
     useEffect(() => setConsent(false), [context, lane, status?.run_id]);
     const privateLens = context.endsWith("|omniscient"),
         busy = s.busy || s.curatedBusy;
     const passed = selected?.checks.filter((check) => check.status === "passed") ?? [];
     const attention = selected?.checks.filter((check) => check.status !== "passed") ?? [];
     const renderCheck = (check: EvaluationCheck) => (
-        <li key={check.id}>
+        <li
+            key={check.id}
+            tabIndex={-1}
+            ref={(row) => {
+                if (row && focusCheck.current === check) {
+                    focusCheck.current = null;
+                    row.focus();
+                }
+            }}
+        >
             <button
-                disabled={busy || !check.turn}
+                disabled={busy || !selected?.turns.some((t) => t.id === check.turn)}
                 onClick={() => check.turn && c.curatedSelectTurn(check.turn)}
             >
                 {check.id}: {check.status}
@@ -97,6 +107,19 @@ export function EvaluationEvidencePanel({
                 Inspection never grants generation knowledge.
             </p>
         );
+    // A single refused turn may fail multiple assertions. Only count checks
+    // actually present in this checkpoint, including partial retained runs.
+    const totals = { passed: 0, failed: 0, unsupported: 0 };
+    const failures = new Map<string, { count: number; caseId: string; first: EvaluationCheck }>();
+    for (const row of report?.cases ?? []) {
+        for (const check of row.checks) {
+            totals[check.status]++;
+            if (check.status !== "failed") continue;
+            const group = failures.get(check.stage);
+            if (group) group.count++;
+            else failures.set(check.stage, { count: 1, caseId: row.id, first: check });
+        }
+    }
     return (
         <section
             className="curated-evaluation"
@@ -303,6 +326,32 @@ export function EvaluationEvidencePanel({
             )}
             {report && (
                 <>
+                    <p>
+                        Recorded checks · {totals.passed} passed · {totals.failed} failed ·{" "}
+                        {totals.unsupported} unsupported
+                    </p>
+                    {failures.size > 0 && (
+                        <>
+                            <p>One turn can fail several checks. Review the first failure in each stage.</p>
+                            <ul aria-label="Failed checks by stage">
+                                {[...failures].map(([stage, group]) => (
+                                    <li key={stage}>
+                                        <button
+                                            disabled={busy}
+                                            onClick={() => {
+                                                focusCheck.current = group.first;
+                                                c.curatedSelectCase(group.caseId);
+                                                if (group.first.turn) c.curatedSelectTurn(group.first.turn);
+                                            }}
+                                        >
+                                            First {stage.replaceAll("_", " ")} failure · {group.caseId}
+                                        </button>{" "}
+                                        {group.count} failed
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
                     <table>
                         <caption>Curated case results</caption>
                         <thead>

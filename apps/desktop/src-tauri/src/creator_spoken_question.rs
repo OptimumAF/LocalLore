@@ -1877,7 +1877,7 @@ pub(super) fn answer_hypothetical(
         {
             // Discussion has no work proposal on the wire. Keep the roles
             // visible without assuming a commitment or the trial's result.
-            let prompt = format!("I {player}, you {helper}. If we did this, how could we tell if our results match? Give one short suggestion in first person.");
+            let prompt = format!("Imagine I {player} while you {helper}. What could we figure out together? Start with We could. One short sentence.");
             if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
                 .filter(|s| {
                     let terms = super::named_parties::tokens(s);

@@ -933,6 +933,37 @@ impl Engine {
         action.get(start..end).unwrap_or(action).trim()
     }
 
+    /// Switch perspective only within a direct, unquoted assignment. Keep
+    /// the source clause unchanged in the record and in the engine preview.
+    pub fn reciprocal_task(task: &str) -> Option<String> {
+        let mut changed = false;
+        let mut terms = Vec::new();
+        for token in task.trim_end_matches(['.', '!', '?']).split_whitespace() {
+            if !token.chars().all(|c| c.is_alphabetic() || c == '-') {
+                return None;
+            }
+            let replacement = match token.to_ascii_lowercase().as_str() {
+                "me" => "you",
+                "my" => "your",
+                "mine" => "yours",
+                "your" => "my",
+                "yours" => "mine",
+                "you" | "i" | "we" | "our" | "say" | "quote" => return None,
+                _ => token,
+            };
+            changed |= token != replacement;
+            terms.push(replacement);
+        }
+        changed.then(|| terms.join(" "))
+    }
+
+    /// Check the object and receiver after shifting the player's words
+    /// into a direct reply. No third party may be substituted.
+    pub fn reciprocal_report(line: &str, task: &str) -> Option<bool> {
+        let shifted = Self::reciprocal_task(task)?;
+        Some(Self::completed_agreed_work(line, &shifted))
+    }
+
     /// The helper may read their own assigned clause back as a commitment.
     /// Keep unresolved pronouns in the quoted terms instead of changing owners.
     pub fn work_acceptance_lines(task: &str, helper: &str) -> [String; 2] {
@@ -6601,6 +6632,8 @@ pub(super) fn accept(
                         == Some(line)
         } else {
             exact_account || Engine::completed_agreed_work(line, task)
+                || recipe.vocative_work_tasks() && rec.recipient.is_none()
+                    && Engine::reciprocal_report(line, task) == Some(true)
         };
         let demonstrates_offer = recipe.proposed_signals()
             && !r.observation_prompt

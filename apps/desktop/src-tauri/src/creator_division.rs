@@ -77,37 +77,14 @@ fn own_offer(task: &str, speaker: &str) -> [String; 2] {
     Engine::work_acceptance_lines(task, speaker)
 }
 
-/// Switch perspective only within a direct, unquoted assignment. Keep
-/// the source clause unchanged in the record and in the engine preview.
-fn reciprocal_task(task: &str) -> Option<String> {
-    let mut changed = false;
-    let mut terms = Vec::new();
-    for token in task.trim_end_matches(['.', '!', '?']).split_whitespace() {
-        if !token.chars().all(|c| c.is_alphabetic() || c == '-') {
-            return None;
-        }
-        let replacement = match token.to_ascii_lowercase().as_str() {
-            "me" => "you",
-            "my" => "your",
-            "mine" => "yours",
-            "your" => "my",
-            "yours" => "mine",
-            "you" | "i" | "we" | "our" | "say" | "quote" => return None,
-            _ => token,
-        };
-        changed |= token != replacement;
-        terms.push(replacement);
-    }
-    changed.then(|| terms.join(" "))
-}
-
 fn voice_reciprocal(
     speaker: &str,
     task: &str,
     retry: usize,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let phrase = reciprocal_task(task)?;
+    let phrase = Engine::reciprocal_task(task)?;
+    let speaker = speaker.split_whitespace().next()?;
     let prompt = if retry == 0 {
         format!("You are {speaker}. Write a line of dialogue where you agree to help. Use the exact phrase {} after \"I will\" or \"I'll\". One short sentence in your own voice.",json!(phrase))
     } else {
@@ -2960,6 +2937,9 @@ fn interpret_plan(
         } else if next == "perform" {
             let role = checked_execution?;
             let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+            let perspective = role.recipient.is_none()
+                .then(|| Engine::reciprocal_task(task)).flatten();
+            let task = perspective.as_deref().unwrap_or(task);
             // In a short anaphoric task the model can copy an object
             // from a tense example instead of keeping the pronoun.
             // Supply only the witnessed job, and vary the repair prompt.
@@ -3001,7 +2981,7 @@ fn interpret_plan(
             answer_offer(retry > 0, speaker, &record?.answer, motive, &mut generate)
         } else if next == "accept" && retry < 2
             && proposal.as_ref().is_some_and(|(_, _, recipient)| recipient.is_none())
-            && reciprocal_task(own_task?).is_some()
+            && Engine::reciprocal_task(own_task?).is_some()
         {
             voice_reciprocal(speaker, own_task?, retry, &mut generate)
         } else if next == "accept" && sequential && retry == 0 {
@@ -3021,6 +3001,15 @@ fn interpret_plan(
         let Some(line) = line else {
             continue;
         };
+        if next == "perform" {
+            let role = checked_execution?;
+            let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+            // The engine must still reopen earlier literal account records.
+            // On a new reply insist on the verified speaker perspective.
+            if role.recipient.is_none() && Engine::reciprocal_report(&line, task) == Some(false) {
+                continue;
+            }
+        }
         if indirect && !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you")) {
             continue;
         }

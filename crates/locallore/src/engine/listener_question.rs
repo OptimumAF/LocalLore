@@ -186,20 +186,35 @@ impl Engine {
         let [event] = previous.events() else {
             return None;
         };
-        let Effect::Said(claim) = event.outcome() else {
-            return None;
-        };
         let player = &self.seed.player;
+        let direct = match event.outcome() {
+            Effect::Said(claim) => {
+                play.prompt_version == PROMPT_VERSION
+                    && directly_heard(claim, player, listener)
+                    && is_question(&claim.text)
+            }
+            // The recipient may have asked a new question, even though
+            // the player's action itself contained no question or speech.
+            Effect::Given {
+                from,
+                to,
+                quantity: 1,
+                ..
+            } => {
+                play.prompt_version == crate::play::recipient_reply::PROMPT_VERSION
+                    && from == player
+                    && to == listener
+            }
+            _ => false,
+        };
         let heard = |id| self.actor_event_eligible(id, self.scope(), self.revision(), event);
-        (event.scope() == self.scope()
+        (direct
+            && event.scope() == self.scope()
             && event.sequence() == self.revision()
-            && play.prompt_version == PROMPT_VERSION
             && play.narration.speaker == listener
             && !play.fallback
-            && directly_heard(claim, player, listener)
             && heard(listener)
             && heard(player)
-            && is_question(&claim.text)
             && is_question(previous.narration()))
         .then_some(previous.narration())
     }

@@ -1832,12 +1832,12 @@ pub(super) fn answer_hypothetical(
         // Answer the consequence, not the mere presence of a character or
         // object in the proposal. The checked result can only be speech.
         let question = question.trim();
-        let shared = named_parties::tokens(idea).iter().any(|s| s == "we");
-        let perspective = named_parties::tokens(question);
+        let shared = super::named_parties::tokens(idea).iter().any(|s| s == "we");
+        let perspective = super::named_parties::tokens(question);
         let first = if shared && perspective.iter().any(|s| s == "us" || s == "we") {
             format!("Speak to a friend. They ask {draft} Respect the roles: we = you and your friend. Give a short conditional answer. Don't promise anything.")
         } else if perspective.iter().any(|s| s == "me") {
-            format!("A friend asks: {draft} That alone would not confer any privileges. Explain why in a few words.")
+            format!("A friend asks: {draft} Answer thoughtfully in one short sentence. Don't make promises.")
         } else {
             format!("A friend asks: {draft} Answer yes, no, or maybe and explain why. Only a single spoken sentence. No special privileges.")
         };

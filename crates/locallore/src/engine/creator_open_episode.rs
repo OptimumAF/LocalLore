@@ -68,6 +68,7 @@ struct Proposed {
     personal_words: Option<PersonalWords>,
     #[serde(default)]
     own_suggestion: Option<u64>,
+    player_declaration: Option<u64>,
     report_source: Option<u64>,
     relayed_source: Option<u64>,
     original: String,
@@ -747,6 +748,50 @@ impl Engine {
         })
     }
 
+    /// Recall a declaration as the player's words, not proof that a
+    /// requested action happened. Search only the current branch and
+    /// require the entire present audience to have heard the statement.
+    pub(crate) fn player_declaration(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(u64, String)> {
+        let query = draft.trim().strip_suffix('?')?;
+        if query.contains(['?', '.', '!', ';', '\n']) || !audience.contains(speaker) {
+            return None;
+        }
+        let question = words(query).collect::<Vec<_>>();
+        let address = question.windows(3).find(|w| w[0] == "did" && matches!(w[1].as_str(), "i" | "we"))?;
+        let verb = address[2].as_str();
+        if !matches!(verb, "call" | "name" | "choose" | "pick" | "settle") {
+            return None;
+        }
+        for receipt in self.receipts().iter().rev().take(24) {
+            for event in receipt.events() {
+                let Effect::Said(said) = event.outcome() else { continue; };
+                if said.speaker != self.seed.player || !audience.is_subset(event.witnesses())
+                    || !audience.is_subset(&said.audience) || said.text.len() > 600
+                {
+                    continue;
+                }
+                let clause = said.text.split_inclusive(['.', '!', '?', ';', '\n']).next()?.trim();
+                if clause.ends_with('?') || clause.len() > 155 || clause.contains(['“', '”', '"']) {
+                    continue;
+                }
+                let parts = words(clause).collect::<Vec<_>>();
+                let Some(start) = parts.windows(2).position(|w| w == &address[1..]) else { continue; };
+                if start > 1 || parts.len() <= start + 2
+                    || parts.iter().any(|s| matches!(s.as_str(), "if" | "unless" | "not" | "whether"))
+                {
+                    continue;
+                }
+                return Some((said.source, clause.to_owned()));
+            }
+        }
+        None
+    }
+
     /// Find original replies to demonstrated ideas, before asking the
     /// director which (if any) the player is asking to hear again. Recheck
     /// both audiences on replay. A private suggestion cannot be quoted to
@@ -1082,7 +1127,7 @@ pub(in crate::engine) fn accept(
     if p.audience_play.is_some() {
         return participation::accept(engine, state, speaker, audience, text, source, recipe);
     }
-    if let Some(original_source) = p.own_suggestion {
+    if let Some(original_source) = p.own_suggestion.or(p.player_declaration) {
         if !recipe.own_suggestion_recall()
             || !audience.contains(speaker)
             || p.act != Act::Respond
@@ -1106,6 +1151,17 @@ pub(in crate::engine) fn accept(
             || !p.basis.is_empty()
         {
             return Err(Error::Rule);
+        }
+        if p.player_declaration.is_some() {
+            let (prior, words) = engine.player_declaration(speaker, audience, &p.original).ok_or(Error::Rule)?;
+            if p.own_suggestion.is_some() || prior != original_source || line != format!("“{words}”") {
+                return Err(Error::Rule);
+            }
+            let mut turn = GameplayTurn::recall(&p.original, recipe);
+            turn.social_reply = true;
+            turn.record(CreatorGameplayKind::Lead, "Player words recalled", line, source, Some(prior));
+            turn.reply = Some(line.to_owned());
+            return Ok(turn);
         }
         // A direct quotation carries no claim of acceptance or performance.
         // Only the exact sourced words can take this path.

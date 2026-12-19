@@ -959,6 +959,16 @@ pub(super) fn practical_advice(
         Advice::Coordination if player_step == Some(true) => speech_prompt(),
         Advice::Coordination if player_step.is_some() => player_step_prompt(),
         Advice::Coordination if alternative.is_some() => alternative_prompt(alternative?),
+        // Quoted questions in the opening can distract from the actual
+        // visitor. When they ask how to use what is in front of them,
+        // put the visible setup and their own request last.
+        Advice::Coordination if recent.is_empty() && placement_question.ends_with('?')
+            && placement_question.contains(" with ")
+            && setting.contains('“') &&
+            alternative_uses_local_detail(placement_question, setting) => {
+                let setup = setting.split('“').next()?;
+                format!("You are {}\n{setup} The visitor asks: {draft}\nWhat would you like to ask the person who knows best? Mention something specific you can see, in a single line.", scene.disposition)
+            }
         Advice::Coordination => format!("Player asks: {}. Speak as {}. Both of you are in {}. Local scene: {}. Observations about this place: {}. Recent exchange: {}. Suggest one concrete thing the player can check or try in the place they asked about. Use only details in the local scene. In the player's question, 'your' refers to you, the speaker. Say 'my' when describing your own part. If you lack a detail, ask about it. Nothing has happened yet. Reply in one short sentence.",json!(draft),scene.speaker,scene.here,setting,json!(local_evidence),json!(recent)),
     };
     for attempt in 0..2 {

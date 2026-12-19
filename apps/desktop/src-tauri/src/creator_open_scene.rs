@@ -1491,6 +1491,29 @@ pub(super) fn propose(
     {
         act = Act::Respond;
     }
+    // An observation proposed by the director need not mean a performed
+    // observation. A plain question has no new object or action to witness.
+    // Give the speaker both the scene and the relevant affordance. A single
+    // highest-scoring snippet can omit the thing the question is about.
+    let consult = act == Act::Observe && detail.is_empty() && purpose.is_empty()
+        && movement.is_none() && !scene.agreed_player_attempt && !performs_display
+        && super::wayfinding::only_questions(draft);
+    if consult {
+        act = Act::Respond;
+    }
+    let situation = (consult && scene.recent.is_empty() && !chosen.is_empty()).then(|| {
+        let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
+        let setup = place.split_inclusive(['.', '!', '?']).take(2).collect::<String>();
+        let setting = setup.to_lowercase();
+        let supporting = scene.evidence.iter().skip(1).max_by_key(|s| {
+            let s = s.to_lowercase();
+            let in_question = terms.iter().filter(|w| s.contains(w.as_str())).count();
+            let in_setting = s.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() > 3 && setting.contains(w)).count();
+            (in_question, in_setting)
+        })?;
+        Some(format!("{} {supporting}", setup.trim()))
+    }).flatten();
     let subject = if let Some(aim) = stated {
         draft.trim()[aim.len()..].trim_start_matches(['.', ';', '!', ' ', '\n'])
     } else if let Some(question) = question {
@@ -1551,12 +1574,16 @@ pub(super) fn propose(
         prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
     } else if let Some(asked) = answer {
         prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
+    } else if let Some(ref facts) = situation {
+        prompt = format!("We are at {}. {facts}\nI ask: {draft} What would you try? Answer in the first person with one simple proposal. Start with I could.", scene.here);
     }
     let mut line = None;
     let mut correction = String::new();
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
+        } else if let Some(ref facts) = situation {
+            format!("You and I are at {}. {facts}\nI ask: {draft} {correction} Give me a specific answer in first person, what we could try with what we have. One short sentence.",scene.here)
         } else if let Some(asked) = answer {
             let task = scene.division.as_ref()
                 .filter(|role| role.step == "accept" && role.helper == scene.speaker)

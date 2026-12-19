@@ -2765,7 +2765,14 @@ fn interpret_plan(
         } else if next == "perform" {
             let role = checked_execution?;
             let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-            format!("Turn an action into a short spoken confirmation of what you now did. For 'check the rope', write 'I checked the rope.' For 'open the lid and slide it aside', write 'I opened the lid and slid it aside.' Action: {}. Keep every verb and object. Use past tense. Do not claim a physical effect beyond that action.", json!(task))
+            // In a short anaphoric task the model can copy an object
+            // from a tense example instead of keeping the pronoun.
+            // Supply only the witnessed job, and vary the repair prompt.
+            if retry == 0 {
+                format!("You just finished this task: {}. Say what you did in one sentence, in the past tense. Start with I.", json!(task))
+            } else {
+                format!("The job is {}. Write the past tense after I. Use the same pronoun and preposition. Keep every action in order. State no further result.", json!(task))
+            }
         } else if next == "recall" {
             if let Some(r) = record {
                 let lead = if scene.speaker == r.speaker {
@@ -2801,6 +2808,11 @@ fn interpret_plan(
             let task = own_task?;
             utter(format!("You are {speaker}. {} Your new part is {}. Tell me in a single short sentence what you will do. Keep that exact action. Leave everyone else's decision open.", scene.disposition, json!(task)), &mut generate)
                 .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
+        } else if next == "accept" && sequential && !Engine::signal_choice(own_task?) {
+            let task = own_task?;
+            utter(format!("Promise to {}. Tell the other person your part. Start with I will, keeping every condition. One short sentence.", json!(task)), &mut generate)
+                .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
+                .or_else(|| confirm_own_task(speaker, &scene.disposition, task, &mut generate))
         } else if next == "accept" {
             confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
         } else {

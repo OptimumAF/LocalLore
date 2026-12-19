@@ -797,7 +797,16 @@ impl Engine {
             let (wire, addressed, _) = receipt.request().intent.addressed_dialogue()?;
             if addressed != speaker { return None; }
             let proposal = parse(wire).ok()?;
-            if proposal.expressive_cue.is_none() || proposal.duet
+            // An alternative is itself a suggestion. Prefer it when the
+            // speaker is asked again, but keep the original premise for
+            // generating new alternatives. Quotes never become new sources.
+            let alternative = recall && proposal.act == Act::Respond
+                && proposal.own_suggestion.is_none()
+                && matches!(&receipt.request().intent,
+                    Intent::Dialogue { interpretation: Some(i), .. }
+                    | Intent::GroupDialogue { interpretation: Some(i), .. }
+                    if i.label == "Suggest another idea" && i.model_profile.is_some());
+            if (proposal.expressive_cue.is_none() && !alternative) || proposal.duet
                 || !proposal.original.ends_with('?') || proposal.original.len() > 400
                 || !receipt.events().iter().all(visible)
             {
@@ -809,7 +818,8 @@ impl Engine {
                     && !said.text.ends_with('?') && !said.text.contains(['“', '”']))
                     .then_some(said)
             })?;
-            words(&answer.text).filter_map(subject).any(|w| topic.contains(&w))
+            (words(&answer.text).filter_map(subject).any(|w| topic.contains(&w))
+                || alternative && words(&proposal.original).filter_map(subject).any(|w| topic.contains(&w)))
                 .then(|| (answer.source, proposal.original, answer.text.clone()))
         }).take(4).collect()
     }

@@ -1036,6 +1036,33 @@ pub(super) fn interpret(
         "answer" => Some(heard?.0),
         _ => return None,
     };
+    // With just the reply, a short follow-up can elicit the same
+    // preamble again. Supply both sides of this witnessed exchange.
+    // Neither side is available across a newly widened audience.
+    if let Some((source, who, words)) = heard.filter(|(_, who, _)| basis.is_some()
+        && who == &scene.speaker)
+    {
+        if let Some(question) = scene.witnessed_prompt.as_deref() {
+            let prompt = format!(
+                "You are {who}. {} Earlier the visitor asked {}. You replied {}. Now they say {}. Continue that conversation by saying the specific thing you wanted them to understand. Respond directly in one sentence. Offer your own idea or opinion. Don't repeat your introduction or decide for them.",
+                scene.own_persona, json!(question), json!(words), json!(draft),
+            );
+            let retry = format!(
+                "As {who}, answer the visitor's original question {} in your own words. They are still listening and ask {}. Say one concrete thing about that subject now.",
+                json!(question), json!(draft),
+            );
+            for instruction in [prompt, retry] {
+                if let Some(line) = free_voice::spoken_reply(who, draft, instruction, &mut generate)
+                    .filter(|line| !witness_voice::same_statement(words, line)
+                        && !scene.assigns_self_as_other(line)
+                        && !spoken_question::echoes_player(draft, line)
+                        && scene.unsupported_object(draft, line).is_none())
+                {
+                    return accepted_words(draft, line, Some(*source), profile, &checked);
+                }
+            }
+        }
+    }
     let history = heard.filter(|_|basis.is_some()).map(|(_,who,words)| {
         if who == &scene.speaker {format!("Earlier you said: {words}")}
         else {format!("You were there when {who} said: {words}. The words were theirs. You may use what you heard.")}

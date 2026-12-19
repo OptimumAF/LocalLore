@@ -181,12 +181,29 @@ class ArchiveChooserActivityTest {
 
         val beforeConflict = io { defaultLibrary() }
         openArchive(); selectImport("Valid archive.json")
-        compose.onNodeWithTag("archive-import-confirm").performScrollTo().performClick()
         compose.waitUntil(10_000) { !model.archive.value.busy && model.archive.value.notice?.contains("already exists") == true }
+        compose.onNodeWithTag("archive-local-conflict").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("archive-import-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("archive-close").assertTextEquals("Keep local copy")
+        verify(model.archive.value.localConflict == committed.selectedStory, "Conflict must identify the local revision")
         verify(model.archive.value.imported == null && sameCanon(committed, model.state.value), "Same-ID conflict must preserve accepted state")
         verify(sameJson(beforeConflict, io { defaultLibrary() }), "Same-ID conflict must not overwrite any story")
         compose.onNodeWithTag("archive-import-pick").performScrollTo().assertIsEnabled()
         closeArchive(); drainedStats()
+        verify(sameCanon(committed, model.state.value), "Keeping local must preserve the played timeline")
+        // Also exercise the native guard independently in case another writer wins after a preview.
+        io {
+            val staging = File(fixtureDirectory, "conflict-staging").also { Files.createDirectory(it.toPath()) }
+            val handle = NativeArchive.open(defaultDatabase().canonicalPath, staging.canonicalPath)
+            verify(handle > 0, "Synthetic conflict owner did not open")
+            try {
+                val prepared = accepted(NativeArchive.prepareImport(handle, sourceArchive))
+                val reply = NativeArchive.commitImport(handle, prepared.getLong("token"))
+                val failure = runCatching { ArchiveNativeWire.imported(reply) }.exceptionOrNull()
+                verify((failure as? ArchiveFailure)?.category == "Conflict", "Native commit must reject duplicate IDs")
+            } finally { NativeArchive.close(handle); verify(staging.listFiles()?.isEmpty() == true, "Conflict staging must drain") }
+            verify(sameJson(beforeConflict, defaultLibrary()), "Native conflict must preserve the entire library")
+        }
     } }
 
     @Test fun invalidChooserInputsRemainRecoverable(): Unit { safe {

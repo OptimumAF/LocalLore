@@ -600,7 +600,11 @@ The writer refuses an opened destination that is nonempty, nonregular, or not
 seekable. A cancelled or failed write can leave a partial new document.
 
 **Choose archive to validate** reads a bounded document, validates it through
-the shared Rust archive contract, then shows a preview. **Import validated
+the shared Rust archive contract, then shows the story ID and root timeline.
+This is a snapshot, not live synchronization. If that ID is in the open
+Library, compare the local timeline with the archive. **Keep local copy**
+closes the preview without switching stories, or **Choose another archive**
+starts a new check. Matching titles alone do not block import. **Import validated
 archive** is separate consent. Rust replays into a fresh private staging Store
 and cleans that stage before the target transaction. Existing story IDs conflict;
 imports never overwrite/remap them. **Open imported story** is explicit and starts

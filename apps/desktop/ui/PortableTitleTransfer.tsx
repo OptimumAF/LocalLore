@@ -669,14 +669,34 @@ export function PortableTitleExport({
     const [failure, setFailure] = useState("");
 
     const [draftInUse, setDraftInUse] = useState(false);
+    const actionTrigger = useRef<HTMLButtonElement | null>(null);
+    const resumeDraft = useRef<HTMLButtonElement>(null);
+
+    function begin(trigger: HTMLButtonElement) {
+        actionTrigger.current = trigger.ownerDocument.activeElement === trigger ? trigger : null;
+        setDraftInUse(false);
+        setPending(true);
+        setFailure("");
+        setNotice("");
+    }
+
+    useLayoutEffect(() => {
+        if (pending) return;
+        const trigger = actionTrigger.current;
+        actionTrigger.current = null;
+        if (!trigger?.isConnected) return;
+        // Disabling an action during the file dialog can drop keyboard focus
+        // to the page. Respect any other control the player moved to.
+        const { activeElement, body } = trigger.ownerDocument;
+        if (activeElement === body || activeElement === trigger)
+            (resumeDraft.current ?? trigger).focus();
+    }, [pending, draftInUse]);
 
     const editionLimit = !!title.publication &&
         nextLocalTitleEdition(title.publication.titleId, title.publication.edition) > maxTitleEdition;
 
-    async function editCopy(revise = false) {
-        setPending(true);
-        setFailure("");
-        setNotice("");
+    async function editCopy(trigger: HTMLButtonElement, revise = false) {
+        begin(trigger);
         try {
             const definition = await makeDefinition(title);
             const existing = currentCreatorDraft();
@@ -706,10 +726,8 @@ export function PortableTitleExport({
         }
     }
 
-    async function save() {
-        setPending(true);
-        setFailure("");
-        setNotice("");
+    async function save(trigger: HTMLButtonElement) {
+        begin(trigger);
         try {
             const definition = await makeDefinition(title);
             const saved = await window.__TAURI__.core.invoke(
@@ -731,19 +749,19 @@ export function PortableTitleExport({
                 <button
                     type="button"
                     className="shell-secondary"
-                    onClick={() => void save()}
+                    onClick={(event) => void save(event.currentTarget)}
                     disabled={pending}
                 >
                     Export title file
                 </button>
                 <button type="button" className="shell-secondary"
-                    onClick={() => void editCopy(true)} disabled={pending || editionLimit}>
+                    onClick={(event) => void editCopy(event.currentTarget, true)} disabled={pending || editionLimit}>
                     Revise this title in Studio
                 </button>
                 <button
                     type="button"
                     className="shell-secondary"
-                    onClick={() => void editCopy()}
+                    onClick={(event) => void editCopy(event.currentTarget)}
                     disabled={pending}
                 >
                     Edit a copy in Studio
@@ -751,6 +769,7 @@ export function PortableTitleExport({
                 {draftInUse && (
                     <button
                         type="button"
+                        ref={resumeDraft}
                         className="shell-secondary"
                         onClick={onOpenStudio}
                         disabled={pending}

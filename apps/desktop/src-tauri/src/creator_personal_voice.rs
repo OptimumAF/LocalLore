@@ -1036,6 +1036,51 @@ pub(super) fn interpret(
         "answer" => Some(heard?.0),
         _ => return None,
     };
+    // With just the reply, a short follow-up can elicit the same
+    // preamble again. Supply both sides of this witnessed exchange.
+    // Neither side is available across a newly widened audience.
+    if let Some((_, who, words)) = heard.filter(|(_, who, _)| (basis.is_some() || direct_meaning)
+        && who == &scene.speaker && draft.trim().ends_with('?')
+        && !draft.trim_end_matches(['?', ' ']).contains('?'))
+    {
+        if let Some(question) = scene.witnessed_prompt.as_deref() {
+            let topic = question.split_whitespace().collect::<Vec<_>>().join(" ");
+            let initial = opening_question::question_for_speaker(who, &topic)
+                .unwrap_or(&topic).trim_end_matches('?');
+            let prompt = format!(
+                "You are {who}. {} The visitor wants to hear the rest of your answer to “{initial}?” Give just one short line about that subject in your own voice.",
+                scene.own_persona,
+            );
+            let retry = format!(
+                "You are {who}. {} The original subject was {}. {} Your visitor asks {}. Add one new detail about why it matters to you. Speak in first person.",
+                scene.own_persona, json!(initial), json!(words), json!(draft),
+            );
+            // For a follow-up which supplies a detail of its own,
+            // make the new question the focus of both generations.
+            let specific = format!(
+                "You are {who}. {} You said {} in response to {}. Now the visitor asks {}. Answer this NEW question directly as yourself. Use a concrete detail. What can you do or why can't you?",
+                scene.own_persona, json!(words), json!(initial), json!(draft),
+            );
+            let directions = if direct_meaning || draft.contains(['!', ';'])
+                || !has(&["tell", "say", "share"]) || has(&["could", "would", "will", "can"])
+            {
+                [specific, retry]
+            } else {
+                [prompt, retry]
+            };
+            for instruction in directions {
+                if let Some(line) = free_voice::spoken_reply(who, draft, instruction, &mut generate)
+                    .filter(|line| !witness_voice::same_statement(words, line)
+                        && !scene.assigns_self_as_other(line)
+                        && !spoken_question::echoes_player(draft, line)
+                        && !spoken_question::echoes_player(question, line)
+                        && scene.unsupported_object(draft, line).is_none())
+                {
+                    return accepted_words(draft, line, basis, profile, &checked);
+                }
+            }
+        }
+    }
     let history = heard.filter(|_|basis.is_some()).map(|(_,who,words)| {
         if who == &scene.speaker {format!("Earlier you said: {words}")}
         else {format!("You were there when {who} said: {words}. The words were theirs. You may use what you heard.")}
@@ -1064,6 +1109,12 @@ pub(super) fn interpret(
         for _ in 0..2 {
             let raw = generate(request.clone()).ok()?;
             let spoken = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+            if basis.is_some() && heard.is_some_and(|(_, who, words)| who == &scene.speaker
+                && witness_voice::same_statement(&spoken, words))
+            {
+                request.prompt.push_str(" That is what you said before. Address what they just asked with one new detail.");
+                continue;
+            }
             if scene.assigns_self_as_other(&spoken) {
                 request
                     .prompt

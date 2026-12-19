@@ -40,6 +40,7 @@ data class ArchiveUiState(
     val notice: String? = null,
     val closing: Boolean = false,
     val localConflict: SavedStory? = null,
+    val refreshRequired: Boolean = false,
 )
 
 /** Transient display identity; never a native token or canonical record. */
@@ -108,7 +109,8 @@ internal class ArchiveController(
         publish(ArchiveUiState(visible = true, selected = story))
     }
     private fun available() = !disposed && mutable.value.visible && !mutable.value.busy &&
-        !mutable.value.closing && !draining && picker == null && mutable.value.imported == null
+        !mutable.value.closing && !draining && picker == null && mutable.value.imported == null &&
+        !mutable.value.refreshRequired
 
     fun prepareExport() {
         if (!available()) return
@@ -205,8 +207,23 @@ internal class ArchiveController(
         if (prepared !== expected) return
         publish(mutable.value.copy(prepared = null))
         work({ importCommitNotice(it) }) { ticket ->
-            val imported = gateway.commitImport(prepared.token)
-            if (current(ticket)) publish(mutable.value.copy(imported = imported,
+            val imported = try { gateway.commitImport(prepared.token) }
+            catch (failure: ArchiveFailure) {
+                // An unreadable receipt is not proof that the transaction rolled back.
+                if (failure.category != "Integrity" && failure.category != "Malformed") throw failure
+                null
+            }
+            if (!current(ticket)) return@work
+            val preview = prepared.preview
+            // Native counts the imported branch rows, including retained ancestry.
+            // A matching story in the local catalog alone is not consent to open it.
+            if (imported == null || imported.story != preview.storyId || imported.branch != preview.rootBranch ||
+                imported.branches != preview.branchHeads.size || imported.committedTurns != preview.committedTurns) {
+                publish(mutable.value.copy(refreshRequired = true,
+                    notice = "The import confirmation could not be matched to your preview. The story may already have been imported. Refresh the library before trying again."))
+                return@work
+            }
+            publish(mutable.value.copy(imported = imported,
                 notice = "Archive imported. Choose whether to open its root timeline or return to the library."))
         }
     }
@@ -221,7 +238,8 @@ internal class ArchiveController(
         finishClosing()
     }
     fun cancel() {
-        if (disposed || !mutable.value.visible || mutable.value.closing || mutable.value.imported != null) return
+        if (disposed || !mutable.value.visible || mutable.value.closing || mutable.value.imported != null ||
+            mutable.value.refreshRequired) return
         stop(false, null)
     }
     fun dismiss() {
@@ -312,6 +330,6 @@ private fun archiveNotice(failure: Exception): String = when ((failure as? Archi
 }
 private fun importCommitNotice(failure: Exception): String = when ((failure as? ArchiveFailure)?.category) {
     "Conflict" -> "A story with this ID already exists. Nothing was overwritten."
-    "Unsupported", "Malformed", "Integrity", "TooLarge", "Full" -> archiveNotice(failure)
+    "Unsupported", "TooLarge", "Full" -> archiveNotice(failure)
     else -> "The import outcome is uncertain. It may already have completed. Close to refresh the library; do not assume cancellation rolled it back."
 }

@@ -622,7 +622,9 @@ starts a new check. Matching titles alone do not block import. **Import validate
 archive** is separate consent. Rust replays into a fresh private staging Store
 and cleans that stage before the target transaction. Existing story IDs conflict;
 imports never overwrite/remap them. **Open imported story** is explicit and starts
-a fresh session. Closing refreshes the accepted saved-story library.
+a fresh session. If the confirmation cannot be matched to the reviewed story,
+root timeline and counts, choose **Refresh library**. Check for the imported
+story before retrying. Closing refreshes the accepted saved-story library.
 
 Model weights, separate diagnostics/raw prompt logs, caches, and uncommitted
 operations are excluded. The document provider may sync plaintext elsewhere.

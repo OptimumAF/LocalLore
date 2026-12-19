@@ -190,7 +190,7 @@ class ArchiveControllerTest {
     @Test fun storageFullConsumesConsentAndRequiresFreshValidationBeforeRetry() = runTest {
         val gateway = Gateway()
         var nextToken = 40L
-        gateway.prepare = { ArchivePrepared(++nextToken, preview()) }
+        gateway.prepare = { ArchivePrepared(++nextToken, importPreview()) }
         gateway.commit = { throw ArchiveFailure("Full") }
         val controller = ArchiveController(gateway, this) {}
         controller.open(Story)
@@ -250,7 +250,7 @@ class ArchiveControllerTest {
         val heads = linkedMapOf("main" to 4L)
         val exportedTokens = mutableListOf<Long>(); val commits = mutableListOf<Long>()
         var validated: ByteArray? = null
-        var prepare: suspend () -> ArchivePrepared = { ArchivePrepared(22, preview()) }
+        var prepare: suspend () -> ArchivePrepared = { ArchivePrepared(22, importPreview()) }
         var bytes: suspend () -> ByteArray = { byteArrayOf(1, 2, 3) }
         var commit: suspend () -> ArchiveImported = { Imported }
         override suspend fun prepareExport(story: SavedStory): ArchivePrepared {
@@ -265,6 +265,8 @@ class ArchiveControllerTest {
     private companion object {
         val Story = SavedStory("synthetic-story", "main", "Synthetic archive", 4)
         val Imported = ArchiveImported("imported-story", "root", 2, 5)
+        fun importPreview() = preview().copy(storyId = "imported-story", rootBranch = "root",
+            branchHeads = mapOf("root" to 3L, "child" to 5L), committedTurns = 5)
         fun preview() = ArchivePreview(1, "synthetic-story", "Synthetic archive", "main", mapOf("main" to 4L),
             3, 3, "a".repeat(64), "Full private story.", false)
     }

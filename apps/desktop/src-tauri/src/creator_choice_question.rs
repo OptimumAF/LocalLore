@@ -790,6 +790,57 @@ pub(super) fn surface_answer(
     })
 }
 
+/// A suggestion about evidence needs the clue as well as the object's
+/// name. Keep a shared adjacent observation, not later
+/// instructions or unshared facts. Ask for a check, never a result.
+fn witness_suggestion(
+    scene: &WayfindingScene,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let setting = scene.opening_evidence.as_deref()?;
+    let setting = setting.strip_prefix(&format!("{}. ", scene.here)).unwrap_or(setting);
+    let (opening, speech) = setting.split_once('“')?;
+    let observation = speech.split(['.', '!', '”']).next()?;
+    // In a room with several speakers an anonymous "I" cannot
+    // establish the current speaker's own observation.
+    if !scene.opening_belongs_to_speaker && named_parties::tokens(observation)
+        .iter().any(|w| matches!(w.as_str(), "i" | "my" | "me" | "our" | "we")) {
+        return None;
+    }
+    let context = format!("{opening} {observation}");
+    if context.chars().count() > 470 || observation.is_empty() {
+        return None;
+    }
+    let topic = named_parties::tokens(question);
+    let visible = named_parties::tokens(&context);
+    let prompts = [
+        format!("You are {}. I ask {} Clues: {context} Ask a witness to point out a specific observation for us to check. Speak directly to me. Keep it short.",scene.speaker,json!(question)),
+        format!("Scene: {context} What happened and where? Suggest asking a person in this scene to show us the unusual detail so we can see it too. One sentence. Keep it specific."),
+    ];
+    for prompt in prompts {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 82,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"text":{"type":"string","pattern":r"^(Ask the |We could ask the |Let the )[^.!?\n]{14,162}[.]$"}},"required":["text"]})),
+        }).ok()?;
+        let Some(line) = spoken_question::spoken_reply(&raw, question, &scene.speaker) else {
+            continue;
+        };
+        let reply = named_parties::tokens(&line);
+        if spoken_question::displayable_speech(&line, &scene.own_persona)
+            // The prompt's generic 'witness' isn't a person to speak to.
+            && !reply.iter().any(|w| w == "witness" && !visible.contains(w))
+            && reply.iter().any(|w| w.len() > 3 && visible.contains(w) && !topic.contains(w))
+        {
+            return Some(line);
+        }
+    }
+    None
+}
+
 pub(super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -867,7 +918,13 @@ pub(super) fn answer(
     let advice = single && (subject.is_some()
         || how.is_some_and(|tail| matches!(tail.first(), Some(&"we" | &"i")))
             && (has("use") || has("help")));
-    let perception = question
+    let applied = single && tokens.windows(4).any(|part| {
+        part[0] == "how" && matches!(part[1], "would" | "could" | "might")
+            && part[2] == "you" && part[3] == "use"
+    });
+    let advice = advice || applied;
+    let preference = preference && !applied;
+    let perception = question && !applied
         && (scene.marking_observation
             || [
                 "see", "hear", "visible", "spot", "sight", "view", "make out",
@@ -993,16 +1050,19 @@ pub(super) fn answer(
         } else {
             r"^(You could |Try |Let |We could |Show |I would |Use |Have )[^.!?\n]{14,162}[.]$"
         };
-        let raw = generate(Generation {
-            role: Role::Narrator,
-            prompt,
-            max_tokens: 82,
-            schema: Some(json!({"type":"object","additionalProperties":false,
-                "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
-        }).ok();
-        let line = raw
-            .as_deref()
-            .and_then(|r| spoken_question::spoken_reply(r, draft, &scene.speaker))
+        let suggestion = (grounded && advice && alternatives.is_none()
+            && (applied || subject.is_some()) && (has("choose") || has("decide")))
+            .then(|| witness_suggestion(scene, draft, &mut generate)).flatten();
+        let line = suggestion.or_else(|| {
+            let raw = generate(Generation {
+                role: Role::Narrator,
+                prompt,
+                max_tokens: 82,
+                schema: Some(json!({"type":"object","additionalProperties":false,
+                    "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+            }).ok()?;
+            spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+        })
             .filter(|line| spoken_question::displayable_speech(line, &scene.own_persona))
             .filter(|line| {
                 alternatives.is_none() || {

@@ -120,7 +120,7 @@ Library’s **Import title file** previews a `.locallore-title` before you add i
 
 The character and byte limits both apply. Use one line per text field with single spaces between words. A secondary speaker at a place already defined by another speaker can leave their opening empty. Correct the named field and select the file again. Existing episodes retain their original starting content when you import a revised edition.
 
-If the title is still loading after an adventure transfer, Continue waits for it and opens the selected branch. If the title cannot be loaded, retry from Library or restore the original adventure file.
+After an adventure transfer from the Windows reader, Library and Discover use the exported episode for Continue once the title and branch are available. Choosing another episode through Resume takes precedence. For archives without a selected episode, choose the named playthrough you want from Library. If the title cannot be loaded, retry from Library or restore the original adventure file.
 
 **Return to an earlier edition.** Library shows an edition suffix and opening excerpt on each imported title. Choose its title card to start fresh. Use Continue on the named campaign to keep its earlier opening, dialogue and branch. A private adventure carries the saved exchanges and witnesses. Draft text, selection and personal notes live in the original local profile.
 

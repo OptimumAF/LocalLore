@@ -59,6 +59,7 @@ import {
     getPlayerPreferenceEdit,
     getPlayerPreference,
     importedEpisodePrefix,
+    playerPreferenceEntries,
     readingSizeKey,
     recentStorageKey,
     sessionPreviewsKey,
@@ -631,6 +632,20 @@ export function ProductionShell({
         () => readSessionPreviews(previewPreference),
         [previewPreference],
     );
+    const importedEpisodePreference = useSyncExternalStore(
+        subscribePlayerPreferences,
+        () => JSON.stringify(
+            [...playerPreferenceEntries()].flatMap(([key, branch]) =>
+                key.startsWith(importedEpisodePrefix) && branch
+                    ? [[key.slice(importedEpisodePrefix.length), branch]]
+                    : [],
+            ),
+        ),
+    );
+    const importedEpisodes = useMemo(
+        () => new Map<string, string>(JSON.parse(importedEpisodePreference)),
+        [importedEpisodePreference],
+    );
     const [timelineNames, setTimelineNames] = useState(readTimelineNames);
     const [catalogs, setCatalogs] = useState<
         ReadonlyMap<string, TimelineCatalog>
@@ -667,13 +682,16 @@ export function ProductionShell({
         names: timelineNames,
         recent,
         continuation,
+        importedEpisodes,
     });
     const items = useEpisodeRecaps(
         library.items,
         catalogs,
         ["discover", "library", "title", "cast"].includes(route.page),
     );
-    const latest = items[0];
+    const latest = items.find(({ recentKey }) =>
+        recentKey === library.latest?.recentKey,
+    );
     const lanternItems = items.filter(
         (item) => item.save && isAdventureStory(item.save.scope),
     );
@@ -752,14 +770,13 @@ export function ProductionShell({
                 case "cast":
                     return castTitle?.scope.story === scope.story;
                 case "discover":
-                    return recent.some(
-                        (key) => recentScope(key)?.story === scope.story,
-                    );
+                    return importedEpisodes.has(scope.story) ||
+                        recent.some((key) => recentScope(key)?.story === scope.story);
                 default:
                     return false;
             }
         });
-    }, [s.workspace, creators.titles, route, currentTitle, castTitle, recent]);
+    }, [s.workspace, creators.titles, route, currentTitle, castTitle, recent, importedEpisodes]);
     const browseRootKey = JSON.stringify(browseRoots);
     useEffect(() => {
         let active = true;

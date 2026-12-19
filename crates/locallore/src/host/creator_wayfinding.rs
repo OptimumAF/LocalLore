@@ -132,6 +132,9 @@ pub struct WayfindingScene {
     pub co_listeners: Vec<String>,
     #[serde(skip)]
     pub question_for_me: Option<String>,
+    /// Only this speaker's last question, heard by the entire current audience.
+    #[serde(skip)]
+    pub last_question: Option<String>,
     pub props: Vec<(String, Vec<String>)>,
     pub evidence: Vec<String>,
     #[serde(skip)]
@@ -1130,6 +1133,12 @@ impl Host {
             },
             present_helpers,
             question_for_me,
+            last_question: engine.receipts().last().and_then(|receipt| {
+                let event = receipt.events().last()?;
+                let Effect::Said(line) = event.outcome() else { return None; };
+                (shared(event) && line.speaker == speaker && line.text.trim_end().ends_with('?'))
+                    .then(|| line.text.clone())
+            }),
             co_listeners: listeners
                 .iter()
                 .filter_map(|id| engine.state().actors.get(id).map(|a| a.name.clone()))

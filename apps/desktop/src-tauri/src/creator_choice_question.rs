@@ -553,6 +553,52 @@ fn timing_options(scene: &WayfindingScene, draft: &str) -> Option<[String; 2]> {
     ])
 }
 
+/// An invitation to talk here leaves the person's view up to them.
+/// It is not, by itself, a request to testify or speak to somebody else.
+fn open_floor(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let q = opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let terms = named_parties::tokens(&q);
+    if !terms.iter().any(|w| w == "you")
+        || !terms.iter().any(|w| matches!(w.as_str(), "like" | "want" | "feel" | "care"))
+        || terms.iter().any(|w| w == "or")
+        || scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+            .any(|name| named_parties::tokens(name).iter().any(|w| terms.contains(w)))
+    {
+        return None;
+    }
+    // A subject is needed. Don't take an offer by the visitor to do
+    // something for the speaker, or an offer of work, as the floor.
+    let about = terms.iter().position(|word| word == "about")?;
+    let before = &terms[..about];
+    if before.iter().any(|w| matches!(w.as_str(), "me" | "him" | "her" | "them" | "us" | "we" | "i"))
+        || before.len() < 4 || terms.len() == about + 1
+    {
+        return None;
+    }
+    let audience = if scene.co_listeners.is_empty() {
+        "You are alone with a visitor".to_owned()
+    } else {
+        format!("{} can hear you. You are speaking to a visitor", scene.co_listeners.join(", "))
+    };
+    let prompt = format!(
+        "Your role: {}. {} {audience} who asks: {q}? Speak as yourself. Say what you'd like or what you'd rather keep to yourself. No other voices.",
+        scene.speaker, scene.own_persona,
+    );
+    let short = format!(
+        "You are {}. {} {audience}. The visitor asks: {q}? Give one short sentence about what you prefer. You may decline.",
+        scene.speaker, scene.own_persona,
+    );
+    [prompt, short].into_iter().find_map(|p|
+        free_voice::spoken_reply(&scene.speaker, draft, p, generate)
+            .filter(|line| !scene.assigns_self_as_other(line)
+                && spoken_question::displayable_speech(line, &scene.own_persona)
+                && scene.unsupported_object(draft, line).is_none()))
+}
+
 pub(super) fn offered_preference(
     scene: &WayfindingScene,
     draft: &str,
@@ -570,6 +616,9 @@ pub(super) fn offered_preference(
             .iter()
             .find(|s| Some(s.as_str()) == result["reply"].as_str())?;
         return record_preference(draft, line, profile, checked);
+    }
+    if let Some(line) = open_floor(scene, draft, &mut generate) {
+        return record_preference(draft, &line, profile, checked);
     }
     let (first, second, leads) = alternatives(draft)?;
     let visitor_choices = leads.iter().all(|lead| lead.ends_with("i "));

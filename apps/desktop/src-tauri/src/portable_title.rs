@@ -710,6 +710,20 @@ fn definition_with_media(
     serde_json::from_value(origin).ok()
 }
 
+/// Match the local catalog before accepting an edition switch. A private
+/// rehearsal may have the next edition number and the same gameplay seed.
+/// An absent catalog entry is normal after a validated adventure import.
+pub(crate) fn permits_edition_copy(
+    prefs: &std::collections::BTreeMap<String, String>,
+    story: &str,
+) -> bool {
+    let Some(raw) = prefs.get("locallore.creator.v1") else { return true };
+    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(raw) else { return false };
+    catalog["titles"].as_array().is_some_and(|titles| {
+        titles.iter().all(|t| t["scope"]["story"] != story || t["rehearsalFor"].is_null())
+    })
+}
+
 pub(crate) fn archive_title(
     prefs: &std::collections::BTreeMap<String, String>,
     seed: &locallore::contracts::Seed,

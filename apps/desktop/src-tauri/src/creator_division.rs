@@ -2351,6 +2351,45 @@ pub(super) fn coordinated_comparison(
     })
 }
 
+/// A private statement is something to react to, not a request for an
+/// account of earlier work. Only a conversational response may be saved.
+pub(super) fn consider_aside(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let words = named_parties::tokens(draft);
+    let words = words.strip_prefix(&[String::from("i")]).unwrap_or(&words);
+    let rest = match words {
+        [verb, to, rest @ ..] if verb == "whisper" && to == "to" => rest,
+        [how, verb, rest @ ..] if matches!(how.as_str(), "privately" | "confidentially")
+            && verb == "tell" => rest,
+        _ => return None,
+    };
+    let name = named_parties::tokens(&scene.speaker);
+    let body = rest.strip_prefix(name.as_slice()).or_else(|| rest.strip_prefix(name.get(..1)?))?;
+    if body.first()?.as_str() != "that" || body.len() < 3
+        || draft.trim_end_matches(['.', '!']).contains(['?', ';', '.', '!'])
+    {
+        return None;
+    }
+    let subject = body[1..].join(" ");
+    let prompt = format!(
+        "You are {}. {} A friend takes you aside to suggest: {}. Reply privately, in your own voice. Say what you think of this particular idea and why, or ask a specific question about it. No promises or completed actions. One sentence.",
+        scene.speaker, scene.own_persona, json!(subject)
+    );
+    let retry = format!("A friend suggests {}. What do you want to know about this? Ask one short question using a concrete detail of the suggestion.",json!(subject));
+    [prompt, retry].into_iter().find_map(|p| {
+        let line = utter(p, &mut generate)?;
+        if !shares_subject(&subject, &line) || spoken_question::echoes_player(draft, &line)
+            || scene.assigns_self_as_other(&line)
+        {
+            return None;
+        }
+        Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})))
+    })
+}
+
 /// A second declaration can have a different recipient and permissions.
 /// Only offer the split when the first part is independently a complete cue.
 /// The reader resubmits that exact prefix through normal interpretation.
@@ -3073,14 +3112,6 @@ fn interpret_plan(
     } else {
         return None;
     };
-    // A completed agreement is background, not an instruction to quote it.
-    // Don't let a new first-person statement turn into someone else's report.
-    if next == "recall" && !reviewing_duty && !draft.contains('?') && tokens.first() == Some(&"i")
-        && record.is_some_and(|r| !shares_subject(&r.helper_task, draft)
-            && !shares_subject(&r.answer, draft))
-    {
-        return None;
-    }
     // The conversational reading knows who volunteered. For an
     // objectless direction, bind its proposed action to that helper
     // only. The engine also checks for competing witnessed duties.

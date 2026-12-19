@@ -22,6 +22,69 @@ enum Exchange<'a> {
     HeardPlayerPromise { terms: &'a str, deadline: u64 },
 }
 
+impl ListenerQuestionV1<'_> {
+    pub(crate) fn accounts(mut self) -> Self {
+        self.earlier_exchanges.retain(|e| match e {
+            Exchange::HeardPlayer { words } => words.trim_end().ends_with('.'),
+            _ => true,
+        });
+        self
+    }
+
+    pub(crate) fn has_account(&self) -> bool {
+        !self.earlier_exchanges.is_empty()
+    }
+
+    pub(crate) fn only_promise(&self) -> bool {
+        matches!(
+            self.earlier_exchanges.as_slice(),
+            [Exchange::HeardPlayerPromise { .. }]
+        )
+    }
+
+    pub(crate) fn player_words(&self) -> &str {
+        self.player_question
+    }
+
+    pub(crate) fn heard_words(&self) -> impl Iterator<Item = &str> {
+        self.earlier_exchanges.iter().filter_map(|e| match e {
+            Exchange::HeardPlayer { words } => Some(*words),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn promised_terms(&self) -> impl Iterator<Item = &str> {
+        self.earlier_exchanges.iter().filter_map(|e| match e {
+            Exchange::HeardPlayerPromise { terms, .. } => Some(*terms),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn received_single_items(&self) -> impl Iterator<Item = &str> {
+        self.earlier_exchanges.iter().filter_map(|e| match e {
+            Exchange::ReceivedFromPlayer { item, quantity: 1 } => Some(*item),
+            _ => None,
+        })
+    }
+}
+
+impl StagedPlayV25 {
+    /// Private provenance only. No history digest is sent to the model.
+    pub(crate) fn listener_policy(
+        &self,
+        question: &ListenerQuestionV1<'_>,
+        answer: &str,
+    ) -> Result<String, Error> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"locallore-staged-listener-v1\0");
+        hash.update(self.basis.digest);
+        let bound = (&self.approved, question, answer);
+        hash.update(serde_json::to_vec(&bound).map_err(|_| Error::TooLarge)?);
+        Ok(format!("listener-v1-{:x}", hash.finalize()))
+    }
+}
+
 fn directly_heard(claim: &Claim, player: &str, listener: &str) -> bool {
     claim.speaker == player && claim.audience.len() == 1 && claim.audience.contains(listener)
 }
@@ -63,9 +126,7 @@ impl Engine {
             || !event.witnesses().contains(listener)
             || !event.witnesses().contains(player)
             || claim.text != *text
-            || !text
-                .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '”'))
-                .ends_with(['?', '？'])
+            || !crate::play::listener_reply::is_question(text)
         {
             return Ok(None);
         }

@@ -992,14 +992,37 @@ impl Engine {
         let named = |place: &str| {
             let name = place.to_lowercase();
             let parts = tokens(&name).collect::<Vec<_>>();
-            !parts.is_empty() && words.windows(parts.len() + 1).any(|span| {
-                matches!(span[0], "at" | "in" | "inside" | "by" | "the") && span[1..] == parts
+            !parts.is_empty() && words.iter().enumerate().any(|(i, w)| {
+                let tail = &words[i + 1..];
+                matches!(*w, "at" | "in" | "inside" | "by")
+                    && (tail.starts_with(&parts) || tail.strip_prefix(&["the"]).is_some_and(|t| t.starts_with(&parts)))
             })
         };
         if named(&places.get(current)?.name) {
             return None;
         }
         places.iter().any(|place| named(&place.name)).then_some(claim.trim())
+    }
+
+    pub(super) fn asks_about_motion(draft: &str, claim: &str) -> bool {
+        let question = draft.to_lowercase();
+        let words: Vec<_> = tokens(&question).collect();
+        let Some(stem) = question.trim().strip_suffix('?') else { return false };
+        if stem.contains(['?', '.', '!', ';']) || !words.contains(&"you")
+            || !words.contains(&"did") || !words.iter().any(|w| matches!(*w, "see" | "watch" | "witness"))
+        {
+            return false;
+        }
+        if words.contains(&"yourself") && (words.contains(&"it") || words.contains(&"that")) {
+            return true;
+        }
+        let lower = claim.to_lowercase();
+        let family = |w: &str| match w.trim_end_matches('s') {
+            "finger" | "fingertip" | "palm" | "thumb" | "hand" | "knuckle" => "hand".to_owned(),
+            other => other.to_owned(),
+        };
+        words.contains(&"me") && words.iter().any(|w| body(w)
+            && tokens(&lower).any(|t| family(t) == family(w)))
     }
 
     pub(crate) fn expressive_cue(

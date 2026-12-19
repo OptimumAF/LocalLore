@@ -833,6 +833,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 return fallback(Fallback::Grounded);
             }
+            if scene.reported_preference.as_ref().is_some_and(|(_, _, recall)| *recall)
+                && scene.report_reply.is_none()
+                && original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical
+                    && (p.last_effect.as_ref().is_some_and(|(e, _)| e.title == "Account unheard")
+                        || (p.last_effect.is_none() && !p.witnessed_reply)))
+            {
+                if let Some(answer) = choice_question::account(&scene,&draft,&profile,
+                    |r| attempt.generate(r), |text,label| {
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker, &listeners, text, Some(reading))
+                    }) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // The demonstration ledger only knows performed gestures. When
             // the same audience heard a description instead, preserve the
             // distinction: the character can report words, never certify sight.

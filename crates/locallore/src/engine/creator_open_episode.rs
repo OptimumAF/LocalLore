@@ -425,12 +425,13 @@ impl Engine {
                 if !ev.witnesses().contains(&self.seed.player) {
                     continue;
                 }
-                if recall && ev.witnesses().contains(speaker) && audience.is_subset(ev.witnesses())
+                if ev.witnesses().contains(speaker) && audience.is_subset(ev.witnesses())
                 {
                     if let Some(report) = fx
                         .gameplay
                         .iter()
-                        .find(|g| g.title == "Heard the player's account")
+                        .find(|g| g.title == "Heard the player's account"
+                            && (recall || (g.agreement.is_none() && Self::asks_about_motion(draft, &g.detail))))
                     {
                         return Some((report.source, report.detail.clone(), true));
                     }

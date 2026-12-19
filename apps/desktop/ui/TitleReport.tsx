@@ -88,7 +88,15 @@ export function TitleReport(current: ReportTarget) {
                     description,
                 ].filter(Boolean).join("\n")} />
             </label>
-            <p>Select the preview to share it with the creator or support. If you obtained the title on Steam Workshop, open its item page and use Report or the flag beneath the item. Your campaign stays on this device.</p>
+            <p>This preview stays on your device. Share it privately with the creator or the contact in your invitation, if available.</p>
+            {item ? <p>For Workshop item {item}, open its Steam item page and use Report or the flag beneath the item.</p>
+                : <p>If you obtained the title from Workshop, use Report on its Steam item page.</p>}
+            {category === "Content or rights concern" ? <p>
+                See Reporting, review, removal and appeal on GitHub (OptimumAF/LocalLore, docs/community) for rights reporting routes.
+            </p> : <p>
+                For a broken listing you can reproduce publicly, visit OptimumAF/LocalLore on GitHub and choose Issues → New issue → Broken story listing.
+                GitHub reports are public. Use public title details or a fictional example. Keep this preview and private campaign details out of public issues.
+            </p>}
         </details>
     );
 }

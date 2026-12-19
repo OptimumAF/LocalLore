@@ -1399,9 +1399,10 @@ pub(super) fn propose(
     let stated = WayfindingScene::stated_outcome(draft);
     let proposed_aim = quotes_from(draft, &proposed.purpose, 160);
     let demonstration_in_reply = demonstration.is_some();
+    let previous_idea = scene.suggestion_for(draft);
     let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
         && !performs_display && !scene.agreed_player_attempt
-        && (proposed_aim.is_empty() || {
+        && (previous_idea.is_some() || proposed_aim.is_empty() || {
             // A verbatim action without its pronoun is sometimes returned
             // as the purpose. Ask the director about the complete turn.
             let clause = action_clause(draft);
@@ -1543,7 +1544,7 @@ pub(super) fn propose(
             .map(|(_, _, words)| words);
         prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
     }
-    let suggestion = movement.as_ref().and_then(|_| scene.suggestion_for(draft));
+    let suggestion = movement.as_ref().and(previous_idea);
     if let Some(idea) = suggestion {
         prompt = format!("What you just suggested: {} Their action: {}. Speak to them about the detail that catches your eye in their version. Up to 12 words. No narration.",json!(idea),json!(draft));
     } else if movement.is_some() {
@@ -1563,9 +1564,7 @@ pub(super) fn propose(
                 .unwrap_or_default();
             format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if let Some(action) = &movement {
-            if let Some(idea) = suggestion {
-                format!("What you just suggested: {} Now: I see you {action}. What do you notice about their movement? Give one brief line of dialogue.",json!(idea))
-            } else if !detail.is_empty() || demonstration_in_reply {
+            if !detail.is_empty() || demonstration_in_reply || suggestion.is_some() {
                 format!("React to what you see in front of you: I see you {action}. Give your reaction about that visible detail in one sentence.")
             } else if action.contains(" for ") {
                 format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")

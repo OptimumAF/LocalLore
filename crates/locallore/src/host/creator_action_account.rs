@@ -42,8 +42,10 @@ pub(super) fn continues_idea(question: &str, suggestion: &str, action: &str) -> 
         .map(|word| noun_key(&word).to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     let (topic, idea, step) = (terms(question), terms(suggestion), terms(action));
-    let mut common = step.intersection(&idea);
-    common.clone().count() >= 2 && common.any(|word| topic.contains(word))
+    // A short answer may name only the intended effect. The materials
+    // can come from the question. Require a common topic on all three.
+    step.intersection(&idea).any(|word| topic.contains(word))
+        && step.iter().filter(|word| topic.contains(*word) || idea.contains(*word)).count() >= 2
 }
 
 pub(super) struct ActionQuestion {

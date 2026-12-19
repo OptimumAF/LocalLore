@@ -2481,10 +2481,10 @@ fn consider_volunteer(
     let place = scene.current_place.as_deref().unwrap_or(&scene.here);
     let outlook = &scene.disposition;
     let ask = format!("Your colleague volunteers to {}. Scene: {place}. {outlook}. Speak to your colleague. What could they try or watch out for? Name the object and address them as you.", json!(task));
-    let retry = format!("A friend offers to {}. Ask your friend how they would do it, using their name for the object. Keep it short.", json!(task));
+    let retry = format!("You have just heard a proposal: I could {task}. Ask the proposer what they want to achieve by doing that. Use their exact wording for the task. One question.");
     let text = [
         (ask, r"^[^.!?*:\n]{9,147}[.?]$"),
-        (retry, r"^(How|What|Where|Why|When) (would|could|will|do|might) you [^.!?*:\n]{9,101}[?]$"),
+        (retry, r"^(What|How|Where|Why) (would|do|will|could) you [^.!?*\n]{7,105}[?]$"),
     ].into_iter().find_map(|(prompt, pattern)| {
         let raw = generate(Generation {
             prompt,
@@ -2498,6 +2498,7 @@ fn consider_volunteer(
         if !shares_subject(&line, task)
             || !lower.contains("you")
             || lower.contains("like me to")
+            || lower.contains("your friend")
             || lower.contains("i'll ")
             || lower.contains("i will ")
             || spoken_question::echoes_player(draft, &line)

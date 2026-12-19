@@ -592,6 +592,15 @@ pub(super) fn grounded_route(
     let described = meaning.to_lowercase();
     let words = tokens(draft);
     let starts_with_i = words.first().is_some_and(|s| s == "i");
+    // A missed voice must not reverse who volunteered. Named invitations
+    // and a separate request to the other person keep their own readings.
+    if picked == Intent::Recruit && starts_with_i && words.len() > 3
+        && matches!(words[1].as_str(), "offer" | "volunteer") && words[2] == "to"
+        && !words.iter().any(|w| matches!(w.as_str(), "you" | "us" | "we" | "together"))
+        && !draft.trim_end_matches(['.', '!']).contains(['?', '.', '!', ';', '\n'])
+    {
+        return Intent::Talk;
+    }
     let asks_about = [
         "wants to know",
         "asking whether",

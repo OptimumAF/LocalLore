@@ -560,13 +560,12 @@ pub(super) fn follow_through(
                 format!("Someone asks you {}. You heard {name} say {}. Choose account if asked to report their response or decision. Choose other for an unrelated subject, a new request or an action.",json!(draft),json!(role.answer)),
                 "intent", &["account","other"], 16, &mut generate,
             );
-            // Verbatim content can identify a preference even when
+            // A question naming both the preference and its subject can be
+            // answered with the actual words, even when
             // the model understands "account" as a request for a summary.
-            let said = named_parties::tokens(&role.answer);
-            let quotes_choice = words.windows(3).any(|phrase| {
-                phrase.iter().any(|word| word.len() >= 4)
-                    && said.windows(3).any(|known| known == phrase)
-            });
+            let quotes_choice = words.iter().any(|word| {
+                matches!(word.as_str(), "want" | "wanted" | "prefer" | "preferred")
+            }) && shares_subject(&role.answer, draft);
             if intent.as_deref() == Some("account") || quotes_choice {
                 // The name and quotation are part of the evidence. A
                 // generated introduction could itself change their meaning.

@@ -23,7 +23,12 @@ impl Engine {
     ) -> Option<(u64, String)> {
         let question = draft.trim().strip_suffix('?')?;
         if question.contains(['?', '.', '!', ';', '\n'])
-            || !words(question).any(|w| matches!(w.as_str(), "hear" | "heard"))
+            // Hearing a body make a sound is a perception question.
+            // Hearing *about* it may refer to a received report.
+            || !words(question).collect::<Vec<_>>().windows(2).any(|pair| {
+                matches!(pair[0].as_str(), "hear" | "heard")
+                    && matches!(pair[1].as_str(), "about" | "of" | "from" | "regarding")
+            })
             || !words(question).any(|w| w == "my")
         {
             return None;

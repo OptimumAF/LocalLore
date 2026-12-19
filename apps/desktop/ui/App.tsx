@@ -35,6 +35,7 @@ import { timelineContext } from "./timeline-controller";
 import type { TimelineController } from "./timeline-controller";
 import type { EvaluationController } from "./evaluation-controller";
 import { TurnDebugger } from "./TurnDebugger";
+import { fixtureActorLenses } from "./inspection-lenses";
 import { CapturePanel } from "./CapturePanel";
 import type { CaptureController } from "./capture-controller";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -899,10 +900,11 @@ export function App({
                                     Omniscient developer
                                 </option>
                                 <option value="player">Player history</option>
-                                <option value="mira">Mira</option>
-                                <option value="sable">
-                                    Sable · unwitnessed
-                                </option>
+                                {fixtureActorLenses.map(({ id, label }) => (
+                                    <option key={id} value={id}>
+                                        {label}
+                                    </option>
+                                ))}
                             </select>
                         </label>
                     )}
@@ -1521,10 +1523,13 @@ export function App({
                                         <option value="player">
                                             Rowan · player
                                         </option>
-                                        <option value="mira">Mira</option>
-                                        <option value="sable">
-                                            Sable · unwitnessed
-                                        </option>
+                                        {fixtureActorLenses.map(
+                                            ({ id, label }) => (
+                                                <option key={id} value={id}>
+                                                    {label}
+                                                </option>
+                                            ),
+                                        )}
                                     </select>
                                 </label>
                             )}

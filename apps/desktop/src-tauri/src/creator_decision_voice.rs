@@ -23,7 +23,7 @@ pub(super) fn speak(
         ),
         RespectSilence => (
             json!({"visitor":"chose silence"}),
-            "Someone tells you they prefer not to talk about something. How would you put them at ease? Talk to them as you. Mention their privacy. One short sentence.",
+            "Someone chooses not to share a secret. Why is their privacy important to you? Reply to them in one short sentence. No promises.",
             "(I understand|I respect|I appreciate|Thanks|That's|We can)",
         ),
         Confidence { subject } => (
@@ -339,7 +339,7 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
     }
     match decision {
         AskInPrivate => has(&["private", "alone", "just us"]) && !has(&["promise", "agree", "them", "already", "you must"]),
-        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand", "discretion", "boundar"]) && !has(&["i'll", "i will", "shar", "telling", "i promise"]),
+        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand", "discretion", "boundar"]) && !has(&["i'll", "i will", "you shared", "for sharing", "willingness to share", "telling", "i promise"]),
         HeardDisclosure => has(&["hear", "thank", "appreciate", "shar", "telling"]) && !has(&["i'll", "i will", "i promise", "agreement", "promise", "betray"]),
         Confidence { subject } => {
             overlaps(&lower, subject)

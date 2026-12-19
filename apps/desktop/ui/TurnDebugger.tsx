@@ -3,6 +3,7 @@ import type { Controller } from "./controller";
 import { sameScope, type State } from "./model";
 import type { V2PlayState, V2Receipt } from "./v2-play-controller";
 import { attemptKey, traceStages } from "./trace-model";
+import { V2ReceiptProvenance } from "./V2ReceiptProvenance";
 const label = (value: string) => value.replaceAll("_", " ");
 const duration = (us: number) => `${(us / 1000).toFixed(2)} ms`;
 const tokens = (value: { value: number; basis: string } | null) =>
@@ -617,6 +618,7 @@ export function TurnDebugger({
                                         canonical effects.
                                     </p>
                                     <p>{v2Receipt.narration}</p>
+                                    <V2ReceiptProvenance receipt={v2Receipt} />
                                     <RecordedContext
                                         receipt={v2Receipt}
                                         observer={selected.identity.observer}

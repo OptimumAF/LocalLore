@@ -18,6 +18,7 @@ const cohort = randomUUID();
 const sourceNames = [
     "ui/v2-play-controller.ts",
     "ui/V2PlayPanel.tsx",
+    "ui/V2ReceiptProvenance.tsx",
     "ui/v2-view-model.ts",
     "ui/model.ts",
 ];
@@ -92,7 +93,7 @@ const compiled = await build({
                     }),
                 );
                 plugin.onLoad(
-                    { filter: /[\\/]V2PlayPanel\.tsx$/ },
+                    { filter: /[\\/](V2PlayPanel|V2ReceiptProvenance)\.tsx$/ },
                     async ({ path: filename }) => ({
                         contents:
                             'import {__receiptElement,__receiptFragment} from "receipt-review-elements";\n' +
@@ -318,11 +319,11 @@ function deferred() {
 async function settle() {
     for (let n = 0; n < 40; n++) await Promise.resolve();
 }
-async function fixture({ multiple = false } = {}) {
+async function fixture({ multiple = false, play = null } = {}) {
     let current = context(),
         request = null,
         committed = null;
-    if (multiple) current = { ...current, playMode: "local" };
+    if (multiple || play) current = { ...current, playMode: "local" };
     const calls = [],
         f = {
             calls,
@@ -363,6 +364,34 @@ async function fixture({ multiple = false } = {}) {
             if (command.op === "submit" || command.op === "free_text") {
                 request = clone(command.request);
                 committed = nativeLikeReceipt(request, multiple);
+                if (play) {
+                    committed.play = {
+                        version: 1,
+                        policy: "synthetic-receipt-policy",
+                        prompt_version: "synthetic-prompt",
+                        profile: {
+                            id: "test-profile",
+                            model_sha256: "a".repeat(64),
+                            runtime_revision: "b".repeat(40),
+                            template_sha256: "c".repeat(64),
+                            worker_sha256: "d".repeat(64),
+                            profile_manifest_sha256: "e".repeat(64),
+                            context_tokens: 4096,
+                            director_tokens: 350,
+                            narrator_tokens: 350,
+                            deadline_ms: 60000,
+                            repair_limit: 1,
+                        },
+                        repairs: 0,
+                        narration: {
+                            text: committed.narration,
+                            event_ids: committed.events.map((event) => event.sequence),
+                            speaker: "narrator",
+                        },
+                        stages: [],
+                        ...play,
+                    };
+                }
                 return status("queued");
             }
             if (command.op === "prepare") return status("ready");
@@ -404,6 +433,7 @@ async function fixture({ multiple = false } = {}) {
         await controller.refresh(false);
         if (multiple)
             controller.setDraft("Give Mira the potion and wait one tick.");
+        else if (play) controller.setDraft("Give Mira the potion.");
         await controller.send();
         assert.equal(
             controller.get().status.phase,
@@ -488,6 +518,10 @@ test(
         assert.match(rendered.html, /Actual Rust receipt/);
         assert(rendered.html.includes(current.request.turn));
         assert(rendered.html.includes(current.narration));
+        assert.match(
+            rendered.html,
+            /Play provenance was not recorded for this receipt\./,
+        );
         assert.equal(
             f.calls.length,
             0,
@@ -496,6 +530,51 @@ test(
         f.controller.dispose();
     },
 );
+for (const [name, play, narration, selection] of [
+    [
+        "mechanical fallback",
+        { fallback: true, repairs: 1 },
+        "Mechanical fallback narration",
+        "No bounded selection recorded",
+    ],
+    [
+        "no mechanical fallback",
+        { fallback: false },
+        "No mechanical narration fallback recorded",
+        "No bounded selection recorded",
+    ],
+    [
+        "model selection",
+        { fallback: false, interpretation: "model_selected" },
+        "Authored wording",
+        "Model selected the accepted action or reply",
+    ],
+    [
+        "grounded action",
+        { fallback: false, interpretation: "grounded_fallback" },
+        "Authored wording",
+        "Grounded fallback selected the accepted action or reply",
+    ],
+    [
+        "grounded reply fallback",
+        { fallback: true, interpretation: "grounded_fallback" },
+        "Authored reply fallback",
+        "Grounded fallback selected the accepted action or reply",
+    ],
+]) {
+    test(`receipt provenance distinguishes ${name}`, "new-ui", async () => {
+        const f = await fixture({ play });
+        const { html } = f.render();
+        assert(html.includes(`<dt>Narration source</dt><dd>${narration}</dd>`));
+        assert(html.includes(`<dt>Bounded interpretation</dt><dd>${selection}</dd>`));
+        assert(html.includes(`<dt>Recorded repairs</dt><dd>${play.repairs ?? 0}</dd>`));
+        assert(html.includes("<dt>Recorded inference profile</dt><dd>test-profile</dd>"));
+        assert.equal(f.calls.length, 0);
+        f.select({ view: "lab", observer: { kind: "character", id: "mira" } });
+        assert(!f.render().html.includes("Recorded inference profile"));
+        f.controller.dispose();
+    });
+}
 test(
     "existing actual query decodes historical removed-field rows before new API exists",
     "existing-api",

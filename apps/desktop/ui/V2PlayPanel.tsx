@@ -4,7 +4,7 @@ import { sameScope } from "./model";
 import type { Action, FakeMode } from "./model";
 import type { V2BoundPage, V2PlayController } from "./v2-play-controller";
 import type { RowV2, SourceV2, ViewV2 } from "./v2-view-model";
-import { V2ReceiptProvenance } from "./V2ReceiptProvenance";
+import { RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
 
 const views: ViewV2[] = [
     "profiles",
@@ -926,6 +926,20 @@ export function V2PlayPanel({
                     </p>
                     <p className="record-value">{displayedReceipt.narration}</p>
                     <V2ReceiptProvenance receipt={displayedReceipt} />
+                    {c.observer.kind === "player" &&
+                        renderedSnapshot &&
+                        renderedSnapshot.player.observer === c.player &&
+                        renderedSnapshot.revision === c.revision &&
+                        sameScope(renderedSnapshot.scope, c.scope) &&
+                        sameScope(displayedReceipt.request.scope, c.scope) &&
+                        displayedReceipt.play?.context !== undefined && (
+                            <RecordedContext
+                                title="Memory coverage on this turn"
+                                receipt={displayedReceipt}
+                                domain={renderedSnapshot.domain_version}
+                                observer={c.player}
+                            />
+                        )}
                     <button
                         disabled={
                             c.observer.kind !== "player" ||

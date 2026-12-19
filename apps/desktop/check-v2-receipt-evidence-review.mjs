@@ -575,6 +575,66 @@ for (const [name, play, narration, selection] of [
         f.controller.dispose();
     });
 }
+const recordedMemory = {
+    version: 3,
+    compiler_version: 2,
+    scope: selected,
+    head: 2,
+    observer: "player",
+    source_fallback_reason: null,
+    coverage: {
+        mode: "verified",
+        set_fallback_reason: null,
+        covered_through: 2,
+        raw_delta_after: 2,
+        packets_used: 0,
+        packets_fell_back: 1,
+        timespan_fallback_packets: 0,
+        mandatory_fallback_packets: 1,
+        cached_event_candidates: 0,
+        raw_event_candidates: 2,
+    },
+};
+const raw = {
+    mode: "raw", set_fallback_reason: "unsupported",
+    covered_through: 0, raw_delta_after: 0,
+    packets_fell_back: 0, mandatory_fallback_packets: 0,
+};
+for (const [name, basis, counts, wanted] of [
+    ["verified without use", {}, {}, "No cached packets were used."],
+    ["cached packet use", {}, {
+        packets_used: 1, cached_event_candidates: 1, raw_event_candidates: 1,
+    }, "Cached packets used by the compiler: 1."],
+    ["raw", { version: 2, source_fallback_reason: "unsupported" }, raw, "Raw history"],
+    ["wrong observer", { observer: "mira" }, {}, null],
+    ["wrong branch", { scope: ancestor }, {}, null],
+    ["wrong revision", { head: 1 }, {}, null],
+    ["invalid actor coverage", {}, raw, null],
+    ["raw with cached packets", { version: 2 }, {
+        ...raw, packets_used: 1, cached_event_candidates: 1,
+    }, null],
+    ["actor proof with no cached candidate", {}, { packets_used: 1 }, null],
+    ["actor proof with unassigned candidates", {}, { cached_event_candidates: 1 }, null],
+    ["inconsistent counts", {}, { packets_fell_back: 0 }, null],
+]) {
+    test(`receipt context coverage · ${name}`, "new-ui", async () => {
+        const f = await fixture({ play: {
+            fallback: false,
+            context_policy: "state_relevant_memory_v1",
+            context: {
+                ...recordedMemory, ...basis,
+                coverage: { ...recordedMemory.coverage, ...counts },
+            },
+        } });
+        const { html } = f.render();
+        assert.equal(html.includes("Memory coverage on this turn"), !!wanted);
+        assert(html.includes(wanted ?? "Recorded context coverage is unavailable"));
+        assert.equal(f.calls.length, 0);
+        f.select({ view: "lab", observer: { kind: "character", id: "mira" } });
+        assert(!f.render().html.includes("Memory coverage on this turn"));
+        f.controller.dispose();
+    });
+}
 test(
     "existing actual query decodes historical removed-field rows before new API exists",
     "existing-api",

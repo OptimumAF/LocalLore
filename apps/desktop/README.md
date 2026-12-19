@@ -434,6 +434,12 @@ restart/observer/refusal/recovery checks using synthetic inference. That earlier
 reader-only cohort refused protocol3 source transfer without consuming its
 capability; this is historical evidence, not the current selected-case limit.
 
+In the **Turn debugger**, each retained attempt shows its final outcome
+alongside the first recorded rejection, failure, cancellation or stale stage,
+when present. A rejected stage can precede a successful commit. Select the
+attempt for the sequence of events and check any matching receipt before
+deciding what changed. A truncated trace may omit earlier problems.
+
 The [live selected-attempt narration diagnostic](../../docs/desktop/D06_LIVE_NARRATION_DIAGNOSTIC_QUALIFICATION_2026-10-29.md)
 adds an explicit read in Story Lab's omniscient turn debugger, including supported
 thin-snapshot metadata views. It displays the exact retained validation decision,

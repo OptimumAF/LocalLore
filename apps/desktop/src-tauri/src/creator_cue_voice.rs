@@ -503,13 +503,46 @@ fn react_to_move(
         if serde_json::from_str::<Value>(&intent).ok()?["kind"] != "new" {
             return None;
         }
-        // In a mime the material is represented by a gesture. The question
-        // can ask about that illusion without introducing a real prop.
-        if movement.iter().any(|w| matches!(w.as_str(), "mime" | "miming" | "pretend" | "imitate")) {
-            let direction = format!("A friend pretends to be something: {draft} What can they do with that gesture to make the effect clearer? Give one short direction, mentioning a body part.");
-            if let Some(reply) = speak("suggestion", direction, generate).filter(relevant) {
-                return Some(reply);
+        // The gesture is the prop. Keep a line break in the turn record
+        // without letting it separate the question from the demonstration
+        // in the performance prompt. Even a retry needs the means at hand.
+        let gesture = draft.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mime = movement.iter().any(|w| matches!(w.as_str(), "mime" | "miming" | "pretend" | "imitate"));
+        // "Into" can signal either a shape or an actual container.
+        // Keep both available to the speaker, without assuming an extra
+        // prop or putting a performed action into the speaker's mouth.
+        if mime || motion.split_whitespace().any(|w| w == "into") {
+            let shown = gesture.split_once(' ').filter(|(who, _)| who.eq_ignore_ascii_case("i"))
+                .map(|(_, action)| action);
+            let direction = if mime {
+                format!("A friend pretends to be something: {gesture} What can they do with that gesture to make the effect clearer? Give one short direction, mentioning a body part.")
+            } else {
+                format!("I show you a movement: {gesture} Answer my question with direct advice. Use only what you see in that gesture, and keep it to a single direction.")
+            };
+            let adjustment = shown.map(|text| format!("I am showing you how I {text} Give me a direction using only what is in my hands or the shape of my hands. One short practical sentence."));
+            let advice = format!("Your friend asks this while showing you a gesture: {gesture} Directly answer them with advice in twelve words using only what they just showed you.");
+            let mut relevant_tip = None;
+            let focus = question.split_once(char::is_whitespace)
+                .filter(|(first, _)| matches!(first.to_ascii_lowercase().as_str(),
+                    "will" | "can" | "may" | "does" | "did" | "are" | "was"))
+                .map_or(question, |(_, rest)| rest);
+            let new_subject = words(focus);
+            for attempt in std::iter::once(direction).chain(adjustment).chain([advice]) {
+                if let Some(line) = speak("suggestion", attempt, generate).filter(|s| {
+                    relevant(s) && !super::spoken_question::echoes_player(question, s)
+                        && !s.split_whitespace().any(|w| w == "I")
+                        && !s.starts_with("My ")
+                }) {
+                    // Prefer a tip that answers the question as well as
+                    // referring to the gesture. A shared noun like "hand"
+                    // on its own doesn't necessarily cover the new topic.
+                    if mime || words(&line).iter().any(|w| new_subject.contains(w) && !movement.contains(w)) {
+                        return Some(line);
+                    }
+                    relevant_tip.get_or_insert(line);
+                }
             }
+            return relevant_tip;
         }
         let reaction = format!(
             "You are {speaker} at {room}. You watch your friend {}. They ask you: {} Give them one practical suggestion for their idea using what is here. Reply directly in under 18 words.",

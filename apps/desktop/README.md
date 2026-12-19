@@ -346,6 +346,13 @@ no recorded outcome. Different run bindings can reflect different inputs.
 Evidence inspection always follows the open run. **Clear comparison**,
 closing results or changing context releases the in-memory reference.
 
+If a start loses its reply, choose **Recover original run acknowledgement**
+before starting a new suite, checkpoint or rerun. This looks up the same
+request without launching another worker. Open the curated run library after
+a restart to restore the request ID when browser storage is available. If
+the lookup finds no retained run, you can start again. A temporary read
+error keeps the request available for another lookup.
+
 Story Lab also provides a dedicated [memory comparison reader](../../docs/desktop/D07_COMPARISON_READER.md)
 for actual protocol2/3 paired/rollout cohorts. The app's native picker explicitly
 asks to inspect private evidence. Rust retains source validation, actual Query2

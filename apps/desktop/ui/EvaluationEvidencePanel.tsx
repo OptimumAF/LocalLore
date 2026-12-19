@@ -135,7 +135,8 @@ export function EvaluationEvidencePanel({
     const focusCheck = useRef<EvaluationCheck | null>(null);
     useEffect(() => setConsent(false), [context, lane, status?.run_id]);
     const privateLens = context.endsWith("|omniscient"),
-        busy = s.busy || s.curatedBusy;
+        busy = s.busy || s.curatedBusy,
+        startBlocked = busy || !!s.pendingClient;
     const passed = selected?.checks.filter((check) => check.status === "passed") ?? [];
     const attention = selected?.checks.filter((check) => check.status !== "passed") ?? [];
     const renderCheck = (check: EvaluationCheck) => (
@@ -265,9 +266,16 @@ export function EvaluationEvidencePanel({
                         remain private; quotas block further work rather than
                         deleting them.
                     </p>
+                    {s.pendingClient && !busy && (
+                        <p role="status">
+                            A previous run may already have started. Recover its
+                            acknowledgement before starting another. Recovery
+                            checks the library without starting a new run.
+                        </p>
+                    )}
                     <div className="evaluation-actions">
                         <button
-                            disabled={busy || (lane === "native" && !consent)}
+                            disabled={startBlocked || (lane === "native" && !consent)}
                             onClick={() =>
                                 void c.curatedStart(lane, null, "all", consent)
                             }
@@ -275,7 +283,7 @@ export function EvaluationEvidencePanel({
                             Run curated suite
                         </button>
                         <button
-                            disabled={busy || (lane === "native" && !consent)}
+                            disabled={startBlocked || (lane === "native" && !consent)}
                             onClick={() =>
                                 void c.curatedStart(lane, null, "one", consent)
                             }
@@ -303,7 +311,7 @@ export function EvaluationEvidencePanel({
                         </button>
                         <button
                             disabled={
-                                busy ||
+                                startBlocked ||
                                 !status ||
                                 !selected ||
                                 (status.lane === "native" && !consent)
@@ -394,7 +402,8 @@ export function EvaluationEvidencePanel({
             {s.curatedError && (
                 <p role="alert">
                     {s.curatedError}. No script substitution or report deletion.
-                    Recover the original request if acknowledgement was lost.
+                    {s.curatedError === "UnknownEvaluationRun" && !s.pendingClient &&
+                        " No matching run was found in this library. You can start a new run."}
                 </p>
             )}
             {report && (

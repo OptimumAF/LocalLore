@@ -679,6 +679,7 @@ export function AuthoredResponse({
                         exchange={exchange}
                         voice={localVoice}
                         interpreted={interpreted}
+                        replacedWording={Boolean(voiceText && !showOriginal && spoken)}
                         acceptedReply={
                             showOriginal &&
                             originalText === exchange.response &&

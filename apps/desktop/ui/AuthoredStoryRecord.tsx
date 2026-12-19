@@ -250,11 +250,13 @@ export function AuthoredTurnReceipt({
     voice,
     interpreted = false,
     acceptedReply,
+    replacedWording = false,
 }: {
     exchange: CreatorExchange;
     voice?: CreatorTurnVoice;
     interpreted?: boolean;
     acceptedReply?: ReactNode;
+    replacedWording?: boolean;
 }) {
     const effects = exchange.creator;
     const structured =
@@ -279,7 +281,10 @@ export function AuthoredTurnReceipt({
                         : "Authored response"}
             </p>
             {voice?.witnessed_event !== undefined && voice.witnessed_event <= exchange.before && (
-                <p className="authored-turn-source">Witnessed event {voice.witnessed_event}</p>
+                <p className="authored-turn-source">
+                    Witnessed event {voice.witnessed_event}{" "}
+                    <EarlierExchange event={voice.witnessed_event} label="Read witnessed exchange" />
+                </p>
             )}
             {voice?.provenance === "local_model" && voice.suggested_lead && (
                 <p className="authored-turn-source">
@@ -365,7 +370,13 @@ export function AuthoredTurnReceipt({
                     )}
                 </div>
             )}
-            {acceptedReply && (
+            {acceptedReply && replacedWording && (
+                <details className="reader-turn-option-group">
+                    <summary>Saved wording before local dialogue</summary>
+                    <p>{exchange.response}</p>
+                </details>
+            )}
+            {acceptedReply && !replacedWording && (
                 <div className="reader-turn-option-group">
                     <strong>
                         {exchange.reply

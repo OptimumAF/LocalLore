@@ -1839,7 +1839,15 @@ pub(super) fn recommend(
         [] => "me or yourself".to_owned(),
         helpers => format!("{}, me or yourself", helpers.join(", ")),
     };
-    let ask = |suffix: &str| format!("{} I ask: {question}? {suffix}", scene.own_persona);
+    // A biography alone tends to elicit hiring criteria. Keep the gesture and the
+    // last remark heard by this audience in the same point of view as the advice.
+    let shared = scene.shared_previous_reply.as_deref()
+        .map(|line| format!(" You just told me {}.", json!(line)))
+        .unwrap_or_default();
+    let ask = |suffix: &str| format!(
+        "Speak as {}. {}{shared} My move and question: {}. {suffix} Give a personal recommendation about this move, without committing anyone. One short spoken sentence.",
+        scene.speaker, scene.own_persona, json!(draft),
+    );
     let mut suggest = |prompt| {
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -1865,7 +1873,7 @@ pub(super) fn recommend(
         name.split_whitespace().next().is_some_and(|first|
             words.iter().any(|w| w.eq_ignore_ascii_case(first)))
     });
-    direct.then(|| suggest(ask("Pick one of us two. Be brief."))).flatten().or_else(|| {
+    direct.then(|| suggest(ask("Choose between you (the speaker) and me (your friend). Say I for yourself and you for me."))).flatten().or_else(|| {
         suggest(ask(&format!("Suggest {choices}. Tell me why, in eight words.")))
     })
 }

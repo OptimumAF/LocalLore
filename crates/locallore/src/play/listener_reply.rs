@@ -112,17 +112,14 @@ pub fn prepare(
     let Some(question) = engine.listener_input(&stage, listener, true, &cancelled)? else {
         return Ok(None);
     };
-    let question = question.accounts();
+    let mut question = question.accounts();
+    let prospective = is_prospective(question.player_words());
+    let received = if prospective {
+        None
+    } else {
+        engine.focus_direct_receipt(&mut question, listener, &cancelled)?
+    };
     let loan = shared_loan_word(engine, listener, &question);
-    // Don't prime a forward-looking question with a transcript quote.
-    // Modal + subject distinguishes a request for permission or a
-    // hypothetical from an invitation to recall the earlier account.
-    let prospective = words_in(question.player_words()).windows(2).any(|pair| {
-        matches!(
-            pair[0].as_str(),
-            "may" | "can" | "could" | "should" | "would" | "might"
-        ) && (matches!(pair[1].as_str(), "i" | "we") || pair[0] == "would" && pair[1] == "you")
-    });
     profile.validate()?;
     let mut trace = Trace {
         sink,
@@ -151,6 +148,10 @@ pub fn prepare(
                 let earlier: Vec<_> = question.heard_words().collect();
                 format!("Their earlier words: {}. A visitor asks: {}. Copy their earlier words verbatim in quotation marks if this answers their question. Otherwise, ask a short relevant question.",
                     if earlier.len() == 1 { json!(earlier[0]) } else { json!(earlier) }, json!(question.player_words()))
+            } else if let Some(item) = received.filter(|_| repairs > 0) {
+                // Keep the sender and recipient in the listener's point of view.
+                let label = item.replace(['-', '_'], " ");
+                format!("Summarize a past transfer. Giver: You. Recipient: me. Object: {label}. Use one short sentence in the active voice. Return only JSON with reply.")
             } else if let Some(noun) = loan.as_ref().filter(|_| repairs > 0 || prospective) {
                 format!("Someone asks {} You have not decided. Ask when they can return the {noun}. Use their noun. One short question starting with When. No extra details.", json!(question.player_words()))
             } else if repairs > 0 && !has_words {
@@ -232,12 +233,19 @@ pub(crate) fn validated_receipt(
     record: &PlayRecord,
 ) -> Result<Receipt, Error> {
     record.profile.validate()?;
-    let question = engine
+    let mut question = engine
         .listener_input(staged, &record.narration.speaker, true, &|| false)?
         .ok_or(Error::Agency)?
         .accounts();
     let mut approved = staged.approved().clone();
     let text = &record.narration.text;
+    // Reopen pre-retrieval histories against the exact original projection.
+    // A newer selection must also reproduce its own history-bound digest.
+    if !is_prospective(question.player_words())
+        && record.policy != staged.listener_policy(&question, text)?
+    {
+        engine.focus_direct_receipt(&mut question, &record.narration.speaker, &|| false)?;
+    }
     if record.version != PLAY_VERSION
         || record.prompt_version != PROMPT_VERSION
         || record.policy != staged.listener_policy(&question, text)?
@@ -262,6 +270,18 @@ pub(crate) fn validated_receipt(
     approved.narration = text.clone();
     approved.play = Some(record.clone());
     Ok(approved)
+}
+
+fn is_prospective(text: &str) -> bool {
+    // Don't prime a forward-looking question with a transcript quote.
+    // Modal + subject distinguishes a request for permission or a
+    // hypothetical from an invitation to recall the earlier account.
+    words_in(text).windows(2).any(|pair| {
+        matches!(
+            pair[0].as_str(),
+            "may" | "can" | "could" | "should" | "would" | "might"
+        ) && (matches!(pair[1].as_str(), "i" | "we") || pair[0] == "would" && pair[1] == "you")
+    })
 }
 
 pub(crate) fn is_question(text: &str) -> bool {

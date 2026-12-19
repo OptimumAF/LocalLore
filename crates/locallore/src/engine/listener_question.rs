@@ -102,7 +102,81 @@ fn directly_heard(claim: &Claim, player: &str, listener: &str) -> bool {
     claim.speaker == player && claim.audience.len() == 1 && claim.audience.contains(listener)
 }
 
+fn item_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
 impl Engine {
+    /// The recent exchange window can lose a receipt after two asides. Use
+    /// the transfer index only as a pointer. Neither current ownership nor
+    /// the player's account is proof that this listener received something.
+    pub(crate) fn focus_direct_receipt<'a>(
+        &'a self,
+        question: &mut ListenerQuestionV1<'a>,
+        listener: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<&'a str>, Error> {
+        if question.reply_to.is_some() || self.state.item_transfers.is_empty() {
+            return Ok(None);
+        }
+        let player = &self.seed.player;
+        let topic = item_words(question.player_words());
+        let mut found = None;
+        for (item, transfer) in &self.state.item_transfers {
+            check(cancel)?;
+            if transfer.from != *player || transfer.to != listener {
+                continue;
+            }
+            let name = item_words(item);
+            if name.is_empty() || !topic.windows(name.len()).any(|phrase| phrase == name) {
+                continue;
+            }
+            let index = self
+                .records
+                .partition_point(|r| r.last_revision() < transfer.sequence);
+            let event = self
+                .records
+                .get(index)
+                .and_then(|r| r.receipt())
+                .and_then(|r| {
+                    r.events()
+                        .iter()
+                        .find(|e| e.sequence() == transfer.sequence)
+                });
+            let Some(event) = event else { continue };
+            let visible = |id| self.actor_event_eligible(id, self.scope(), self.revision(), event);
+            if !visible(player)
+                || !visible(listener)
+                || !matches!(event.outcome(), Effect::Given { from, to, item: given, quantity: 1 }
+                    if from == player && to == listener && given == item)
+            {
+                continue;
+            }
+            // Never pick between two subjects, or supplant a source for
+            // the same object's attributed words or promised terms.
+            if found.is_some()
+                || question
+                    .heard_words()
+                    .chain(question.promised_terms())
+                    .any(|text| {
+                        item_words(text)
+                            .windows(name.len())
+                            .any(|phrase| phrase == name)
+                    })
+            {
+                return Ok(None);
+            }
+            found = Some(item.as_str());
+        }
+        if let Some(item) = found {
+            question.earlier_exchanges = vec![Exchange::ReceivedFromPlayer { item, quantity: 1 }];
+        }
+        Ok(found)
+    }
+
     /// Only the immediately preceding direct exchange can open an answer.
     /// Do not skip corrections, walk ancestors or chain generated follow-ups.
     pub(crate) fn previous_listener_question(&self, listener: &str) -> Option<&str> {

@@ -32,6 +32,7 @@ pub(super) struct ActionQuestion {
     action: Option<String>,
     anchors: Vec<String>,
     asks_means: bool,
+    asks_material: bool,
 }
 
 impl ActionQuestion {
@@ -58,6 +59,7 @@ impl ActionQuestion {
         let terms: Vec<_> = words(line).collect();
         let mut action = None;
         let mut asks_means = false;
+        let mut asks_material = false;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -65,6 +67,16 @@ impl ActionQuestion {
             .as_slice()
         {
             ["what", "did", "i", "do", "with", subject @ ..] => subject.to_vec(),
+            // The question names the purpose of a prop. The account can
+            // express this relationship from either end ("used X as Y",
+            // "folded X into Y", "made Y with X"). Preserve the account
+            // verb and materials, never the question's suggested facts.
+            ["what", "did", "i", "use", "as" | "for", role @ ..]
+            | ["what", "did", "i", "turn", "into", role @ ..]
+            | ["do", "you", "remember", "what", "i", "used", "as" | "for", role @ ..] => {
+                asks_material = true;
+                role.iter().copied().take_while(|w| *w != "for").collect()
+            }
             ["what", "did", "i", "use", "to", _, object @ ..] => {
                 asks_means = true;
                 object.to_vec()
@@ -98,7 +110,7 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (!anchors.is_empty()).then_some(Self { action, anchors, asks_means })
+        (!anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material })
     }
 
     pub(super) fn matches_subject(&self, text: &str) -> bool {
@@ -163,6 +175,20 @@ impl ActionQuestion {
         let Some(at) = terms.iter().position(|word| word == relation) else { return false; };
         at >= 3 && !terms[..at].iter().any(|w| matches!(w.as_str(), "to" | "from" | "and"))
             && terms[at + 1..].iter().any(|w| noun_key(w) == noun_key(target))
+    }
+
+    fn material_relation(&self, terms: &[String]) -> bool {
+        let Some(body) = terms.get(2..) else { return false; };
+        body.iter().enumerate().any(|(i, relation)| {
+            let (left, right) = (&body[..i], &body[i + 1..]);
+            let (material, role) = match relation.as_str() {
+                "as" | "into" | "for" => (left, right),
+                "with" | "from" => (right, left),
+                _ => return false,
+            };
+            material.iter().any(|w| w.len() >= 3 && !matches!(w.as_str(), "the" | "and" | "its" | "for"))
+                && self.anchors.iter().all(|a| role.iter().any(|w| noun_key(w) == noun_key(a)))
+        })
     }
 
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {
@@ -233,6 +259,7 @@ impl ActionQuestion {
                         })
                     })
                     && self.matches_subject(clause)
+                    && (!self.asks_material || self.material_relation(&terms))
                     && (!self.asks_means || clause.rsplit_once(" to ").is_some_and(|(act, purpose)| {
                         words(act).count() >= 4 && self.matches_subject(purpose)
                     }))

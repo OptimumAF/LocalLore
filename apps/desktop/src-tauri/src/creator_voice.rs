@@ -611,9 +611,12 @@ pub(crate) async fn creator_turn_voice_for_player(
                     // question. On retry keep the exact source and no other
                     // story material. The original evidence checks still run.
                     request.prompt = format!(
-                        "Recount this sentence to the speaker: {} Begin with \"You told me you\", change the action to past tense and \"my\" to \"your\". Keep every noun. Do not paraphrase.",
+                        "Recount this sentence to the speaker: {} Begin with \"I remember you saying you\", change the action to past tense and \"my\" to \"your\". Keep every noun. Do not paraphrase.",
                         json!(account.detail)
                     );
+                    if let Some(schema) = &mut request.schema {
+                        schema["properties"]["text"]["pattern"] = json!(r"^(I remember you saying you |I heard you say you |You mentioned you )[^.?!\n]{7,195}[.]$");
+                    }
                 } else if let Some(prompt) = opening_prompt {
                     request.prompt = prompt;
                 } else if let Some((index, concern, situation)) = next_move.as_ref()

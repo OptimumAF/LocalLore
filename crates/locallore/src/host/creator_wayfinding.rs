@@ -1058,7 +1058,7 @@ impl Host {
                 r.events().iter().rev().find_map(|event| {
                     let Effect::Said(line) = event.outcome() else { return None; };
                     (shared(event) && line.speaker == speaker && line.audience.contains(&seed.player))
-                        .then(|| bounded(&line.text, 150))
+                        .then(|| bounded(&line.text, 240))
                 })
             }),
             shared_cue_context: engine
@@ -1470,6 +1470,12 @@ pub(super) fn gratitude_only(draft: &str, speaker: &str) -> bool {
 }
 
 impl WayfindingScene {
+    pub fn suggestion_for(&self, action: &str) -> Option<&str> {
+        let reply = self.shared_previous_reply.as_deref()?;
+        action_account::continues_idea(self.shared_cue_context.first()?, reply, action)
+            .then_some(reply)
+    }
+
     pub fn matches_account(&self, line: &str) -> bool {
         self.reported_action.as_ref().is_some_and(|source| action_account::supports(source, line))
     }

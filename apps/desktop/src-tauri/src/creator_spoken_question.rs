@@ -2449,25 +2449,46 @@ pub(super) fn check_perception(
         }
         if let Some(audience) = sound_audience(query) {
             let listener = audience.split_whitespace().last()?;
+            // Keep the visitor's method in every attempt, even when the
+            // question arrived separately from a proposed action. The group
+            // hasn't answered. Invite a test, never attest on their behalf.
+            let context = format!(
+                "You are {}. {} A visitor proposes this movement: {}. Their words: {}. You don't know what the {audience} can hear.",
+                scene.speaker, scene.disposition, json!(motion), json!(draft),
+            );
             let prompts = [
-                format!("You are {}. {} Your friend says: {}. How could the {audience} test whether the sound carries? In a short sentence suggest what to listen for, without guessing that they heard. The visitor makes the sound.", scene.speaker, scene.disposition, json!(draft)),
-                format!("Suggest how to test the sound in {}. What could we ask the {audience} to compare? Use one short sentence.", json!(draft)),
-                format!("Give a practical suggestion in one short sentence. The {audience} can help test a sound by listening with their eyes closed. Suggest asking them to report how many sounds they hear. Start with We could ask the {audience} to."),
+                format!("{context} Suggest one practical way we could test that exact sound with the {audience}. Use a detail from the visitor. One sentence of dialogue."),
+                format!("{context} What could we ask the {audience} to do during a repeat of this motion? Include the source of the sound. Speak directly to the visitor in one sentence."),
+                format!("The action is {}. The question is {}. Propose a comparison using only what the visitor has mentioned. Invite the {audience} to take part. One short spoken suggestion.", json!(motion), json!(draft)),
             ];
+            let details = super::named_parties::tokens(motion);
+            let grounded = |word: &String| {
+                word.len() >= 3 && !matches!(word.as_str(),
+                    "the" | "and" | "this" | "that" | "you" | "they" | "can" | "could" |
+                    "what" | "with" | "for" | "will" | "would" | "hear" | "their" | "from")
+                    && !audience.split_whitespace().any(|part| word == part)
+            };
+            let mut alternate = None;
             for prompt in prompts {
-                if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
-                    .filter(|line| {
-                        let words = super::named_parties::tokens(line);
-                        words.iter().any(|w| w == listener)
-                            && words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare"))
-                            && words.iter().any(|w| matches!(w.as_str(), "listen" | "count" | "check" | "report" | "compare" | "identify"))
-                            && !words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already"))
-                            && !line.contains('…') && !line.contains("...")
-                            && scene.unsupported_object(draft, line).is_none()
-                    })
+                let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
+                else { continue; };
+                let words = super::named_parties::tokens(&line);
+                if !words.iter().any(|w| w == listener)
+                    || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite"))
+                    || words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already" | "confirmed" | "agreed"))
+                    || line.contains('…') || line.contains("...")
+                    || scene.assigns_self_as_other(&line)
+                    || scene.unsupported_object(draft, &line).is_some()
                 {
+                    continue;
+                }
+                if details.iter().any(|word| grounded(word) && words.contains(word)) {
                     return Some(line);
                 }
+                alternate.get_or_insert(line);
+            }
+            if alternate.is_some() {
+                return alternate;
             }
         }
         let raw = generate(request(Role::Director,

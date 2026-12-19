@@ -54,6 +54,7 @@ struct Proposal {
 pub(super) struct SceneReading {
     act: Act,
     has_detail: bool,
+    performed: bool,
     has_purpose: bool,
     confirm_purpose: bool,
     candidate: Option<CreatorActionCandidate>,
@@ -69,6 +70,7 @@ impl SceneReading {
 
     pub fn changes_course(&self) -> bool {
         self.has_detail
+            || self.performed
             || self.has_purpose
             || matches!(
                 self.act,
@@ -1267,10 +1269,20 @@ pub(super) fn propose(
         ""
     };
     let stated = WayfindingScene::stated_outcome(draft);
+    let proposed_aim = quotes_from(draft, &proposed.purpose, 160);
     let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
         && !performs_display && !scene.agreed_player_attempt
-        && proposed.purpose.trim().trim_end_matches(['.', '!']) == draft.trim().trim_end_matches(['.', '!']))
+        && (proposed_aim.is_empty() || proposed_aim == draft.trim().trim_end_matches(['.', '!'])))
         .then(|| present_action(draft, &mut generate)).flatten();
+    // A material being sought isn't an established object. An incidental
+    // noun phrase can also include part of the action ("a hand along").
+    let detail = if movement.is_some() && (!explicit_new_prop
+        || lower.contains(&format!(" for a {}", detail.to_lowercase()))
+        || detail.split_whitespace().next_back().is_some_and(|word|
+            matches!(word, "down" | "up" | "along" | "across" | "over" | "under" | "through")))
+    {
+        ""
+    } else { detail };
     let purpose =
         if movement.is_some() || stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
             ""
@@ -1282,9 +1294,8 @@ pub(super) fn propose(
                 {
                     ""
                 } else {
-                    let purpose = quotes_from(draft, &proposed.purpose, 160);
-                    if purpose.split_whitespace().count() >= 2 {
-                        purpose
+                    if proposed_aim.split_whitespace().count() >= 2 {
+                        proposed_aim
                     } else {
                         ""
                     }
@@ -1395,7 +1406,7 @@ pub(super) fn propose(
         let request = if pass == 0 {
             prompt.clone()
         } else if let Some(action) = &movement {
-            format!("I saw you {action}. You're curious about that movement. Ask them a short question about it. Address them as you.")
+            format!("I saw you {action}. Mention what caught your eye about that movement. One short sentence. Address them as you.")
         } else {
             let prior = acknowledgment.as_ref().map_or_else(String::new, |line| {
                 format!(" Earlier shared exchange: {}.{recall}", json!(line))
@@ -1414,6 +1425,16 @@ pub(super) fn propose(
         })
         .ok()?;
         if let Some(spoken) = spoken_line(&result, draft, scene) {
+            if movement.is_some() {
+                let answer = spoken.to_lowercase();
+                if !terms.iter().any(|word| answer.contains(word.trim_end_matches('s')))
+                    || answer.contains("you felt")
+                    || answer.starts_with("i ") && draft.split_whitespace().nth(1).is_some_and(|verb|
+                        answer[2..].starts_with(&verb.to_lowercase()))
+                {
+                    continue;
+                }
+            }
             if scene.assigns_self_as_other(&spoken) {
                 correction = format!("You ARE {}. Say what you would try using I. The visitor is the person you call you.",scene.speaker);
                 continue;
@@ -1470,6 +1491,7 @@ pub(super) fn propose(
         return (act == Act::Delegate).then_some(SceneReading {
             act,
             has_detail: false,
+            performed: false,
             has_purpose: false,
             confirm_purpose: true,
             candidate: None,
@@ -1486,6 +1508,7 @@ pub(super) fn propose(
                 return Some(SceneReading {
                     act: Act::Respond,
                     has_detail: false,
+                    performed: false,
                     has_purpose: false,
                     confirm_purpose: false,
                     candidate: Some(CreatorActionCandidate {
@@ -1511,6 +1534,7 @@ pub(super) fn propose(
     Some(SceneReading {
         act: act,
         has_detail: !detail.is_empty(),
+        performed: movement.is_some(),
         has_purpose: !purpose.is_empty(),
         confirm_purpose: !purpose.is_empty() && (explicit.is_none() || scene.has_player_goal()),
         candidate: Some(CreatorActionCandidate {

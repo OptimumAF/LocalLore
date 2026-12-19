@@ -2258,6 +2258,47 @@ pub(super) fn immediate_feedback(
     None
 }
 
+pub(super) fn check_perception(
+    scene: &WayfindingScene,
+    draft: &str,
+    motion: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let speech = spoken_words(draft);
+    // A third person's perception does not follow from the visitor's pose.
+    // The speaker can suggest a test without answering for the other person.
+    let question = speech.split_inclusive(['.', '!', '?']).find(|q| q.ends_with('?'));
+    let observer = question.and_then(|q| {
+        let words = super::named_parties::tokens(q);
+        let mut others = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+            .filter(|actor| super::named_parties::tokens(actor).first().is_some_and(|w| words.contains(w)));
+        let who = others.next().filter(|_| others.next().is_none())?;
+        words.iter().any(|w| matches!(w.as_str(), "see" | "hear" | "feel" | "notice" | "tell" | "sense"))
+            .then_some(who)
+    });
+    let other = observer?;
+    let available = if scene.present_helpers.contains(other) { "here" } else { "elsewhere" };
+    let name = other.split_whitespace().next()?;
+    let prompt = format!(
+        "You are {}. Your friend asks: {}. {name} is {available}. Suggest a test. Your friend makes the movement, {name} reports what they notice. How would you involve {name} without giving away the cue? One spoken suggestion.",
+        scene.speaker, json!(speech),
+    );
+    let retry = format!(
+        "A friend made this gesture: {motion}. They ask you: {}. Only {name} can answer. Suggest a practical way to find out together. Begin with Let's ask {name}.",
+        json!(speech),
+    );
+    [prompt, retry].into_iter().find_map(|prompt| {
+        super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
+            let words = super::named_parties::tokens(line);
+            words.contains(&name.to_lowercase())
+                && words.iter().any(|w| matches!(w.as_str(),
+                    "ask" | "try" | "check" | "could" | "test" | "let" | "find" | "need" | "suggest" | "invite" | "compare"))
+                && !scene.assigns_self_as_other(line)
+                && scene.unsupported_object(draft, line).is_none()
+        })
+    })
+}
+
 pub(super) fn respond_to_motion(
     scene: &WayfindingScene,
     draft: &str,
@@ -2294,6 +2335,10 @@ pub(super) fn respond_to_motion(
             // Each part already passed the literal movement rules. Asking
             // whether two actions are *a single* gesture discards the second.
             format!("Read this roleplay turn: {}. Are the physical actions narrated as happening now (performed), or only discussed, imagined or planned (other)?", json!(draft))
+        } else if let Some(statement) = draft.split_inclusive(['.', '!', ';']).find(|sentence|
+            locallore::engine::Engine::proposed_bounded_motion(sentence).as_deref() == Some(motion)
+        ).filter(|s| s.len() < draft.len() && draft.ends_with('?')) {
+            format!("Classify this first action: {}. Is the visitor narrating a movement now ({motion}) or only discussing it? The later question in {} isn't part of the movement. A gesture they make now is performed. A plan or an imagined action is other.", json!(statement), json!(draft))
         } else {
             format!("Did the player actually make a simple, immediately visible movement with their own body or clothing? Full message: {}. Proposed physical observation: {}. Choose performed only for a harmless gesture the player actually performs; choose other for a hypothesis, a recollection, pretend dialogue, a plan, an inability, injury or a change that requires equipment or permission.",json!(draft),json!(motion))
         };
@@ -2502,6 +2547,16 @@ pub(super) fn respond_to_motion(
     }
     // A short quoted cue can ask for attention without creating a job.
     // Let the witness ask for direction, leaving the visitor's choice open.
+    if let Some(line) = check_perception(scene, draft, motion, &mut generate) {
+        let mut wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
+        if proposed_pose {
+            wire["shown_pose"] = json!(motion);
+        }
+        let text = format!("Open scene: {wire}");
+        if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+            return Some((text, "Check what another person can sense", "Scene conversation"));
+        }
+    }
     let follow_through = proposed_pose
         && locallore::engine::Engine::proposed_bounded_motion(draft).as_deref() == Some(motion);
     if proposed_pose && !follow_through && speech != draft && !speech.contains('?') {

@@ -628,6 +628,31 @@ fn contact_verb(verb: &str) -> Option<&'static str> {
 // A bystander can see a movement repeated without knowing its acoustic
 // result, or an outline in the air without witnessing a mark on the prop.
 // Keep the landmark out of the fact. Only the player's own motion qualifies.
+// A player may place their own hands relative to a suggested object
+// in a later clause. Only their pose is evidence. No contact, existence
+// of the reference object, or perception by another actor is implied.
+fn relative_pose(sentence: &str) -> Option<String> {
+    let sentence = sentence.trim();
+    let first = action_tokens(sentence)?;
+    if first.iter().any(|w| matches!(w.as_str(), "to" | "will" | "can" | "might" | "should" | "may" | "could" | "would" | "want" | "plan" | "imagine" | "suppose" | "thinking" | "remember")) {
+        return None;
+    }
+    let lower = sentence.to_lowercase();
+    let candidate = lower.rsplit_once(" and ").map_or_else(
+        || sentence.to_owned(),
+        |(_, second)| format!("i {}", second.strip_prefix("i ").unwrap_or(second)),
+    );
+    let parts = action_tokens(&candidate)?;
+    let [_, verb, rest @ ..] = parts.as_slice() else { return None };
+    let past = contact_verb(verb)?;
+    let at = rest.iter().position(|w| matches!(w.as_str(),
+        "under" | "beneath" | "above" | "beside" | "near" | "over"))?;
+    let surface = owned_surface(&rest[..at])?;
+    let [_, article, noun] = &rest[at..] else { return None };
+    if article != "the" || !noun.chars().all(char::is_alphabetic) { return None; }
+    Some(format!("you {past} your {surface}"))
+}
+
 fn bounded_motion(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
@@ -1472,7 +1497,7 @@ impl Engine {
     }
 
     pub fn proposed_bounded_motion(text: &str) -> Option<String> {
-        physical_clauses(text, bounded_motion)
+        physical_clauses(text, bounded_motion).or_else(|| physical_clauses(text, relative_pose))
     }
 
     pub fn proposed_body_gesture(text: &str) -> Option<String> {
@@ -1636,6 +1661,10 @@ pub(in crate::engine) fn record(
     }
 }
 
+fn asks_about_hand(word: &str, recipe: CreatorRecipe) -> bool {
+    word == "hand" || recipe.plural_hand_recall() && word == "hands"
+}
+
 fn topic(w: &str) -> &str {
     match w.trim_end_matches('s') {
         "hand" | "palm" | "finger" | "thumb" | "wrist" => "hand",
@@ -1702,7 +1731,7 @@ pub(super) fn relevant_account(query: &str, evidence: &str, recipe: CreatorRecip
     Some(asked.any(|w| {
         words(evidence).any(|part| {
             w.trim_end_matches('s') == part.trim_end_matches('s')
-                || w == "hand" && topic(&part) == "hand"
+                || asks_about_hand(w, recipe) && topic(&part) == "hand"
         })
     }))
 }
@@ -2103,7 +2132,7 @@ pub(super) fn find(
         let shares_body_part = identified.iter().any(|w| {
             significant.iter().any(|word| {
                 w.trim_end_matches('s') == word.trim_end_matches('s')
-                    || w.as_str() == "hand" && topic(word) == "hand"
+                    || asks_about_hand(w, recipe) && topic(word) == "hand"
             })
         });
         if !identified.is_empty() && !shares_body_part || overlap == 0 && !generic {

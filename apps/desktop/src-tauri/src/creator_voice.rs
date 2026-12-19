@@ -2157,8 +2157,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 return fallback(Fallback::Grounded);
             }
-            let known_motion=scene.surface_contact.clone()
-                .or(literal_motion);
+            let pair = locallore::engine::Engine::coordinated_gesture(&draft);
+            let known_motion = scene.surface_contact.clone()
+                .or_else(|| pair.is_none().then_some(literal_motion).flatten());
+            let proposed_motion = pair.or(proposed_motion);
             let needs_reading=known_motion.is_none();
             if let Some(movement) = known_motion.or(proposed_motion) {
                 // Honour a validated loan, award or other material act in the same turn.

@@ -1486,6 +1486,26 @@ impl Engine {
     pub fn counted_player_signal(text: &str) -> Option<String> {
         physical_clauses(text, counted_gesture)
     }
+    /// Explicit wire proposal only. Validate each verb under the same
+    /// subject. Don't infer that saying, imagining or planning the act
+    /// amounts to a demonstration, or reinterpret a saved single gesture.
+    pub fn coordinated_gesture(text: &str) -> Option<String> {
+        physical_clauses(text, |clause| {
+            let lower = clause.trim().to_lowercase();
+            let (first, second) = lower.split_once(" and ")?;
+            if !first.starts_with("i ") || first.contains(',') {
+                return None;
+            }
+            let second = second.strip_prefix("then ").unwrap_or(second);
+            let second = second.strip_prefix("i ").unwrap_or(second);
+            let second = format!("i {second}");
+            let a = Self::visible_player_action(first)?;
+            let b = Self::visible_player_action(&second)?;
+            let b = b.strip_prefix("you ")?;
+            Some(format!("{a} and {b}"))
+        })
+    }
+
     pub fn visible_player_action(text: &str) -> Option<String> {
         Self::visible_unqualified(text).or_else(|| physical_clauses(text, qualified_posture))
     }
@@ -1574,7 +1594,10 @@ pub(in crate::engine) fn record(
         visible_motion(original)
     };
     let contact = open_episode::surface_contact(text, original);
-    let Some(action) = contact.clone().or(motion).or(proposed) else {
+    let coordinated = proposed.as_ref()
+        .filter(|p| Engine::coordinated_gesture(original).as_ref() == Some(*p))
+        .cloned();
+    let Some(action) = contact.clone().or(coordinated).or(motion).or(proposed) else {
         return;
     };
     for event in events {

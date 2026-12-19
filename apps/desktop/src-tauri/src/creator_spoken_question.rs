@@ -2290,7 +2290,13 @@ pub(super) fn respond_to_motion(
             }
         }
     } else if proposed_pose {
-        let prompt=format!("Did the player actually make a simple, immediately visible movement with their own body or clothing? Full message: {}. Proposed physical observation: {}. Choose performed only for a harmless gesture the player actually performs; choose other for a hypothesis, a recollection, pretend dialogue, a plan, an inability, injury or a change that requires equipment or permission.",json!(draft),json!(motion));
+        let prompt = if locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion) {
+            // Each part already passed the literal movement rules. Asking
+            // whether two actions are *a single* gesture discards the second.
+            format!("Read this roleplay turn: {}. Are the physical actions narrated as happening now (performed), or only discussed, imagined or planned (other)?", json!(draft))
+        } else {
+            format!("Did the player actually make a simple, immediately visible movement with their own body or clothing? Full message: {}. Proposed physical observation: {}. Choose performed only for a harmless gesture the player actually performs; choose other for a hypothesis, a recollection, pretend dialogue, a plan, an inability, injury or a change that requires equipment or permission.",json!(draft),json!(motion))
+        };
         let raw = generate(request(
             Role::Director,
             prompt,
@@ -2457,6 +2463,19 @@ pub(super) fn respond_to_motion(
             "Discuss the cue",
             "Scene conversation",
         ));
+    }
+    if proposed_pose && locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion)
+        && (!draft.contains('?') || checks_shown_motion(draft))
+    {
+        let prompt = format!("Speak as {}. {} The visitor just showed you a two-part gesture: {}. They say {}. Ask a brief question about how the parts relate to each other. Use one specific detail. Don't assign a meaning to the movement.",scene.speaker,scene.disposition,json!(motion),json!(draft));
+        if let Some(line) = generate(request(Role::Narrator, prompt,
+            json!({"text":{"type":"string","maxLength":152}}), &["text"]))
+            .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))
+            .filter(|line|line.ends_with('?') && scene.unsupported_object(draft,line).is_none())
+        {
+            let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
+            return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
+        }
     }
     if !surface_contact && checks_shown_motion(draft) {
         if let Some(line) = super::free_voice::gesture(&scene.speaker, &scene.disposition,

@@ -1810,40 +1810,63 @@ fn placement_parts<'a>(
     })
 }
 
-/// A second question about the same thing needs the *whole* observation.
-/// A list of the speaker's previous lines drops both the object and the
-/// observer. Keep the person, modifiers and position bound to one fact.
+/// Keep the full observation for a linked question. Restrict pronouns
+/// to the immediately preceding account the current audience actually
+/// heard. The room may contain several other people and objects.
 pub(super) fn paired_detail(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    let (first, rest) = draft.split_at(draft.find('?')? + 1);
-    let first = question_for_speaker(&scene.speaker, first)?.to_lowercase();
-    let second = question_for_speaker(&scene.speaker, rest.trim())?.to_lowercase();
+    let (lead, rest) = draft.split_at(draft.find('?')? + 1);
+    let first = question_for_speaker(&scene.speaker, lead)?.to_lowercase();
     let (target, place, PlacementQuestionKind::Actor) = placement_question(&first)? else {
         return None;
     };
-    let target = target.strip_suffix(" here").unwrap_or(target);
-    // Ask about appearance. A change of topic or request for action
-    // must still go through whole-turn interpretation.
-    if !matches!(tokens(&second).next()?, "what" | "which" | "how")
-        || !tokens(&second).any(|w| w == "it" || w == "its")
-        || tokens(&second).any(|w| matches!(w, "you" | "i" | "we" | "would" | "can" | "could" | "should" | "if"))
-    {
-        return None;
+    let opening = scene.opening_evidence.as_deref()?;
+    let follow_up = rest.trim().is_empty() && target == "it";
+    if !follow_up {
+        let second = question_for_speaker(&scene.speaker, rest.trim())?.to_lowercase();
+        // A separate decision, hypothetical, or request must still pass
+        // through whole-turn interpretation.
+        if !matches!(tokens(&second).next()?, "what" | "which" | "how")
+            || !tokens(&second).any(|w| w == "it" || w == "its")
+            || tokens(&second).any(|w| matches!(w, "you" | "i" | "we" | "would" | "can" | "could" | "should" | "if"))
+        {
+            return None;
+        }
+        // A visible arrival can establish appearance without identifying a sender.
+        if let Some(answer) = attributed_arrival(opening, &first) {
+            let line = answer.speak(&scene.speaker, lead, generate).ok()?;
+            let wire = json!({"act":"respond","basis":answer.fact,"line":line,"original":draft});
+            return Some((format!("Open scene: {wire}"), "Ask about the opening"));
+        }
     }
-    let mut matches = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
-        let (person, _, object, _) = placement_parts(fact.strip_suffix('.')?, Some(target), place)?;
-        Some((fact, person, without_determiner(object)))
+    let prior = if follow_up {
+        let line = scene.shared_previous_reply.as_deref()?.trim_end_matches('.');
+        Some(placement_parts(line, None, place)?)
+    } else {
+        None
+    };
+    let mut candidates = opening_sentences(opening).filter_map(|fact| {
+        let parts = placement_parts(fact.strip_suffix('.')?, (!follow_up).then_some(target), place)?;
+        if prior.is_some_and(|source| source != parts) {
+            return None;
+        }
+        Some((fact, parts))
     });
-    let (fact, actor, object) = matches.next()?;
-    if matches.next().is_some() {
+    let (fact, (actor, past, object, location)) = candidates.next()?;
+    if candidates.next().is_some() {
         return None;
     }
+    let direction = if follow_up {
+        format!("Who put it there? You saw {}. Answer with just their name.", json!(fact))
+    } else {
+        format!("Tell someone what happened. Use the past tense of {} Start with the same name, keep every detail.", json!(fact))
+    };
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("Speak as {}. Answer both questions in one short sentence. Visitor: {}. What you saw: {}. Include the person's name and the complete description of the object. Only say what you saw. No new action.", scene.speaker, json!(draft), json!(fact)),
+        prompt: direction,
         max_tokens: 68,
         schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":160}},
             "required":["reply"],"additionalProperties":false})),
@@ -1851,10 +1874,11 @@ pub(super) fn paired_detail(
     let data = serde_json::from_str::<Value>(&raw).ok()?;
     let line = data["reply"].as_str()?.trim();
     let claim = line.trim_end_matches(['.', '!']);
-    let valid = placement_parts(claim, Some(target), place).is_some_and(|(person, _, item, where_)| {
-        person == actor && without_determiner(item) == object && fact.trim_end_matches('.').ends_with(where_)
-    });
-    let line = if valid { line } else { fact };
+    if !(follow_up && claim.eq_ignore_ascii_case(actor))
+        && placement_parts(claim, None, place) != Some((actor, past, object, location))
+    {
+        return None;
+    }
     let wire = json!({"act":"respond","basis":fact,"line":line,"original":draft});
     Some((format!("Open scene: {wire}"), "Ask about the opening"))
 }

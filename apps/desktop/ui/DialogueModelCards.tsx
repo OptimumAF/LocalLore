@@ -168,9 +168,17 @@ export function DialogueModelCards({
         model: DialogueModel;
         action: "install" | "import";
     } | null>(null);
+    const manageFiles = catalog.manage_files !== false;
     return (
         <div className="player-model-options">
             <h4>Dialogue models</h4>
+            {!manageFiles && (
+                <p>
+                    This background session can switch between models installed
+                    in its own profile. Download, import and removal are only
+                    available in desktop Settings.
+                </p>
+            )}
             {catalog.free_bytes != null && (
                 <p>Free space: {formatBytes(catalog.free_bytes)}</p>
             )}
@@ -209,7 +217,7 @@ export function DialogueModelCards({
                         )}
                         <Notice key={model.notice} notice={model.notice} />
                         <div className="shell-actions">
-                            {!bundled && !model.installed && (
+                            {manageFiles && !bundled && !model.installed && (
                                 <>
                                     <button
                                         type="button"
@@ -256,18 +264,22 @@ export function DialogueModelCards({
                                         : "Use this model"}
                                 </button>
                             )}
-                            {!bundled && model.installed && !model.selected && (
-                                <button
-                                    type="button"
-                                    className="shell-secondary"
-                                    disabled={blocked}
-                                    onClick={() => onAction("remove", model.id)}
-                                >
-                                    Remove model
-                                </button>
-                            )}
+                            {manageFiles &&
+                                !bundled &&
+                                model.installed &&
+                                !model.selected && (
+                                    <button
+                                        type="button"
+                                        className="shell-secondary"
+                                        disabled={blocked}
+                                        onClick={() => onAction("remove", model.id)}
+                                    >
+                                        Remove model
+                                    </button>
+                                )}
                         </div>
-                        {!bundled &&
+                        {manageFiles &&
+                            !bundled &&
                             !model.installed &&
                             downloadTooLarge &&
                             importTooLarge && (
@@ -276,16 +288,19 @@ export function DialogueModelCards({
                                     try again.
                                 </p>
                             )}
-                        {!bundled && model.installed && model.selected && (
-                            <p>
-                                Switch to the included model before removing
-                                this model.
-                            </p>
-                        )}
+                        {manageFiles &&
+                            !bundled &&
+                            model.installed &&
+                            model.selected && (
+                                <p>
+                                    Switch to the included model before removing
+                                    this model.
+                                </p>
+                            )}
                     </article>
                 );
             })}
-            {consenting && (
+            {manageFiles && consenting && (
                 <InstallConsent
                     model={consenting.model}
                     action={consenting.action}

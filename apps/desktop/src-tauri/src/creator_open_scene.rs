@@ -1838,19 +1838,30 @@ pub(super) fn recommend(
         [] => "me or yourself".to_owned(),
         helpers => format!("{}, me or yourself", helpers.join(", ")),
     };
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt: format!("{} I ask: {question}? Suggest {choices}. Tell me why, in eight words.", scene.own_persona),
-        schema: Some(json!({"type":"object","additionalProperties":false,
-            "properties":{"reply":{"type":"string","pattern":r"^(I|We|You) (should|would|could|might) [a-zA-Z’, '-]{8,110}[.!]$"}},
-            "required":["reply"]})),
-        max_tokens: 70,
-    }).ok()?;
-    spoken_line(&raw, draft, scene).filter(|line|
-        !scene.assigns_self_as_other(line) && !line.to_lowercase().contains(&question.to_lowercase())
-            && !super::spoken_question::echoes_player(question, line)
-            && line.chars().count() < 117
-            && !line.trim_end_matches(['.', '!']).ends_with([' ', ',', '-', '\'', '’']))
+    let ask = |suffix: &str| format!("{} I ask: {question}? {suffix}", scene.own_persona);
+    let mut suggest = |prompt| {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":r"^(I|You|We) (should|could|might|would) [a-zA-Z’, '-]{6,150}[.!]$"}},
+                "required":["reply"]})),
+            max_tokens: 85,
+        }).ok()?;
+        spoken_line(&raw, draft, scene).filter(|line| {
+            !scene.assigns_self_as_other(line)
+                && !line.to_lowercase().contains(&question.to_lowercase())
+                && !super::spoken_question::echoes_player(question, line)
+                // Reject a word forced short by the grammar boundary.
+                && line.chars().count() < 154
+                && !line.trim_end_matches(['.', '!']).ends_with([' ', ',', '-', '\'', '’'])
+        })
+    };
+    // Keep the question on a retry. A physical description alone
+    // cannot answer a request for a recommendation.
+    suggest(ask("Pick one of us two. Be brief.")).or_else(|| {
+        suggest(ask(&format!("Suggest {choices}. Tell me why, in eight words.")))
+    })
 }
 
 // A first-person move followed by a question may be asking the

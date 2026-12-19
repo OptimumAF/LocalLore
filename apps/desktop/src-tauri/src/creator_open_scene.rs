@@ -1082,6 +1082,80 @@ pub(super) fn discuss_reported_plan(
 
 // Asking to talk, even with a following preference, does not perform an
 // observation. Leave actions and less explicit wording to ordinary planning.
+/// Keep an exploratory question in speech. No prop, goal, permission
+/// or undertaking may be attached to the model's answer here.
+pub(super) fn discuss_terms(
+    scene: &WayfindingScene,
+    draft: &str,
+    initial: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['.', '?', '!', ';', '\n']) {
+        return None;
+    }
+    let who = question.to_lowercase().starts_with("who ");
+    let prompts = if initial {
+        let lower = question.to_lowercase();
+        if !lower.split_whitespace().any(|word| word == "if") {
+            return None;
+        }
+        let (premise, request) = draft.trim().split_once(',')
+            .filter(|(part, _)| part.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("if i ")))
+            .map(|(part, rest)| (format!("The visitor proposes to {}. ", part[5..].trim()), rest.trim()))
+            .unwrap_or((String::new(), draft));
+        [
+            format!("You are {}. {}. {premise}They ask: {}. Say whether you would be willing to try this and why. One brief answer, as a suggestion. Keep the choice open for everyone.",scene.speaker,scene.own_persona.trim_end_matches('.'),json!(request)),
+            format!("You are {}. {}. Answer in character. Visitor: {}. Say what you would prefer and why in one sentence. Keep their part separate from yours. Refer to the visitor as you. No narration.",scene.speaker,scene.own_persona,json!(draft)),
+        ]
+    } else {
+        let proposal = scene.shared_cue_context.first()?;
+        let reply = scene.shared_previous_reply.as_ref()?;
+        if !scene.previous_consultation || question.split_whitespace().count() > 12 {
+            return None;
+        }
+        // Give the player a clean change of subject. Route unrelated and
+        // factual questions back through the normal evidence paths.
+        let topic = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("Identify what the question {} asks about. Is it a fact about the world, a new topic, or the possible arrangement {}? Return topic as fact, different or arrangement.", json!(draft),json!(proposal)),
+            schema: Some(json!({"type":"object","properties":{"topic":{"enum":["fact","different","arrangement"]}},
+                "required":["topic"],"additionalProperties":false})),
+            max_tokens: 18,
+        }).ok()?;
+        if serde_json::from_str::<Value>(&topic).ok()?["topic"] != "arrangement" {
+            return None;
+        }
+        let focus = proposal.split_once(',')
+            .filter(|(part, _)| part.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("if i ")))
+            .map_or(proposal.as_str(), |(_, request)| request.trim());
+        let aim = if who { "Say who you would choose from the proposal and why, without committing them." }
+            else { "Explain one detail of your idea without deciding for anyone else." };
+        [
+            format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft)),
+            if who {
+                format!("You just said: {}. Your colleague asks {}. Respond with a short proposed role assignment from this idea: {focus} Refer to the person or group directly. One sentence.", json!(reply), json!(draft))
+            } else {
+                format!("Discuss a suggestion: {proposal} The visitor wants to know: {draft} Offer one specific recommendation. You previously said {}. Make a NEW point. One sentence.",json!(reply))
+            },
+        ]
+    };
+    for prompt in prompts {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 94,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string"}},
+                "required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        if let Some(line) = spoken_line(&raw, draft, scene)
+            .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!'])
+                && !scene.shared_previous_reply.as_ref().is_some_and(|p| spoken_question::echoes_player(p, s)))
+        {
+            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+        }
+    }
+    None
+}
+
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_ascii_lowercase();
     let Some(question) = text.strip_suffix('?') else {

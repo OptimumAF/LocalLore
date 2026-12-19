@@ -5,6 +5,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub struct CreatorDialoguePreview {
+    pub unbound_offer: bool,
     pub last_effect: Option<(crate::engine::CreatorGameplayEffect, bool)>,
     pub earns_ending: bool,
     pub witnessed_reply: bool,
@@ -45,6 +46,8 @@ pub struct WayfindingScene {
     /// Same receipt as the latest cue. Never join separate turns by their text.
     #[serde(skip)]
     pub shared_previous_reply: Option<String>,
+    #[serde(skip)]
+    pub previous_consultation: bool,
     /// A blocked request is not an acceptance. Link the response and
     /// the failed attempt only inside the same witnessed exchange.
     #[serde(skip)]
@@ -1035,6 +1038,14 @@ impl Host {
                     })
                 })
             }),
+            previous_consultation: engine.receipts().last().is_some_and(|r| {
+                r.events().iter().any(|event| shared(event)
+                    && matches!(event.outcome(), Effect::Said(line) if line.speaker == speaker))
+                    && matches!(&r.request().intent,
+                    Intent::Dialogue { interpretation: Some(i), .. }
+                    | Intent::GroupDialogue { interpretation: Some(i), .. }
+                        if i.label == "Discuss possible terms")
+            }),
             shared_previous_reply: engine.receipts().last().and_then(|r| {
                 r.events().iter().rev().find_map(|event| {
                     let Effect::Said(line) = event.outcome() else { return None; };
@@ -1314,9 +1325,8 @@ impl Host {
             turn: format!("wayfinding-preview-{revision}"),
             intent,
         };
-        let receipt = engine
-            .preview(&request, &Engine::proposal(&request).ok()?)
-            .ok()?;
+        let proposal = Engine::proposal(&request).ok()?;
+        let receipt = engine.preview(&request, &proposal).ok()?;
         let earns_ending = creator_effects(&receipt).any(|effect| effect.ending.is_some());
         let last_effect = creator_effects(&receipt)
             .flat_map(|fx| {
@@ -1332,7 +1342,12 @@ impl Host {
                 e.kind == crate::engine::CreatorGameplayKind::Performed && e.practical.is_some()
             })
         });
+        let unbound_offer = last_effect.as_ref().is_some_and(|(e, checked)| {
+            !checked && e.kind == crate::engine::CreatorGameplayKind::Declined
+                && e.agreement.is_some_and(|id| engine.unbound_offer(&request, &proposal, id))
+        });
         Some(CreatorDialoguePreview {
+            unbound_offer,
             runs_trial,
             last_effect,
             earns_ending,

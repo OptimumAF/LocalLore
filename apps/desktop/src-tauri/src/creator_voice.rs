@@ -1748,6 +1748,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
             }
             let practical = original.as_ref().is_some_and(|preview| preview.practical);
+            if let Some(preview) = original.as_ref().filter(|p| {
+                !practical && !p.earns_ending && !p.witnessed_reply
+                    && (p.unbound_offer || (scene.previous_consultation && p.last_effect.is_none()))
+            }) {
+                let label = "Discuss possible terms";
+                if let Some(text) = open_scene::discuss_terms(&scene, &draft, preview.unbound_offer,
+                    |r| attempt.generate(r))
+                {
+                    if current() && checked_answer(&text, label).is_some_and(|e| e.title == "Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             let raw_summary = original.and_then(|preview| preview.last_effect);
             if raw_summary.as_ref().is_some_and(|(effect, _)| effect.title == "Supervised trial offered")
                 && !player_moves() && scoped_question::asks_for_separate_check(&scene, &draft)

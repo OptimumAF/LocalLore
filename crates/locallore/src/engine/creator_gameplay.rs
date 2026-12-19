@@ -2521,6 +2521,20 @@ fn complete_goal(
 }
 
 impl Engine {
+    /// An unknown proposed action and a supply that is spoken for both
+    /// appear as Declined in legacy receipts. Only the former can be a
+    /// discussion. Consult the staged agreement, never infer from prose.
+    #[cfg(feature = "host")]
+    pub(crate) fn unbound_offer(&self, request: &Request, proposal: &Proposal, id: u64) -> bool {
+        self.resolve_turn(request, proposal, CreatorRecipe::for_seed(&self.seed))
+            .ok()
+            .and_then(|(state, _)| state.creator)
+            .is_some_and(|state| state.agreements.last().is_some_and(|terms| {
+                terms.id == id && terms.status == CreatorAgreementStatus::Declined
+                    && terms.action.is_none() && !terms.reserve
+            }))
+    }
+
     pub(super) fn creator_opening<'a>(
         &self,
         origin: &'a crate::story_authoring::InitialWorldOriginV1,

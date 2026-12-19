@@ -50,12 +50,19 @@ impl Engine {
         // shared topic. A named object, a new turn or a wider audience must
         // never dig up a different private telling.
         let terms = words(question).collect::<Vec<_>>();
-        if !question.contains(['?', '.', '!', ';', '\n'])
-            && terms.iter().any(|w| w == "you")
-            && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "there"))
+        let relay = terms.len() <= 23
+            && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "this" | "heard"))
+            && terms.iter().any(|w| matches!(w.as_str(), "tell" | "repeat" | "share" | "explain" | "say" | "pass"))
+            && !terms.iter().any(|w| matches!(w.as_str(), "me" | "my" | "and" | "instead"))
+            && !audience.iter().filter(|id| *id != &self.seed.player)
+                .filter_map(|id| self.state.actors.get(id))
+                .any(|actor| words(&actor.name).any(|w| terms.contains(&w)));
+        let personal = terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "there"))
             && terms.iter().any(|w| matches!(w.as_str(), "see" | "saw" | "witness" | "present" | "there" | "firsthand"))
             && terms.len() <= 11
-            && !terms.iter().any(|w| matches!(w.as_str(), "and" | "or" | "if" | "my" | "the" | "a" | "your"))
+            && !terms.iter().any(|w| matches!(w.as_str(), "and" | "or" | "if" | "my" | "the" | "a" | "your"));
+        if (personal || relay) && !question.contains(['?', '.', '!', ';', '\n'])
+            && terms.iter().any(|w| w == "you")
         {
             let previous = self.receipts().last()?.events().iter().find_map(|e| match e.outcome() {
                 Effect::CreatorDialogue(effect) if e.witnesses().contains(speaker)

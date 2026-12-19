@@ -533,16 +533,31 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     if let Some((source, observer)) = &scene.received_motion_source {
-        let intent = ask_model(
+        let relay = named_parties::tokens(draft).iter().any(|w| matches!(w.as_str(),
+            "tell" | "repeat" | "share" | "explain" | "say" | "pass"));
+        let intent = if relay {
+            // A request to reach an actual cast member must retain the
+            // choice of recipient and any travel or permission checks.
+            let terms = named_parties::tokens(draft);
+            if scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_,cast)|cast))
+                .any(|name| name != &scene.speaker && named_parties::tokens(name).iter().any(|n| terms.contains(n)))
+            {
+                return None;
+            }
+            ask_model(
+                format!("Classify this question: {}. Is it about what you could say to other people (advice), ordering you to go do something (action), or something else (other)?", json!(draft)),
+                "intent", &["advice","action","other"], 16, &mut generate,
+            )
+        } else { ask_model(
             format!("Classify the question {}. Your previous topic was a gesture described to you by someone else. Report means asking about that account or whether you personally saw the gesture. Sound means asking about hearing the sound of something. Other means a new request or different subject.", json!(draft)),
             "intent", &["report", "sound", "other"], 16, &mut generate,
-        );
-        if intent.as_deref() == Some("report") {
+        ) };
+        if matches!(intent.as_deref(), Some("report" | "advice")) {
             // Use the existing recall operation, including its original
             // audience and gesture checks. A stale match must not substitute
             // another testimony for the source found in this turn.
             let text = format!("Recall a received account: {observer} — {draft}");
-            let label = "Ask where the account came from";
+            let label = if relay { "Discuss passing on the account" } else { "Ask where the account came from" };
             if check(&text, label, "Listener recalls the account", Some(*source)) {
                 return Some((text, label));
             }

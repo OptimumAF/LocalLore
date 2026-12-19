@@ -266,35 +266,49 @@ pub(crate) async fn creator_turn_voice_for_player(
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
             if let Some(observer) = &context.indirect_observer {
-                let request = Generation {
-                    role: Role::Narrator, max_tokens: 75,
-                    schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
-                    prompt: format!("Reply to {} in your own words. Your firsthand perspective: I missed the gesture. I heard about it from {}. In one short line say I and name the source. No new facts.",
-                        json!(context.player_words()), observer),
-                };
-                let raw = match attempt.generate(request) {
-                    Ok(raw) => raw, Err(reason) => return fallback(reason),
-                };
-                if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
-                    return fallback(Fallback::Stale);
+                for pass in 0..=usize::from(context.discuss_relay) {
+                    let request = Generation {
+                        role: Role::Narrator, max_tokens: 75,
+                        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
+                        prompt: if context.discuss_relay && pass==0 {
+                            format!("Your friend asks: {}\nRephrase these points together in first person. Can repeat: what {} saw. Cannot know: what the gesture meant. Include the name. One short line.", context.player_words(), observer)
+                        } else if context.discuss_relay {
+                            format!("Your friend asks: {}\nRephrase your view: I can pass on what {} saw but I can’t speak for what you meant. Include the name. One short line.", context.player_words(), observer)
+                        } else { format!("Reply to {} in your own words. Your firsthand perspective: I missed the gesture. I heard about it from {}. In one short line say I and name the source. No new facts.",
+                            json!(context.player_words()), observer) },
+                    };
+                    let raw = match attempt.generate(request) {
+                        Ok(raw) => raw, Err(reason) => return fallback(reason),
+                    };
+                    if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                        return fallback(Fallback::Stale);
+                    }
+                    let Some(text) = spoken_question::spoken_reply(&raw, context.player_words(), context.speaker())
+                        .and_then(|line| {
+                            // Stop at the attribution. A model may keep going and
+                            // assign a motive to a movement the listener missed.
+                            let first = observer.split_whitespace().next()?;
+                            let end = line.find(first)?;
+                            let last = line[end..].find(['.', '!', '?'])?;
+                            let reply = &line[..=end+last];
+                            let plain = reply.to_lowercase().replace('’', "'");
+                            let missed = ["i didn't see", "i did not see", "i missed", "i didn't witness", "i wasn't there", "i only heard"]
+                                .iter().any(|term| plain.contains(term));
+                            let valid = if context.discuss_relay {
+                                (plain.contains("i can ") || plain.contains("i could "))
+                                    && (plain.contains("mean") || plain.contains("meant") || plain.contains("interpret"))
+                                    && (plain.contains("can't") || plain.contains("cannot") || plain.contains("don't") || plain.contains("couldn't") || plain.contains("without guessing"))
+                            } else {
+                                missed && (plain.contains("heard") || plain.contains("told me"))
+                            };
+                            (valid
+                                && !["i saw", "i witnessed", "we saw", "i told", "you told", "?", "you didn't", "i will ", "i'll "].iter().any(|term| plain.contains(term))
+                                && context.ungrounded_prop(reply).is_none()).then(|| reply.to_owned())
+                        }) else { continue; };
+                    return CreatorVoice::LocalModel {text,model_profile:profile,
+                        presentation:None,suggested_lead:None,witnessed_event:Some(*source)};
                 }
-                let Some(text) = spoken_question::spoken_reply(&raw, context.player_words(), context.speaker())
-                    .and_then(|line| {
-                        // Stop at the attribution. A model may keep going and
-                        // assign a motive to a movement the listener missed.
-                        let first = observer.split_whitespace().next()?;
-                        let end = line.find(first)?;
-                        let last = line[end..].find(['.', '!', '?'])?;
-                        let reply = &line[..=end+last];
-                        let plain = reply.to_lowercase().replace('’', "'");
-                        let missed = ["i didn't see", "i did not see", "i missed", "i didn't witness", "i wasn't there", "i only heard"]
-                            .iter().any(|term| plain.contains(term));
-                        (missed && (plain.contains("heard") || plain.contains("told me"))
-                            && !["i saw", "i witnessed", "we saw", "i told", "you told", "?", "you didn't"].iter().any(|term| plain.contains(term))
-                            && context.ungrounded_prop(reply).is_none()).then(|| reply.to_owned())
-                    }) else { return fallback(Fallback::WordingRejected); };
-                return CreatorVoice::LocalModel {text,model_profile:profile,
-                    presentation:None,suggested_lead:None,witnessed_event:Some(*source)};
+                return fallback(Fallback::WordingRejected);
             }
             if let Some(next) = spoken_question::question_after_recall(context.player_words()) {
                 // Visibility of a private cue isn't evidence that the room was empty.

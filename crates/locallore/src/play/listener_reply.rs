@@ -4,6 +4,7 @@ use super::*;
 use crate::engine::staged_play::{ListenerQuestionV1, StagedPlayV25};
 
 mod continuation;
+mod presence;
 
 pub const PROMPT_VERSION: &str = "locallore-direct-listener-v1";
 
@@ -120,6 +121,7 @@ pub fn prepare(
         engine.focus_direct_receipt(&mut question, listener, &cancelled)?
     };
     let loan = shared_loan_word(engine, listener, &question);
+    let here = presence::current(engine, listener, &question);
     profile.validate()?;
     let mut trace = Trace {
         sink,
@@ -140,7 +142,9 @@ pub fn prepare(
             // instruction to quote it on every later subject. Reserve the
             // repair for a new practical question if recall did not fit.
             let has_words = !prospective && question.heard_words().next().is_some();
-            let prompt = if let Some(previous) = question.reply_to {
+            let prompt = if let Some(place) = &here {
+                place.prompt(question.player_words(), repairs > 0)
+            } else if let Some(previous) = question.reply_to {
                 let focus = continuation::focus(previous, question.listener_name(), question.player_words())
                     .ok_or(Error::Agency)?;
                 continuation::prompt(question.player_words(), &focus, repairs > 0)
@@ -176,16 +180,17 @@ pub fn prepare(
             crate::engine::parse_unique(&bytes)
         });
         match answer {
+            Ok(a) if here.as_ref().is_some_and(|place| place.supports(&a.reply)) => break a,
             // A small model can reverse I/you when paraphrasing the player.
             // Bind a verbatim selection to exactly one of this listener's
             // heard statements and keep the quotation visible on replay.
-            Ok(a) if exact_quote(&question, &a.reply).is_some() => {
+            Ok(a) if here.is_none() && exact_quote(&question, &a.reply).is_some() => {
                 let quoted = exact_quote(&question, &a.reply).ok_or(Error::Narration)?;
                 break Answer {
                     reply: format!("“{quoted}”"),
                 };
             }
-            Ok(a) if supported(&question, &a.reply, loan.as_deref()) => break a,
+            Ok(a) if here.is_none() && supported(&question, &a.reply, loan.as_deref()) => break a,
             _ if repairs == 0 && repairs < profile.repair_limit => repairs += 1,
             Ok(_) => return Err(Error::Narration),
             Err(err) => return Err(err),
@@ -258,11 +263,12 @@ pub(crate) fn validated_receipt(
         || record.context_policy.is_some()
         || !matches!(record.stages.as_slice(), [timing] if timing.stage == "total" && timing.elapsed_ms <= 120_000)
         || record.narration.event_ids != [approved.events()[0].sequence()]
-        || !supported(
+        || !(supported(
             &question,
             text,
             shared_loan_word(engine, &record.narration.speaker, &question).as_deref(),
-        )
+        ) || presence::current(engine, &record.narration.speaker, &question)
+            .is_some_and(|place| place.supports(text)))
     {
         return Err(Error::Narration);
     }

@@ -968,6 +968,65 @@ fn compared(draft: &str) -> Option<(&str, ExpressiveCue)> {
 }
 
 impl Engine {
+    /// An account of a gesture in another room gives the current audience
+    /// the visitor's words only. Do not consult the other room's history.
+    pub(crate) fn elsewhere_gesture<'a>(&self, draft: &'a str) -> Option<&'a str> {
+        let (claim, question) = draft.trim().split_once(['.', '!', ';', '\n'])?;
+        let question = question.trim().strip_suffix('?')?;
+        if question.is_empty() || question.contains(['?', '.', '!', ';'])
+            || claim.len() > 155 || claim.contains(['?', '"', '“', '”'])
+        {
+            return None;
+        }
+        let lower = claim.to_lowercase();
+        let words = tokens(&lower).collect::<Vec<_>>();
+        if !words.contains(&"i") || !words.contains(&"my")
+            || !words.iter().any(|word| body(word))
+            || words.iter().any(|w| matches!(*w, "if" | "unless" | "would" | "could" | "will" | "might"
+                | "plan" | "pretend" | "imagine" | "never" | "not" | "here" | "now" | "go" | "walk"
+                | "move" | "return" | "give" | "lend" | "borrow" | "take" | "promise" | "ll"))
+        {
+            return None;
+        }
+        let location = &self.state.actors.get(&self.seed.player)?.location;
+        let current = location.rsplit('-').next()?.parse::<usize>().ok()?;
+        let places = &self.seed.initial_world.as_ref()?.accepted.locations;
+        let named = |place: &str| {
+            let name = place.to_lowercase();
+            let parts = tokens(&name).collect::<Vec<_>>();
+            !parts.is_empty() && words.iter().enumerate().any(|(i, w)| {
+                let tail = &words[i + 1..];
+                matches!(*w, "at" | "in" | "inside" | "by")
+                    && (tail.starts_with(&parts) || tail.strip_prefix(&["the"]).is_some_and(|t| t.starts_with(&parts)))
+            })
+        };
+        if named(&places.get(current)?.name) {
+            return None;
+        }
+        places.iter().any(|place| named(&place.name)).then_some(claim.trim())
+    }
+
+    pub(super) fn asks_about_motion(draft: &str, claim: &str) -> bool {
+        let question = draft.to_lowercase();
+        let words: Vec<_> = tokens(&question).collect();
+        let Some(stem) = question.trim().strip_suffix('?') else { return false };
+        if stem.contains(['?', '.', '!', ';']) || !words.contains(&"you")
+            || !words.contains(&"did") || !words.iter().any(|w| matches!(*w, "see" | "watch" | "witness"))
+        {
+            return false;
+        }
+        if words.contains(&"yourself") && (words.contains(&"it") || words.contains(&"that")) {
+            return true;
+        }
+        let lower = claim.to_lowercase();
+        let family = |w: &str| match w.trim_end_matches('s') {
+            "finger" | "fingertip" | "palm" | "thumb" | "hand" | "knuckle" => "hand".to_owned(),
+            other => other.to_owned(),
+        };
+        words.contains(&"me") && words.iter().any(|w| body(w)
+            && tokens(&lower).any(|t| family(t) == family(w)))
+    }
+
     pub(crate) fn expressive_cue(
         &self,
         speaker: &str,

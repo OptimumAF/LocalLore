@@ -815,6 +815,40 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 return fallback(Fallback::Grounded);
             }
+            if scene.elsewhere_gesture.is_some() && original.as_ref().is_none_or(|p|
+                !p.earns_ending && !p.practical && !p.runs_trial)
+            {
+                if let Some(line) = choice_question::answer_elsewhere(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Hear about a gesture elsewhere";
+                    let text = format!("Open scene: {}", json!({"act":"respond","report_source":0,"line":line,"original":draft}));
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
+                        &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Heard the player's account") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+                return fallback(Fallback::Grounded);
+            }
+            if scene.reported_preference.as_ref().is_some_and(|(_, _, recall)| *recall)
+                && scene.report_reply.is_none()
+                && original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical
+                    && (p.last_effect.as_ref().is_some_and(|(e, _)| e.title == "Account unheard")
+                        || (p.last_effect.is_none() && !p.witnessed_reply)))
+            {
+                if let Some(answer) = choice_question::account(&scene,&draft,&profile,
+                    |r| attempt.generate(r), |text,label| {
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker, &listeners, text, Some(reading))
+                    }) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // The demonstration ledger only knows performed gestures. When
             // the same audience heard a description instead, preserve the
             // distinction: the character can report words, never certify sight.

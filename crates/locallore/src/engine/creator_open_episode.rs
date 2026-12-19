@@ -425,12 +425,13 @@ impl Engine {
                 if !ev.witnesses().contains(&self.seed.player) {
                     continue;
                 }
-                if recall && ev.witnesses().contains(speaker) && audience.is_subset(ev.witnesses())
+                if ev.witnesses().contains(speaker) && audience.is_subset(ev.witnesses())
                 {
                     if let Some(report) = fx
                         .gameplay
                         .iter()
-                        .find(|g| g.title == "Heard the player's account")
+                        .find(|g| g.title == "Heard the player's account"
+                            && (recall || (g.agreement.is_none() && Self::asks_about_motion(draft, &g.detail))))
                     {
                         return Some((report.source, report.detail.clone(), true));
                     }
@@ -1485,6 +1486,23 @@ pub(in crate::engine) fn accept(
             source,
             None,
         );
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
+    // No prior event is a source for what the room hears now. This
+    // request can record speech but never a gesture or assignment.
+    if p.report_source == Some(0) {
+        let claim = engine.elsewhere_gesture(&p.original).ok_or(Error::Rule)?;
+        if p.act != Act::Respond || line.is_empty() || p.division.is_some()
+            || p.personal_words.is_some() || p.shown_pose.is_some()
+            || p.undertaking.is_some() || p.performed_clause.is_some()
+            || p.detail.is_some() || p.purpose.is_some() || !p.basis.is_empty()
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Shared, "Heard the player's account", claim, source, None);
         turn.reply = Some(line.to_owned());
         return Ok(turn);
     }

@@ -207,10 +207,17 @@ function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyL
 type PublishedTitle = CreatorDraft | CreatorTitle;
 type PublicationFilters = Pick<DiscoverOptions, "genre" | "language">;
 
+// Filters group spelling variants without changing the creator's label.
+// Unlike free text search, punctuation and accents still distinguish labels.
+function publicationKey(value: string) {
+    return value.trim().replace(/\s+/g, " ").normalize("NFC").toLowerCase();
+}
+
 function matchesPublication(title: PublishedTitle | undefined, { genre, language }: PublicationFilters) {
     if (!genre && !language) return true;
     const listing = title && (officialListing(title) ?? title.publication);
-    return (!genre || listing?.genre === genre) && (!language || listing?.language === language);
+    return (!genre || publicationKey(listing?.genre ?? "") === publicationKey(genre)) &&
+        (!language || publicationKey(listing?.language ?? "") === publicationKey(language));
 }
 
 function PublicationPickers({ titles, options, onChange }: {
@@ -220,16 +227,26 @@ function PublicationPickers({ titles, options, onChange }: {
 }) {
     return <>
         {(["genre", "language"] as const).map((field) => {
-            const values = [...new Set(titles.map((title) => (officialListing(title) ?? title.publication)?.[field])
-                .filter((value): value is string => Boolean(value)))].sort();
-            if (!options[field] && !values.length) return null;
+            const choices = new Map<string, string>();
+            for (const title of titles) {
+                const value = (officialListing(title) ?? title.publication)?.[field];
+                if (!value) continue;
+                const key = publicationKey(value);
+                if (key && !choices.has(key)) choices.set(key, value);
+            }
+            const selected = options[field];
+            if (!selected && !choices.size) return null;
+            const current = choices.get(publicationKey(selected));
             const label = field === "genre" ? "Genre" : "Language";
             return (
                 <label key={field} className="shell-genre-picker">
                     {label}{" "}
-                    <select value={options[field]} onChange={(event) => onChange({ [field]: event.target.value })}>
+                    <select value={current ?? selected} onChange={(event) => onChange({ [field]: event.target.value })}>
                         <option value="">{field === "genre" ? "All genres" : "All languages"}</option>
-                        {values.map((value) => <option key={value} value={value}>{value}</option>)}
+                        {selected && !current && (
+                            <option value={selected}>{selected} (unavailable)</option>
+                        )}
+                        {[...choices.values()].sort().map((value) => <option key={value} value={value}>{value}</option>)}
                     </select>
                 </label>
             );

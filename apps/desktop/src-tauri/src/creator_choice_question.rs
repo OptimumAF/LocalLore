@@ -570,14 +570,17 @@ fn open_floor(
     {
         return None;
     }
-    let raw = generate(Generation {
-        role: Role::Director, max_tokens: 16,
-        prompt: format!("A visitor asks {}. Classify the requested action. floor = offering the listener a chance to speak freely or stay quiet now. report = deliver a message or explain evidence. work = perform a task or choose a plan. other = anything else.", json!(q)),
-        schema: Some(json!({"type":"object","properties":{"intent":{"enum":["floor","report","work","other"]}},"required":["intent"],"additionalProperties":false})),
-    }).ok()?;
-    if serde_json::from_str::<Value>(&raw).ok()?["intent"] != "floor" { return None; }
+    // A subject is needed. Don't take an offer by the visitor to do
+    // something for the speaker, or an offer of work, as the floor.
+    let about = terms.iter().position(|word| word == "about")?;
+    let before = &terms[..about];
+    if before.iter().any(|w| matches!(w.as_str(), "me" | "him" | "her" | "them" | "us" | "we" | "i"))
+        || before.len() < 4 || terms.len() == about + 1
+    {
+        return None;
+    }
     let style = format!("You are at {}. {}", scene.here, scene.own_persona);
-    free_voice::draft(&scene.speaker, &style, draft,
+    free_voice::draft(&scene.speaker, &style, &format!("{q}?"),
         "You can speak now or ask for time. Give your own opinion or say why you prefer to wait. Speak in the first person. No new deeds or promises.",
         generate)
         .filter(|line| !scene.assigns_self_as_other(line)

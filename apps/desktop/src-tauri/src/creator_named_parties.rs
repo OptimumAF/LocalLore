@@ -217,6 +217,57 @@ fn at(words: &[String], name: &str) -> Option<usize> {
         .position(|w| w == n)
         .or_else(|| words.iter().position(|w| Some(w) == n.first()))
 }
+// A prop offered at the end of a shared performance can pass the floor.
+// This selects an addressee, never an owner. Leave equipment and any
+// unresolved reference to the normal action and custody checks.
+fn offered_to<'a>(draft: &'a str, name: &str) -> Option<&'a str> {
+    let turn = draft.trim().trim_end_matches(['.', '!']);
+    if turn.contains(['?', '"', '“', '”', '.', '!', '\n', ';', ',']) {
+        return None;
+    }
+    let (action, rest) = turn.split_once(' ')?;
+    if !action.eq_ignore_ascii_case("i") {
+        return None;
+    }
+    let (verb, rest) = rest.split_once(' ')?;
+    if !matches!(verb.to_ascii_lowercase().as_str(), "pass" | "offer" | "hand" | "hold" | "give") {
+        return None;
+    }
+    let (thing, target) = rest.rsplit_once(" to ")?;
+    let who = tokens(target);
+    let full = tokens(name);
+    if who != full && !(who.len() == 1 && who.first() == full.first()) {
+        return None;
+    }
+    Some(thing.strip_suffix(" out").unwrap_or(thing))
+}
+
+pub(super) fn offered_prop(
+    draft: &str,
+    scene: &locallore::host::creator_voice::WayfindingScene,
+    revision: u64,
+) -> Option<String> {
+    let reference = tokens(offered_to(draft, &scene.speaker)?);
+    let (turn, action) = scene.shared_demonstrations.first()?;
+    if revision.checked_sub(*turn)? > 2 || !action.starts_with("You ") {
+        return None;
+    }
+    let details = open_scene::detail_phrases(action);
+    let [_, item] = details.as_slice() else { return None };
+    let name = tokens(item);
+    let subject = match reference.split_first()? {
+        (s, tail) if matches!(s.as_str(), "the" | "my" | "this" | "that") => tail,
+        _ => &reference[..],
+    };
+    if name.is_empty() || subject.is_empty()
+        || !(subject == ["it"] || name.ends_with(subject))
+        || scene.props.iter().any(|(tool, _)| tokens(tool).last() == name.last())
+    {
+        return None;
+    }
+    Some(item.clone())
+}
+
 fn label<'a>(person: &'a Person, roster: &[Person]) -> &'a str {
     let first = person
         .name
@@ -423,6 +474,28 @@ pub(crate) async fn creator_named_parties_for_player(
                 .copied()
                 .filter(|p| direct_name.iter().all(|other| other.id == p.id));
             let selected = people.iter().find(|p| p.id == speaker)?;
+            if !indirect && vocative.is_none() {
+                let mut targets = people.iter().filter(|p| offered_to(&draft, &p.name).is_some());
+                if let Some(target) = targets.next().filter(|_| targets.next().is_none()) {
+                    // Restrict this to the player's existing group, even if
+                    // another person happens to be in the room.
+                    if let Some(slot) = listeners.iter().position(|id| id == &target.id) {
+                        let mut group = listeners.clone();
+                        group[slot] = selected.id.clone();
+                        if host.creator_wayfinding_scene(
+                            &session, &scope, revision, &target.id, &draft, &group,
+                        ).is_ok_and(|s| offered_prop(&draft, &s, revision).is_some()) {
+                            return Some(Parties {
+                                speaker: target.id.clone(),
+                                listeners: group,
+                                accepted: draft.clone(),
+                                label: "Hear from the person offered the prop".into(),
+                                profile: None,
+                            });
+                        }
+                    }
+                }
+            }
             if !indirect {
                 let visitor = vocative.unwrap_or(selected);
                 if let Some((listener, _)) = super::visit_question::target(

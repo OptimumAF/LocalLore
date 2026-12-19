@@ -9,6 +9,8 @@ function playerArchiveError(error: string) {
             return "This campaign is already in your library. Your existing save was kept. Choose another file or open this one in a different library.";
         case "IncompatibleEdition":
             return "LocalLore could not verify this edition against your saved adventure. Choose its original edition to export the existing history.";
+        case "NativeTemplateRetirement":
+            return "LocalLore has reserved this adventure for a removal. Your library and archive are unchanged.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";

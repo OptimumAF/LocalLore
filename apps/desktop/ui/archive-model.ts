@@ -7,6 +7,7 @@ export const archiveErrors = new Set([
     "Integrity",
     "TooLarge",
     "Conflict",
+    "NativeTemplateRetirement",
     "Cancelled",
     "Busy",
     "Full",

@@ -88,11 +88,14 @@ pub(super) struct Reading {
     records_player_motion: bool,
     #[serde(default)]
     paired_gesture: bool,
+    #[serde(default)]
+    coordinated_cue: bool,
 }
 
 impl Reading {
     pub(super) fn records_player_motion(&self) -> bool {
-        self.paired_gesture || self.records_player_motion && self.observation.is_some()
+        self.paired_gesture || self.coordinated_cue
+            || self.records_player_motion && self.observation.is_some()
     }
 }
 
@@ -2925,6 +2928,47 @@ impl Engine {
 
     /// Recognize the player’s part without treating their words as proof that
     /// the physical attempt succeeded. The witness still owes their part.
+    /// A performed share followed by a cue addressed to the other
+    /// participant. Doing one's own job alone never supplies that cue.
+    pub fn joint_work_motion(role: &WorkDivisionView, draft: &str) -> Option<String> {
+        if role.step != "accept" || role.recipient.is_some() || role.condition.is_some()
+            || role.speaker != role.helper || role.player_task.is_empty()
+            || role.relay.is_some() || role.shift.is_some() || role.trial_reference.is_some()
+            || draft.contains(['?', '"', '“', '”', ';'])
+        {
+            return None;
+        }
+        let input = work_terms(draft);
+        let task = work_terms(&role.player_task);
+        let Some((first, rest)) = input.split_first() else { return None; };
+        if first != "i" || task.len() < 2 || !rest.starts_with(&task)
+            || task.iter().chain(rest[task.len()..].iter()).any(|word| matches!(word.as_str(),
+                "if" | "not" | "never" | "unless" | "without" | "instead" | "before"
+                | "pretend" | "spend" | "pay" | "borrow" | "lend" | "return" | "give"
+                | "hand" | "sell" | "buy" | "trade" | "unlock" | "transfer"))
+        {
+            return None;
+        }
+        let mut cue = &rest[task.len()..];
+        while cue.first().is_some_and(|w| matches!(w.as_str(), "and" | "then" | "i")) {
+            cue = &cue[1..];
+        }
+        // The final referent must be the agreed helper. Don't interpret
+        // requests for a change of role, a delay or a new recipient here.
+        let name = work_terms(&role.helper);
+        let directed = cue.strip_suffix(name.as_slice())
+            .or_else(|| cue.strip_suffix(name.get(..1)?))
+            .or_else(|| (cue.last()?.as_str() == "you").then_some(&cue[..cue.len()-1]))?;
+        if !matches!(directed, [verb, prep]
+            if matches!((verb.as_str(), prep.as_str()),
+                ("wait", "for") | ("look", "to") | ("turn", "to") | ("nod", "to") | ("nod", "at")))
+        {
+            return None;
+        }
+        Some(format!("You {}.", Self::reciprocal_task(&role.player_task)
+            .unwrap_or_else(|| role.player_task.clone())))
+    }
+
     pub fn attempting_agreed_part(
         &self,
         speaker: &str,
@@ -5851,6 +5895,7 @@ pub(in crate::engine) fn raw_recall(
         reference_from: None,
         records_player_motion: false,
         paired_gesture: false,
+        coordinated_cue: false,
         helper_task: None,
         player_task: None,
         recipient: None,
@@ -6104,6 +6149,13 @@ pub(super) fn accept(
     recipe: CreatorRecipe,
 ) -> Result<GameplayTurn, Error> {
     let actor = engine.state.actors.get(speaker).ok_or(Error::Rule)?;
+    if r.coordinated_cue && (r.step != "perform" || r.source.is_none()
+        || !recipe.checked_work_execution() || r.observation.is_some()
+        || r.observation_prompt || r.helper_observation || r.paired_gesture
+        || r.omits_brief_duration || r.reference_trial.is_some() || r.reference_from.is_some())
+    {
+        return Err(Error::Rule);
+    }
     if r.omits_brief_duration
         && (!recipe.explicit_duty_cue()
             || r.step != "perform"
@@ -6688,6 +6740,11 @@ pub(super) fn accept(
     } else {
         None
     };
+    let paired_motion = if r.coordinated_cue {
+        Some(Engine::joint_work_motion(&rec, original).ok_or(Error::Rule)?)
+    } else {
+        None
+    };
     if recipe.checked_work_execution() && r.step == "perform" && observation_motion.is_none() {
         let task = if recipe.vocative_work_tasks() {
             Engine::work_action_for_helper(&rec.helper_task, &rec.helper)
@@ -6734,6 +6791,7 @@ pub(super) fn accept(
             && (!checked_reply
                 || !r.observation_prompt
                     && !r.helper_observation
+                    && paired_motion.is_none()
                     && !engine.matches_work_cue(
                         original,
                         speaker,
@@ -6851,6 +6909,11 @@ pub(super) fn accept(
     let mut turn = GameplayTurn::recall(original, recipe);
     turn.delivered_to = delivered_to;
     turn.social_reply = true;
+    if let Some(motion) = paired_motion {
+        turn.input_kind = CreatorInputKind::Mixed;
+        turn.record(CreatorGameplayKind::Performed, "Player followed through", &motion, source, r.source);
+        turn.effects.last_mut().ok_or(Error::Rule)?.demonstration = Some(motion);
+    }
     if let Some(motion) = observation_motion {
         turn.input_kind = CreatorInputKind::Mixed;
         let choice = r.observation.as_deref().unwrap_or_default();

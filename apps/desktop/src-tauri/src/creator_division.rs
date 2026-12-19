@@ -812,6 +812,7 @@ pub(super) fn follow_through(
             return None;
         }
     }
+    let coordinated = role.helper == scene.speaker && Engine::joint_work_motion(role, draft).is_some();
     let label = "Follow through";
     let (step, effect, prompts) = if let Some(motion) = &scene.player_pickup {
         // Don't feed the previous reply back as a sample for the next one.
@@ -821,7 +822,18 @@ pub(super) fn follow_through(
             format!("You just watched someone {action}. In a brief line of dialogue as {}, offer one surprising change to their movement or say which detail you liked. JSON reply.",scene.speaker),
         ])
     } else {
-        let task = scene.recipient_cue.as_ref()?;
+        let task = if coordinated {
+            let decision = ask_model(
+                format!("You are {}. {} You agreed to {} while the player would {}. The player now says {}. Choose act to take your turn if this is your cue, or wait if they asked for a pause or you have an objection.",scene.speaker,scene.own_persona,json!(role.helper_task),json!(role.player_task),json!(draft)),
+                "action", &["act", "wait"], 16, &mut generate,
+            )?;
+            if decision != "act" {
+                return None;
+            }
+            &role.helper_task
+        } else {
+            scene.recipient_cue.as_ref()?
+        };
         ("perform", "Role carried out", [
             format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker),
             format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply."),
@@ -839,7 +851,7 @@ pub(super) fn follow_through(
             "Open scene: {}",
             json!({
                 "act":"respond","original":draft,"basis":draft,"line":line,
-                "division":{"step":step,"source":role.source}
+                "division":{"step":step,"source":role.source,"coordinated_cue":coordinated}
             })
         );
         if !check(&text, label, effect, Some(role.source)) {

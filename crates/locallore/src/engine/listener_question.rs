@@ -12,6 +12,9 @@ pub struct ListenerQuestionV1<'a> {
     listener: &'a str,
     player_question: &'a str,
     earlier_exchanges: Vec<Exchange<'a>>,
+    // Absent on the existing question path, including historical replay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reply_to: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +53,10 @@ impl ListenerQuestionV1<'_> {
 
     pub(crate) fn player_words(&self) -> &str {
         self.player_question
+    }
+
+    pub(crate) fn listener_name(&self) -> &str {
+        self.listener
     }
 
     pub(crate) fn heard_words(&self) -> impl Iterator<Item = &str> {
@@ -96,6 +103,33 @@ fn directly_heard(claim: &Claim, player: &str, listener: &str) -> bool {
 }
 
 impl Engine {
+    /// Only the immediately preceding direct exchange can open an answer.
+    /// Do not skip corrections, walk ancestors or chain generated follow-ups.
+    pub(crate) fn previous_listener_question(&self, listener: &str) -> Option<&str> {
+        use crate::play::listener_reply::{is_question, PROMPT_VERSION};
+        let previous = self.records.last()?.receipt()?;
+        let play = previous.play()?;
+        let [event] = previous.events() else {
+            return None;
+        };
+        let Effect::Said(claim) = event.outcome() else {
+            return None;
+        };
+        let player = &self.seed.player;
+        let heard = |id| self.actor_event_eligible(id, self.scope(), self.revision(), event);
+        (event.scope() == self.scope()
+            && event.sequence() == self.revision()
+            && play.prompt_version == PROMPT_VERSION
+            && play.narration.speaker == listener
+            && !play.fallback
+            && directly_heard(claim, player, listener)
+            && heard(listener)
+            && heard(player)
+            && is_question(&claim.text)
+            && is_question(previous.narration()))
+        .then_some(previous.narration())
+    }
+
     /// A trusted native caller may request the staged addressee's view of a
     /// direct Domain2 question. Reuse the full commit check so corrections,
     /// sibling histories and advanced heads cannot authorize stale evidence.
@@ -105,6 +139,16 @@ impl Engine {
         &'a self,
         staged: &'a StagedPlayV25,
         listener: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<ListenerQuestionV1<'a>>, Error> {
+        self.listener_input(staged, listener, false, cancel)
+    }
+
+    pub(crate) fn listener_input<'a>(
+        &'a self,
+        staged: &'a StagedPlayV25,
+        listener: &str,
+        allow_answer: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Result<Option<ListenerQuestionV1<'a>>, Error> {
         check(cancel)?;
@@ -132,13 +176,17 @@ impl Engine {
             || !event.witnesses().contains(listener)
             || !event.witnesses().contains(player)
             || claim.text != *text
-            || !crate::play::listener_reply::is_question(text)
         {
             return Ok(None);
         }
         // A staged proposal can also come from an independent native caller.
         // Apply the same named-addressee check as the live Director path.
-        if named_dialogue_listener(self, text)?.is_some_and(|id| id != listener) {
+        let question = crate::play::listener_reply::is_question(text);
+        if !question && !allow_answer {
+            return Ok(None);
+        }
+        let named = named_dialogue_listener(self, text)?;
+        if named.as_deref().is_some_and(|id| id != listener) {
             return Err(Error::Agency);
         }
         let actor = self
@@ -146,6 +194,24 @@ impl Engine {
             .actors
             .get(listener)
             .ok_or(Error::UnknownReference)?;
+        if !question {
+            let Some(prior) = self
+                .previous_listener_question(listener)
+                .filter(|_| named.is_some())
+            else {
+                return Ok(None);
+            };
+            let answer = ListenerQuestionV1 {
+                version: 1,
+                listener: &actor.name,
+                player_question: text,
+                earlier_exchanges: Vec::new(),
+                reply_to: Some(prior),
+            };
+            check_json_budget(&answer, MAX_RECEIPT_BYTES)?;
+            check(cancel)?;
+            return Ok(Some(answer));
+        }
         let mut earlier_exchanges = Vec::new();
         for event in self
             .records
@@ -193,6 +259,7 @@ impl Engine {
             listener: &actor.name,
             player_question: text,
             earlier_exchanges,
+            reply_to: None,
         };
         check_json_budget(&question, MAX_RECEIPT_BYTES)?;
         check(cancel)?;

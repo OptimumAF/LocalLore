@@ -2351,13 +2351,7 @@ pub(super) fn coordinated_comparison(
     })
 }
 
-/// A private statement is something to react to, not a request for an
-/// account of earlier work. Only a conversational response may be saved.
-pub(super) fn consider_aside(
-    scene: &WayfindingScene,
-    draft: &str,
-    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
+fn aside_subject(scene: &WayfindingScene, draft: &str) -> Option<String> {
     let words = named_parties::tokens(draft);
     let words = match words.as_slice() {
         [first, rest @ ..] if first == "i" => rest,
@@ -2379,7 +2373,63 @@ pub(super) fn consider_aside(
     {
         return None;
     }
-    let subject = body[1..].join(" ");
+    Some(body[1..].join(" "))
+}
+
+/// Ask about the prior exchange without treating the word "whisper" as a
+/// request to demonstrate a sound. Only uninterrupted, co-witnessed player
+/// speech is available. Never repeat a confidence to a new listener.
+pub(super) fn recall_aside(
+    scene: &WayfindingScene,
+    draft: &str,
+    private: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let words = named_parties::tokens(draft);
+    let [what, did, who, rest @ ..] = words.as_slice() else { return None };
+    if (what.as_str(), did.as_str(), who.as_str()) != ("what", "did", "i")
+        || draft.trim_end_matches('?').contains(['.', ';', '!', '?'])
+    {
+        return None;
+    }
+    let target = match rest {
+        [verb, to, name @ ..] if verb == "whisper" && to == "to" => name,
+        [verb, name @ .., how] if verb == "tell" && how == "privately" => name,
+        [how, verb, name @ ..] if how == "privately" && verb == "tell" => name,
+        _ => return None,
+    };
+    let name = named_parties::tokens(&scene.speaker);
+    let to_me = matches!(target, [you] if you == "you")
+        || target == name || target == name.get(..1)?;
+    let heard = (private && to_me).then(|| scene.shared_cue_context.iter()
+        .find_map(|line| aside_subject(scene, line))).flatten();
+    let prompt = if let Some(subject) = &heard {
+        format!("Your friend asks what they whispered to you. You heard them say {}. Remind them of these exact words, beginning with You. One sentence. Do not add to their words.", json!(subject))
+    } else {
+        format!("You are {}. You can't confirm a private exchange with this audience. Explain that briefly in your own words without guessing or disclosing anything. One short sentence.",scene.speaker)
+    };
+    let line = utter(prompt, &mut generate)?;
+    if let Some(subject) = heard {
+        let spoken = named_parties::tokens(&line);
+        if !spoken.first().is_some_and(|word| word == "you")
+            || !spoken.ends_with(&named_parties::tokens(&subject))
+        {
+            return None;
+        }
+    } else if !uncertain(&line) && !line.to_lowercase().contains("privat") {
+        return None;
+    }
+    Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})))
+}
+
+/// A private statement is something to react to, not a request for an
+/// account of earlier work. Only a conversational response may be saved.
+pub(super) fn consider_aside(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let subject = aside_subject(scene, draft)?;
     let prompt = format!(
         "You are {}. {} A friend takes you aside to suggest: {}. Reply privately, in your own voice. Say what you think of this particular idea and why, or ask a specific question about it. No promises or completed actions. One sentence.",
         scene.speaker, scene.own_persona, json!(subject)

@@ -1336,8 +1336,9 @@ fn shared_reminder(
 ) -> Option<String> {
     if clause.len() > 16 || !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
         || !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
-        || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "now" | "yet"))
-        || !clause.iter().any(|w| w.starts_with("agree") || matches!(*w, "did" | "roles" | "parts" | "jobs" | "plan" | "work"))
+        || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "yet"))
+        || !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
+            || matches!(*w, "split" | "roles" | "parts" | "jobs" | "plan"))
     {
         return None;
     }
@@ -1350,15 +1351,32 @@ fn shared_reminder(
     if own.is_empty() || theirs.is_empty() || Engine::agreed_work_action(theirs) != theirs {
         return None;
     }
-    let prompt = format!("Question: {question} Remind your friend of your agreement using both phrases: 'I agreed to {own}' and 'you would {theirs}'. One natural sentence.");
-    let line = utter(prompt, generate)?;
-    // Both clauses must still be attributed to their original parties,
-    // with no result, reply on behalf of someone else or additional terms.
-    let answer = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
-    let after = answer.strip_prefix("i agreed to ")?.strip_prefix(&own.to_lowercase())?;
-    let join = after.strip_suffix(&theirs.to_lowercase())?.trim_matches([',',' ']);
-    matches!(join, "and you would" | "you would" | "while you would" | "and you'd" | "while you'd")
-        .then_some(line)
+    // The stored terms were spoken by the visitor. Translate possessives
+    // only on word boundaries and only for this person's reminder.
+    let perspective = |s: &str| s.split_whitespace().map(|word| match word {
+        "my" => "your",
+        "your" => "my",
+        "me" => "you",
+        _ => word,
+    }).collect::<Vec<_>>().join(" ");
+    let own = perspective(own);
+    let theirs = perspective(theirs);
+    let prompts = [
+        format!("Your friend asks what you agreed. Your role: {}. Their role: {}. Reply in character, making it clear that I will do my task and you will do yours. Keep the exact task words. One sentence, no extra details.", json!(own), json!(theirs)),
+        format!("Question: {question} Remind your friend of your agreement using both phrases: 'I agreed to {own}' and 'you would {theirs}'. One natural sentence."),
+    ];
+    // Keep the model's wording only when both roles are still assigned
+    // to the right parties. A partial answer must not imply completion.
+    prompts.into_iter().find_map(|prompt| {
+        let line = utter(prompt, generate)?;
+        let answer = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+        let (start, rest) = answer.split_once(&own.to_lowercase())?;
+        let join = rest.strip_suffix(&theirs.to_lowercase())?.trim_matches([',', '.', ' ']);
+        let other = join.strip_prefix("and ").or_else(|| join.strip_prefix("while ")).unwrap_or(join);
+        (matches!(start, "i agreed to " | "i will " | "i'll " | "my part is to ")
+            && matches!(other, "you would" | "you'd" | "you will" | "you'll" | "your part is to"))
+            .then_some(line)
+    })
 }
 
 fn asks_for_role(

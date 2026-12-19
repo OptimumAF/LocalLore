@@ -1765,19 +1765,30 @@ pub(super) fn possible_gesture(
 /// An explicit hypothetical cannot supply a role, consent, or a performed clause.
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
-    text.ends_with('?')
-        && !text
-            .trim_end_matches('?')
-            .contains(['.', '?', '!', ';', '\n'])
-        && [
-            "what would happen if ",
-            "what could happen if ",
-            "what happens if ",
-            // A bystander, object, group or circumstance can be the subject.
-            "what if ",
-        ]
-        .iter()
-        .any(|prefix| text.starts_with(prefix))
+    let Some(body) = text.strip_suffix('?') else { return false; };
+    if body.contains(['.', '!', ';', '\n']) {
+        return false;
+    }
+    if let Some((_, consequence)) = body.trim_end_matches('?').split_once('?') {
+        // Two questions can form one conditional. Keep direct invitations
+        // out of a purely speculative turn.
+        let mut words = consequence.split_whitespace();
+        if consequence.contains('?')
+            || !matches!(words.next(), Some("would" | "could" | "might"))
+            || matches!(words.next(), None | Some("you" | "we" | "i"))
+        {
+            return false;
+        }
+    }
+    [
+        "what would happen if ",
+        "what could happen if ",
+        "what happens if ",
+        // A bystander, object, group or circumstance can be the subject.
+        "what if ",
+    ]
+    .iter()
+    .any(|prefix| text.starts_with(prefix))
 }
 
 pub(super) fn answer_hypothetical(
@@ -1816,7 +1827,45 @@ pub(super) fn answer_hypothetical(
             })
         })
         .collect::<Vec<_>>();
-    let consultation = if let Some(who) = delegated {
+    let pair = draft.trim().trim_end_matches('?').split_once('?').filter(|(_, tail)| !tail.trim().is_empty());
+    if let Some((idea, question)) = pair {
+        // Answer the consequence, not the mere presence of a character or
+        // object in the proposal. The checked result can only be speech.
+        let question = question.trim();
+        let premise = super::named_parties::tokens(idea);
+        let perspective = super::named_parties::tokens(question);
+        let first = if premise.iter().any(|s| s == "we")
+            && premise.iter().chain(&perspective).any(|s| s == "us" || s == "our")
+        {
+            format!("Speak to a friend. They ask {draft} Respect the roles: we = you and your friend. Give a short conditional answer. Don't promise anything.")
+        } else if perspective.iter().any(|s| s == "me") {
+            format!("A friend asks: {draft} Answer thoughtfully in one short sentence. Don't make promises.")
+        } else {
+            format!("A friend asks: {draft} Answer yes, no, or maybe and explain why. Only a single spoken sentence. No special privileges.")
+        };
+        let second = format!("You are {} at {}. Imagine {}. A friend asks {}? Give one practical reason for or against the idea. No agreement yet. One brief spoken reply.", scene.speaker, scene.here, json!(idea), question);
+        for prompt in [first, second] {
+            let raw = generate(request(
+                Role::Narrator,
+                prompt,
+                json!({"text":{"type":"string","maxLength":176}}),
+                &["text"],
+            )).ok()?;
+            let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
+            if scene.assigns_self_as_other(&line) || line.contains('?')
+                || line.contains("I will ") || line.contains("I'll ")
+            { continue; }
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            let text = format!("Open scene: {wire}");
+            if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                return Some((text, "Consider what might happen"));
+            }
+        }
+    }
+    let consultation = if pair.is_some() {
+        // A question about a specific consequence needs its own reply.
+        None
+    } else if let Some(who) = delegated {
         Some([
             format!("We could give {who} a choice and try their version once before we commit."),
             format!(

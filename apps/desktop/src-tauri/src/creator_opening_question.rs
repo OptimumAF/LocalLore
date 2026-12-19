@@ -1810,6 +1810,50 @@ fn placement_parts<'a>(
     })
 }
 
+/// A tentative method can depend on the visitor's previous question
+/// even when the answer only mentions a property of the object.
+/// Both sides come from the latest receipt shared with this audience.
+pub(super) fn method_followup(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let asked = scene.shared_cue_context.first()?;
+    let answered = scene.shared_previous_reply.as_deref()?;
+    let question = draft.trim().strip_suffix('?')?.to_lowercase();
+    if !asked.ends_with('?') || answered.ends_with('?') || !scene.perception_limits.is_empty()
+        || question.contains(['?', '.', '!', ';', '\n', '"']) {
+        return None;
+    }
+    let words: Vec<_> = tokens(&question).collect();
+    let method = matches!(words.as_slice(),
+        ["what", "about" | "if", ..] | ["how", "could" | "would" | "can", "i" | "we", ..])
+        || matches!(words.as_slice(), ["would" | "could", action, ..] if action.ends_with("ing"));
+    if !method || !words.iter().any(|w| matches!(*w, "it" | "them" | "that" | "these" | "those")) {
+        return None;
+    }
+    let who = scene.speaker.split_whitespace().next()?;
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("Visitor: {asked}\n{who}: {answered}\nVisitor: {draft}\nAs {who}, give your own practical reaction to the new method. Which part might work or get in the way? Mention that detail in your reply. Just speak in one short sentence."),
+        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":200}},
+            "required":["text"],"additionalProperties":false})),
+        max_tokens: 94,
+    }).ok()?;
+    let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    let lower = line.to_lowercase();
+    let concrete = words.iter().filter(|w| w.len() >= 4 && !connective(w)
+        && !matches!(**w, "what" | "about" | "would" | "could" | "that" | "them" | "those" | "these"));
+    if !concrete.into_iter().any(|w| tokens(&lower).any(|t| t == *w))
+        || !tokens(&lower).any(|w| matches!(w, "might" | "could" | "would"))
+        || super::spoken_question::names_another_place(scene, draft, &line)
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Consider the new method"))
+}
+
 /// Keep a visible property separate from a tactile one. These are questions
 /// about the current evidence, not attempts to handle or change the object.
 pub(super) fn perception(

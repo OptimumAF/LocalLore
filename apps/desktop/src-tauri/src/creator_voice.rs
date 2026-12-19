@@ -891,7 +891,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
             ).flatten()).or_else(|| opening_question::placed_detail(&scene, &draft, |r| attempt.generate(r)))
             .or_else(|| {
                 if !conversational { return None; }
-                open_scene::improv::discuss_terms(&scene, &draft, |r| attempt.generate(r))
+                opening_question::method_followup(&scene, &draft, |r| attempt.generate(r))
+                    .or_else(|| open_scene::improv::discuss_terms(&scene, &draft, |r| attempt.generate(r)))
             });
             if let Some((text,label)) = discussion {
                 let interpretation = locallore::contracts::DialogueInterpretation {

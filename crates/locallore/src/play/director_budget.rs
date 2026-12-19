@@ -455,7 +455,7 @@ pub(super) fn validate_listener(listener: Option<&String>, proposal: &Proposal) 
     }
 }
 
-pub(super) fn named_dialogue_listener(
+pub(crate) fn named_dialogue_listener(
     engine: &Engine,
     text: &str,
 ) -> Result<Option<String>, Error> {

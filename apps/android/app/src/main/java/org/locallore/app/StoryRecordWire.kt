@@ -167,16 +167,20 @@ internal object StoryRecordWire {
                     require(scope.text("story") == query.context.story.story && scope.text("branch") == query.context.story.branch)
                 val sequence = event.number("sequence").also { require(it in 1..query.context.revision) }
                 require(event.number("story_time") in 0..storyTime)
-                val witnesses = event.getJSONArray("witnesses")
-                require(strings(witnesses).contains(player))
-                strings(event.getJSONArray("participants"))
+                val witnesses = actorIds(event.getJSONArray("witnesses"))
+                require(player in witnesses)
+                val participants = actorIds(event.getJSONArray("participants"))
+                fun labels(ids: List<String>) = ids.joinToString(", ") {
+                    if (it == player) "$it (you)" else it
+                }.ifEmpty { "None recorded" }
                 val turn = event.text("turn", 64).also { require(validStoryRecordTurn(it)) }
                 val reference = originalScope?.let { StoryRecordScopedEvent(it, sequence) }
                 StoryRecordEntry(key, "Event #$sequence", effect(event.getJSONObject("consequence"), query.context.revision, query.version),
                     origin, listOf(reference?.let(::scopedEventLabel) ?: "Event #$sequence"),
                     if (reference == null) listOf(sequence) else emptyList(),
                     StoryRecordEvent(sequence, turn, event.number("story_time"), originalScope),
-                    reference?.let { listOf(it) } ?: emptyList())
+                    reference?.let { listOf(it) } ?: emptyList(),
+                    attendance = StoryRecordAttendance(labels(participants), labels(witnesses)))
             }
             else -> error("Unknown record")
         }
@@ -301,6 +305,9 @@ internal object StoryRecordWire {
     // Called only after the corresponding typed source has passed source() validation.
     private fun eventSource(source: JSONObject): Long? =
         if (source.text("kind") == "event") source.number("value") else null
+    private fun actorIds(array: JSONArray) = strings(array).also { ids ->
+        require(ids.all(::validStoryRecordTurn) && ids.distinct().size == ids.size)
+    }
     private fun strings(array: JSONArray): List<String> {
         require(array.length() <= 256)
         return (0 until array.length()).map { (array.get(it) as String).also { s -> require(s.toByteArray(Charsets.UTF_8).size <= 8192) } }

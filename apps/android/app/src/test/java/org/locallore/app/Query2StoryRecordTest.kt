@@ -431,7 +431,8 @@ class Query2StoryRecordTest {
             .put("id", "return-key").put("from", "a-mentor").put("to", player).put("terms", "Return the key.")
             .put("deadline", 9).put("status", "open").put("return_item", JSONObject.NULL).put("sources", JSONArray().put(copy(seed)))
         val ref = StoryRecordScopedEvent(StoryRecordScope(context.story.story, "ancestor"), 3)
-        val witnessed = event(ref).also { it.getJSONObject("event").put("participants", JSONArray().put(player)).put("witnesses", JSONArray().put(player)) }
+        val witnessed = event(ref).also { it.getJSONObject("event")
+            .put("participants", JSONArray().put(player).put("a-mentor")).put("witnesses", JSONArray().put(player)) }
         val fixtures = listOf(
             StoryRecordSection.PROGRESSION to listOf(opaqueField(player, copy(seed)), item),
             StoryRecordSection.RELATIONSHIPS to listOf(relationship(copy(seed)).put("from", player)),
@@ -443,6 +444,10 @@ class Query2StoryRecordTest {
             for ((section, rows) in fixtures) {
                 val q = query(section); port.answer = page(q, rows)
                 val decoded = gateway.readStoryRecord(q); assertEquals(rows.size, decoded.entries.size)
+                if (section == StoryRecordSection.HISTORY) {
+                    assertEquals(StoryRecordAttendance("$player (you), a-mentor", "$player (you)"),
+                        decoded.entries.single().attendance)
+                } else assertTrue(decoded.entries.all { it.attendance == null })
                 if (section == StoryRecordSection.KNOWLEDGE) {
                     assertEquals("known_as_observed", decoded.entries[0].origin.wire)
                     assertTrue(decoded.entries[2].title.contains("a-visible-speaker"))

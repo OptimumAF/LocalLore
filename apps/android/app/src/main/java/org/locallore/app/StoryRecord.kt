@@ -72,7 +72,11 @@ data class StoryRecordEntry(
     val scopedEventSources: List<StoryRecordScopedEvent> = emptyList(),
     val promiseStatus: StoryRecordPromiseStatus? = null,
     val relationshipTarget: StoryRecordRelationshipTarget? = null,
+    val attendance: StoryRecordAttendance? = null,
 )
+
+/** Display labels from a single player-visible event, never a grant to inspect another actor. */
+data class StoryRecordAttendance(val participants: String, val witnesses: String)
 
 data class StoryRecordScope(val story: String, val branch: String)
 data class StoryRecordScopedEvent(val originalScope: StoryRecordScope, val sequence: Long)

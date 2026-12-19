@@ -1248,7 +1248,7 @@ pub(super) fn propose(
         directed_act(proposed.act, draft, selected, explicit)
     };
     if retiring_tactic && act == Act::Withdraw
-        || super::wayfinding::only_questions(draft) && matches!(act, Act::Withdraw | Act::Finish)
+        || super::wayfinding::only_questions(draft) && matches!(act, Act::Withdraw | Act::Finish | Act::Wait)
     {
         act = Act::Respond;
     }

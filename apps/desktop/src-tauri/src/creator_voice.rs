@@ -507,6 +507,25 @@ pub(crate) async fn creator_turn_voice_for_player(
             }
         }
         let next_move = context.conversation_move();
+        if let (Some(proposal), Some(profile)) = (next_move.as_ref(), attempt.profile()) {
+            if let Some(subject) = proposal.proposed_method() {
+                let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+                let line = free_voice::follow(context.speaker(), &context.speaking_style(), subject,
+                    "The visitor wants your opinion on their method. Suggest a practical check as a question. Refer to their method or material. Their 'my' becomes 'your'. Nobody has tried it yet.",
+                    &mut |r| attempt.generate(r));
+                if !attempt.current() || !lease.valid(epoch)
+                    || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                    return fallback(Fallback::Stale, None);
+                }
+                if let Some(text) = line.filter(|s| proposal.asks_about_method(s)
+                    && context.ungrounded_prop(s).is_none() && context.blocks_proposal(s).is_none()
+                    && !context.repeats_witnessed_reply(s)
+                    && !spoken_question::echoes_player(subject, s)) {
+                    return CreatorVoice::LocalModel { text, model_profile: profile, presentation: None,
+                        suggested_lead: None, witnessed_event: context.remembered_event() };
+                }
+            }
+        }
         if context.fixed_gameplay_reply && next_move.is_none() && context.observation_gap().is_none() {
             if lease.valid(epoch)
                 && host.creator_voice_is_current(&session, &scope, revision, &turn)

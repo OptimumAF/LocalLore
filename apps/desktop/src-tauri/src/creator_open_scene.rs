@@ -1408,7 +1408,10 @@ pub(super) fn propose(
             let aim = proposed_aim.trim_end_matches(['.', '!']);
             // The director can mistake the second movement of a compound
             // demonstration for a separate objective.
-            let second = clause.split_once(" and ").is_some_and(|(_, tail)| tail.trim() == aim);
+            let second = !aim.is_empty() && clause.split(" and ").skip(1).any(|tail| {
+                tail.trim().strip_prefix(aim)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            });
             second || aim == draft.trim().trim_end_matches(['.', '!']) || aim == clause
                 || clause.split_once(char::is_whitespace).is_some_and(|(actor, rest)|
                     actor.eq_ignore_ascii_case("i") && rest.trim() == aim)

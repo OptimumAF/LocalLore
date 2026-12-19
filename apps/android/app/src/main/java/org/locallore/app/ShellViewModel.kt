@@ -273,7 +273,7 @@ class ShellViewModel internal constructor(
         recordController.dismiss()
         invalidateForkContext()
         publish(before.copy(archiveActive = true))
-        controller.open(story)
+        controller.open(story, before.stories)
     }
     private fun archiveClosed(imported: ArchiveImported?) {
         if (disposed) return

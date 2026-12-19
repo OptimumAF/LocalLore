@@ -48,8 +48,9 @@ class ArchiveShellTest {
             selected, textProvider = TextProvider.SCRIPTED, databaseSchemaVersion = 2)
     }
     private inner class Archives(private val story: StoryGateway) : ArchiveGateway {
-        private val preview = ArchivePreview(1, "imported", "Imported", "main", mapOf("main" to 1L),
+        var preview = ArchivePreview(1, "imported", "Imported", "main", mapOf("main" to 1L),
             1, 100, "a".repeat(64), "Full private synthetic archive", false)
+        var commits = 0
         var closes = 0
         val exportRequests = mutableListOf<SavedStory>()
         override suspend fun prepareExport(story: SavedStory): ArchivePrepared {
@@ -60,6 +61,7 @@ class ArchiveShellTest {
         override suspend fun prepareImport(bytes: ByteArray) = ArchivePrepared(2, preview)
         override suspend fun exportBytes(token: Long) = "synthetic".toByteArray()
         override suspend fun commitImport(token: Long): ArchiveImported {
+            commits++
             story.importedExists = true
             return ArchiveImported("imported", "main", 1, 1)
         }
@@ -162,7 +164,9 @@ class ArchiveShellTest {
     }
 
     @Test fun confirmedImportDoesNotAutoResumeAndExplicitOpenCreatesFreshSession() = runTest(dispatcher) {
-        val story = StoryGateway(); val model = model(story, Archives(story))
+        val story = StoryGateway(); val archives = Archives(story)
+        val model = model(story, archives)
+        archives.preview = archives.preview.copy(title = original.title)
         advanceUntilIdle(); model.openArchive()
         assertTrue(model.beginArchiveImportPicker())
         model.completeArchiveImport { byteArrayOf(1) }; advanceUntilIdle()
@@ -171,11 +175,32 @@ class ArchiveShellTest {
         assertTrue(story.importedExists)
         assertEquals(0, story.resumes)
         assertEquals(original, model.state.value.selectedStory)
+        assertEquals(1, archives.commits) // A shared title does not imply a shared story.
         model.archiveController!!.openImported(model.archive.value.imported!!); advanceUntilIdle()
         assertEquals(1, story.resumes)
         assertEquals(imported, model.state.value.selectedStory)
         assertFalse(model.state.value.archiveActive)
         assertEquals(2, model.state.value.stories.size)
+
+        model.resume(original); advanceUntilIdle()
+        assertEquals(2, story.resumes)
+        model.openArchive()
+        archives.preview = archives.preview.copy(title = "A different title", branchHeads = mapOf("main" to 9L))
+        assertTrue(model.beginArchiveImportPicker())
+        model.completeArchiveImport { byteArrayOf(2) }; advanceUntilIdle()
+        val conflict = model.archive.value
+        assertEquals(imported, conflict.localConflict) // A different local story from the current selection.
+        assertEquals(9L, conflict.prepared!!.preview.branchHeads["main"])
+        model.archiveController!!.confirmImport(conflict.prepared, conflict); advanceUntilIdle()
+        assertEquals(1, archives.commits)
+        assertNull(model.archive.value.imported)
+        assertTrue(model.beginArchiveImportPicker())
+        assertNull(model.archive.value.localConflict)
+        model.completeArchiveImport(null)
+        model.archiveController!!.dismiss(); advanceUntilIdle()
+        assertEquals(original, model.state.value.selectedStory)
+        assertEquals(2, story.resumes)
+        assertEquals(listOf(original, imported), model.state.value.stories)
     }
 
     @Test fun shellExportPickerRequiresTheRenderedPreviewAndCannotBypassDisposal() = runTest(dispatcher) {

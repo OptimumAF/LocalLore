@@ -125,7 +125,7 @@ fun ArchiveDialog(
                         key(actionKey) {
                             OutlinedButton(onClick = onImportPicker, enabled = ready,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-import-pick")) {
-                                Text("Choose archive to validate")
+                                Text(if (state.localConflict != null) "Choose another archive" else "Choose archive to validate")
                             }
                         }
                         state.prepared?.let { prepared ->
@@ -134,7 +134,18 @@ fun ArchiveDialog(
                                 HorizontalDivider()
                                 Text(preview.title, style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.semantics { heading() })
-                                Text("Archive format · ${preview.version}")
+                                Text("Story ID · ${preview.storyId}", style = MaterialTheme.typography.bodySmall)
+                                Text("Archive format · ${preview.version} · Root timeline · ${preview.rootBranch}")
+                                Text("This file is a snapshot. Changes on either device won’t sync.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                state.localConflict?.let { local ->
+                                    Text("Already in your library", style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.testTag("archive-local-conflict").semantics { heading() })
+                                    Text("${local.title} · ${local.branch} · accepted head ${local.revision}")
+                                    Text("LocalLore won’t merge or replace these timelines. Both copies stay unchanged.",
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Text("In this file", modifier = Modifier.semantics { heading() })
+                                }
                                 val countLabel = if (preview.version == 3) "accepted records" else "committed turns"
                                 Text("${preview.branchHeads.size} timelines · ${preview.committedTurns} $countLabel · ${preview.bytes} bytes")
                                 if (preview.version == 3) Text(
@@ -159,7 +170,7 @@ fun ArchiveDialog(
                                             Text("Export this full private archive")
                                         }
                                     }
-                                } else if (state.kind == ArchiveKind.IMPORT) {
+                                } else if (state.kind == ArchiveKind.IMPORT && state.localConflict == null) {
                                     Text("Import adds the original story ID and all timelines. An existing ID is a conflict; nothing is overwritten or remapped.",
                                         style = MaterialTheme.typography.bodySmall)
                                     Text("Cancellation may race a completed import. Close to refresh the library if the outcome is uncertain.",
@@ -176,7 +187,7 @@ fun ArchiveDialog(
                     }
                 }
                 if (state.imported == null && !state.closing &&
-                    (state.busy || state.awaitingPicker || state.prepared != null)) key(actionKey) {
+                    (state.busy || state.awaitingPicker || (state.prepared != null && state.localConflict == null))) key(actionKey) {
                     OutlinedButton(
                         onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-cancel"),
                     ) { Text("Cancel archive work") }
@@ -184,7 +195,11 @@ fun ArchiveDialog(
                 key(actionKey) {
                     TextButton(onClick = onDismiss,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-close")) {
-                        Text(if (state.imported != null) "Return to library" else "Close")
+                        Text(when {
+                            state.imported != null -> "Return to library"
+                            state.localConflict != null -> "Keep local copy"
+                            else -> "Close"
+                        })
                     }
                 }
             }

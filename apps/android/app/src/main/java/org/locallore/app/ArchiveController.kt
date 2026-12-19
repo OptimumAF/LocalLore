@@ -39,6 +39,7 @@ data class ArchiveUiState(
     val imported: ArchiveImported? = null,
     val notice: String? = null,
     val closing: Boolean = false,
+    val localConflict: SavedStory? = null,
 )
 
 /** Transient display identity; never a native token or canonical record. */
@@ -70,6 +71,7 @@ internal class ArchiveController(
     private var disposed = false
     private var draining = false
     private var closeResult: ArchiveImported? = null
+    private var localRoots = emptyMap<String, SavedStory>()
     private data class Picker(val ticket: Long, val kind: ArchiveKind, val generation: Long,
         val prepared: ArchivePrepared?, var valid: Boolean = true)
     private companion object { val pickerTickets = AtomicLong() }
@@ -96,10 +98,13 @@ internal class ArchiveController(
         if (renderedCurrent(rendered)) openImported(expected)
     }
 
-    fun open(story: SavedStory) {
+    fun open(story: SavedStory, library: List<SavedStory> = emptyList()) {
         if (disposed || mutable.value.visible || draining || picker != null || active != null) return
         generation++
         closeResult = null
+        // The shell holds the Library still while the dialog is open. Native commit
+        // remains authoritative for races and any stories outside that snapshot.
+        localRoots = library.associateBy { it.story }
         publish(ArchiveUiState(visible = true, selected = story))
     }
     private fun available() = !disposed && mutable.value.visible && !mutable.value.busy &&
@@ -108,7 +113,7 @@ internal class ArchiveController(
     fun prepareExport() {
         if (!available()) return
         val story = mutable.value.selected ?: return
-        publish(mutable.value.copy(kind = ArchiveKind.EXPORT, prepared = null))
+        publish(mutable.value.copy(kind = ArchiveKind.EXPORT, prepared = null, localConflict = null))
         work({ archiveNotice(it) }) { ticket ->
             val prepared = freeze(gateway.prepareExport(story))
             if (current(ticket)) publish(mutable.value.copy(prepared = prepared,
@@ -119,7 +124,7 @@ internal class ArchiveController(
         if (!available()) return null
         val ticket = newPicker(ArchiveKind.IMPORT, null) ?: return null
         gateway.cancel()
-        publish(mutable.value.copy(kind = ArchiveKind.IMPORT, prepared = null,
+        publish(mutable.value.copy(kind = ArchiveKind.IMPORT, prepared = null, localConflict = null,
             awaitingPicker = true, notice = null))
         return ticket
     }
@@ -164,8 +169,12 @@ internal class ArchiveController(
                 if (!current(serial)) return@work
                 if (bytes.size > MAX_ARCHIVE_BYTES) throw ArchiveFailure("TooLarge")
                 val prepared = freeze(gateway.prepareImport(bytes))
-                if (current(serial)) publish(mutable.value.copy(prepared = prepared,
-                    notice = "Archive validated locally. Review it, then explicitly confirm import."))
+                if (!current(serial)) return@work
+                val conflict = localRoots[prepared.preview.storyId]
+                if (conflict != null) gateway.cancel() // Discard the native token, keep the validated preview.
+                publish(mutable.value.copy(prepared = prepared, localConflict = conflict,
+                    notice = if (conflict == null) "Archive validated locally. Review it, then explicitly confirm import."
+                    else "This story ID already exists in your library. Keep your local copy or choose another archive."))
             } finally { bytes.fill(0) }
         }
     }
@@ -191,7 +200,7 @@ internal class ArchiveController(
         }
     }
     fun confirmImport(expected: ArchivePrepared) {
-        if (!available() || mutable.value.kind != ArchiveKind.IMPORT) return
+        if (!available() || mutable.value.kind != ArchiveKind.IMPORT || mutable.value.localConflict != null) return
         val prepared = mutable.value.prepared ?: return
         if (prepared !== expected) return
         publish(mutable.value.copy(prepared = null))
@@ -233,7 +242,7 @@ internal class ArchiveController(
         previous?.cancel()
         draining = true
         closeResult = result
-        publish(mutable.value.copy(busy = previous != null, prepared = null,
+        publish(mutable.value.copy(busy = previous != null, prepared = null, localConflict = null,
             kind = null, closing = close,
             notice = if (close) "Finishing local work and waiting for any outstanding document picker…"
             else "Stopped. An export may be partial, and an import may already have completed. Close to refresh the library."))
@@ -251,6 +260,7 @@ internal class ArchiveController(
         if (disposed || !mutable.value.closing || draining || active != null || picker != null) return
         val result = closeResult
         closeResult = null
+        localRoots = emptyMap()
         publish(ArchiveUiState())
         onClosed(result)
     }
@@ -262,6 +272,7 @@ internal class ArchiveController(
         gateway.cancel()
         active?.cancel()
         gateway.close()
+        localRoots = emptyMap()
         publish(ArchiveUiState())
     }
     private fun current(ticket: Long) = !disposed && generation == ticket && mutable.value.visible && !mutable.value.closing

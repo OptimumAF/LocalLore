@@ -351,6 +351,12 @@ Choose a stage’s first failure to focus the expected and actual values and
 select the associated turn when it exists. For a check with no saved turn,
 the previous inspection clears and the comparison remains visible.
 
+A complete checkpoint set can contain a story that stopped early. Select
+the story to see its recorded turn count. **Not run** lists only the turns
+explicitly skipped in a matching checkpoint. Historical or mismatched
+evidence leaves that list unverified. For a failed turn, inspect the
+evaluated profiles and check the recorded error before starting a new run.
+
 Choose **Keep this story for comparison** and open a different retained run
 or rerun the story. The table matches turns by ID and shows changes in
 outcomes, revisions, fallback use and state fingerprints. A missing turn has

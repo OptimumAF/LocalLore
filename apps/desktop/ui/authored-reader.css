@@ -659,6 +659,20 @@
         margin: 0;
     }
 
+    /* The audience disclosure already names the speaker. Keep the
+       static label in scenes without any audience controls. */
+    .reader-shell .authored-cast-links:has(.creator-conversation-audience) > span {
+        display: none;
+    }
+
+    .reader-shell .creator-conversation-audience summary {
+        padding-block: 0.35rem;
+    }
+
+    .reader-shell.authored-reader .reader-header-art::after {
+        background: linear-gradient(90deg, var(--reader-ground), #12131499 65%, #12131452);
+    }
+
     .reader-shell .creator-conversation-audience[open] {
         flex: 1 1 100%;
         min-width: 0;

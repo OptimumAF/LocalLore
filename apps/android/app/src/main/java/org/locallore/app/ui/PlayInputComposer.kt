@@ -25,6 +25,7 @@ import org.locallore.app.MAX_PLAY_INPUT_BYTES
 import org.locallore.app.PlayInput
 import org.locallore.app.PlayInputKind
 import org.locallore.app.TextProvider
+import org.locallore.app.draftRestoreWarning
 import org.locallore.app.validPlayInput
 
 /** Edits original intent only. Submission and all gameplay changes belong to the coordinator. */
@@ -44,9 +45,8 @@ internal fun PlayInputComposer(
     val enabled = !busy && !recoveryRequired && provider != TextProvider.UNAVAILABLE
     val valid = validPlayInput(input)
     val byteCount = input.text.toByteArray(Charsets.UTF_8).size
-    val problem = when {
-        input.text.isEmpty() || valid -> null
-        byteCount > MAX_PLAY_INPUT_BYTES -> "Keep text within 2048 UTF-8 bytes."
+    val problem = if (input.text.isEmpty() || valid) null else draftRestoreWarning(input.text) ?: when {
+        byteCount > MAX_PLAY_INPUT_BYTES -> "Keep text within $MAX_PLAY_INPUT_BYTES UTF-8 bytes."
         input.text.any { it.isISOControl() && it != '\n' && it != '\t' } ->
             "Text may contain new lines and tabs, but no other control characters."
         else -> "Enter an action or dialogue before sending."

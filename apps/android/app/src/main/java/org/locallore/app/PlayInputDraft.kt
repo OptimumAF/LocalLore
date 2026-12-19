@@ -21,7 +21,8 @@ internal data class PlayDraft(
         currentScope: PlayDraftScope?,
         input: PlayInput,
     ): PlayDraft = if (expectedScope == currentScope && currentScope == scope) {
-        copy(input = input, textNotRestored = false)
+        // A mode change or empty editor callback cannot recover omitted text.
+        copy(input = input, textNotRestored = textNotRestored && input.text.isEmpty())
     } else {
         this
     }
@@ -30,27 +31,18 @@ internal data class PlayDraft(
 internal const val MAX_SAVED_PLAY_DRAFT_BYTES = 8192
 private const val MAX_DRAFT_SCOPE_BYTES = 128
 
-private fun validDraftUnicode(text: String): Boolean {
-    var index = 0
-    while (index < text.length) {
-        val character = text[index++]
-        if (character.isHighSurrogate()) {
-            if (index == text.length || !text[index++].isLowSurrogate()) return false
-        } else if (character.isLowSurrogate()) {
-            return false
-        }
-    }
-    return true
-}
-
 private fun validDraftScopePart(value: String): Boolean = value.isNotEmpty() &&
-    value.length <= MAX_DRAFT_SCOPE_BYTES && validDraftUnicode(value) &&
+    value.length <= MAX_DRAFT_SCOPE_BYTES && validPlayUnicode(value) &&
     value.none { it.isISOControl() } &&
     value.toByteArray(Charsets.UTF_8).size <= MAX_DRAFT_SCOPE_BYTES
 
-private fun restorableDraftText(text: String): Boolean =
-    text.length <= MAX_SAVED_PLAY_DRAFT_BYTES && validDraftUnicode(text) &&
-        text.toByteArray(Charsets.UTF_8).size <= MAX_SAVED_PLAY_DRAFT_BYTES
+internal fun draftRestoreWarning(text: String): String? = when {
+    text.length > MAX_SAVED_PLAY_DRAFT_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_SAVED_PLAY_DRAFT_BYTES ->
+        "Android can’t restore a draft over $MAX_SAVED_PLAY_DRAFT_BYTES UTF-8 bytes. Shorten it before leaving this screen."
+    !validPlayUnicode(text) ->
+        "Android can’t restore this draft. Replace the incomplete character before leaving this screen."
+    else -> null
+}
 
 /**
  * Saves only scoped, bounded UI data. Invalid/oversized live text is never
@@ -61,7 +53,7 @@ private fun restorableDraftText(text: String): Boolean =
 internal fun savePlayDraft(draft: PlayDraft): List<Any>? {
     val scope = draft.scope ?: return null
     if (!validDraftScopePart(scope.story) || !validDraftScopePart(scope.branch)) return null
-    val full = !draft.textNotRestored && restorableDraftText(draft.input.text)
+    val full = !draft.textNotRestored && draftRestoreWarning(draft.input.text) == null
     return listOf(
         1, scope.story, scope.branch, draft.input.kind.wire,
         if (full) draft.input.text else "", if (full) "full" else "omitted",
@@ -81,7 +73,7 @@ internal fun restorePlayDraft(value: Any?): PlayDraft? {
     val kind = PlayInputKind.entries.firstOrNull { it.wire == kindWire } ?: return null
     val omitted = when (mode) {
         "full" -> {
-            if (!restorableDraftText(text)) return null
+            if (draftRestoreWarning(text) != null) return null
             false
         }
         "omitted" -> {

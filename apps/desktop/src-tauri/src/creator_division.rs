@@ -298,7 +298,7 @@ fn condition_only(
 // A question can contain both participants and a timing clause without
 // offering a job. Keep this in interpretation so older accepted divisions
 // still replay under their original recipe.
-fn past_question(draft: &str, speaker: &str) -> bool {
+pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     let Some(question) = super::opening_question::question_for_speaker(speaker, draft) else {
         return false;
     };

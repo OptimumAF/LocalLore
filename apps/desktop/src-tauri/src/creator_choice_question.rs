@@ -181,17 +181,17 @@ pub(super) fn answer_elsewhere(
     let claim = scene.elsewhere_gesture.as_ref()?;
     let (_, question) = draft.split_once(['.', '!', ';', '\n'])?;
     let prompt = format!(
-        "You're {} at {}. The visitor did something somewhere else, out of reach: {}. They ask you {}. You missed it. How could they repeat it here for you? Answer them directly in one short sentence about what you'd need.",
+        "You're {} at {}. The visitor did something somewhere else, out of reach: {}. They ask you {}. You missed it. Ask the visitor to repeat the gesture for you here so you can check for yourself. Speak as yourself in a single short question. Don't assume it worked.",
         scene.speaker, scene.here, json!(claim), json!(question.trim()),
     );
-    let retry = format!("A visitor asks {}. You've only heard their account. Suggest a new test or a practical limitation, in the first person. Start with I'd need.", json!(draft));
+    let retry = format!("You only have the visitor's words: {}. Describe the one practical thing you'd need in order to check this. First person, one short sentence. No results.", json!(draft));
     [prompt, retry].into_iter().find_map(|prompt| {
         free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
             .filter(|line| {
                 let lower = line.to_lowercase().replace('’', "'");
                 !scene.assigns_self_as_other(line)
-                    && ["need", "could you", "can you", "would you", "can't", "couldn't", "try ", "show ", "missed"]
-                        .iter().any(|w| lower.contains(w))
+                    && (lower.ends_with('?') || lower.starts_with("i ") || lower.starts_with("i'"))
+                    && !lower[..lower.len()-1].contains(['?', '.', '!', ';'])
                     && !["i saw", "i felt", "i could feel", "i heard it", "i noticed", "i'll ", "i will "]
                         .iter().any(|s| lower.contains(s))
                     && scene.unsupported_object(draft, line).is_none()

@@ -982,7 +982,9 @@ impl Engine {
         let words = tokens(&lower).collect::<Vec<_>>();
         if !words.contains(&"i") || !words.contains(&"my")
             || !words.iter().any(|word| body(word))
-            || words.iter().any(|w| matches!(*w, "if" | "unless" | "would" | "could" | "will" | "might" | "plan" | "pretend" | "imagine" | "never" | "not" | "here" | "now"))
+            || words.iter().any(|w| matches!(*w, "if" | "unless" | "would" | "could" | "will" | "might"
+                | "plan" | "pretend" | "imagine" | "never" | "not" | "here" | "now" | "go" | "walk"
+                | "move" | "return" | "give" | "lend" | "borrow" | "take" | "promise" | "ll"))
         {
             return None;
         }

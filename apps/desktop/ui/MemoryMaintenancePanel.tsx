@@ -27,6 +27,10 @@ export function MemoryMaintenancePanel({
             (actor) => actor.label.trim() || actor.observer,
         ) ?? [];
     const actorNames = actorLabels.map((label) => label.toLowerCase());
+    const selectedActor =
+        context.actorRoot && !statusOnly && s.actorSlot !== null
+            ? s.actors?.choices[s.actorSlot]
+            : undefined;
     const title = statusOnly
         ? "current-memory-job-status-title"
         : "memory-maintenance-title";
@@ -71,6 +75,23 @@ export function MemoryMaintenancePanel({
                 <dd>
                     <code>{context.observer}</code> ({context.view})
                 </dd>
+                {selectedActor && (
+                    <>
+                        <dt>Selected memory actor</dt>
+                        <dd>
+                            <code>{selectedActor.observer}</code>
+                            {selectedActor.observer === context.player
+                                ? " (player)"
+                                : " (character)"}
+                        </dd>
+                        <dt>Ordinary player generation</dt>
+                        <dd>
+                            {selectedActor.observer === context.player
+                                ? "A completed player job may supply verified history. Check recorded context coverage on the accepted turn when available."
+                                : "Character maintenance job. Ordinary player generation checks the player's completed job."}
+                        </dd>
+                    </>
+                )}
                 <dt>Job status</dt>
                 <dd>{job?.status ?? (s.reply ? "No job" : "Not read")}</dd>
                 {job && (

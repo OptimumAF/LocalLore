@@ -2627,7 +2627,7 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
     } else if let Some(result) = context.witnessed_result().filter(|result| result.player_account) {
-        let prompt = format!("You are {}. The visitor told you: {}. Now they ask: {}. Tell them what they said they did. Change I to you and my to your. Put all actions in past tense. No added details.", context.speaker(),json!(result.detail),json!(context.player_words()));
+        let prompt = format!("You are {}. The visitor told you: {}. Now they ask: {}. Tell them what they said they did. Change I to you and my to your. Keep each object and its parts together. Use the past tense. No added details.", context.speaker(),json!(result.detail),json!(context.player_words()));
         return Some(Generation {
             role: Role::Narrator,
             prompt,

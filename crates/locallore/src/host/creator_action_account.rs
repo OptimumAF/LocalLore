@@ -152,6 +152,19 @@ impl ActionQuestion {
         Some(clause)
     }
 
+    // A second way to identify the player's account is its final
+    // spatial relation. "What did I ... around the ...?" can use
+    // different wording. Retrieve the clause, never the queried verb.
+    fn same_placement(&self, terms: &[String]) -> bool {
+        let [relation, target, ..] = self.anchors.as_slice() else { return false; };
+        if !matches!(relation.as_str(), "around" | "across" | "against" | "beside" | "under" | "onto" | "between" | "along") {
+            return false;
+        }
+        let Some(at) = terms.iter().position(|word| word == relation) else { return false; };
+        at >= 3 && !terms[..at].iter().any(|w| matches!(w.as_str(), "to" | "from" | "and"))
+            && terms[at + 1..].iter().any(|w| noun_key(w) == noun_key(target))
+    }
+
     pub(super) fn clause<'a>(&self, text: &'a str) -> Option<&'a str> {
         text.split_inclusive(['.', '!', '?'])
             .map(str::trim)
@@ -215,7 +228,7 @@ impl ActionQuestion {
                     // A purpose or an attempt ("I try to ...") is not
                     // the action itself. Keep coordinated player actions.
                     && self.action.as_ref().is_none_or(|v| {
-                        related(v, verb) || terms.windows(2).any(|pair| {
+                        related(v, verb) || self.same_placement(&terms) || terms.windows(2).any(|pair| {
                             pair[0] == "and" && related(v, &pair[1])
                         })
                     })
@@ -250,6 +263,11 @@ pub(super) fn supports(source: &str, answer: &str) -> bool {
     }
     let source: Vec<_> = words(source).collect();
     let answer: Vec<_> = words(answer).collect();
+    // A question can locate a statement by the spatial relation.
+    // It cannot substitute a different action for the one reported.
+    if !source.get(1).is_some_and(|verb| answer.iter().any(|w| related(verb, w))) {
+        return false;
+    }
     // Permit tense and person changes, but no added object, actor or new deed.
     let common = "i you your my it the a an into on to with and in at of me heard remember saying said say told telling described describe mentioned that was were had have";
     let grounded = |word: &str| source.iter().any(|term| related(term, word));

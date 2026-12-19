@@ -488,6 +488,8 @@ const curatedMarkup = renderToStaticMarkup(
 assert(curatedMarkup.includes("&lt;img"));
 assert(!curatedMarkup.includes("<img"));
 assert(curatedMarkup.includes("not retained"));
+assert(curatedMarkup.includes("0 passed · 1 failed · 0 unsupported"));
+assert(curatedMarkup.includes("First canonical failure · spent-potion"));
 for (const mutate of [
     (v) => (v.evidence.binding_sha256 = "d".repeat(64)),
     (v) => (v.run_id = token),

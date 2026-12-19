@@ -332,6 +332,13 @@ It checks resident-worker controls, explicit cleanup retry and pending unload.
 This is headless React markup, not native IPC, WebView pixels or a model run;
 `verify-frontend.mjs` includes this check in the normal frontend verification.
 
+In Story Lab’s omniscient lens, open **Synthetic evaluations → Open curated
+run library** and choose a retained run. The summary counts the checks in the
+saved checkpoints. One turn can fail multiple checks across several stages.
+Choose a stage’s first failure to focus the expected and actual values and
+select the associated turn when it exists. For a check with no saved turn,
+the previous inspection clears and the comparison remains visible.
+
 Story Lab also provides a dedicated [memory comparison reader](../../docs/desktop/D07_COMPARISON_READER.md)
 for actual protocol2/3 paired/rollout cohorts. The app's native picker explicitly
 asks to inspect private evidence. Rust retains source validation, actual Query2

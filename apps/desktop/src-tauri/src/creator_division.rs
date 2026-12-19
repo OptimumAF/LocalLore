@@ -2403,22 +2403,33 @@ pub(super) fn recall_aside(
         || target == name || target == name.get(..1)?;
     let heard = (private && to_me).then(|| scene.shared_cue_context.iter()
         .find_map(|line| aside_subject(scene, line))).flatten();
-    let prompt = if let Some(subject) = &heard {
-        format!("Your friend asks what they whispered to you. You heard them say {}. Remind them of these exact words, beginning with You. One sentence. Do not add to their words.", json!(subject))
-    } else {
-        format!("You are {}. You can't confirm a private exchange with this audience. Explain that briefly in your own words without guessing or disclosing anything. One short sentence.",scene.speaker)
-    };
-    let line = utter(prompt, &mut generate)?;
-    if let Some(subject) = heard {
+    let line = if let Some(subject) = heard {
+        let prompt = format!("Your friend asks what they told you in confidence. You heard them say {}. Remind them of these exact words, beginning with You. One sentence. Do not add to their words.", json!(subject));
+        let line = utter(prompt, &mut generate)?;
         let spoken = named_parties::tokens(&line);
         if !spoken.first().is_some_and(|word| word == "you")
             || !spoken.ends_with(&named_parties::tokens(&subject))
         {
             return None;
         }
-    } else if !uncertain(&line) && !line.to_lowercase().contains("privat") {
-        return None;
-    }
+        line
+    } else {
+        // This prompt receives no account, even as an example. Missing
+        // evidence is different from permission to share a private aside.
+        let prompt = if private {
+            format!("You are {}. A friend asks about a whisper you don't recall hearing. Say you don't know in one casual sentence, in your own voice. Don't guess.", scene.speaker)
+        } else {
+            format!("You are {}. A friend wants you to repeat a confidence in front of other people. Suggest speaking in private instead. Ask one short question.", scene.speaker)
+        };
+        let retry = "Ask your friend if you could speak in private. One short question. Nothing else.".to_owned();
+        [prompt, retry].into_iter().find_map(|p| {
+            let reply = utter(p, &mut generate)?;
+            let lower = reply.to_lowercase().replace('’', "'");
+            let discreet = lower.contains("privat") || lower.contains("alone");
+            let unknown = uncertain(&reply) || lower.contains("cannot confirm");
+            (reply.len() <= 148 && (private && unknown || discreet)).then_some(reply)
+        })?
+    };
     Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})))
 }
 

@@ -801,7 +801,7 @@ fn witness_suggestion(
     let setting = scene.opening_evidence.as_deref()?;
     let setting = setting.strip_prefix(&format!("{}. ", scene.here)).unwrap_or(setting);
     let (opening, speech) = setting.split_once('“')?;
-    let observation = speech.split(['.', '!', '?', '”']).next()?;
+    let observation = speech.split(['.', '!', '”']).next()?;
     // In a room with several speakers an anonymous "I" cannot
     // establish the current speaker's own observation.
     if !scene.opening_belongs_to_speaker && named_parties::tokens(observation)
@@ -831,6 +831,8 @@ fn witness_suggestion(
         };
         let reply = named_parties::tokens(&line);
         if spoken_question::displayable_speech(&line, &scene.own_persona)
+            // The prompt's generic 'witness' isn't a person to speak to.
+            && !reply.iter().any(|w| w == "witness" && !visible.contains(w))
             && reply.iter().any(|w| w.len() > 3 && visible.contains(w) && !topic.contains(w))
         {
             return Some(line);
@@ -1049,7 +1051,7 @@ pub(super) fn answer(
             r"^(You could |Try |Let |We could |Show |I would |Use |Have )[^.!?\n]{14,162}[.]$"
         };
         let suggestion = (grounded && advice && alternatives.is_none()
-            && (applied || subject.is_some()))
+            && (applied || subject.is_some()) && (has("choose") || has("decide")))
             .then(|| witness_suggestion(scene, draft, &mut generate)).flatten();
         let line = suggestion.or_else(|| {
             let raw = generate(Generation {

@@ -3881,7 +3881,9 @@ impl Engine {
             let invite = recipe.group_invitation()
                 && text.starts_with("I invite you to help with ")
                 && (text.ends_with(" [come along]") || text.ends_with(" [stay here]"));
-            if standard_group || group_equipment || group_status || group_account || invite {
+            if standard_group || group_equipment || group_status || group_account || invite
+                || recipe.spoken_confidences()
+            {
                 let mut candidate = staged
                     .creator
                     .clone()
@@ -3968,6 +3970,7 @@ impl Engine {
                         });
                     if public_work
                         && (standard_group
+                            || relationship && recipe.spoken_confidences()
                             || group_status
                             || turn.practical
                             || shared_account

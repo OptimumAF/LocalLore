@@ -116,6 +116,7 @@ fn allows_opening_voice(receipt: &Receipt) -> bool {
 /// Only facts eligible for this exchange. Never give a witness the narrator's
 /// epilogue, events on another branch, or an absent student's private answer.
 pub enum DecisionVoice {
+    Confidence { subject: String },
     Offer {
         tool: String,
         site: String,
@@ -237,6 +238,13 @@ fn decision_voice(
     };
     let course = || engine.state().creator.as_ref()?.advancement.as_ref();
     match (action.title.as_str(), action.kind) {
+        ("Confidence entrusted", K::Agreed) if audience.len() == 1 => {
+            let record = action.trust.as_ref()?;
+            if record.observer != speaker || record.basis != Some(action.source) {
+                return None;
+            }
+            Some(DecisionVoice::Confidence { subject: record.subject.clone()? })
+        }
         ("Witness offers a handoff", K::Proposed) | ("Witness signs the handoff", K::Fulfilled) => {
             let record = action.conduct.as_ref()?;
             if record.observer != speaker {

@@ -11,6 +11,11 @@ pub(super) fn speak(
 ) -> Result<String, Fallback> {
     use DecisionVoice::*;
     let (facts, instruction, start) = match decision {
+        Confidence { subject } => (
+            json!({"private subject":subject}),
+            "The visitor has promised you discretion. React in your own voice, naming the subject. Say why you welcome their discretion. They have only just given their word. No one else knows about this conversation.",
+            "(I trust you|Thank you|Thanks|I'm glad|I appreciate|It matters|It means a lot|I'm relieved)",
+        ),
         Offer { tool, site } => (
             json!({"tool":tool,"position":site}),
             "Ask permission to sign a report of the test. Include its position. You have not signed.",
@@ -292,6 +297,11 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
         return false;
     }
     match decision {
+        Confidence { subject } => {
+            overlaps(&lower, subject)
+                && has(&["private", "confidential", "between us", "trust", "discretion", "secret", "quiet", "to yourself"])
+                && !has(&["already", "i'll", "i will", "i promise", "everyone", "let them", "go ahead", "you kept", "you've kept"])
+        }
         Offer { tool, site } | Signed { tool, site } => {
             (if matches!(decision, Offer { .. }) {
                 text.ends_with('?')

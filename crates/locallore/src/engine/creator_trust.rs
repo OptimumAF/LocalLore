@@ -767,7 +767,10 @@ impl Context<'_> {
             return None;
         }
         if recipe.spoken_confidences() {
-            if text.trim_end().ends_with('?') {
+            if input.contains(['.', '?', '!'])
+                || text.trim_end().ends_with('?')
+                || input.split_whitespace().any(|word| matches!(word, "if" | "unless" | "or" | "but" | "and"))
+            {
                 return None;
             }
             let normalized = personal_review::confidence_reading(state, &self.engine.seed.player, &input);

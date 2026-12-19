@@ -727,7 +727,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // A private invitation answer is already a binding choice, even
             // when a second sentence sounds like a direction for a play.
             if original.as_ref().is_some_and(|p| p.last_effect.as_ref()
-                .is_some_and(|(effect, _)| effect.title == "Invitation answered")) {
+                .is_some_and(|(effect, _)| effect.title == "Invitation answered" || effect.trust.is_some())) {
                 return fallback(Fallback::Grounded);
             }
             if !scene.shared_improv.is_empty()
@@ -1702,7 +1702,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // interpretation can turn a promise into an invitation or a goal.
             let explicit_wait = open_scene::ends_with_elapsed_interval(&draft);
             if raw_summary.as_ref().is_some_and(|(effect,checked)| {
-                (effect.trust.is_some() || *checked && effect.title != "Follow-up still open")
+                *checked && effect.title != "Follow-up still open"
                     && !(explicit_wait && effect.title == "Action witnessed")
             }) {
                 return fallback(Fallback::Grounded);

@@ -291,6 +291,22 @@ fn condition_only(
     !classification.is_some_and(|v| v["kind"] == "action")
 }
 
+// A question can contain both participants and a timing clause without
+// offering a job. Keep this in interpretation so older accepted divisions
+// still replay under their original recipe.
+fn past_question(draft: &str, speaker: &str) -> bool {
+    let Some(question) = super::opening_question::question_for_speaker(speaker, draft) else {
+        return false;
+    };
+    let mut words = question.split_whitespace();
+    if matches!(words.next().unwrap_or_default().to_ascii_lowercase().as_str(),
+        "what" | "when" | "where" | "why" | "how" | "who" | "which")
+    {
+        return Engine::asks_about_past_work(&format!("{}?", words.collect::<Vec<_>>().join(" ")), speaker);
+    }
+    false
+}
+
 fn terms(
     draft: &str,
     speaker: &str,
@@ -298,6 +314,7 @@ fn terms(
 ) -> Option<(String, String, Option<String>)> {
     if super::spoken_question::checks_shown_motion(draft)
         || Engine::asks_about_past_work(draft, speaker)
+        || past_question(draft, speaker)
         || super::spoken_question::asks_player_step(draft, speaker)
     {
         return None;
@@ -3102,6 +3119,13 @@ fn interpret_plan(
             .any(|phrase| words.contains(phrase))
         && record
             .is_some_and(|r| r.helper == scene.speaker && shares_subject(draft, &r.helper_task));
+    let asks_previous_role = record.is_some_and(|r| {
+        let actor = r.speaker.split_whitespace().next().unwrap_or("").to_lowercase();
+        past_question(draft, &scene.speaker)
+            && tokens.contains(&actor.as_str())
+            && (tokens.iter().any(|word| matches!(*word, "do" | "doing" | "done"))
+                || shares_subject(draft, &r.helper_task))
+    });
     let accepts_terms = record.is_some_and(|role| {
         role.step == "counter"
             && role.helper == scene.speaker
@@ -3158,7 +3182,7 @@ fn interpret_plan(
         act.to_owned()
     } else if proposal.is_some() {
         "negotiate".to_owned()
-    } else if reviewing_duty || work_question(draft) {
+    } else if reviewing_duty || asks_previous_role || work_question(draft) {
         "recall".to_owned()
     } else if let Some(r) = record {
         let choices = match r.step.as_str() {
@@ -3179,7 +3203,20 @@ fn interpret_plan(
             _ => vec!["ordinary", "recall"],
         };
         let prompt=format!("Conversation so far: {}. New player message: {}. Classify ONLY the new message. ordinary = changing subject, moving, new goal or unrelated conversation. negotiate = discussing the prior terms. carry = cue helper to put their real question to the other person now. perform = cue agreed work now. choose = invite the recipient's own answer to the question already put. recall = asks for an account of the work. Choose from {}.",json!(r),json!(draft),json!(choices));
-        ask_model(prompt, "act", &choices, 14, &mut generate)?
+        let act = ask_model(prompt, "act", &choices, 14, &mut generate)?;
+        if act == "recall" && tokens.len() > 4 && !past_question(draft, &scene.speaker) {
+            // A quoted agreement can bias the director toward repeating it.
+            // Let it read a substantive new turn on its own. Short elliptical
+            // follow-ups still need the context from the first reading.
+            let intent = ask_model(format!(
+                "A visitor says {}. What should the listener respond to? action = the visitor is doing something, idea = a suggestion about what to do, report = the visitor wants to recall past events, other = conversation. Classify.",
+                json!(draft)
+            ), "focus", &["idea", "action", "report", "other"], 15, &mut generate)?;
+            if intent != "report" {
+                return None;
+            }
+        }
+        act
     } else {
         return None;
     };
@@ -3430,6 +3467,10 @@ fn interpret_plan(
             let quoted = format!("'{}'", role.answer);
             if let Some(intro) = line.strip_suffix(&quoted) {
                 format!("{intro}“{}”", role.answer)
+            } else if let Some(intro) = line.strip_suffix(&format!("'{}.'", role.answer)) {
+                // Qwen supplied a sentence stop inside its quote. Keep the
+                // witnessed span exact, including any internal apostrophes.
+                format!("{intro}“{}.”", role.answer)
             } else {
                 line
             }

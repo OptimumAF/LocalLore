@@ -31,6 +31,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub recalls_player_action: bool,
     #[serde(skip)]
+    pub reported_action: Option<String>,
+    #[serde(skip)]
     pub personal_checkin: bool,
     #[serde(skip)]
     pub received_motion_source: Option<(u64, String)>,
@@ -961,6 +963,8 @@ impl Host {
             personal_checkin: draft.trim_end().ends_with('?')
                 && !draft.trim_end().trim_end_matches('?').contains(['.', '!', '?', ';', '\n'])
                 && character.personal_history.as_ref().is_some_and(|h| h.addressed_by(draft)),
+            reported_action: character.relevant_result.as_ref()
+                .filter(|r| r.player_account).map(|r| r.detail.clone()),
             recalls_player_action: character.action_question
                 && character.relevant_result.as_ref().is_none_or(|r| r.player_account || r.demonstration.is_some()),
             opening_evidence: character.opening_evidence,
@@ -1436,6 +1440,10 @@ pub(super) fn gratitude_only(draft: &str, speaker: &str) -> bool {
 }
 
 impl WayfindingScene {
+    pub fn matches_account(&self, line: &str) -> bool {
+        self.reported_action.as_ref().is_some_and(|source| action_account::supports(source, line))
+    }
+
     /// Check a whole phrase within one source the current audience can use.
     pub fn has_established_detail(&self, detail: &str) -> bool {
         let detail = words(detail).collect::<Vec<_>>();

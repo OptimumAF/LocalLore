@@ -2942,8 +2942,20 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             repair_required: bounded(&loan.repair, 70),
             intended_use: bounded(&loan.use_on, 70),
         });
-    let character =
-        shared_character_context(engine, speaker, 1, text, Some(&reply.text), Some(audience))?;
+    // Restore a link only by rechecking the original question, the actual
+    // audience and the spoken line. Never accept a source ID from the model.
+    let reported = match &receipt.request().intent {
+        Intent::Dialogue { interpretation: Some(i), .. }
+        | Intent::GroupDialogue { interpretation: Some(i), .. }
+            if spoken_scene.is_some() && i.label == "Recall the spoken action" => Some(i.original.as_str()),
+        _ => None,
+    };
+    let character = shared_character_context(engine, speaker, 1, reported.unwrap_or(text),
+        Some(&reply.text), Some(audience))?;
+    if reported.is_some() {
+        observer_account_source = character.relevant_result.as_ref()
+            .filter(|r| r.player_account && r.supports(&reply.text)).map(|r| Some(r.source));
+    }
     // A combined response can begin with a known fact and then address the
     // player's question. A factual excerpt alone would erase that answer.
     let includes_authored_answer = origin.accepted.facts.iter().any(|fact| {

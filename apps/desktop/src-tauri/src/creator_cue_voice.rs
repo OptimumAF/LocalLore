@@ -549,14 +549,15 @@ fn react_to_move(
 }
 
 pub(super) fn respond(
-    speaker: &str,
-    room: &str,
-    prior: Option<&str>,
-    style: &str,
+    scene: &locallore::host::creator_voice::WayfindingScene,
     cue: &ExpressiveCue,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    let speaker = scene.speaker.as_str();
+    let room = scene.here.as_str();
+    let prior = scene.last_shared_movement.as_deref();
+    let style = scene.disposition.as_str();
     let respond = |line: &str| {
         format!(
             "Open scene: {}",
@@ -571,6 +572,11 @@ pub(super) fn respond(
             CueReply::React | CueReply::Remember | CueReply::Explore | CueReply::Attempt(..)
         )
     {
+        if matches!(cue.reply, CueReply::React) {
+            if let Some(line) = super::spoken_question::check_perception(scene, draft, &cue.motion, &mut generate) {
+                return Some(respond(&line));
+            }
+        }
         return react_to_move(speaker, style, room, prior, cue, draft, &mut generate)
             .map(|s| respond(&s));
     }

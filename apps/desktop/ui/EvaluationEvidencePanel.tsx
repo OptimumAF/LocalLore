@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { caseOutcomes, type EvaluationController } from "./evaluation-controller";
-import type { EvaluationCheck, EvaluationTurn } from "./evaluation-model";
+import type { CuratedCatalog, EvaluationCase, EvaluationCheck, EvaluationReport, EvaluationTurn } from "./evaluation-model";
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 const refusalReasons = new Map([
@@ -15,12 +15,32 @@ const refusalReasons = new Map([
     ["ModelUnavailable", "The local model was unavailable."],
 ]);
 
+const object = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === "object" && !Array.isArray(v);
+
+// Native checkpoints pair the result and metadata arrays by position.
+// Only label a turn skipped if both halves match the catalog in order.
+function skippedTurns(report: EvaluationReport, row: EvaluationCase, source?: CuratedCatalog["cases"][number]) {
+    if (!object(report.provenance)) return;
+    const metadata = report.provenance.local_cases;
+    if (!source || !Array.isArray(metadata) || metadata.length !== report.cases.length) return;
+    const evidence: unknown = metadata[report.cases.indexOf(row)];
+    if (!object(evidence)) return;
+    const { turns, not_run } = evidence;
+    const ids = source.sources.map(item => item.turn);
+    const count = row.turns.length;
+    if (ids.some(id => !id.trim()) || new Set(ids).size !== ids.length ||
+        !Array.isArray(turns) || !Array.isArray(not_run) ||
+        turns.length !== count || count + not_run.length !== ids.length ||
+        row.turns.some(({ id }, i) => ids[i] !== id || turns[i]?.id !== id)) return;
+    const remaining = ids.slice(count);
+    if (remaining.every((id, i) => not_run[i] === id)) return remaining;
+}
+
 // Native checkpoints can surface a provider failure as Rule. Only
 // attribute it to inference when the same case and turn recorded a
 // failed adapter call. Never render the raw provider text.
 function nativeFailure(provenance: unknown, index: number, turn: EvaluationTurn) {
-    const object = (v: unknown): v is Record<string, unknown> =>
-        !!v && typeof v === "object" && !Array.isArray(v);
     if (!object(provenance) || !Array.isArray(provenance.local_cases)) return;
     const item: unknown = provenance.local_cases[index];
     if (!object(item) || !Array.isArray(item.turns)) return;
@@ -128,8 +148,12 @@ export function EvaluationEvidencePanel({
         snapshot = status?.snapshot,
         report = snapshot?.report,
         selected = c.curatedSelected(),
+        source = s.curatedCatalog?.cases.find(row => row.id === selected?.id),
+        skipped = report && selected && snapshot?.resume_compatible
+            ? skippedTurns(report, selected, source) : undefined,
         kept = s.curatedReference,
         turn = selected?.turns.find((entry) => entry.id === s.curatedTurn);
+    const canInspect = !!turn && source?.sources.filter(item => item.turn === turn.id).length === 1;
     const [lane, setLane] = useState<"scripted" | "native">("scripted"),
         [consent, setConsent] = useState(false);
     const focusCheck = useRef<EvaluationCheck | null>(null);
@@ -378,8 +402,8 @@ export function EvaluationEvidencePanel({
             {snapshot && (
                 <>
                     <p>
-                        {snapshot.checkpointed_stories} checkpointed stories ·{" "}
-                        {snapshot.completed ? "selection complete" : "partial"}{" "}
+                        {snapshot.checkpointed_stories} story {snapshot.checkpointed_stories === 1 ? "checkpoint" : "checkpoints"} ·{" "}
+                        {snapshot.completed ? "checkpoint set complete" : "partial"}{" "}
                         ·{" "}
                         {snapshot.resume_compatible
                             ? "current source binding"
@@ -468,6 +492,15 @@ export function EvaluationEvidencePanel({
                     {selected && (
                         <>
                             <h4>{selected.id}</h4>
+                            <p>
+                                {skipped
+                                    ? `${selected.turns.length} of ${selected.turns.length + skipped.length} turns recorded.`
+                                    : `${selected.turns.length} ${selected.turns.length === 1 ? "turn" : "turns"} recorded. Skipped turns could not be verified against this catalog.`}
+                                {!!skipped?.length && <>
+                                    {" "}Not run · {skipped.join(", ")}.
+                                    Review the recorded checks before rerunning this story in a new run.
+                                </>}
+                            </p>
                             {!kept ? (
                                 <button disabled={busy} onClick={() => c.keepCuratedReference()}>
                                     Keep this story for comparison
@@ -519,15 +552,23 @@ export function EvaluationEvidencePanel({
                                     )}
                                 </p>
                             )}
+                            {turn && !canInspect && (
+                                <p role="status">
+                                    This turn has no unique source in the current catalog.
+                                    You can still review the retained checks above.
+                                </p>
+                            )}
                             <div className="evaluation-actions">
                                 <button
-                                    disabled={busy || !s.curatedTurn}
+                                    disabled={busy || !canInspect}
                                     onClick={() => void c.curatedInspect()}
                                 >
-                                    Inspect evaluated state / accepted turn diff
+                                    {turn && turn.phase !== "committed"
+                                        ? "Inspect evaluated profiles"
+                                        : "Inspect evaluated state / accepted turn diff"}
                                 </button>
                                 <button
-                                    disabled={busy || !s.curatedTurn}
+                                    disabled={busy || !canInspect}
                                     onClick={() =>
                                         void c.curatedInspect(
                                             { kind: "player" },

@@ -31,6 +31,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub recalls_player_action: bool,
     #[serde(skip)]
+    pub received_motion_source: Option<(u64, String)>,
+    #[serde(skip)]
     pub last_shared_movement: Option<String>,
     /// Consecutive player lines, newest first, for short cue follow-ups.
     /// Never cross a receipt the whole current audience did not hear.
@@ -877,6 +879,7 @@ impl Host {
             }
         }
         Ok(WayfindingScene {
+            received_motion_source: engine.received_motion_source(speaker, &audience, draft),
             audience_options: engine.audience_options(speaker, &audience, draft),
             expressive_cue: engine.expressive_cue(speaker, &audience, draft),
             undecided_instrument: engine.state().creator.as_ref()

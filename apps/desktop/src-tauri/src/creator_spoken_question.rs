@@ -1826,6 +1826,25 @@ pub(super) fn answer_hypothetical(
         })
         .collect::<Vec<_>>();
     let pair = lower.split_once('?').filter(|(_, tail)| !tail.trim().is_empty());
+    if let Some((idea, question)) = pair {
+        // Answer the consequence, not the mere presence of a character or
+        // object in the proposal. The checked result can only be speech.
+        let first = format!("Speak as {} at {}. {}. Your friend asks {}. Answer the SECOND question in a short sentence. Explain one reason. A suggestion grants no special rights or priority. No one has acted or agreed. Speak directly to your friend without stage directions.", scene.speaker, scene.here, scene.disposition, json!(draft));
+        let second = format!("Imagine {}. A friend asks {}? Give one practical reason for or against the idea. No agreement yet. One brief spoken reply.", json!(idea), question.trim());
+        for prompt in [first, second] {
+            let raw = generate(request(Role::Narrator, prompt,
+                json!({"text":{"type":"string","maxLength":176}}), &["text"])).ok()?;
+            let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
+            if scene.assigns_self_as_other(&line) || line.ends_with('?')
+                || line.contains("I will ") || line.contains("I'll ")
+            { continue; }
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            let text = format!("Open scene: {wire}");
+            if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                return Some((text, "Consider what might happen"));
+            }
+        }
+    }
     let consultation = if pair.is_some() {
         // A question about a specific consequence needs its own reply.
         None

@@ -3073,6 +3073,14 @@ fn interpret_plan(
     } else {
         return None;
     };
+    // A completed agreement is background, not an instruction to quote it.
+    // Don't let a new first-person statement turn into someone else's report.
+    if next == "recall" && !reviewing_duty && !draft.contains('?') && tokens.first() == Some(&"i")
+        && record.is_some_and(|r| !shares_subject(&r.helper_task, draft)
+            && !shares_subject(&r.answer, draft))
+    {
+        return None;
+    }
     // The conversational reading knows who volunteered. For an
     // objectless direction, bind its proposed action to that helper
     // only. The engine also checks for competing witnessed duties.

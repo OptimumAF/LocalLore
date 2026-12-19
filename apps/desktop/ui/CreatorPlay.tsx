@@ -652,7 +652,8 @@ function CharacterDetails({
     ).flatMap(({ id, originalScope, creator, actor: addressed, listenerIds }) =>
         (creator?.gameplay ?? [])
             .filter(
-                ({ kind }) =>
+                ({ kind, testimony }) =>
+                    !!testimony ||
                     kind === "performed" ||
                     kind === "entrusted" ||
                     kind === "returned" ||
@@ -666,9 +667,14 @@ function CharacterDetails({
                 : addressed.id === actor.id || listenerIds?.includes(actor.id))
             .map(({ kind, title, detail, source, testimony }, index) => ({
                 key: `${id}-${source}-${index}`,
-                shared: kind === "shared",
+                // A private recollection is recorded as a lead. A refusal
+                // to demonstrate can include testimony too. Neither made
+                // the people hearing the report witnesses of the original.
+                shared: !!testimony || kind === "shared",
                 account: testimony ? accountLabel(testimony) : undefined,
-                text: detail || title,
+                text: testimony && testimony.observer !== actor.id
+                    ? testimony.evidence
+                    : detail || title,
                 source,
                 originalScope,
             })),

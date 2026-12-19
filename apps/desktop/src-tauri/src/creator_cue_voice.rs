@@ -512,25 +512,25 @@ fn react_to_move(
         // Keep both available to the speaker, without assuming an extra
         // prop or putting a performed action into the speaker's mouth.
         if mime || motion.split_whitespace().any(|w| w == "into") {
+            let shown = gesture.strip_prefix("I ").unwrap_or(&gesture);
             let direction = if mime {
                 format!("A friend pretends to be something: {gesture} What can they do with that gesture to make the effect clearer? Give one short direction, mentioning a body part.")
             } else {
-                let shown = gesture.strip_prefix("I ").unwrap_or(&gesture);
-                format!("I am showing you how I {shown} Give me a direction using only what is in my hands or the shape of my hands. One short practical sentence.")
+                format!("I show you a movement: {gesture} Answer my question with direct advice. Use only what you see in that gesture, and keep it to a single direction.")
             };
-            let adjustment = format!("A friend is showing you this movement. {gesture} Answer them with a small change they could make to that motion. Give one specific physical direction. Speak directly to them. No additional tools.");
+            let adjustment = format!("I am showing you how I {shown} Give me a direction using only what is in my hands or the shape of my hands. One short practical sentence.");
             let advice = format!("Your friend asks this while showing you a gesture: {gesture} Directly answer them with advice in twelve words using only what they just showed you.");
-            let direct = format!("I show you a movement: {gesture} Answer my question with direct advice. Use only what you see in that gesture, and keep it to a single direction.");
-            // An image can be suggested without naming it again. Prefer
-            // answers to the particular question over generic stage advice.
             let mut relevant_tip = None;
-            for attempt in [direction, direct, advice, adjustment] {
+            for attempt in [direction, adjustment, advice] {
                 if let Some(line) = speak("suggestion", attempt, generate).filter(|s| {
                     relevant(s) && !super::spoken_question::echoes_player(question, s)
                         && !s.split_whitespace().any(|w| w == "I")
                         && !s.starts_with("My ")
                 }) {
-                    if mime || words(&line).iter().any(|w| subject.contains(w)) {
+                    // Prefer a tip that answers the question as well as
+                    // referring to the gesture. A shared noun like "hand"
+                    // on its own doesn't necessarily cover the new topic.
+                    if mime || words(&line).iter().any(|w| subject.contains(w) && !movement.contains(w)) {
                         return Some(line);
                     }
                     relevant_tip.get_or_insert(line);

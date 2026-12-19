@@ -1834,9 +1834,13 @@ pub(super) fn recommend(
     {
         return None;
     }
+    let choices = match scene.present_helpers.as_slice() {
+        [] => "me or yourself".to_owned(),
+        helpers => format!("{}, me or yourself", helpers.join(", ")),
+    };
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("{} I ask: {question}? Pick a person in this room. Give me a reason in ten words.", scene.own_persona),
+        prompt: format!("{} I ask: {question}? Suggest {choices}. Tell me why, in eight words.", scene.own_persona),
         schema: Some(json!({"type":"object","additionalProperties":false,
             "properties":{"reply":{"type":"string","pattern":r"^(I|We|You) (should|would|could|might) [a-zA-Z’, '-]{8,110}[.!]$"}},
             "required":["reply"]})),
@@ -1845,7 +1849,8 @@ pub(super) fn recommend(
     spoken_line(&raw, draft, scene).filter(|line|
         !scene.assigns_self_as_other(line) && !line.to_lowercase().contains(&question.to_lowercase())
             && !super::spoken_question::echoes_player(question, line)
-            && !line.ends_with(" and.") && !line.ends_with(" to."))
+            && line.chars().count() < 117
+            && !line.trim_end_matches(['.', '!']).ends_with([' ', ',', '-', '\'', '’']))
 }
 
 // A first-person move followed by a question may be asking the

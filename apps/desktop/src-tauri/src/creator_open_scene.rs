@@ -1523,17 +1523,19 @@ pub(super) fn propose(
         prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
     }
     if let Some(asked) = answer {
-        let responsibility = scene.division.as_ref()
-            .filter(|role| role.step == "accept" && role.helper == scene.speaker)
-            .map(|role| format!("Your part is to {}. Keep it pending. Don't substitute another task.", role.helper_task))
-            .unwrap_or_default();
-        prompt = format!("You are {}. {} {responsibility} You asked {}. Your visitor explains {}. Respond to the explanation with one practical suggestion or concern about that point, in your own voice. No work has happened. Use one brief sentence.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
+        prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
     }
     let mut line = None;
     let mut correction = String::new();
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
+        } else if let Some(asked) = answer {
+            let task = scene.division.as_ref()
+                .filter(|role| role.step == "accept" && role.helper == scene.speaker)
+                .map(|role| format!("You already agreed to {}. That is still pending.",role.helper_task))
+                .unwrap_or_default();
+            format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if let Some(action) = &movement {
             if action.contains(" for ") {
                 format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")

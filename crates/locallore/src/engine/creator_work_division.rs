@@ -1624,9 +1624,13 @@ impl Engine {
                 // a second open duty prevents an arbitrary choice. Require
                 // a standalone imperative (no quoted, conditional or
                 // reassigned work in an earlier clause).
-                let all = words(draft).collect::<Vec<_>>();
-                let cue = all.iter().map(String::as_str).filter(|w| !matches!(*w, "now" | "please")).collect::<Vec<_>>();
-                if matches!(cue.as_slice(), ["do", "your", "part" | "bit" | "share"]) {
+                if draft.trim().trim_end_matches(['.', '!']) == clause.trim()
+                    && {
+                        let cue = parts.strip_prefix(&["now"]).unwrap_or(parts);
+                        let cue = cue.strip_suffix(&["please"]).unwrap_or(cue);
+                        matches!(cue, ["do", "your", "part" | "bit" | "share"])
+                    }
+                {
                     return true;
                 }
                 let ["go", "ahead", "with", "the" | "that" | "this", reference @ ..] = parts else {

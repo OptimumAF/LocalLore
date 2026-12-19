@@ -536,6 +536,14 @@ pub(super) fn follow_through(
         let relay = named_parties::tokens(draft).iter().any(|w| matches!(w.as_str(),
             "tell" | "repeat" | "share" | "explain" | "say" | "pass"));
         let intent = if relay {
+            // A request to reach an actual cast member must retain the
+            // choice of recipient and any travel or permission checks.
+            let terms = named_parties::tokens(draft);
+            if scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_,cast)|cast))
+                .any(|name| name != &scene.speaker && named_parties::tokens(name).iter().any(|n| terms.contains(n)))
+            {
+                return None;
+            }
             ask_model(
                 format!("Classify this question: {}. Is it about what you could say to other people (advice), ordering you to go do something (action), or something else (other)?", json!(draft)),
                 "intent", &["advice","action","other"], 16, &mut generate,

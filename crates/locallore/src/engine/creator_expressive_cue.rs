@@ -852,7 +852,8 @@ impl Engine {
             let first = action_text.trim_end_matches(['.', '!']);
             let first = first
                 .split_once(" and wait for ")
-                .filter(|(_, tail)| !tail.contains(['.', '!', '?', ';']) && tail.contains(" to "))
+                .or_else(|| first.split_once(" until ").and_then(|(pose, wait)| pose.split_once(", ").filter(|(_,hold)| hold.split_whitespace().all(|w| matches!(w,"then" | "pause" | "wait" | "freeze" | "still" | "hold"))).map(|(part,_)| (part,wait))))
+                .filter(|(_, tail)| !tail.contains(['.', '!', '?', ';']) && !tail.contains(" and ") && (tail.contains(" to ") || first.contains(" until ")))
                 .map_or(first, |(action, _)| action);
             if let Some(part) = first.strip_prefix("i ") {
                 if let Some(proposed) = idea(&format!("i could {part}"))
@@ -1025,45 +1026,18 @@ impl Engine {
     pub(crate) fn elsewhere_gesture<'a>(&self, draft: &'a str) -> Option<&'a str> {
         let (claim, question) = draft.trim().split_once(['.', '!', ';', '\n'])?;
         let question = question.trim().strip_suffix('?')?;
-        if question.is_empty()
-            || question.contains(['?', '.', '!', ';'])
-            || claim.len() > 155
-            || claim.contains(['?', '"', '“', '”'])
+        if question.is_empty() || question.contains(['?', '.', '!', ';'])
+            || claim.len() > 155 || claim.contains(['?', '"', '“', '”'])
         {
             return None;
         }
         let lower = claim.to_lowercase();
         let words = tokens(&lower).collect::<Vec<_>>();
-        if !words.contains(&"i")
-            || !words.contains(&"my")
+        if !words.contains(&"i") || !words.contains(&"my")
             || !words.iter().any(|word| body(word))
-            || words.iter().any(|w| {
-                matches!(
-                    *w,
-                    "if" | "unless"
-                        | "would"
-                        | "could"
-                        | "will"
-                        | "might"
-                        | "plan"
-                        | "pretend"
-                        | "imagine"
-                        | "never"
-                        | "not"
-                        | "here"
-                        | "now"
-                        | "go"
-                        | "walk"
-                        | "move"
-                        | "return"
-                        | "give"
-                        | "lend"
-                        | "borrow"
-                        | "take"
-                        | "promise"
-                        | "ll"
-                )
-            })
+            || words.iter().any(|w| matches!(*w, "if" | "unless" | "would" | "could" | "will" | "might"
+                | "plan" | "pretend" | "imagine" | "never" | "not" | "here" | "now" | "go" | "walk"
+                | "move" | "return" | "give" | "lend" | "borrow" | "take" | "promise" | "ll"))
         {
             return None;
         }
@@ -1073,37 +1047,24 @@ impl Engine {
         let named = |place: &str| {
             let name = place.to_lowercase();
             let parts = tokens(&name).collect::<Vec<_>>();
-            !parts.is_empty()
-                && words.iter().enumerate().any(|(i, w)| {
-                    let tail = &words[i + 1..];
-                    matches!(*w, "at" | "in" | "inside" | "by")
-                        && (tail.starts_with(&parts)
-                            || tail
-                                .strip_prefix(&["the"])
-                                .is_some_and(|t| t.starts_with(&parts)))
-                })
+            !parts.is_empty() && words.iter().enumerate().any(|(i, w)| {
+                let tail = &words[i + 1..];
+                matches!(*w, "at" | "in" | "inside" | "by")
+                    && (tail.starts_with(&parts) || tail.strip_prefix(&["the"]).is_some_and(|t| t.starts_with(&parts)))
+            })
         };
         if named(&places.get(current)?.name) {
             return None;
         }
-        places
-            .iter()
-            .any(|place| named(&place.name))
-            .then_some(claim.trim())
+        places.iter().any(|place| named(&place.name)).then_some(claim.trim())
     }
 
     pub(super) fn asks_about_motion(draft: &str, claim: &str) -> bool {
         let question = draft.to_lowercase();
         let words: Vec<_> = tokens(&question).collect();
-        let Some(stem) = question.trim().strip_suffix('?') else {
-            return false;
-        };
-        if stem.contains(['?', '.', '!', ';'])
-            || !words.contains(&"you")
-            || !words.contains(&"did")
-            || !words
-                .iter()
-                .any(|w| matches!(*w, "see" | "watch" | "witness"))
+        let Some(stem) = question.trim().strip_suffix('?') else { return false };
+        if stem.contains(['?', '.', '!', ';']) || !words.contains(&"you")
+            || !words.contains(&"did") || !words.iter().any(|w| matches!(*w, "see" | "watch" | "witness"))
         {
             return false;
         }
@@ -1115,10 +1076,8 @@ impl Engine {
             "finger" | "fingertip" | "palm" | "thumb" | "hand" | "knuckle" => "hand".to_owned(),
             other => other.to_owned(),
         };
-        words.contains(&"me")
-            && words
-                .iter()
-                .any(|w| body(w) && tokens(&lower).any(|t| family(t) == family(w)))
+        words.contains(&"me") && words.iter().any(|w| body(w)
+            && tokens(&lower).any(|t| family(t) == family(w)))
     }
 
     pub(crate) fn expressive_cue(
@@ -1409,8 +1368,7 @@ impl Engine {
         // action itself. Require the full reference in a single movement.
         // Do not infer the motion from the character's generated reply.
         let name = self.state.actors.get(speaker)?.name.to_lowercase();
-        let is_name =
-            |s: &str| name == s.trim() || name.split_whitespace().next() == Some(s.trim());
+        let is_name = |s: &str| name == s.trim() || name.split_whitespace().next() == Some(s.trim());
         let stem = lower.trim_end_matches('?').trim();
         let subject = match stem.split_once(',') {
             Some((who, q)) if is_name(who) => q.trim(),
@@ -1426,15 +1384,11 @@ impl Engine {
         // Existing gestures identified by body part can include a second
         // question about the intended image. Replay them by that part
         // alone, as recorded, without treating the question as a prop.
-        let wanted: Vec<_> = anchor
-            .iter()
-            .copied()
-            .filter(|_| !specific)
+        let wanted: Vec<_> = anchor.iter().copied().filter(|_| !specific)
             .filter(|w| !matches!(*w, "my" | "the" | "that" | "a" | "an" | "this" | "it"))
             .collect();
 
-        if wanted.is_empty()
-            && !specific
+        if wanted.is_empty() && !specific
             && !tokens(&lower).any(|w| {
                 matches!(
                     w,
@@ -1478,10 +1432,9 @@ impl Engine {
                 };
                 let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
                 let mut cue = movement_from(wire)?;
-                if !wanted
-                    .iter()
-                    .all(|word| tokens(&cue.motion).any(|w| refers_to(word, &w.to_lowercase())))
-                {
+                if !wanted.iter().all(|word| {
+                    tokens(&cue.motion).any(|w| refers_to(word, &w.to_lowercase()))
+                }) {
                     continue;
                 }
                 if specific

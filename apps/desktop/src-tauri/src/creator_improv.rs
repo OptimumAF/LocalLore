@@ -923,6 +923,7 @@ pub(in super::super) fn plan_reply(
     if act.is_empty() {return None}
     for prompt in [
         format!("Your friend wants to {act} in front of an audience. Give them a tip for making the shape clear from far away. One sentence. Address them as you."),
+        format!("A performer wants to {act}. What angle would make the movement clear to the audience? Give a short specific tip addressed to the performer. Mention their material."),
         format!("A visitor wants to {act}. Someone else gets a choice: {}. Give the visitor a short practical tip on their part of this scene. Address the visitor as you. One sentence.",json!(choice)),
         format!("How could someone {act}? Give one small practical tip about the movement. Address them directly in one sentence."),
     ] {
@@ -930,7 +931,8 @@ pub(in super::super) fn plan_reply(
         let reply = named_parties::tokens(&line);
         let choice_words = named_parties::tokens(choice);
         let other_act = choice_words.get(2);
-        if !reply.iter().any(|word| matches!(word.as_str(), "i" | "my" | "we" | "our"))
+        if line.chars().count() <= 173 && !line.contains("your friend")
+            && !reply.iter().any(|word| matches!(word.as_str(), "i" | "my" | "we" | "our"))
             && !other_act.is_some_and(|act| reply.contains(act) && !reply.contains(&choice_words[0]))
             && !scene.assigns_self_as_other(&line)
             && scene.unsupported_object(draft,&line).is_none()

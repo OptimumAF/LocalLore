@@ -1154,6 +1154,11 @@ function CreatorConversation({
     );
     const writtenDestination = readDestination(draft);
     const deferredHandoff = writtenDestination ? undefined : creatorTravelHandoff(draft, readDestination);
+    const firstPart = clarification?.candidates.find(option =>
+        option.label === "Send the cue first" && draft.trimStart().startsWith(option.text));
+    const remaining = firstPart
+        ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
+        : "";
     const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
         !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
         !pending && (!session || waitingForModel));
@@ -1404,7 +1409,7 @@ function CreatorConversation({
                         }
                         void saveDraft(
                             pendingMove ? { ...loaded, text: loaded.text || restored.text["dialogue:arrival-draft"] || "" }
-                                : { text: "", pending: null },
+                                : { text: restored.text["dialogue:arrival-draft"] ?? "", pending: null },
                             key,
                             accepted.actor,
                             false,
@@ -1441,7 +1446,7 @@ function CreatorConversation({
                                 },
                                 committed: !!exchange,
                                 expectVoice,
-                                arrivalDraft: pendingMove ? restored.text["dialogue:arrival-draft"] : undefined,
+                                arrivalDraft: restored.text["dialogue:arrival-draft"],
                             },
                         });
                     }
@@ -1807,6 +1812,8 @@ function CreatorConversation({
             editWordingButton.current?.focus();
             return;
         }
+        const splitting = !!remaining && selected === firstPart;
+        const part = splitting ? firstPart!.text : draft;
         const sendingDraft: ReaderDraft = asWritten
             ? { text: draft, pending: null }
             : readerDraft;
@@ -1857,7 +1864,7 @@ function CreatorConversation({
                         }
                     }
                 }
-                if (selected && clarification) {
+                if (selected && clarification && !splitting) {
                     accepted = {
                         original: draft,
                         accepted: selected.text,
@@ -1868,9 +1875,13 @@ function CreatorConversation({
                     const interpretation = await readCreatorInterpretation(
                         addressed,
                         session,
-                        draft,
+                        part,
                         audience,
                     );
+                    if (splitting && interpretation.kind !== "local_model" && interpretation.kind !== "checked") {
+                        setError("The cue is still unclear. Both parts are in your draft.");
+                        return;
+                    }
                     if (interpretation.kind === "clarification") {
                         focusInterpretation.current = true;
                         await saveDraft({
@@ -1886,7 +1897,7 @@ function CreatorConversation({
                     }
                     if (interpretation.kind === "local_model" || interpretation.kind === "checked") {
                         accepted = {
-                            original: draft,
+                            original: part,
                             accepted: interpretation.candidate.text,
                             label: interpretation.candidate.label,
                             model_profile: interpretation.kind === "local_model" ? interpretation.modelProfile : undefined,
@@ -1911,6 +1922,7 @@ function CreatorConversation({
                         audience,
                     ),
                     committed: false,
+                    arrivalDraft: splitting ? remaining : undefined,
                     expectVoice: !!model?.loaded && history?.exchanges.length === 0,
                 };
             }
@@ -2002,7 +2014,7 @@ function CreatorConversation({
                           ) ? sendingDraft.text : "",
                           pending: null,
                       };
-            if (traveling && work.arrivalDraft && nextDraft.text !== work.arrivalDraft)
+            if (work.arrivalDraft && nextDraft.text !== work.arrivalDraft && !nextDraft.text.endsWith(work.arrivalDraft))
                 nextDraft.text = [nextDraft.text, work.arrivalDraft].filter(Boolean).join("\n\n");
             void saveDraft(nextDraft, draftKey.current, nextSpeaker, false, traveling ? [] : listeners);
         } catch (failure) {
@@ -2062,7 +2074,9 @@ function CreatorConversation({
             {interpreting && clarification && (
                 <div className="reader-status authored-interpretation">
                     <p id={interpretationPrompt} role="status">
-                        {deferredHandoff
+                        {remaining
+                            ? <>Send the cue to {actor.name} first? Keep “{remaining}” in your draft for the next turn.</>
+                            : deferredHandoff
                             ? `Travel to ${deferredHandoff.destination.place} first and keep the handoff as a draft, or edit who holds the item before you go?`
                             : clarification.candidates.length
                             ? "Which meaning should count for this turn?"

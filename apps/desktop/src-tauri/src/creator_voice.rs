@@ -926,6 +926,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }
             }
+            if let Some(split) = division::separate_cue(&scene, &draft) {
+                return if current() { split } else { fallback(Fallback::Stale) };
+            }
             if let Some((text,label)) = division::follow_through(&mut scene, &draft, |r| attempt.generate(r),
                 |text, label, title, source| {
                     let reading = locallore::contracts::DialogueInterpretation {

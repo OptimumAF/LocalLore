@@ -401,12 +401,14 @@ const validLabel = (value: unknown): value is string =>
 
 function candidateOf(value: unknown, original: string): CreatorCandidate | undefined {
     const candidate = value as Partial<CreatorCandidate> | null;
+    const quoted = candidate?.label === "Send the cue first" && validInput(candidate.text) &&
+        original.trimStart().startsWith(candidate.text) ? candidate.text : original;
     if (
         !validLabel(candidate?.label) ||
         !validInput(candidate?.text) ||
         // Native actions may carry the player's complete multiline quotation.
         // Only that verbatim text may supply ordinary composer line breaks.
-        /[\p{Cc}\u2028\u2029]/u.test(candidate.text.replace(original, () => original.replace(/\r?\n/g, " ")))
+        /[\p{Cc}\u2028\u2029]/u.test(candidate.text.replace(quoted, () => quoted.replace(/\r?\n/g, " ")))
     )
         return undefined;
     return { label: candidate.label, text: candidate.text.trim() };

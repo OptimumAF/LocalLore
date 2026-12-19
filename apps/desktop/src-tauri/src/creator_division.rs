@@ -2351,6 +2351,31 @@ pub(super) fn coordinated_comparison(
     })
 }
 
+/// A second declaration can have a different recipient and permissions.
+/// Only offer the split when the first part is independently a complete cue.
+/// The reader resubmits that exact prefix through normal interpretation.
+pub(super) fn separate_cue(scene: &WayfindingScene, draft: &str) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    if role.helper != scene.speaker || draft.contains(['?', '"', '“', '”']) {
+        return None;
+    }
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    let (at, mark) = line.rmatch_indices(['.', '!', ';', '\n']).next()?;
+    let (cue, remaining) = line.split_at(at + mark.len_utf8());
+    let cue = cue.trim_end().trim_end_matches(';');
+    if !remaining.trim_start().to_ascii_lowercase().starts_with("i ") {
+        return None;
+    }
+    Engine::joint_work_motion(role, cue)?;
+    Some(CreatorInterpretation::Clarification {
+        candidates: vec![CreatorActionCandidate {
+            label: "Send the cue first".into(),
+            text: cue.into(),
+        }],
+        model_profile: None,
+    })
+}
+
 pub(super) fn unverified_attempt(
     scene: &WayfindingScene,
     draft: &str,

@@ -1877,7 +1877,20 @@ pub(super) fn assess_attempt(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
             before.trim(), attempt.replacen("I ", "You ", 1), question.trim(),
         )));
-    let schema = if advice.is_some() {
+    // A question about responsibility can follow an action without
+    // asking for a physical assessment or actually assigning the role.
+    let asks_who = !tentative && concern.is_none() && advice.is_none()
+        && matches!(question.split_whitespace().take(2)
+            .map(str::to_ascii_lowercase).collect::<Vec<_>>().as_slice(),
+            [who, modal] if who == "who" && matches!(modal.as_str(), "should" | "could" | "would"));
+    let advice = if asks_who {
+        Some(format!("{} I ask: {}? Pick a person in this room. Give me a reason in ten words.", scene.own_persona, question.trim()))
+    } else {
+        advice
+    };
+    let schema = if asks_who {
+        json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^(I should|You should|We should|I would let|You could|We could|Let|I would ask|I think) [a-zA-Z’, '-]{8,110}[.!]$"}},"required":["reply"]})
+    } else if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
     } else {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})

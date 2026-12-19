@@ -2,10 +2,31 @@ import type { ReactNode } from "react";
 import type { Controller } from "./controller";
 import { sameScope, type State } from "./model";
 import type { V2PlayState, V2Receipt } from "./v2-play-controller";
-import { attemptKey, traceStages } from "./trace-model";
+import { attemptKey, traceStages, type TraceAttempt } from "./trace-model";
 import { V2ReceiptProvenance } from "./V2ReceiptProvenance";
 import { fixtureActorLenses } from "./inspection-lenses";
 const label = (value: string) => value.replaceAll("_", " ");
+// A rejected stage can precede a successful repair or commit. Show the
+// first issue in the permitted trace without inferring a final cause.
+function AttemptOutcome({ attempt }: { attempt: TraceAttempt }) {
+    const issue = attempt.stages.find(({ outcome }) =>
+        ["rejected", "failed", "cancelled", "stale"].includes(outcome),
+    );
+    return (
+        <>
+            <div>
+                {label(attempt.outcome)}
+                {attempt.truncated ? " · truncated" : ""}
+            </div>
+            {issue && (
+                <small>
+                    First reported issue · {label(issue.stage)} {label(issue.outcome)}
+                    {issue.error ? ` · ${label(issue.error)}` : ""}
+                </small>
+            )}
+        </>
+    );
+}
 const duration = (us: number) => `${(us / 1000).toFixed(2)} ms`;
 const tokens = (value: { value: number; basis: string } | null) =>
     value ? `${value.value} (${value.basis})` : "Not reported";
@@ -496,8 +517,7 @@ export function TurnDebugger({
                                     </th>
                                     <td>{a.identity.attempt}</td>
                                     <td>
-                                        {label(a.outcome)}
-                                        {a.truncated ? " · truncated" : ""}
+                                        <AttemptOutcome attempt={a} />
                                     </td>
                                     <td>{duration(a.elapsed_us)}</td>
                                 </tr>

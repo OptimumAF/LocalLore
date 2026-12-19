@@ -2,13 +2,15 @@
 
 ## Restricted testing
 
-Use the standalone ZIP identified in [the welcome page](Windows-welcome.md). The proposed route is a named-recipient, read-only file share under the publisher’s control. No repository membership, anonymous download link, shared branch password or live campaign is needed. A GitHub draft is for maintainers only. Do not grant repository access to deliver a test.
+Use the standalone ZIP identified in [the welcome page](Windows-welcome.md). The owner selected a private ZIP via a named-recipient, read-only file share under the publisher’s control. No repository membership, anonymous download link, shared branch password or live campaign is needed. A GitHub draft is for maintainers only. Do not grant repository access to deliver a test.
 
-1. Confirm channel, exact bytes and the private support responder with the owner. Check redistribution scope and notices. Use a separate copy of the ZIP with no player data. Leave public promotion and recruitment paused.
+1. Match the ZIP to the [channel record](Windows-builds.md). Verify the support responder can receive and answer a private test message before including their contact in a handoff. Check redistribution scope and notices. Use a separate copy of the ZIP with no player data. Leave public promotion and recruitment paused.
 2. Set a seven-day access window per recipient. If the service cannot restrict and revoke a single recipient or enforce expiry, stop. Send the deadline including time zone and SHA-256 separately via the verified private channel.
 3. Before outside use, test with two approved accounts with no repository access. Check signed-out and uninvited access to the file itself. Neither may get bytes. With the invited account download, verify the full hash, extract, open and play to the first response. Leave a draft and quit.
-4. Revoke that recipient. Try the original file URL again in a new session. Do not count a cached copy. Check that the downloaded game can still resume and respond. Revocation controls future downloads only. Repeat on a clean profile with an unfamiliar tester when authorized.
+4. Revoke that recipient. Try the original file URL again in a new session. Do not count a cached copy. Check that the downloaded game can still resume and respond. Revocation controls future downloads only. On a separate grant, let access expire without revoking it. Recheck the actual download after the deadline. If the share inherits folder or group access, fix the permissions and repeat both denial checks. Repeat on a clean profile with an unfamiliar tester when authorized.
 5. Updates use a new verified ZIP and private handoff. Preserve the prior folder and copy of Player Data. Never update the bytes behind a tested link in place.
+
+Record the commit, file length and hash, grant and cutoff times in UTC, download results for each account role, first reply and post-revocation resume result. Keep account names, addresses, links and transcripts out of public evidence. A missing result keeps external delivery on hold.
 
 ## A problem on launch day
 

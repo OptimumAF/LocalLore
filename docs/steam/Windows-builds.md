@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | Steam, approved | `5d9e7c2fd0c367f5054c319af9c992e8ca8c83a4` · `ab21017277f522116e64f9d7c5f8128db383fc70` | App 5780070, depot 5780071, build 27130185, GID 8790973679603873638 | Keep the approved version as the Steam reference. No customer install verified. |
 | GitHub, private draft | Same commit and tree as above | 663,002,837 bytes · SHA-256 `758c8df2236a69b75746a78abf5dc24589b57379fc82812d143ca106e2b5dfa1` | Maintainers only. An anonymous request returned 404. This cannot serve as an invitation for a player. |
-| Windows, proposed standalone pilot | `4ebed32fdcebaae9d99dba30f55660e0f88ec41b` · `50caac4f31693e5cfed29cda2a53aeecb17d9104` | 663,958,237 bytes · SHA-256 `aaed41e6f53beb8ce655c95a2f8200dcdd6ebc7aa1eb85ed6e46a3aca0aa2a35` | Internal play and recovery rehearsal only. [Tester instructions](Windows-welcome.md) and [restricted handoff](Windows-recovery.md). |
+| Windows, restricted standalone pilot | `d4bb9344c378fa97fd7f8f7c680c14bf8181f721` · `4af9b553e2f52aa66226eb35a0f732d91b818a7f` | 665,369,351 bytes · SHA-256 `1accc7de3b5f648c66da8c75e6992d6afb941b1770ed4a068ffeea19613cd95d` | Private ZIP selected. External delivery is pending the rights and access checks. [Tester instructions](Windows-welcome.md) and [restricted handoff](Windows-recovery.md). |
 
 ## What carries over
 
@@ -14,7 +14,7 @@ The owner [cleared the bundled stories](https://github.com/OptimumAF/LocalLore/i
 
 ## Changes that need their own evidence
 
-The successor changes the executable, reader, native story interpretation and dependencies. It adds counted gesture recall and adjusts reader layout at enlarged text sizes. The manifest covers 496 entries. The extracted ZIP occupies 720,770,152 bytes before Windows allocation overhead or player data. Executable SHA-256 `6d4785c2f79454a278f4304dab13f83c75c75effa5e1d93d1fe26365386fa905`. Studio title files carry the opening and edition. A played adventure, private records and unsent draft require separate care. See [sharing and recovery](PLAY_AND_CREATE.md).
+The successor changes the executable, reader, native story interpretation and dependencies. It adds counted gesture recall and adjusts reader layout at enlarged text sizes. The manifest covers 496 entries. Including the manifest, the ZIP has 497 files. Compared with the approved portable payload, 137 indexed paths differ. The extracted ZIP occupies 725,563,535 bytes before Windows allocation overhead or player data. Executable SHA-256 `793b8411700069585fd771897e0af3a7a4ec1ca2ca9cfe5b693179bbf75b81dc`. Studio title files carry the opening and edition. A played adventure, private records and unsent draft require separate care. See [sharing and recovery](PLAY_AND_CREATE.md).
 
 - [Steam reference](https://github.com/OptimumAF/LocalLore/issues/561#issuecomment-7395408450) covers the entitled guest update, native recovery message, one first reply and a network-disconnected cold resume. [Repair and reinstall](https://github.com/OptimumAF/LocalLore/issues/561#issuecomment-7394612616) were exercised on 27126301. No customer result is inferred from those runs.
 - [Standalone evidence](https://github.com/OptimumAF/LocalLore/issues/730) covers packaged game sessions behind the production reader, receipts, restart, recovery and title transfer. The headless reader exercises a new host process with matching assets. It does not establish a Windows shell install, a Steam update, or the absence of network traffic from the whole machine.

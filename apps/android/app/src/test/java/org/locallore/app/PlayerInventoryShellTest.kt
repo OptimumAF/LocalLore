@@ -26,9 +26,9 @@ class PlayerInventoryShellTest {
     private val a = SavedStory("inventory-a", "main", "A", 7)
     private val b = SavedStory("inventory-b", "main", "B", 7)
     private val fork = a.copy(branch = "child")
-    private val owned = listOf(PlayerInventoryItem("a-owned-stack", 7), PlayerInventoryItem("z-loan", 3))
+    private val owned = listOf(PlayerInventoryItem("a-owned-stack", 7), PlayerInventoryItem("z-loan", 3, "lender-a"))
     private val other = listOf(PlayerInventoryItem("other-story-only", 2))
-    private val inherited = listOf(PlayerInventoryItem("child-only", 5))
+    private val inherited = listOf(PlayerInventoryItem("child-only", 5), PlayerInventoryItem("z-loan", 3, "lender-b"))
     private val input = PlayInput(PlayInputKind.DIALOGUE, "SYNTHETIC unchanged dialogue — こんにちは")
 
     private inner class InventoryGateway : DemoGateway {

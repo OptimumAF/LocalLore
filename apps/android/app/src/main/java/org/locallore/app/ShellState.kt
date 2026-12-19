@@ -15,7 +15,7 @@ data class SceneMessage(
 )
 
 /** Read-only projection of one validated native observer inventory row. */
-data class PlayerInventoryItem(val id: String, val quantity: Int)
+data class PlayerInventoryItem(val id: String, val quantity: Int, val returnTo: String? = null)
 data class SavedStory(val story: String, val branch: String, val title: String, val revision: Long)
 data class SavedTimeline(
     val story: String, val branch: String, val parentBranch: String?, val forkRevision: Long?,

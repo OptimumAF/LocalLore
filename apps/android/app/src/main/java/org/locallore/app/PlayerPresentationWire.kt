@@ -56,9 +56,9 @@ internal object PlayerPresentationWire {
             val item = inventory.getJSONObject(key).also { it.fields("owner", "quantity", "return_to", "healing") }
             require(item.id("owner") == observer)
             val quantity = item.unsigned16("quantity")
-            if (!item.isNull("return_to")) item.id("return_to")
+            val returnTo = if (item.isNull("return_to")) null else item.id("return_to")
             item.boolean("healing")
-            inventoryItems += PlayerInventoryItem(key, quantity.toInt())
+            inventoryItems += PlayerInventoryItem(key, quantity.toInt(), returnTo)
         }
         val window = data.getJSONObject("window").also { it.fields("total", "start", "end") }
         val total = window.integer("total").also { require(it in 0..4096) }

@@ -153,7 +153,8 @@ class ArchiveProviderWriteTest {
         val empty = Sink()
         writeArchiveToProvider({ empty }, { error("Unexpected cancellation") }, payload)
         assertArrayEquals(payload, empty.contents.toByteArray())
-        assertEquals(listOf("size", "position", "write", "flush", "close"), empty.calls)
+        assertEquals(listOf("size", "position", "write", "flush", "size", "position",
+            "readAt", "size", "position", "close"), empty.calls)
 
         val nonempty = Sink(initialSize = 1)
         assertFixedIo { writeArchiveToProvider({ nonempty }, {}, payload) }
@@ -161,6 +162,19 @@ class ArchiveProviderWriteTest {
         val nonzeroPosition = Sink(initialPosition = 1)
         assertFixedIo { writeArchiveToProvider({ nonzeroPosition }, {}, payload) }
         assertEquals(listOf("size", "position", "close"), nonzeroPosition.calls)
+
+        val short = object : Sink() {
+            override fun write(bytes: ByteArray, offset: Int, count: Int) = super.write(bytes, offset, count - 1)
+        }
+        assertFixedIo { writeArchiveToProvider({ short }, {}, ByteArray(19000)) }
+        assertEquals(1, short.calls.count { it == "write" })
+        assertEquals(1, short.calls.count { it == "close" })
+
+        val unavailable = object : Sink() {
+            override fun readAt(position: Long, buffer: ByteArray, count: Int) = 0
+        }
+        assertFixedIo { writeArchiveToProvider({ unavailable }, {}, payload) }
+        assertEquals(1, unavailable.calls.count { it == "close" })
     }
 
     @Test fun providerFailuresAndInvalidPayloadsExposeOnlyFixedIo() = runBlocking {
@@ -179,7 +193,7 @@ class ArchiveProviderWriteTest {
         assertEquals(0, providerCalls.get())
     }
 
-    private class Sink(
+    private open class Sink(
         private val initialSize: Long = 0,
         private val initialPosition: Long = 0,
         private val onClose: () -> Unit = {},
@@ -189,12 +203,12 @@ class ArchiveProviderWriteTest {
 
         override fun size(): Long {
             calls.add("size")
-            return initialSize
+            return initialSize + contents.size()
         }
 
         override fun position(): Long {
             calls.add("position")
-            return initialPosition
+            return initialPosition + contents.size()
         }
 
         override fun write(bytes: ByteArray, offset: Int, count: Int) {
@@ -203,6 +217,12 @@ class ArchiveProviderWriteTest {
         }
 
         override fun flush() { calls.add("flush") }
+
+        override fun readAt(position: Long, buffer: ByteArray, count: Int): Int {
+            calls.add("readAt")
+            contents.toByteArray().copyInto(buffer, 0, position.toInt(), position.toInt() + count)
+            return count
+        }
 
         override fun close() {
             calls.add("close")

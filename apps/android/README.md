@@ -607,7 +607,11 @@ captures accepted history for every timeline, including hidden facts, messages,
 and model/provenance/timing references. Review the full-private plaintext warning
 before **Export this full private archive** opens the system document picker.
 The writer refuses an opened destination that is nonempty, nonregular, or not
-seekable. A cancelled or failed write can leave a partial new document.
+seekable. Before reporting success, it compares the exported bytes with the
+same open document. A cancelled, unverifiable or failed write can leave a
+partial new document. Choose a new file to retry. Keep the original campaign
+until you confirm the copy opens on the receiving device. A local readback
+cannot confirm later cloud synchronization.
 
 **Choose archive to validate** reads a bounded document, validates it through
 the shared Rust archive contract, then shows the story ID and root timeline.

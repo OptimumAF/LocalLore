@@ -139,6 +139,46 @@ pub(super) fn follow(
     Some(line.to_owned())
 }
 
+/// A request for a witness account need not turn the movement into a cue.
+/// Let the model speak, then compare its *whole* description to the saved
+/// observation. Reuse the engine's inflection for "you held" / "I saw you
+/// hold". Never accept a normalized prefix with a new action on the end.
+pub(super) fn firsthand(
+    speaker: &str,
+    player: &str,
+    motion: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    use locallore::engine::Engine;
+
+    let prompt = format!(
+        "Your friend asks “{player}” Answer as witness. Your observation: {motion}. Give a concise answer in second person using the same words."
+    );
+    let line = spoken_reply(speaker, player, prompt, generate)?;
+    let lower = line.strip_suffix(['.', '!'])?.to_lowercase();
+    let (prefix, action) = lower.split_once("you ")?;
+    if !prefix.split_whitespace().all(|w| {
+        matches!(w, "i" | "saw" | "noticed" | "remember" | "that" | "watched")
+    }) {
+        return None;
+    }
+    let observed = motion.strip_prefix("you ")?;
+    if action != observed {
+        let (_, rest) = observed.split_once(' ')?;
+        let (verb, reported) = action.split_once(' ')?;
+        if rest != reported || !verb.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        let replay = format!("I {}", action.replace("your ", "my "));
+        let normalized = Engine::visible_player_action(&replay)
+            .or_else(|| Engine::proposed_player_pose(&replay))?;
+        if normalized != motion {
+            return None;
+        }
+    }
+    Some(line)
+}
+
 pub(super) fn gesture(
     speaker: &str,
     style: &str,

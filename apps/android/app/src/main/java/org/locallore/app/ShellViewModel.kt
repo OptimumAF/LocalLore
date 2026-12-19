@@ -519,6 +519,10 @@ class ShellViewModel internal constructor(
         if (isCurrentRecordPage(rendered)) nextRecordPage()
     }
 
+    internal fun previousRecordPage(rendered: StoryRecordState) {
+        if (isCurrentRecordPage(rendered)) recordController.previous()
+    }
+
     fun firstRecordPage(rendered: StoryRecordState) {
         if (isCurrentRecordPage(rendered)) firstRecordPage()
     }

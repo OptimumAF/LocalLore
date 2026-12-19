@@ -175,6 +175,12 @@ unresolved across selection changes: read status in the original selection or
 explicitly acknowledge the uncertainty. Acknowledgement neither cancels nor
 undoes saved work; native storage still enforces Busy.
 
+In V2 Play, expand **Memory coverage on this turn** under the accepted
+player receipt when a context record is present. It uses the receipt alone,
+even if debugger metadata was off. The compiler can accept a player memory
+proof and still use zero cached packets. Counts describe context preparation
+and cannot tell which details influenced the model's answer.
+
 For the fixed synthetic native maintenance journey, set
 `LOCALLORE_M07_MEMORY_ARTIFACT_ROOT` and `LOCALLORE_M07_MEMORY_TARGET_DIR` to
 task-owned local directories, then run `node apps/desktop/memory-harness.mjs`.

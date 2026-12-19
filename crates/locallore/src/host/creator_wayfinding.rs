@@ -962,7 +962,7 @@ impl Host {
                 && !draft.trim_end().trim_end_matches('?').contains(['.', '!', '?', ';', '\n'])
                 && character.personal_history.as_ref().is_some_and(|h| h.addressed_by(draft)),
             recalls_player_action: character.action_question
-                && character.relevant_result.as_ref().is_none_or(|r| r.player_account),
+                && character.relevant_result.as_ref().is_none_or(|r| r.player_account || r.demonstration.is_some()),
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
             last_shared_movement,

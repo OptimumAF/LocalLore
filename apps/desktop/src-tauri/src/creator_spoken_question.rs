@@ -1832,9 +1832,11 @@ pub(super) fn answer_hypothetical(
         // Answer the consequence, not the mere presence of a character or
         // object in the proposal. The checked result can only be speech.
         let question = question.trim();
-        let shared = super::named_parties::tokens(idea).iter().any(|s| s == "we");
+        let premise = super::named_parties::tokens(idea);
         let perspective = super::named_parties::tokens(question);
-        let first = if shared && perspective.iter().any(|s| s == "us" || s == "we") {
+        let first = if premise.iter().any(|s| s == "we")
+            && premise.iter().chain(&perspective).any(|s| s == "us" || s == "our")
+        {
             format!("Speak to a friend. They ask {draft} Respect the roles: we = you and your friend. Give a short conditional answer. Don't promise anything.")
         } else if perspective.iter().any(|s| s == "me") {
             format!("A friend asks: {draft} Answer thoughtfully in one short sentence. Don't make promises.")
@@ -1843,8 +1845,12 @@ pub(super) fn answer_hypothetical(
         };
         let second = format!("You are {} at {}. Imagine {}. A friend asks {}? Give one practical reason for or against the idea. No agreement yet. One brief spoken reply.", scene.speaker, scene.here, json!(idea), question);
         for prompt in [first, second] {
-            let raw = generate(request(Role::Narrator, prompt,
-                json!({"text":{"type":"string","maxLength":176}}), &["text"])).ok()?;
+            let raw = generate(request(
+                Role::Narrator,
+                prompt,
+                json!({"text":{"type":"string","maxLength":176}}),
+                &["text"],
+            )).ok()?;
             let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
             if scene.assigns_self_as_other(&line) || line.contains('?')
                 || line.contains("I will ") || line.contains("I'll ")

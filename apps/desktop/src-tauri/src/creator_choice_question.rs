@@ -791,20 +791,23 @@ pub(super) fn surface_answer(
 }
 
 /// A suggestion about evidence needs the clue as well as the object's
-/// name. Keep the opening speaker's adjacent observation, not later
+/// name. Keep a shared adjacent observation, not later
 /// instructions or unshared facts. Ask for a check, never a result.
 fn witness_suggestion(
     scene: &WayfindingScene,
     question: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    if !scene.opening_belongs_to_speaker {
-        return None;
-    }
     let setting = scene.opening_evidence.as_deref()?;
     let setting = setting.strip_prefix(&format!("{}. ", scene.here)).unwrap_or(setting);
     let (opening, speech) = setting.split_once('“')?;
     let observation = speech.split(['.', '!', '?', '”']).next()?;
+    // In a room with several speakers an anonymous "I" cannot
+    // establish the current speaker's own observation.
+    if !scene.opening_belongs_to_speaker && named_parties::tokens(observation)
+        .iter().any(|w| matches!(w.as_str(), "i" | "my" | "me" | "our" | "we")) {
+        return None;
+    }
     let context = format!("{opening} {observation}");
     if context.chars().count() > 470 || observation.is_empty() {
         return None;
@@ -821,8 +824,7 @@ fn witness_suggestion(
             prompt,
             max_tokens: 82,
             schema: Some(json!({"type":"object","additionalProperties":false,
-                "properties":{"text":{"type":"string","pattern":r"^(Ask the |We could ask the |Let the )[^.!?
-]{14,162}[.]$"}},"required":["text"]})),
+                "properties":{"text":{"type":"string","pattern":r"^(Ask the |We could ask the |Let the )[^.!?\n]{14,162}[.]$"}},"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, question, &scene.speaker) else {
             continue;

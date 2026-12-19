@@ -866,8 +866,9 @@ pub(in super::super) fn musical_request(
         }).ok()?;
         let parsed: Value = serde_json::from_str(&raw).ok()?;
         let title = parsed["subject"].as_str()?.trim();
-        (title.split_whitespace().count() <= 5 && title.len() >= 3
-            && text.to_lowercase().contains(&title.to_lowercase())
+        let name = named_parties::tokens(title);
+        (name.len() <= 5 && name.iter().any(|w| w.len() > 2)
+            && named_parties::tokens(text).windows(name.len()).any(|span| span == name)
             && !matches!(title.to_lowercase().as_str(), "first line" | "the first line" | "song" | "line"))
             .then(|| title.to_owned())
     };
@@ -887,10 +888,11 @@ pub(in super::super) fn musical_request(
                 "properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},
                 "required":["reply"]}))}).ok()?;
         let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+        let sung = named_parties::tokens(&line);
         if line.chars().count() < 140 && !line.contains(['“', '”', '"', '*'])
             && !scene.assigns_self_as_other(&line)
             && named_parties::tokens(&title).iter().any(|t| t.len() > 2
-                && named_parties::tokens(&line).contains(t))
+                && sung.contains(t))
         {
             return wire(draft, &format!("“{line}”"));
         }

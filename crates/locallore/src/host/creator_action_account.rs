@@ -369,7 +369,21 @@ pub(super) fn supports(source: &str, answer: &str) -> bool {
         return false;
     }
     let source: Vec<_> = words(source).collect();
-    let answer: Vec<_> = words(answer).collect();
+    // Compare verb positions only. Do not let a noun elsewhere in a
+    // statement license a new deed. The spoken source and witnesses are
+    // still required regardless of inflection in the generated account.
+    let mut answer: Vec<_> = words(account).collect();
+    for i in 1..answer.len() {
+        if i != 1 && answer[i - 1] != "and" {
+            continue;
+        }
+        if let Some((_, base)) = source.iter().enumerate().find(|(at, word)| {
+            (*at == 1 || *at > 1 && source[*at - 1] == "and")
+                && crate::intent_guard::reported_past(&answer[i], word)
+        }) {
+            answer[i] = base.clone();
+        }
+    }
     // A question can locate a statement by the spatial relation.
     // It cannot substitute a different action for the one reported.
     if !source.get(1).is_some_and(|verb| answer.iter().any(|w| related(verb, w))) {

@@ -10,6 +10,7 @@ import type { Scope } from "./model";
 import type { CreatorActor, CreatorHistory } from "./creator-play";
 import {
     activePartnerCommitment,
+    AgreementSources,
     CreatorSource,
     PartnerCommitmentRow,
 } from "./AuthoredStoryRecord";
@@ -228,9 +229,9 @@ export function ReaderRelationships({
                                             <br />
                                             {item.terms}
                                         </span>
-                                        <CreatorSource
+                                        <AgreementSources
+                                            agreement={item}
                                             history={history}
-                                            source={item.source}
                                             onOpen={onOpen}
                                         />
                                     </li>

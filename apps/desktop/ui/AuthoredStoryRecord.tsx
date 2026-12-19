@@ -62,32 +62,77 @@ export function CreatorSource({
     source,
     originalScope,
     context,
+    label = "View exchange",
     onOpen,
 }: {
     history: CreatorHistory | null;
     source?: number;
     originalScope?: Scope;
     context?: string;
+    label?: string;
     onOpen: (boundary: number) => void;
 }) {
     if (source === undefined) return null;
     const exchange = sourceExchange(history, source, originalScope);
     const words = context?.trim().split(/\s+/u) ?? [];
     const excerpt = words.slice(0, 18).join(" ");
-    const label = excerpt
-        ? `View exchange. ${excerpt}${words.length > 18 ? "…" : ""} (source event ${source})`
+    const accessibleLabel = excerpt
+        ? `${label}. ${excerpt}${words.length > 18 ? "…" : ""} (source event ${source})`
         : undefined;
     return exchange ? (
         <button
             type="button"
             className="sheet-source"
-            aria-label={label}
+            aria-label={accessibleLabel}
             onClick={() => onOpen(exchange.after)}
         >
-            View exchange
+            {label}
         </button>
     ) : (
-        <small className="sheet-dim">Source event {source}</small>
+        <small className="sheet-dim">
+            {label !== "View exchange" && `${label} · `}Source event {source}
+        </small>
+    );
+}
+
+type AgreementRecord = NonNullable<CreatorState["agreements"]>[number];
+
+export function AgreementSources({
+    agreement,
+    history,
+    onOpen,
+}: {
+    agreement: AgreementRecord;
+    history: CreatorHistory | null;
+    onOpen: (boundary: number) => void;
+}) {
+    // Every agreement ID is the accepted event that first recorded it.
+    // The current source may instead identify a later revision or outcome.
+    if (agreement.id === agreement.source) {
+        return <CreatorSource
+            history={history}
+            source={agreement.source}
+            context={`Agreement with ${agreement.partner}. ${agreement.terms}`}
+            onOpen={onOpen}
+        />;
+    }
+    return (
+        <>
+            <CreatorSource
+                history={history}
+                source={agreement.id}
+                label="Original agreement"
+                context={`Agreement with ${agreement.partner}`}
+                onOpen={onOpen}
+            />
+            <CreatorSource
+                history={history}
+                source={agreement.source}
+                label="Latest change"
+                context={`Agreement with ${agreement.partner}. ${agreement.terms}`}
+                onOpen={onOpen}
+            />
+        </>
     );
 }
 
@@ -500,14 +545,14 @@ export function AuthoredStoryRecord({
                 {agreements?.length ? (
                     <ul className="sheet-records">
                         {agreements.map(
-                            ({ id, partner, terms, status, source }) => (
-                                <li key={id}>
+                            (agreement) => (
+                                <li key={agreement.id}>
                                     <span>
-                                        <strong>{partner}</strong> · {status}
+                                        <strong>{agreement.partner}</strong> · {agreement.status}
                                         <br />
-                                        {terms}
+                                        {agreement.terms}
                                     </span>
-                                    {link(source)}
+                                    <AgreementSources agreement={agreement} history={history} onOpen={onOpenExchange} />
                                 </li>
                             ),
                         )}

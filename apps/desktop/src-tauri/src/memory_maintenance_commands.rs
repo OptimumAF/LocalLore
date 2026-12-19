@@ -251,6 +251,15 @@ pub async fn memory_maintenance_start(
     window: tauri::WebviewWindow,
     workspace: tauri::State<'_, WorkspaceState>,
     broker: tauri::State<'_, Arc<ArchiveBroker>>,
+    request: Value,
+) -> Result<Value, String> {
+    start_for_session(window.label(), &workspace, broker.inner(), request).await
+}
+
+pub(crate) async fn start_for_session(
+    label: &str,
+    workspace: &WorkspaceState,
+    broker: &Arc<ArchiveBroker>,
     mut request: Value,
 ) -> Result<Value, String> {
     let read_actors = request["action"] == "actors";
@@ -263,11 +272,11 @@ pub async fn memory_maintenance_start(
     }
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
-    let broker = broker.inner().clone();
+    let broker = broker.clone();
     let root = format!("{}_{epoch}", workspace.incarnation);
     tauri::async_runtime::spawn_blocking(move || {
         if read_actors {

@@ -88,14 +88,10 @@ impl ActionQuestion {
             // A question about means can name the effect rather than the
             // player's gesture. Use its subject to locate their account.
             // Neither the effect nor the suggested verb is evidence.
-            ["how", "did", "i", "make" | "get", "the" | "my" | "that", result @ .., _]
-                if !result.is_empty() => {
-                asks_result = true;
-                result.to_vec()
-            }
             ["how", "did", "i", verb, tail @ ..]
                 if matches!(tail.first(), Some(&("the" | "my" | "that" | "this" | "a" | "an"))) =>
             {
+                asks_result = matches!(*verb, "make" | "get");
                 action = Some((*verb).to_owned());
                 tail.to_vec()
             }
@@ -208,6 +204,19 @@ impl ActionQuestion {
             && terms[at + 1..].iter().any(|w| noun_key(w) == noun_key(target))
     }
 
+    // Only use the alternate reading for a causative question with a
+    // subject and predicate. A compound noun can still match the direct
+    // verb and full object instead. No proposed consequence is recorded.
+    fn result_clause(&self, terms: &[String]) -> bool {
+        let [subject @ .., _] = self.anchors.as_slice() else { return false; };
+        self.asks_result && !subject.is_empty() && terms.iter().enumerate().any(|(at, word)| {
+            at >= 3 && matches!(word.as_str(), "until" | "so")
+                && terms[at + 1..].windows(subject.len() + 1).any(|span| {
+                    subject.iter().zip(span).all(|(a, w)| noun_key(w) == noun_key(a))
+                })
+        })
+    }
+
     fn material_relation(&self, terms: &[String]) -> bool {
         let Some(body) = terms.get(2..) else { return false; };
         body.iter().enumerate().any(|(i, relation)| {
@@ -284,16 +293,10 @@ impl ActionQuestion {
                     })
                     // A purpose or an attempt ("I try to ...") is not
                     // the action itself. Keep coordinated player actions.
-                    && self.action.as_ref().is_none_or(|v| {
+                    && (self.result_clause(&terms) || self.matches_subject(clause) && self.action.as_ref().is_none_or(|v| {
                         related(v, verb) || self.same_placement(&terms) || terms.windows(2).any(|pair| {
                             pair[0] == "and" && related(v, &pair[1])
                         })
-                    })
-                    && self.matches_subject(clause)
-                    && (!self.asks_result || terms.iter().enumerate().any(|(at, word)| {
-                        at >= 3 && matches!(word.as_str(), "until" | "so")
-                            && self.anchors.iter().all(|a| terms[at + 1..].iter()
-                                .any(|w| noun_key(w) == noun_key(a)))
                     }))
                     && (!self.asks_material || self.material_relation(&terms))
                     && (!self.asks_means || clause.rsplit_once(" to ").is_some_and(|(act, purpose)| {

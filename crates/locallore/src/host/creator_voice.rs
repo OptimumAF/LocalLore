@@ -897,6 +897,10 @@ impl CreatorVoiceContext {
         })
     }
 
+    pub fn shared_audience(&self) -> bool {
+        self.character.shared_audience
+    }
+
     pub fn missing_action_subject(&self) -> Option<String> {
         if !self.character.action_question || self.character.relevant_result.is_some()
             || self.observation_gap.is_none() {
@@ -940,7 +944,7 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
-                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
+                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did" | "everyone" | "shared" | "together" | "us")
                             || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))
                 });
@@ -1608,6 +1612,8 @@ struct SharedCharacterContext {
     relevant_result: Option<WitnessedResult>,
     #[serde(skip)]
     action_question: bool,
+    #[serde(skip)]
+    shared_audience: bool,
     #[serde(skip)]
     personal_history: Option<PersonalHistory>,
 }
@@ -3592,6 +3598,7 @@ fn shared_character_context(
         witnessed_work,
         relevant_result,
         action_question: action_question.is_some(),
+        shared_audience: !other_listeners.is_empty(),
         personal_history,
     })
 }

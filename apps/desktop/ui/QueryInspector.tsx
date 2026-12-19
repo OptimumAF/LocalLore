@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Controller } from "./controller";
 import type { State } from "./model";
+import { fixtureActorLenses } from "./inspection-lenses";
 import {
     views,
     words,
@@ -190,12 +191,11 @@ export function QueryInspector({
                         <option value="player">Rowan · player</option>
                         {s.view === "lab" && (
                             <>
-                                <option value="mira">
-                                    Mira · own knowledge
-                                </option>
-                                <option value="sable">
-                                    Sable · own knowledge
-                                </option>
+                                {fixtureActorLenses.map(({ id, label }) => (
+                                    <option key={id} value={id}>
+                                        {label} · own knowledge
+                                    </option>
+                                ))}
                                 <option value="omniscient">
                                     Omniscient · spoilers
                                 </option>

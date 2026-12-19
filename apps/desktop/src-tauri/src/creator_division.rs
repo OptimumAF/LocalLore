@@ -2202,6 +2202,7 @@ fn answer_offer(
     retry: bool,
     speaker: &str,
     question: &str,
+    latest: &str,
     motive: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
@@ -2213,6 +2214,25 @@ fn answer_offer(
         })
         .map(|word| word.trim_end_matches('?').to_lowercase())
         .collect::<Vec<_>>();
+    // A carried invitation and the visitor's follow-up are different
+    // turns. Choosing between alternatives isn't assent to the original.
+    if latest.split(|c: char| !c.is_alphabetic()).any(|w| w.eq_ignore_ascii_case("or")) {
+        let focus = if retry { "Name your preferred option directly." } else { "" };
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("You are {speaker}. Your own role and concerns: {}. Earlier someone asked you {}. Now another person offers a choice: {}. Answer THIS person in one short sentence in first person. Which option would you prefer and why? You can decline both. {focus} Do not commit or claim to have acted.", json!(motive), json!(question), json!(latest)),
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","minLength":8,"maxLength":155}},"required":["reply"],"additionalProperties":false})),
+            max_tokens: 82,
+        }).ok()?;
+        let line = spoken(&raw)?;
+        let lower = line.to_lowercase().replace('’', "'");
+        return (shares_subject(&line, latest)
+            && !lower.contains("already")
+            && !lower.contains("i will") && !lower.contains("i'll")
+            && ["i prefer ", "i would rather ", "i'd rather ", "i'd like ", "i choose ", "i don't ", "i can't "]
+                .iter().any(|start| lower.starts_with(start)))
+            .then_some(line);
+    }
     let focus = if retry {
         format!("Name the action and its object: {}.", subject.join(" "))
     } else {
@@ -2803,7 +2823,7 @@ fn interpret_plan(
             } else {
                 ""
             };
-            answer_offer(retry > 0, speaker, &record?.answer, motive, &mut generate)
+            answer_offer(retry > 0, speaker, &record?.answer, draft, motive, &mut generate)
         } else if next == "accept" && sequential && retry == 0 {
             let task = own_task?;
             utter(format!("You are {speaker}. {} Your new part is {}. Tell me in a single short sentence what you will do. Keep that exact action. Leave everyone else's decision open.", scene.disposition, json!(task)), &mut generate)

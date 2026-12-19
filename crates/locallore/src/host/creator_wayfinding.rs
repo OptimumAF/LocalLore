@@ -169,6 +169,10 @@ pub struct WayfindingScene {
     pub observation_under_constraint: Option<String>,
     #[serde(skip)]
     pub own_scene_statements: Vec<String>,
+    /// An earlier set of options is usable only by its speaker, with
+    /// everyone here already a witness to both question and reply.
+    #[serde(skip)]
+    pub offered_options: Vec<(String, String)>,
     pub recent: Vec<String>,
     /// Recent story seeds and lines from this speaker witnessed by everyone listening, newest first.
     #[serde(skip)]
@@ -916,6 +920,19 @@ impl Host {
                 .or_else(|| engine.report_reply(speaker, &audience, draft))
                 .or_else(|| engine.unsigned_handoff_reply(speaker, &audience, draft)),
             own_scene_statements,
+            offered_options: engine.receipts().iter().rev().take(16).filter_map(|receipt| {
+                let (wire, who, _) = receipt.request().intent.addressed_dialogue()?;
+                if who != speaker || !receipt.events().iter().all(shared) {return None;}
+                let said = |id: &str| receipt.events().iter().find_map(|e| {
+                    let Effect::Said(line) = e.outcome() else { return None; };
+                    (line.speaker == id && line.text.len() <= 280).then_some(&line.text)
+                });
+                let options = said(speaker)?;
+                if !options.to_lowercase().contains(" or ") || !wire.starts_with("Open scene: ") {
+                    return None;
+                }
+                Some((said(&seed.player)?.clone(), options.clone()))
+            }).take(3).collect(),
             perception_limits: character.perception_limits,
             object_observations: character.object_observations,
             surface_comparison: character.surface_comparison,

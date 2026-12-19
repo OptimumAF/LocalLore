@@ -1193,6 +1193,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
                     && !preview.witnessed_reply && preview.last_effect.is_none())
                 && speech_only;
+            if speech_only && original.as_ref().is_none_or(|p| !p.practical && !p.witnessed_reply && !p.earns_ending && !p.runs_trial) {
+                if let Some((line,source)) = choice_question::earlier_preference(&scene, &draft, |r| attempt.generate(r)) {
+                    let (label, expected) = if source.is_some() { ("Recall a preference", "Answered a witnessed choice") } else { ("Give them the choice", "In their own words") };
+                    let wire = json!({"act":"respond","original":draft,"line":line,"personal_words":{"answering":source}});
+                    let text = format!("Open scene: {wire}");
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some(expected) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate { text, label: label.into() }, model_profile:profile,
+                        };
+                    }
+                }
+            }
             let orientation = opening_question::orientation(&scene, &draft).or_else(|| {
                 if !conversational || draft.matches('?').count() != 1 {
                     return None;

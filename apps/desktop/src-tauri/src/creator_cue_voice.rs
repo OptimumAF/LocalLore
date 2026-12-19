@@ -438,6 +438,11 @@ fn react_to_move(
             .map(|w| w.trim_end_matches('s').to_owned())
             .collect::<Vec<_>>()
     };
+    // A joint suggestion can follow a movement. The movement is already
+    // narrated in the stage line. Answer the decision rather than inviting
+    // the speaker to guess why the visitor made the gesture.
+    let proposal = question.ends_with('?')
+        && question.split_whitespace().any(|term| term.eq_ignore_ascii_case("we"));
     let earlier = prior.filter(|_| practical).unwrap_or("");
     let anchors = words(&format!("{motion} {stage} {earlier} {question}"));
     let movement = words(motion);
@@ -483,7 +488,26 @@ fn react_to_move(
                 || (question.contains("next") && lower.starts_with("i'd")))
     };
     let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
-    let line = if practical && !earlier.is_empty() {
+    let plan = (proposal && !choice && earlier.is_empty()).then(|| {
+        let subject = words(question);
+        let reaction = format!(
+            "You are {speaker} at {room}. You watch your friend {}. They ask you: {} Give them one practical suggestion for their idea using what is here. Reply directly in under 18 words.",
+            motion.replace("your ", "their "), json!(question)
+        );
+        let alternative = format!(
+            "A friend asks: {} You have just seen them {}. Tell them one change you would suggest or what you would be concerned about. One brief spoken sentence.",
+            json!(question), motion.replace("your ", "their ")
+        );
+        [reaction, alternative].into_iter().find_map(|prompt| {
+            speak("suggestion", prompt, generate).filter(|s| {
+                relevant(s) && !super::spoken_question::echoes_player(question, s)
+                    && words(s).iter().any(|word| subject.contains(word))
+            })
+        })
+    }).flatten();
+    let line = if plan.is_some() {
+        plan
+    } else if practical && !earlier.is_empty() {
         // Use the prior demonstration visible to this audience. A proposal
         // for a comparison is neither a finding nor another performed move.
         let prompt = format!(

@@ -520,12 +520,23 @@ fn react_to_move(
             };
             let adjustment = format!("A friend is showing you this movement. {gesture} Answer them with a small change they could make to that motion. Give one specific physical direction. Speak directly to them. No additional tools.");
             let advice = format!("Your friend asks this while showing you a gesture: {gesture} Directly answer them with advice in twelve words using only what they just showed you.");
-            return [direction, advice, adjustment].into_iter().find_map(|attempt| {
-                speak("suggestion", attempt, generate).filter(|s| {
+            let direct = format!("I show you a movement: {gesture} Answer my question with direct advice. Use only what you see in that gesture, and keep it to a single direction.");
+            // An image can be suggested without naming it again. Prefer
+            // answers to the particular question over generic stage advice.
+            let mut relevant_tip = None;
+            for attempt in [direction, direct, advice, adjustment] {
+                if let Some(line) = speak("suggestion", attempt, generate).filter(|s| {
                     relevant(s) && !super::spoken_question::echoes_player(question, s)
-                        && !s.starts_with("I ") && !s.starts_with("My ")
-                })
-            });
+                        && !s.split_whitespace().any(|w| w == "I")
+                        && !s.starts_with("My ")
+                }) {
+                    if mime || words(&line).iter().any(|w| subject.contains(w)) {
+                        return Some(line);
+                    }
+                    relevant_tip.get_or_insert(line);
+                }
+            }
+            return relevant_tip;
         }
         let reaction = format!(
             "You are {speaker} at {room}. You watch your friend {}. They ask you: {} Give them one practical suggestion for their idea using what is here. Reply directly in under 18 words.",

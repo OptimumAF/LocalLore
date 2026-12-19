@@ -441,8 +441,6 @@ fn react_to_move(
     // A joint suggestion can follow a movement. The movement is already
     // narrated in the stage line. Answer the decision rather than inviting
     // the speaker to guess why the visitor made the gesture.
-    let proposal = question.ends_with('?')
-        && question.split_whitespace().any(|term| term.eq_ignore_ascii_case("we"));
     let earlier = prior.filter(|_| practical).unwrap_or("");
     let anchors = words(&format!("{motion} {stage} {earlier} {question}"));
     let movement = words(motion);
@@ -488,8 +486,23 @@ fn react_to_move(
                 || (question.contains("next") && lower.starts_with("i'd")))
     };
     let prompt=format!("{speaker}, you are watching a friend at {room}. {stage} They {}. Their question to you is {}. {task} Give one specific spoken answer in under 18 words.",motion.replace("your ","their "),json!(question));
-    let plan = (proposal && !choice && earlier.is_empty()).then(|| {
+    let plan = (question.ends_with('?') && !choice && earlier.is_empty()).then(|| {
         let subject = words(question);
+        if subject.is_empty() {
+            return None;
+        }
+        let intent = generate(Generation {
+            role: Role::Director,
+            prompt: format!("Classify the question: {} Answer new if the speaker suggests a plan or asks how to proceed, past if they ask what happened earlier, other for meaning or appearance.", json!(question)),
+            schema: Some(json!({
+                "type":"object","properties":{"kind":{"enum":["new","past","other"]}},
+                "required":["kind"],"additionalProperties":false
+            })),
+            max_tokens: 15,
+        }).ok()?;
+        if serde_json::from_str::<Value>(&intent).ok()?["kind"] != "new" {
+            return None;
+        }
         let reaction = format!(
             "You are {speaker} at {room}. You watch your friend {}. They ask you: {} Give them one practical suggestion for their idea using what is here. Reply directly in under 18 words.",
             motion.replace("your ", "their "), json!(question)

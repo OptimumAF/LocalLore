@@ -449,7 +449,7 @@ fn terms(
 /// Direct the next beat from receipts, keeping the player's half and
 /// the accepted recipient's half independent and separately witnessed.
 pub(super) fn follow_through(
-    scene: &WayfindingScene,
+    scene: &mut WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
@@ -466,8 +466,16 @@ pub(super) fn follow_through(
             format!("You were asked {}. The visitor now says {}. Classify ONLY the new question. revision = proposes another way to do this job or offers options for your role. original = invites you to answer the same request without proposing changes. unrelated = new topic, a fact, or another job.", json!(role.answer), json!(draft)),
             "intent", &["revision", "original", "unrelated"], 16, &mut generate,
         );
+        if relation.as_deref() == Some("unrelated") {
+            // Scope only this prediction. A short invitation with no strong
+            // subject words otherwise matches *every* later question. Leave
+            // the witnessed request open in the campaign for a return to it.
+            scene.division = None;
+            scene.carried_job = false;
+            return None;
+        }
         if relation.as_deref() == Some("revision") {
-            for instruction in ["Give your preference and a reason.", "Name the option you like best in your own words."] {
+            for instruction in ["Pick one option and say why.", "Name the option you like best in your own words."] {
                 let prompt = format!("You are {} at {}. Your concerns: {}. You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. {instruction} You can disagree. No promises, past actions or stage directions.", scene.speaker, scene.here, scene.disposition, json!(role.answer), json!(draft));
                 let Some(line) = utter(prompt, &mut generate) else { continue; };
                 if !shares_subject(&line, draft) || scene.assigns_self_as_other(&line)

@@ -2467,6 +2467,59 @@ pub(super) fn interpret(
     interpret_plan(scene, draft, profile, checked, draft, generate, preview)
 }
 
+// A player volunteering is not another character joining them. A
+// reaction can discuss the idea without performing it for either party.
+fn consider_volunteer(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: &mut impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let task = wayfinding::volunteer_task(draft)?;
+    let place = scene.current_place.as_deref().unwrap_or(&scene.here);
+    let outlook = &scene.disposition;
+    let ask = format!("Your colleague volunteers to {}. Scene: {place}. {outlook}. Speak to your colleague. What could they try or watch out for? Name the object and address them as you.", json!(task));
+    let retry = if task.split_whitespace().any(|w| w.eq_ignore_ascii_case("so")) {
+        format!("A volunteer offers to {task}. Ask how they would do it in one specific question. Name the activity.")
+    } else {
+        format!("You have just heard a proposal: I could {task}. Ask the proposer what they want to achieve by doing that. Use their exact wording for the task. One question.")
+    };
+    let text = [
+        (ask, r"^[^.!?*:\n]{9,147}[.?]$"),
+        (retry, r"^(What|How|Why) (do you plan to|will you|could you|do you hope to) [^.!?*\n]{7,105}[?]$"),
+    ].into_iter().find_map(|(prompt, pattern)| {
+        let raw = generate(Generation {
+            prompt,
+            role: Role::Narrator,
+            max_tokens: 90,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","pattern":pattern}},
+                "required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let line = spoken(&raw)?;
+        let lower = line.to_lowercase();
+        if !shares_subject(&line, task)
+            || !lower.contains("you")
+            || lower.contains("me to ")
+            || lower.contains("your friend")
+            || lower.contains("i'll ")
+            || lower.contains("i will ")
+            || spoken_question::echoes_player(draft, &line)
+            || scene.assigns_self_as_other(&line)
+            || scene.unsupported_object(draft, &line).is_some()
+        {
+            return None;
+        }
+        let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+        (preview(&text, "Respond to the offer").as_deref() == Some("Scene conversation")).then_some(text)
+    })?;
+    let label = "Respond to the offer";
+    Some(CreatorInterpretation::LocalModel {
+        candidate: CreatorActionCandidate { text, label: label.into() },
+        model_profile: profile.into(),
+    })
+}
+
 fn interpret_plan(
     scene: &WayfindingScene,
     draft: &str,
@@ -2715,6 +2768,13 @@ fn interpret_plan(
                 .as_deref()
                 .is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line))
     });
+    if matches!(checked, None | Some("Work still open"))
+        && checked_execution.is_none() && !hazard && !quoted_cue
+    {
+        if let Some(turn) = consider_volunteer(scene, draft, profile, &mut generate, &mut preview) {
+            return Some(turn);
+        }
+    }
     let sequential = sequential_roles(plan).is_some() || action_and_request(plan).is_some();
     let proposal =
         if sequential {

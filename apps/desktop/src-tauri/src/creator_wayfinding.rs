@@ -575,6 +575,32 @@ fn choose_response(
     ))
 }
 
+// Only one unqualified first-person offer has an unambiguous actor.
+// Compound directions, other participants and conditions go through the
+// regular division and interpretation paths with their original wording.
+pub(super) fn volunteer_task(draft: &str) -> Option<&str> {
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    if line.contains(['?', ';', '\n', '"', '“', '.', '!']) {
+        return None;
+    }
+    let (subject, rest) = line.split_once(char::is_whitespace)?;
+    let (verb, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    let (to, task) = rest.trim_start().split_once(char::is_whitespace)?;
+    if !subject.eq_ignore_ascii_case("i")
+        || !matches!(verb.to_ascii_lowercase().as_str(), "offer" | "volunteer")
+        || !to.eq_ignore_ascii_case("to")
+    {
+        return None;
+    }
+    let task = task.trim();
+    if task.is_empty() || tokens(task).iter().any(|w| matches!(w.as_str(),
+        "you" | "us" | "we" | "together" | "if" | "and" | "then" | "but" | "or" | "unless"))
+    {
+        return None;
+    }
+    Some(task)
+}
+
 pub(super) fn grounded_route(
     scene: &WayfindingScene,
     draft: &str,
@@ -592,6 +618,11 @@ pub(super) fn grounded_route(
     let described = meaning.to_lowercase();
     let words = tokens(draft);
     let starts_with_i = words.first().is_some_and(|s| s == "i");
+    // A missed voice must not reverse who volunteered. Named invitations
+    // and a separate request to the other person keep their own readings.
+    if matches!(picked, Intent::Recruit | Intent::Goal) && volunteer_task(draft).is_some() {
+        return Intent::Talk;
+    }
     let asks_about = [
         "wants to know",
         "asking whether",
@@ -615,7 +646,11 @@ pub(super) fn grounded_route(
             });
         if asks_about
             || picked == Intent::Goal
-            || (picked == Intent::Recruit && asks_permission_for_self)
+            || (picked == Intent::Recruit
+                && (asks_permission_for_self
+                    || only_questions(draft)
+                        && words.first().is_some_and(|w| matches!(w.as_str(),
+                            "what" | "where" | "why" | "how" | "which" | "when" | "who"))))
         {
             return Intent::Talk;
         }

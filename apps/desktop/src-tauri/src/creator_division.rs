@@ -812,6 +812,7 @@ pub(super) fn follow_through(
             return None;
         }
     }
+    let coordinated = role.helper == scene.speaker && Engine::joint_work_motion(role, draft).is_some();
     let label = "Follow through";
     let (step, effect, prompts) = if let Some(motion) = &scene.player_pickup {
         // Don't feed the previous reply back as a sample for the next one.
@@ -821,9 +822,33 @@ pub(super) fn follow_through(
             format!("You just watched someone {action}. In a brief line of dialogue as {}, offer one surprising change to their movement or say which detail you liked. JSON reply.",scene.speaker),
         ])
     } else {
-        let task = scene.recipient_cue.as_ref()?;
+        let task = if coordinated {
+            let decision = ask_model(
+                format!("You are {}. {} You agreed to {} while the player would {}. The player now says {}. The other person has finished their share. It's your turn. Will you fulfill the agreement, or is there a specific obstacle?",scene.speaker,scene.own_persona,json!(role.helper_task),json!(role.player_task),json!(draft)),
+                "action", &["fulfill", "obstacle"], 16, &mut generate,
+            )?;
+            if decision == "obstacle" {
+                let line = utter(format!(
+                    "As {} you agreed to {}. {} Explain one practical concern in first person and ask for what you need. The other person has acted: {}. You haven't performed yet.",
+                    scene.speaker,json!(role.helper_task),scene.own_persona,json!(draft)),&mut generate)?;
+                let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line});
+                let text = format!("Open scene: {wire}");
+                return (line.ends_with('?') && check(&text, label, "Scene conversation", None))
+                    .then_some((text, label));
+            }
+            if decision != "fulfill" {
+                return None;
+            }
+            &role.helper_task
+        } else {
+            scene.recipient_cue.as_ref()?
+        };
         ("perform", "Role carried out", [
-            format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker),
+            if coordinated {
+                format!("You took your turn. You promised: {}. Say exactly what you did in first person past tense. Only your own action: {}. One short sentence. JSON reply.", json!(role.answer), json!(task))
+            } else {
+                format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker)
+            },
             format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply."),
         ])
     };
@@ -839,7 +864,7 @@ pub(super) fn follow_through(
             "Open scene: {}",
             json!({
                 "act":"respond","original":draft,"basis":draft,"line":line,
-                "division":{"step":step,"source":role.source}
+                "division":{"step":step,"source":role.source,"coordinated_cue":coordinated}
             })
         );
         if !check(&text, label, effect, Some(role.source)) {

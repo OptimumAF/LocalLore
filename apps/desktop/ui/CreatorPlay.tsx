@@ -127,6 +127,7 @@ export function CreatorSessionList({
     const [unavailable, setUnavailable] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [openingId, setOpeningId] = useState("");
+    const descriptionPrefix = useId();
     const openings = allowOpeningChoice ? creatorOpenings(title) : [];
     useEffect(() => {
         let active = true;
@@ -146,20 +147,28 @@ export function CreatorSessionList({
     }, [title.scope.story, title.scope.branch, attempt]);
 
     const names = readTimelineNames();
-    const labelCounts = new Map<string, number>();
-    const visible = rows
-        ?.filter(
-            ({ scope }) =>
-                includeOriginal || scope.branch !== title.scope.branch,
-        )
-        .map(({ scope }) => {
-            const label =
-                names.get(scopeKey(scope)) ??
-                creatorSessionName(title, scope.branch);
-            const count = (labelCounts.get(label) ?? 0) + 1;
-            labelCounts.set(label, count);
-            return { scope, name: count > 1 ? `${label} ${count}` : label };
-        });
+    const visible = rows?.filter(
+        ({ scope }) => includeOriginal || scope.branch !== title.scope.branch,
+    );
+    // Reserve actual names before numbering repeated ones. A player may
+    // already have called another branch "Rehearsal 2".
+    const labels = new Map(
+        visible?.map(({ scope }) => [
+            scope.branch,
+            names.get(scopeKey(scope)) ??
+                creatorSessionName(title, scope.branch),
+        ]),
+    );
+    const reserved = new Set(labels.values());
+    const counts = new Map<string, number>();
+    for (const [branch, label] of labels) {
+        let count = (counts.get(label) ?? 0) + 1;
+        if (count > 1) {
+            while (reserved.has(`${label} ${count}`)) count++;
+            labels.set(branch, `${label} ${count}`);
+        }
+        counts.set(label, count);
+    }
     return (
         <section className="creator-sessions" aria-label="Saved sessions">
             {!!openings.length && (
@@ -204,16 +213,34 @@ export function CreatorSessionList({
                 <p role="status">Loading saved sessions.</p>
             ) : visible.length > 0 ? (
                 <ul className="shell-timeline-list">
-                    {visible.map(({ scope, name }) => {
+                    {visible.map((row, index) => {
+                        const { scope, parent_branch, fork_revision } = row;
+                        const name = labels.get(scope.branch);
+                        const description = `${descriptionPrefix}-source-${index}`;
+                        const parent = parent_branch
+                            ? labels.get(parent_branch) ?? "an earlier session"
+                            : null;
                         return (
                             <li key={scope.branch}>
-                                <strong>{name}</strong>
+                                <div>
+                                    <strong>{name}</strong>
+                                    <small id={description}>
+                                        {!parent
+                                            ? "Original"
+                                            : fork_revision === 0
+                                              ? `Opening · From ${parent} at step 0`
+                                              : `From ${parent} at step ${fork_revision}`}
+                                        {" · Saved step "}
+                                        {row.revision}
+                                    </small>
+                                </div>
                                 {scope.branch === current ? (
                                     <span aria-current="true">Current</span>
                                 ) : (
                                     <button
                                         type="button"
                                         aria-label={`Open ${name}`}
+                                        aria-describedby={description}
                                         className="shell-secondary"
                                         disabled={opening}
                                         onClick={() => onOpen(scope.branch)}

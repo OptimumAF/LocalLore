@@ -287,9 +287,20 @@ impl Engine {
                 .find(|word| !matches!(word.as_str(), "just" | "actually" | "personally"))?;
             let asks_what_heard = matches!(verb.as_str(), "told" | "tell" | "said" | "say")
                 || at > 0 && input[at - 1] == "hear";
-            asks_what_heard.then_some((id, &person.name, at, len))
+            // A witness can answer a short question about a choice by
+            // quoting the choice itself. Do not infer motives, answer a
+            // hypothetical, or substitute the listener's own preference.
+            let asks_choice = include_personal_answers
+                && at >= 2
+                && matches!(input[at - 2].as_str(), "what" | "which" | "where")
+                && matches!(input[at - 1].as_str(), "did" | "does")
+                && matches!(verb.as_str(), "want" | "prefer" | "choose" | "decide" | "pick")
+                && !has(after, &["and", "or", "if", "unless", "not", "instead"])
+                && !command.trim_end_matches('?').contains(['?', '.', '!', ';', '\n']);
+            (asks_what_heard || asks_choice).then_some((id, &person.name, at, len, !asks_what_heard))
         });
-        let (id, name, at, len) = subjects.next().filter(|_| subjects.next().is_none())?;
+        let (id, name, at, len, needs_choice) =
+            subjects.next().filter(|_| subjects.next().is_none())?;
         let sought = topics(&input[at + len..].join(" "));
         // Saying a preference in front of someone is itself a source.
         // Require both the accepted decision and that person's actual line
@@ -337,7 +348,7 @@ impl Engine {
             let direct = include_personal_answers
                 && matches!(decision.outcome(), Effect::CreatorDialogue(turn)
                     if turn.gameplay.iter().any(|entry| entry.title == "In their own words"));
-            if !direct && !own_preference(line) && !line.to_ascii_lowercase().starts_with("i would like ") {
+            if (needs_choice || !direct) && !own_preference(line) && !line.to_ascii_lowercase().starts_with("i would like ") {
                 return None;
             }
             let score = asks_about(line, &sought) * 3
@@ -391,6 +402,11 @@ impl Engine {
             })
             .chain(heard)
             .max_by_key(|(score, seq, ..)| (*score, *seq));
+        // When there is no matching choice, leave the ordinary question
+        // to the speaker. They may know something from a different source.
+        if needs_choice && received.is_none() {
+            return None;
+        }
         let Some((_, source, line, true, firsthand)) = received else {
             return Some(ReportReply {
                 source: 0,

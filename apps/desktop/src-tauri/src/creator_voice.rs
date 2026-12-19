@@ -807,6 +807,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if let Some(text) = division::recall_aside(&scene, &draft, listeners.is_empty(), |r| attempt.generate(r)) {
+                let label = "Recall the aside";
+                let reading = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                if current() && host.creator_checked_dialogue_effect(
+                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                ).as_deref() == Some("Scene conversation") {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                    };
+                }
+            }
             // This speaker and every listener heard both the original
             // agreement and the later decision. The voice pass has that
             // history. Do not replace it with an improvised scene observation.

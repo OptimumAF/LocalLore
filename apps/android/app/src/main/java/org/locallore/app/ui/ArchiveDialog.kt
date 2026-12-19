@@ -115,7 +115,7 @@ fun ArchiveDialog(
                                 Text("Open imported story")
                             }
                         }
-                    } else {
+                    } else if (!state.refreshRequired) {
                         key(actionKey) {
                             OutlinedButton(onClick = onPrepareExport, enabled = ready,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-export-prepare")) {
@@ -196,6 +196,7 @@ fun ArchiveDialog(
                     TextButton(onClick = onDismiss,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("archive-close")) {
                         Text(when {
+                            state.refreshRequired -> "Refresh library"
                             state.imported != null -> "Return to library"
                             state.localConflict != null -> "Keep local copy"
                             else -> "Close"

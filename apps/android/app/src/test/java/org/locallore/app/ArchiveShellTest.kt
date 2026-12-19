@@ -48,6 +48,7 @@ class ArchiveShellTest {
             selected, textProvider = TextProvider.SCRIPTED, databaseSchemaVersion = 2)
     }
     private inner class Archives(private val story: StoryGateway) : ArchiveGateway {
+        var receipt: ArchiveImported? = ArchiveImported("imported", "main", 1, 1)
         var preview = ArchivePreview(1, "imported", "Imported", "main", mapOf("main" to 1L),
             1, 100, "a".repeat(64), "Full private synthetic archive", false)
         var commits = 0
@@ -63,7 +64,7 @@ class ArchiveShellTest {
         override suspend fun commitImport(token: Long): ArchiveImported {
             commits++
             story.importedExists = true
-            return ArchiveImported("imported", "main", 1, 1)
+            return receipt ?: throw ArchiveFailure("Integrity")
         }
         override fun cancel() {}
         override fun close() { closes++ }
@@ -201,6 +202,40 @@ class ArchiveShellTest {
         assertEquals(original, model.state.value.selectedStory)
         assertEquals(2, story.resumes)
         assertEquals(listOf(original, imported), model.state.value.stories)
+
+        // Even a real, selectable local root cannot borrow the reviewed import.
+        for (mismatch in listOf(
+            ArchiveImported(original.story, original.branch, 1, 1),
+            ArchiveImported(imported.story, "other", 1, 1),
+            ArchiveImported(imported.story, imported.branch, 2, 1),
+            ArchiveImported(imported.story, imported.branch, 1, 2),
+            null,
+        )) {
+            val local = StoryGateway()
+            val bad = Archives(local).apply { receipt = mismatch }
+            val shell = model(local, bad)
+            advanceUntilIdle(); shell.openArchive()
+            assertTrue(shell.beginArchiveImportPicker())
+            shell.completeArchiveImport { byteArrayOf(3) }; advanceUntilIdle()
+            val accepted = checkNotNull(shell.archive.value.prepared)
+            val controller = checkNotNull(shell.archiveController)
+            controller.confirmImport(accepted); advanceUntilIdle()
+            mismatch?.let(controller::openImported)
+            controller.cancel()
+            advanceUntilIdle()
+            assertEquals(0, local.resumes)
+            assertNull(shell.archive.value.imported)
+            assertNull(shell.archive.value.prepared)
+            assertTrue(shell.archive.value.refreshRequired)
+            assertTrue(shell.archive.value.notice.orEmpty().contains("may already have"))
+            assertFalse(shell.beginArchiveImportPicker())
+            controller.confirmImport(accepted); controller.prepareExport(); advanceUntilIdle()
+            assertTrue(bad.exportRequests.isEmpty())
+            assertEquals(1, bad.commits)
+            controller.dismiss(); advanceUntilIdle()
+            assertEquals(listOf(original, imported), shell.state.value.stories)
+            assertEquals(original, shell.state.value.selectedStory)
+        }
     }
 
     @Test fun shellExportPickerRequiresTheRenderedPreviewAndCannotBypassDisposal() = runTest(dispatcher) {

@@ -608,32 +608,6 @@ impl CreatorVoiceContext {
         ))
     }
 
-    /// Once the engine has classified a line as a conversation, a new
-    /// method often relies on the question as much as on its answer.
-    /// Keep the two adjacent, in order, within the witnessed window.
-    pub fn method_followup(&self) -> Option<String> {
-        if !self.is_plain_discussion() || self.observation_gap().is_some() {
-            return None;
-        }
-        let [.., asked, answered] = self.character.witnessed_dialogue.as_slice() else { return None; };
-        let question = self.player_words.trim().strip_suffix('?')?;
-        if asked.speaker != "player" || answered.speaker != "character" || !asked.text.contains('?')
-            || question.contains(['.', '?', '!', ';', '\n'])
-            || answered.text.ends_with('?')
-        {
-            return None;
-        }
-        let query: Vec<_> = words(question).collect();
-        if !matches!(query.first()?.as_str(), "what" | "how" | "would" | "could")
-            || !query.iter().any(|w| matches!(w.as_str(), "them" | "it" | "that" | "those" | "these"))
-            || query.len() < 5 || recall_request(&query).is_some()
-        {
-            return None;
-        }
-        let who = self.speaker();
-        Some(format!("Visitor: {}\n{who}: {}\nVisitor: {}\nAs {who}, give your own practical reaction to the new method. Which part might work or get in the way? Mention that detail in your reply. Just speak in one short sentence.", asked.text, answered.text, self.player_words))
-    }
-
     /// A second attempt uses this speaker's sources even when the entire conversation
     /// would exceed the narrator's prompt budget. Reports stay attributed to their source.
     pub fn retry_voice_prompt(&self, direction: Option<&str>) -> String {

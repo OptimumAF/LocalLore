@@ -612,6 +612,7 @@ struct LocalPlay {
     profile: crate::play::PlayProfile,
     provider: ProviderFactory,
     real_model: bool,
+    listener_replies: bool,
     construction: HostPlayConstructionV1,
     recovery: Option<Arc<AcceleratedPlay>>,
 }
@@ -636,7 +637,30 @@ impl AcceleratedPlay {
 enum GenerationLane {
     ScopedDialogue,
     Lesson,
+    DirectListener,
     Standard,
+}
+
+impl GenerationLane {
+    // Trace attribution and generation must use the same routing decision.
+    // Only a trusted, explicitly opted-in native owner can select a new voice.
+    fn select(local: Option<&LocalPlay>, engine: &Engine, request: &Request) -> Self {
+        let Some(local) = local.filter(|p| p.real_model) else {
+            return Self::Standard;
+        };
+        if crate::play::scoped_dialogue::applies(engine, request) {
+            Self::ScopedDialogue
+        } else if crate::play::lesson_action::applies(engine, request) {
+            Self::Lesson
+        } else if local.listener_replies
+            && crate::play::listener_reply::addressed_listener(engine, request)
+                .is_ok_and(|id| id.is_some())
+        {
+            Self::DirectListener
+        } else {
+            Self::Standard
+        }
+    }
 }
 
 struct AttemptProvider<'a>(Box<dyn InferenceProvider + Send>, &'a Cell<bool>);
@@ -935,17 +959,40 @@ impl Host {
         provider: ProviderFactory,
         recover: CpuRecovery,
     ) -> Result<(), String> {
+        self.configure_native_play(profile, provider, Some(recover), false)
+    }
+    /// Trusted native opt-in for direct questions to one named listener.
+    /// A CPU recovery retains the same voice selection. Existing constructors,
+    /// evaluation recipes and wire commands cannot enable this path.
+    pub fn configure_local_provider_with_listeners(
+        &self,
+        profile: crate::play::PlayProfile,
+        provider: ProviderFactory,
+        recovery: Option<CpuRecovery>,
+    ) -> Result<(), String> {
+        self.configure_native_play(profile, provider, recovery, true)
+    }
+    fn configure_native_play(
+        &self,
+        profile: crate::play::PlayProfile,
+        provider: ProviderFactory,
+        recovery: Option<CpuRecovery>,
+        listener_replies: bool,
+    ) -> Result<(), String> {
         self.configure_provider(LocalPlay {
             profile,
             provider,
             real_model: true,
+            listener_replies,
             construction: HostPlayConstructionV1::Memory(
                 crate::play::PlayContextPolicy::StateRelevantMemoryV1,
             ),
-            recovery: Some(Arc::new(AcceleratedPlay {
-                recover,
-                cpu: Mutex::new(None),
-            })),
+            recovery: recovery.map(|recover| {
+                Arc::new(AcceleratedPlay {
+                    recover,
+                    cpu: Mutex::new(None),
+                })
+            }),
         })
     }
     /// Trusted native construction policy for future work only. No JSON capability.
@@ -972,6 +1019,7 @@ impl Host {
             profile,
             provider,
             real_model: true,
+            listener_replies: false,
             construction,
             recovery: None,
         })
@@ -1013,6 +1061,7 @@ impl Host {
             profile,
             provider,
             real_model: false,
+            listener_replies: false,
             construction,
             recovery: None,
         })
@@ -2892,15 +2941,9 @@ impl Host {
             Ok(work) => work,
             Err(value) => return value,
         };
-        let real_model = work
-            .local_play
-            .as_ref()
-            .is_some_and(|local| local.real_model);
-        let scoped_dialogue =
-            real_model && crate::play::scoped_dialogue::applies(&work.engine, &work.request);
-        let lesson = !scoped_dialogue
-            && real_model
-            && crate::play::lesson_action::applies(&work.engine, &work.request);
+        let lane = GenerationLane::select(work.local_play.as_ref(), &work.engine, &work.request);
+        let scoped_dialogue = matches!(lane, GenerationLane::ScopedDialogue);
+        let lesson = matches!(lane, GenerationLane::Lesson);
         let free_text = matches!(work.request.intent, Intent::FreeText { .. });
         if lesson {
             work.engine = match self.literal_generation_engine(
@@ -2955,13 +2998,6 @@ impl Host {
                 Err(error) => return self.generation_input_failure(work, error),
             }
         }
-        let lane = if scoped_dialogue {
-            GenerationLane::ScopedDialogue
-        } else if lesson {
-            GenerationLane::Lesson
-        } else {
-            GenerationLane::Standard
-        };
         let recovery = work
             .local_play
             .as_ref()
@@ -3016,6 +3052,7 @@ impl Host {
                 profile,
                 provider,
                 real_model: true,
+                listener_replies: work.local_play.as_ref().unwrap().listener_replies,
                 construction: work.local_play.as_ref().unwrap().construction,
                 recovery: None,
             };
@@ -3095,6 +3132,12 @@ impl Host {
                             &engine, &work.request, &mut provider(local), &work.cancel,
                             &local.profile, sink,
                         );
+                    }
+                    GenerationLane::DirectListener => {
+                        return crate::play::listener_reply::prepare_addressed(
+                            &engine, &work.request, &mut provider(local), &work.cancel,
+                            &local.profile, sink,
+                        )?.ok_or(Error::Agency);
                     }
                     GenerationLane::Standard => {}
                 }
@@ -3358,10 +3401,11 @@ impl Host {
                         identity,
                         trace_provenance(
                             local,
-                            matches!(turn.request.intent, Intent::FreeText { .. }),
+                            matches!(turn.request.intent, Intent::FreeText { .. })
+                                || local.is_some_and(|p| !p.real_model)
+                                    && crate::play::scoped_dialogue::applies(engine, &turn.request),
                             engine.seed(),
-                            crate::play::lesson_action::applies(engine, &turn.request),
-                            crate::play::scoped_dialogue::applies(engine, &turn.request),
+                            GenerationLane::select(local, engine, &turn.request),
                         ),
                     )
                     .handle
@@ -3703,25 +3747,28 @@ fn trace_saved_outcome(saved: &SavedTurn, prepared: Option<&Receipt>) -> Outcome
 }
 fn trace_provenance(
     local: Option<&LocalPlay>,
-    free_text: bool,
+    model_turn: bool,
     seed: &Seed,
-    lesson: bool,
-    scoped_dialogue: bool,
+    lane: GenerationLane,
 ) -> Provenance {
-    if free_text || scoped_dialogue {
+    if model_turn || matches!(lane, GenerationLane::ScopedDialogue) {
         if let Some(local) = local {
-            let (prompt_label, schema_label) = if scoped_dialogue && local.real_model {
-                (
+            let (prompt_label, schema_label) = match lane {
+                GenerationLane::ScopedDialogue => (
                     crate::play::scoped_dialogue::PROMPT_VERSION,
                     crate::play::scoped_dialogue::SCHEMA_ID,
-                )
-            } else if lesson && local.real_model {
-                (
+                ),
+                GenerationLane::Lesson => (
                     crate::play::lesson_action::PROMPT_VERSION,
                     crate::play::lesson_action::SCHEMA_ID,
-                )
-            } else {
-                local.construction.labels(seed.presentation.is_some(), seed)
+                ),
+                GenerationLane::DirectListener => (
+                    crate::play::listener_reply::PROMPT_VERSION,
+                    crate::play::listener_reply::PROMPT_VERSION,
+                ),
+                GenerationLane::Standard => {
+                    local.construction.labels(seed.presentation.is_some(), seed)
+                }
             };
             if !local.real_model {
                 return Provenance {
@@ -3748,7 +3795,7 @@ fn trace_provenance(
             };
         }
     }
-    let profile = if seed.id == lantern_adventure::SEED_ID && !free_text {
+    let profile = if seed.id == lantern_adventure::SEED_ID && !model_turn {
         "typed-actions-v1"
     } else {
         "deterministic-fake-v1"
@@ -3974,7 +4021,8 @@ mod tests {
                 true
             );
             let local = h.state.lock().unwrap().local_play.clone();
-            let provenance = trace_provenance(local.as_ref(), true, &seed, false, false);
+            let provenance =
+                trace_provenance(local.as_ref(), true, &seed, GenerationLane::Standard);
             assert_eq!(provenance.model_sha256.is_some(), real);
             assert_eq!(provenance.worker_sha256.is_some(), real);
             assert_eq!(provenance.profile_sha256.is_some(), real);

@@ -6754,7 +6754,15 @@ pub(super) fn accept(
         let exact_account = recipe.vocative_work_tasks()
             && !task.is_empty()
             && line == Engine::work_completion_line(&rec.helper_task, &rec.helper);
-        let checked_reply = if r.helper_observation {
+        // The cue belongs to the player. Prefix matching alone would
+        // certify a reply that also claims the player's part or another deed.
+        let checked_reply = if r.coordinated_cue {
+            let terms = work_terms(line);
+            let expected = work_terms(Engine::agreed_work_action(task));
+            let spoken = terms.iter().skip(1)
+                .skip_while(|w| matches!(w.as_str(), "have" | "just" | "already"));
+            spoken.count() == expected.len() && Engine::completed_agreed_work(line, task)
+        } else if r.helper_observation {
             engine
                 .checked_helper_observation(speaker, audience, original, recipe)
                 .as_deref()

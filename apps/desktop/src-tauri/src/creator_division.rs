@@ -844,7 +844,11 @@ pub(super) fn follow_through(
             scene.recipient_cue.as_ref()?
         };
         ("perform", "Role carried out", [
-            format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker),
+            if coordinated {
+                format!("You took your turn. You promised: {}. Say exactly what you did in first person past tense. Only your own action: {}. One short sentence. JSON reply.", json!(role.answer), json!(task))
+            } else {
+                format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker)
+            },
             format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply."),
         ])
     };

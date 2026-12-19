@@ -268,6 +268,13 @@ pub(super) fn supports(source: &str, answer: &str) -> bool {
     if !source.get(1).is_some_and(|verb| answer.iter().any(|w| related(verb, w))) {
         return false;
     }
+    // Retain the object a part belongs to. Dropping it after a
+    // possessive can make the part sound like part of the player.
+    if source.windows(3).any(|part| {
+        part[0] == "of" && part[1] == "my" && !answer.iter().any(|w| related(&part[2], w))
+    }) {
+        return false;
+    }
     // Permit tense and person changes, but no added object, actor or new deed.
     let common = "i you your my it the a an into on to with and in at of me heard remember saying said say told telling described describe mentioned that was were had have";
     let grounded = |word: &str| source.iter().any(|term| related(term, word));

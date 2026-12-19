@@ -54,6 +54,7 @@ struct Proposal {
 pub(super) struct SceneReading {
     act: Act,
     has_detail: bool,
+    performed: bool,
     has_purpose: bool,
     confirm_purpose: bool,
     candidate: Option<CreatorActionCandidate>,
@@ -69,6 +70,7 @@ impl SceneReading {
 
     pub fn changes_course(&self) -> bool {
         self.has_detail
+            || self.performed
             || self.has_purpose
             || matches!(
                 self.act,
@@ -426,6 +428,42 @@ const PURPOSE_PREFIXES: &[&str] = &[
     "i'd like to ",
     "i’d like to ",
 ];
+
+// A second reading can distinguish the deed in front of the speaker
+// from a longer-term change of plan. It can only remove an inferred
+// objective. The engine still owns the effects and the original text.
+fn present_action(
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let sentence = draft.trim().trim_end_matches(['.', '!']);
+    let (actor, action) = sentence.split_once(char::is_whitespace)?;
+    if !actor.eq_ignore_ascii_case("i")
+        || sentence.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
+        || action.split_whitespace().any(|word| matches!(word.to_ascii_lowercase().as_str(),
+            "could" | "might" | "would" | "will" | "want" | "plan" | "intend" | "need"
+            | "if" | "unless" | "don't" | "don’t" | "never" | "not" | "you" | "your"))
+    {
+        return None;
+    }
+    let prompt = format!("Choose the meaning of this line in a story. Is the writer describing their physical action at this moment (doing), choosing a continuing objective (goal), or thinking about an option (idea)? {}", json!(draft));
+    let raw = generate(Generation {
+        role: Role::Director,
+        prompt,
+        schema: Some(json!({"type":"object","properties":{"answer":{"enum":["doing","goal","idea"]}},
+            "required":["answer"],"additionalProperties":false})),
+        max_tokens: 40,
+    }).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "doing" {
+        return None;
+    }
+    Some(action.split_whitespace().map(|w| match w {
+        "my" => "your",
+        "me" => "you",
+        "myself" => "yourself",
+        other => other,
+    }).collect::<Vec<_>>().join(" "))
+}
 
 fn personal_purpose(draft: &str) -> Option<&str> {
     let text = draft.to_ascii_lowercase();
@@ -1231,8 +1269,22 @@ pub(super) fn propose(
         ""
     };
     let stated = WayfindingScene::stated_outcome(draft);
+    let proposed_aim = quotes_from(draft, &proposed.purpose, 160);
+    let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
+        && !performs_display && !scene.agreed_player_attempt
+        && (proposed_aim.is_empty() || proposed_aim == draft.trim().trim_end_matches(['.', '!'])))
+        .then(|| present_action(draft, &mut generate)).flatten();
+    // A material being sought isn't an established object. An incidental
+    // noun phrase can also include part of the action ("a hand along").
+    let detail = if movement.is_some() && (!explicit_new_prop
+        || lower.contains(&format!(" for a {}", detail.to_lowercase()))
+        || detail.split_whitespace().next_back().is_some_and(|word|
+            matches!(word, "down" | "up" | "along" | "across" | "over" | "under" | "through")))
+    {
+        ""
+    } else { detail };
     let purpose =
-        if stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
+        if movement.is_some() || stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
             ""
         } else {
             explicit.unwrap_or_else(|| {
@@ -1242,9 +1294,8 @@ pub(super) fn propose(
                 {
                     ""
                 } else {
-                    let purpose = quotes_from(draft, &proposed.purpose, 160);
-                    if purpose.split_whitespace().count() >= 2 {
-                        purpose
+                    if proposed_aim.split_whitespace().count() >= 2 {
+                        proposed_aim
                     } else {
                         ""
                     }
@@ -1354,6 +1405,12 @@ pub(super) fn propose(
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
+        } else if let Some(action) = &movement {
+            if action.contains(" for ") {
+                format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")
+            } else {
+                format!("I saw you {action}. What detail stands out? Answer in one short phrase.")
+            }
         } else {
             let prior = acknowledgment.as_ref().map_or_else(String::new, |line| {
                 format!(" Earlier shared exchange: {}.{recall}", json!(line))
@@ -1363,11 +1420,27 @@ pub(super) fn propose(
         let result = generate(Generation {
             role: Role::Narrator,
             prompt: request,
-            schema: Some(schema.clone()),
+            schema: Some(if pass > 0 && movement.is_some() {
+                json!({"type":"object","properties":{"reply":{"type":"string",
+                    "pattern":r"^(I (see|notice|can see|noticed|like) (a|the|your)|Your|That) [^.!?*:\n]{10,102}[.]$"}},
+                    "required":["reply"],"additionalProperties":false})
+            } else { schema.clone() }),
             max_tokens: 78,
         })
         .ok()?;
         if let Some(spoken) = spoken_line(&result, draft, scene) {
+            if movement.is_some() {
+                let answer = spoken.to_lowercase();
+                if !terms.iter().any(|word| answer.contains(word.trim_end_matches('s')))
+                    || !answer.ends_with(['.', '!', '?'])
+                    || answer.ends_with(",.")
+                    || answer.contains("you felt")
+                    || answer.starts_with("i ") && draft.split_whitespace().nth(1).is_some_and(|verb|
+                        answer[2..].starts_with(&verb.to_lowercase()))
+                {
+                    continue;
+                }
+            }
             if scene.assigns_self_as_other(&spoken) {
                 correction = format!("You ARE {}. Say what you would try using I. The visitor is the person you call you.",scene.speaker);
                 continue;
@@ -1424,6 +1497,7 @@ pub(super) fn propose(
         return (act == Act::Delegate).then_some(SceneReading {
             act,
             has_detail: false,
+            performed: false,
             has_purpose: false,
             confirm_purpose: true,
             candidate: None,
@@ -1440,6 +1514,7 @@ pub(super) fn propose(
                 return Some(SceneReading {
                     act: Act::Respond,
                     has_detail: false,
+                    performed: false,
                     has_purpose: false,
                     confirm_purpose: false,
                     candidate: Some(CreatorActionCandidate {
@@ -1465,6 +1540,7 @@ pub(super) fn propose(
     Some(SceneReading {
         act: act,
         has_detail: !detail.is_empty(),
+        performed: movement.is_some(),
         has_purpose: !purpose.is_empty(),
         confirm_purpose: !purpose.is_empty() && (explicit.is_none() || scene.has_player_goal()),
         candidate: Some(CreatorActionCandidate {

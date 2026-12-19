@@ -96,10 +96,9 @@ fn carried_item(engine: &Engine, words: &[&str]) -> Result<(String, u16), Error>
         return Ok(original);
     }
     let words = article(words);
-    let (amount, parts) = match words {
-        [first, rest @ ..] if number(first).is_some() => (number(first).unwrap(), rest),
-        _ => (1, words),
-    };
+    let (amount, parts) = words.split_first()
+        .and_then(|(first, rest)| number(first).map(|n| (n, rest)))
+        .unwrap_or((1, words));
     if parts.len() < 2 || parts.iter().any(|s| literal(s).is_err()) {
         return Err(Error::ClarificationRequired);
     }
@@ -270,17 +269,27 @@ pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
     if text.contains(['\'', '’']) {
         return hand_delivery(engine, verb, arguments);
     }
-    if word(verb, "give") || word(verb, "hand") || word(verb, "return") && arguments.len() > 2 && !word(arguments[0], "to") {
+    // Preserve "return back to the quay" and other established movement.
+    if let Some(command) = movement(engine, verb, arguments) {
+        return Ok(command);
+    }
+    if word(verb, "give") || word(verb, "hand") || word(verb, "return") {
         let boundary = arguments
             .iter()
             .position(|s| word(s, "to"))
             .ok_or(Error::ClarificationRequired)?;
-        let object = match &arguments[..boundary] {
-            [before @ .., back] if !before.is_empty() && word(back, "back") => before,
-            [back, rest @ ..] if !rest.is_empty() && word(back, "back") => rest,
-            object => object,
-        };
-        let (item, quantity) = carried_item(engine, object)?;
+        let object = &arguments[..boundary];
+        let (item, quantity) = item(object).or_else(|_| {
+            let subject = match object {
+                [before @ .., back] if word(back, "back") => before,
+                [back, rest @ ..] if word(back, "back") => rest,
+                _ => object,
+            };
+            if subject != object && carried_item(engine, object).is_ok() {
+                return Err(Error::ClarificationRequired);
+            }
+            carried_item(engine, subject)
+        })?;
         if arguments[boundary + 1..].is_empty() {
             return Err(Error::ClarificationRequired);
         }
@@ -306,9 +315,6 @@ pub fn compile_action(engine: &Engine, text: &str) -> Result<Command, Error> {
         return Ok(Command::Learn {
             ability: ability(arguments)?,
         });
-    }
-    if let Some(command) = movement(engine, verb, arguments) {
-        return Ok(command);
     }
     if word(verb, "wait") {
         let arguments = if arguments.first().is_some_and(|s| word(s, "for")) {

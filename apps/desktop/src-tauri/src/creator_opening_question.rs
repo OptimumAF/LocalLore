@@ -1868,7 +1868,7 @@ pub(super) fn paired_detail(
         return None;
     }
     let direction = if prior.is_some() {
-        format!("Who put it there? You saw {}. Answer with just their name.", json!(fact))
+        format!("{} Who put it there? Reply only with the person’s name.", json!(fact))
     } else {
         format!("Tell someone what happened. Use the past tense of {} Start with the same name, keep every detail.", json!(fact))
     };

@@ -20,7 +20,12 @@ pub(super) fn own_statement(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    if scene.own_scene_statements.is_empty() || !draft.trim_end().ends_with('?') {
+    // Selecting one old line as the entire answer to several questions
+    // can silently drop a decision, permission check or second subject.
+    if scene.own_scene_statements.is_empty()
+        || !draft.trim_end().ends_with('?')
+        || draft.matches('?').count() > 1
+    {
         return None;
     }
     let question = draft.to_lowercase();

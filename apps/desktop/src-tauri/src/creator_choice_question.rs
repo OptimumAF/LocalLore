@@ -857,6 +857,33 @@ pub(super) fn earlier_preference(
         .split(|c: char| !c.is_alphanumeric())
         .collect::<Vec<_>>();
     let has = |word: &str| tokens.contains(&word);
+    // Asked to repeat a proposal, the speaker may quote their own
+    // witnessed reply. Never let a new first-person paraphrase turn
+    // the player's part into the speaker's, or reveal a private line.
+    if let Some((source, owner, reply)) = &scene.personal_words {
+        let words = named_parties::tokens(question);
+        let keys = words.iter().map(String::as_str).collect::<Vec<_>>();
+        if owner == &scene.speaker && question.trim() == draft.trim().strip_suffix('?')?
+            && matches!(keys.as_slice(), ["what", "did", "you", "say" | "suggest" | "want" | "propose", ..])
+            && !has("or") && !has("and") && !has("why")
+        {
+            let subject = named_parties::tokens(reply);
+            let topic = keys[4..].iter().filter(|w| !matches!(**w,
+                "to" | "do" | "about" | "with" | "that" | "the" | "again" | "it" | "a"
+            )).collect::<Vec<_>>();
+            if topic.iter().all(|w| subject.iter().any(|term| term == **w)) {
+                let raw = generate(Generation {
+                    role: Role::Director,
+                    prompt: format!("Is the visitor asking to hear your earlier words? Your words: {}. Question: {}", json!(reply), json!(draft)),
+                    schema: Some(json!({"type":"object","properties":{"answer":{"enum":["yes","no"]}},"required":["answer"],"additionalProperties":false})),
+                    max_tokens: 18,
+                }).ok()?;
+                if serde_json::from_str::<Value>(&raw).ok()?["answer"] == "yes" {
+                    return Some((reply.clone(), Some(*source)));
+                }
+            }
+        }
+    }
     if has("or")
         || !has("you")
         || !has("which")

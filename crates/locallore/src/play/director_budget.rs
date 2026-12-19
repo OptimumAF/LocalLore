@@ -192,7 +192,7 @@ impl<'a> From<&'a ContextPackage> for DirectorContextV25<'a> {
     }
 }
 
-fn compact_quay_context(context: &mut Value) {
+fn compact_director_context(context: &mut Value) {
     // The compiler retains the exact scoped sources and row keys. Within this
     // player-visible frame, the event sequence is enough to identify a turn.
     let records = context["records"].as_array_mut().expect("Director records");
@@ -387,7 +387,7 @@ impl DirectorEnvelopeV25 {
         let mut context =
             serde_json::to_value(DirectorContextV25::from(package)).map_err(|_| Error::TooLarge)?;
         if self.quay_location.is_some() {
-            compact_quay_context(&mut context);
+            compact_director_context(&mut context);
         }
         let mut input = json!({"kind":self.kind,"player_text":self.text,"context":context,
             "inventory":self.inventory,"nearby":self.nearby,"routes":self.routes});
@@ -395,6 +395,18 @@ impl DirectorEnvelopeV25 {
             input["current_place"] = json!(location);
         }
         crate::engine::check_json_budget(&input, director_frame_max_bytes(&self.profile))?;
+        // Dense observation histories contain sequences and IDs that
+        // tokenize much more densely than English. Preserve the original
+        // frame limit above and all scoped facts, but avoid repeating
+        // storage identifiers near the small worker's context ceiling.
+        // This projection is the same for the initial and repair passes.
+        if self.quay_location.is_none()
+            && self.profile.context_tokens <= STANDARD_PLAY_CONTEXT_TOKENS
+            && serde_json::to_vec(&input).map_err(|_| Error::TooLarge)?.len()
+                > self.profile.context_tokens.saturating_sub(512) as usize * 3
+        {
+            compact_director_context(&mut input["context"]);
+        }
         let instructions = match self.kind {
             PlayInputKind::Action => "ACTION mode: translate the attempted physical action into commands, never say. Return {\"commands\":[...]}. Command shapes: {\"op\":\"give\",\"item\":item_id,\"to\":actor_id,\"quantity\":integer}; {\"op\":\"consume\",\"item\":item_id}; {\"op\":\"use_ability\",\"ability\":ability_id}; {\"op\":\"learn\",\"ability\":ability_id}; {\"op\":\"move\",\"to\":location_id}; {\"op\":\"discover\",\"fact\":fact_id}; {\"op\":\"believe\",\"claim_event\":integer}; {\"op\":\"wait\",\"ticks\":integer}. A gift uses give, not consume. Preserve the attempted action even if it will be rejected for missing inventory or ability; never replace it with speech or wait.",
             PlayInputKind::Dialogue => "DIALOGUE mode: return exactly one say command: {\"commands\":[{\"op\":\"say\",\"text\":exact_player_text,\"audience\":[present_actor_id]}]}. Preserve player_text exactly. Choose only present audience IDs; never perform a physical action.",

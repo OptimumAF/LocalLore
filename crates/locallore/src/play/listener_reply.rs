@@ -114,6 +114,15 @@ pub fn prepare(
     };
     let question = question.accounts();
     let loan = shared_loan_word(engine, listener, &question);
+    // Don't prime a forward-looking question with a transcript quote.
+    // Modal + subject distinguishes a request for permission or a
+    // hypothetical from an invitation to recall the earlier account.
+    let prospective = words_in(question.player_words()).windows(2).any(|pair| {
+        matches!(
+            pair[0].as_str(),
+            "may" | "can" | "could" | "should" | "would" | "might"
+        ) && (matches!(pair[1].as_str(), "i" | "we") || pair[0] == "would" && pair[1] == "you")
+    });
     profile.validate()?;
     let mut trace = Trace {
         sink,
@@ -133,7 +142,7 @@ pub fn prepare(
             // A completed account is a candidate for recall, not an
             // instruction to quote it on every later subject. Reserve the
             // repair for a new practical question if recall did not fit.
-            let has_words = question.heard_words().next().is_some();
+            let has_words = !prospective && question.heard_words().next().is_some();
             let prompt = if let Some(previous) = question.reply_to {
                 let focus = continuation::focus(previous, question.listener_name(), question.player_words())
                     .ok_or(Error::Agency)?;
@@ -142,13 +151,13 @@ pub fn prepare(
                 let earlier: Vec<_> = question.heard_words().collect();
                 format!("Their earlier words: {}. A visitor asks: {}. Copy their earlier words verbatim in quotation marks if this answers their question. Otherwise, ask a short relevant question.",
                     if earlier.len() == 1 { json!(earlier[0]) } else { json!(earlier) }, json!(question.player_words()))
-            } else if let Some(noun) = loan.as_ref().filter(|_| repairs > 0) {
+            } else if let Some(noun) = loan.as_ref().filter(|_| repairs > 0 || prospective) {
                 format!("Someone asks {} You have not decided. Ask when they can return the {noun}. Use their noun. One short question starting with When. No extra details.", json!(question.player_words()))
             } else if repairs > 0 && !has_words {
                 // A rejected line never enters the repair prompt. Ask about the
                 // player's reason, not about another person's facts or decisions.
                 format!("Your friend asks: {}. Ask about their purpose. Mention their object. Use at most eight words beginning with What or How. Return JSON with reply.", json!(question.player_words()))
-            } else if repairs == 0 && question.has_account() {
+            } else if repairs == 0 && question.has_account() && !prospective {
                 format!("{instruction}\n{data}")
             } else {
                 format!("Someone asks {} You lack the facts. Ask what they need the object for. Use their noun. One short question starting with What. No extra details.", json!(question.player_words()))

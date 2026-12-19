@@ -1,4 +1,4 @@
-import { useNamedAudience } from "./useNamedAudience";
+import { privateAddress, useNamedAudience } from "./useNamedAudience";
 import {
     ReaderInventory,
     ReaderRelationships,
@@ -1159,8 +1159,9 @@ function CreatorConversation({
     const remaining = firstPart
         ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
         : "";
+    const aside = !direct && !pending ? privateAddress(draft, cast, present) : undefined;
     const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
-        !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
+        !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
         !pending && (!session || waitingForModel));
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
@@ -1276,6 +1277,8 @@ function CreatorConversation({
                 "dialogue:address": owner.id,
                 "dialogue:first-local-reply": value.pending?.expectVoice ? request?.turn : undefined,
                 "dialogue:arrival-draft": value.pending?.arrivalDraft,
+                "dialogue:private-target": request?.intent.kind === "dialogue"
+                    ? request.intent.value.audience[0] : undefined,
                 "dialogue:solo-travel": movement?.op === "move_alone" ? "yes" : undefined,
                 "dialogue:listeners":
                     request?.intent.kind === "group_dialogue"
@@ -1391,6 +1394,9 @@ function CreatorConversation({
                         ({ id, before }) =>
                             id === attempt.basis && before === attempt.revision,
                     );
+                    const privateId = !pendingMove && restored.text["dialogue:private-target"];
+                    const recipient = privateId && restoredCast.find(person => person.id === privateId);
+                    if (privateId && !recipient) throw Error("Stale");
                     const expectVoice = restored.text["dialogue:first-local-reply"] === attempt.basis || decisionReply(exchange);
                     const storedVoice = exchange && parseSavedCreatorTurnVoice(
                         getPlayerPreference(creatorTurnVoiceKey(opened.scope, accepted.playerId, exchange)) ?? null,
@@ -1423,7 +1429,7 @@ function CreatorConversation({
                         const request = pendingMove
                             ? creatorTravelRequest(opened, destination, restored.text["dialogue:solo-travel"] === "yes")
                             : creatorRequest(
-                                  accepted.actor,
+                                  recipient || accepted.actor,
                                   opened,
                                   resolved?.accepted ?? loaded.text.trim(),
                                   resolved?.label
@@ -1434,7 +1440,7 @@ function CreatorConversation({
                                                 resolved.model_profile,
                                         }
                                       : undefined,
-                                  savedListeners,
+                                  privateId ? [] : savedListeners,
                               );
                         setReaderDraft({
                             ...loaded,
@@ -1783,6 +1789,11 @@ function CreatorConversation({
             return;
         }
         if (selectedMove) destination = selectedMove.placeId;
+        if (!destination && aside?.problem) {
+            setError(aside.problem);
+            composer.current?.focus({ preventScroll: true });
+            return;
+        }
         if (aloneHere && !pending && !destination && !deferredHandoff) {
             setError("Nobody is here to hear that. Choose a place to visit or edit your draft.");
             composer.current?.focus({ preventScroll: true });
@@ -1850,9 +1861,9 @@ function CreatorConversation({
             }
             if (!work) {
                 let accepted = sendingDraft.confirmed;
-                let addressed = actor;
-                let audience = listeners;
-                if (!asWritten && !accepted && present.length > 1) {
+                let addressed = aside?.target ?? actor;
+                let audience = aside ? [] : listeners;
+                if (!aside && !asWritten && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
                     const target = named && present.find(person => person.id === named.speaker);
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
@@ -2531,7 +2542,7 @@ function CreatorConversation({
                                 ? `Message ${actor.name}`
                                 : aloneHere ? "No one here to hear you · Choose a place to visit"
                                 : cast.length > 1
-                                  ? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
+                                  ? aside?.target ? `To ${aside.target.name} · private` : aside?.problem ?? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
                                   : "Your turn")
                         }
                         status={

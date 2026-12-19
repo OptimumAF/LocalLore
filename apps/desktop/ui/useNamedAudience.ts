@@ -9,6 +9,28 @@ type Parties = {
     profile?: string;
 };
 
+// A player who explicitly names a confidant overrides the group for this
+// turn only. Resolve against the cast before checking presence, so a missing
+// or ambiguous name cannot quietly fall back to the current group.
+export function privateAddress(draft: string, cast: CreatorActor[], present: CreatorActor[]) {
+    const match = /^\s*(?:i\s+)?(?:whisper\s+to|(?:privately|confidentially)\s+(?:tell|ask|speak\s+to))\s+(.+)/iu.exec(draft);
+    if (!match) return;
+    const tail = match[1].trim().toLocaleLowerCase();
+    const matches = (name: string) => tail.startsWith(name.toLocaleLowerCase()) &&
+        /^(?:$|[\s,:.!?—])/u.test(tail.slice(name.length));
+    const full = cast.filter(person => matches(person.name));
+    const named = full.length ? full : cast.filter(person => matches(person.name.split(/\s+/u)[0]));
+    if (named.length !== 1)
+        return { problem: "Who's the private message for? Use their name so only they hear." };
+    const target = named[0];
+    const rest = tail.slice((full.length ? target.name : target.name.split(/\s+/u)[0]).length);
+    if (/^\s+(?:and|or)\b/iu.test(rest))
+        return { problem: "For a private aside, choose one listener or address the group together." };
+    if (!present.some(person => person.id === target.id))
+        return { problem: target.name + " isn’t here. Visit them to speak privately." };
+    return { target };
+}
+
 // The audience printed over the composer and the Send request share one
 // resolution for this revision and exact draft. A late answer for an older
 // draft cannot change the current audience, even when typing or traveling.

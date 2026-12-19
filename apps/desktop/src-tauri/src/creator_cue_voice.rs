@@ -503,13 +503,24 @@ fn react_to_move(
         if serde_json::from_str::<Value>(&intent).ok()?["kind"] != "new" {
             return None;
         }
-        // In a mime the material is represented by a gesture. The question
-        // can ask about that illusion without introducing a real prop.
-        if movement.iter().any(|w| matches!(w.as_str(), "mime" | "miming" | "pretend" | "imitate")) {
-            let direction = format!("A friend pretends to be something: {draft} What can they do with that gesture to make the effect clearer? Give one short direction, mentioning a body part.");
-            if let Some(reply) = speak("suggestion", direction, generate).filter(relevant) {
-                return Some(reply);
-            }
+        // The gesture is the prop. Keep a line break in the turn record
+        // without letting it separate the question from the demonstration
+        // in the performance prompt. Even a retry needs the means at hand.
+        let gesture = draft.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mime = movement.iter().any(|w| matches!(w.as_str(), "mime" | "miming" | "pretend" | "imitate"));
+        let shaped = motion.split_whitespace().collect::<Vec<_>>()
+            .windows(2).any(|p| matches!(p, ["into", "a" | "an"]));
+        if mime || shaped {
+            let direction = if mime {
+                format!("A friend pretends to be something: {gesture} What can they do with that gesture to make the effect clearer? Give one short direction, mentioning a body part.")
+            } else {
+                format!("You are giving stage directions. {gesture} Give a movement to convey the idea. Use only hands or clothing. Short answer.")
+            };
+            let adjustment = format!("A friend is showing you this movement. {gesture} Answer them with a small change they could make to that motion. Give one specific physical direction. Speak directly to them. No additional tools.");
+            return [direction, adjustment].into_iter().find_map(|attempt| {
+                speak("suggestion", attempt, generate)
+                    .filter(|s| relevant(s) && !super::spoken_question::echoes_player(question, s))
+            });
         }
         let reaction = format!(
             "You are {speaker} at {room}. You watch your friend {}. They ask you: {} Give them one practical suggestion for their idea using what is here. Reply directly in under 18 words.",

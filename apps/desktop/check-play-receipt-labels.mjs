@@ -124,6 +124,29 @@ const gateway = (domainVersion) => ({
                 return { session: "resumed", scope, revision };
             case "open":
                 return { revision };
+            case "inspection_query": {
+                const { observer, view } = command.query;
+                return {
+                    version: 1,
+                    scope,
+                    head: revision,
+                    revision,
+                    story_time: 0,
+                    observer,
+                    view,
+                    privacy:
+                        observer.kind === "player"
+                            ? "player_visible"
+                            : observer.kind === "character"
+                              ? "private_character"
+                              : "private_omniscient",
+                    status: "supported",
+                    total: 0,
+                    rows: [],
+                    next_cursor: null,
+                    unsupported: [],
+                };
+            }
             case "play_snapshot_v2":
                 return {
                     version: 2,
@@ -260,4 +283,36 @@ for (const current of [controller, nativeController]) {
 }
 console.log(
     "PASS: Legacy and V2 Story Lab and trace lenses share all fixture actors and their selected observer.",
+);
+
+// Memory & evidence has a separate selector inside the legacy workspace.
+// A missing option can make the browser show the first actor instead.
+async function memoryLens() {
+    await controller.showQuery();
+    const html = renderToStaticMarkup(createElement(App, { controller }));
+    const panel = html.split('id="memory-controls"')[1];
+    assert(panel, "Memory inspector opened");
+    const lens = panel.match(
+        /<label>Inspection lens<select[^>]*>([\s\S]*?)<\/select><\/label>/,
+    )?.[1];
+    assert(lens);
+    const observer = controller.get().query.page.observer;
+    const selected = observer.id ?? observer.kind;
+    assert(lens.includes(`value="${selected}" selected=""`), selected);
+    return [...lens.matchAll(/<option value="([^"]+)"/g)].map(([, id]) => id);
+}
+for (const actor of ["oren", "mira", "sable", "player", "omniscient"]) {
+    controller.setObserver(actor);
+    assert.deepEqual(await memoryLens(), [
+        "player",
+        "mira",
+        "sable",
+        "oren",
+        "omniscient",
+    ]);
+}
+controller.returnToPlay();
+assert.deepEqual(await memoryLens(), ["player"]);
+console.log(
+    "PASS: Memory inspector names its queried observer, with only the player in Play.",
 );

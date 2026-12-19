@@ -871,33 +871,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && p.last_effect.is_none() && !p.witnessed_reply)
                 && scene.division.as_ref().is_none_or(|r| r.step != "accept")
             {
-                let lower = draft.to_lowercase().replace('’', "'");
-                if let Some((boundary, activity)) = lower.split_once(" while i ")
-                    .filter(|(lead, _)| lead.starts_with("i don't want you to ") || lead.starts_with("i do not want you to "))
-                    .filter(|(_, tail)| !tail.trim_end_matches('.').contains(['.', '?', ';', '!', '\n']))
-                {
-                    let fact = format!("Your friend wants to {activity} They set this boundary: {boundary}.");
-                    let activity = activity.trim_end_matches('.');
-                    let prompt = format!("Your friend wants to {activity} privately. Ask them if they want you to give them space.");
-                    let question = free_voice::follow(&scene.speaker, "", &prompt,
-                        "Respect their boundary. Address your friend as you.", &mut |r| attempt.generate(r))
-                        .filter(|s| scene.unsupported_object(&draft,s).is_none() && !s.to_lowercase().contains(format!(" me to {activity}").as_str()))
-                        .or_else(|| free_voice::follow(&scene.speaker, &scene.disposition, &fact,
-                            "Respect their boundary. Ask what else you could do, or if they would prefer privacy.", &mut |r| attempt.generate(r))
-                            .filter(|s| scene.unsupported_object(&draft,s).is_none()));
-                    if let Some(line) = question {
-                        let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
-                        let label = "Respect the boundary";
-                        let reading = locallore::contracts::DialogueInterpretation {
-                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                if let Some(line) = free_voice::respect_boundary(&scene, &draft, &mut |r| attempt.generate(r)) {
+                    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                    let label = "Respect the boundary";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
+                        &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation")
+                    {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate { text, label:label.into() }, model_profile:profile,
                         };
-                        if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
-                            &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation")
-                        {
-                            return CreatorInterpretation::LocalModel {
-                                candidate:CreatorActionCandidate { text, label:label.into() }, model_profile:profile,
-                            };
-                        }
                     }
                 }
             }

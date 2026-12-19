@@ -183,6 +183,33 @@ pub(super) fn firsthand(
     Some(line)
 }
 
+/// The player has ruled out help while they do their part. They can
+/// decide when (or whether) to invite the speaker in again.
+pub(super) fn respect_boundary(
+    scene: &locallore::host::creator_voice::WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lower = draft.to_lowercase().replace('’', "'");
+    let (lead, activity) = lower.trim_end_matches('.').split_once(" while i ")?;
+    if !lead.starts_with("i don't want you to ") && !lead.starts_with("i do not want you to ")
+        || activity.is_empty() || lower.trim_end_matches('.').contains(['.', '?', ';', '!', '\n'])
+    {
+        return None;
+    }
+    let prompt = format!("I'm going to {activity} alone. Ask me what sign I could give when I'm ready. Use you for me.");
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt, max_tokens: 72,
+        schema: Some(json!({"type":"object","properties":{"question":{"type":"string","pattern":r"^[^.!?\n]{7,118}[?]$"}},"required":["question"],"additionalProperties":false})),
+    }).ok()?;
+    let response: Value = serde_json::from_str(&raw).ok()?;
+    let line = response["question"].as_str()?.trim();
+    let words = super::named_parties::tokens(line);
+    (question(line) && words.iter().any(|w| w == "you")
+        && !line.chars().any(char::is_control)
+        && scene.unsupported_object(draft, line).is_none()).then(|| line.into())
+}
+
 pub(super) fn gesture(
     speaker: &str,
     style: &str,

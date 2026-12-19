@@ -627,6 +627,67 @@
 .authored-header-actions button {
     min-height: 2.75rem;
 }
+/* In a narrow reader the sheet used to reserve a column across the
+   whole scene. Let the controls wrap together, in keyboard order, and
+   give the title and audience the width of the window. */
+@media (max-width: 540px) {
+    .reader-shell.authored-reader .reader-header {
+        max-height: 34dvh;
+        overflow-y: auto;
+    }
+
+    .reader-shell.authored-reader .reader-header-inner {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 0.25rem 0.6rem;
+    }
+
+    .reader-shell .authored-location,
+    .reader-shell .authored-location > div,
+    .reader-shell .authored-cast-links {
+        display: contents;
+    }
+
+    .reader-shell .authored-location h1 {
+        flex: 1 1 calc(100% - 3.5rem);
+        font-size: 1.15em;
+    }
+
+    .reader-shell .authored-location p {
+        flex-basis: 100%;
+        margin: 0;
+    }
+
+    /* The audience disclosure already names the speaker. Keep the
+       static label in scenes without any audience controls. */
+    .reader-shell .authored-cast-links:has(.creator-conversation-audience) > span {
+        display: none;
+    }
+
+    .reader-shell .authored-cast-links {
+        font-size: 0.85em;
+    }
+
+    .reader-shell .creator-conversation-audience summary {
+        padding-block: 0.35rem;
+    }
+
+    .reader-shell.authored-reader .reader-header-art::after {
+        background: linear-gradient(90deg, var(--reader-ground), #12131499 65%, #12131452);
+    }
+
+    .reader-shell .creator-conversation-audience[open] {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .reader-shell .authored-header-actions {
+        flex-flow: row wrap;
+        font-size: 0.85em;
+    }
+}
+
 .character-status progress {
     display: block;
     width: 100%;

@@ -17,14 +17,37 @@ import {
 } from "./evaluation-model";
 import type {
     EvaluationCatalog,
+    EvaluationCase,
     EvaluationReport,
     EvaluationStatus,
 } from "./evaluation-model";
+// Retain bounded outcome data only, never raw prompts, narration, receipts
+// or run capabilities. The current run owns all inspection requests.
+export function caseOutcomes(run: CuratedStatus, row: EvaluationCase) {
+    return {
+        id: row.id,
+        run: run.run_id,
+        lane: run.lane,
+        binding: run.source_binding,
+        status: row.status,
+        checks: row.checks.length,
+        failed: row.checks.filter((item) => item.status === "failed").length,
+        turns: row.turns.map((t) => ({
+            id: t.id,
+            revision: t.revision,
+            hash: t.canonical_sha256,
+            phase: typeof t.phase === "string" && ["committed", "failed", "cancelled"].includes(t.phase)
+                ? t.phase : "unknown",
+            fallback: t.fallback === true,
+        })),
+    };
+}
 export type EvaluationInvoke = (
     name: string,
     args?: Record<string, unknown>,
 ) => Promise<unknown>;
 export interface EvaluationState {
+    curatedReference: ReturnType<typeof caseOutcomes> | null;
     curatedCatalog: CuratedCatalog | null;
     curatedStatus: CuratedStatus | null;
     curatedEvidence: CuratedEvidence | null;
@@ -52,6 +75,7 @@ function sameCuratedRun(a: CuratedStatus, b: CuratedStatus) {
 }
 export class EvaluationController {
     private state: EvaluationState = {
+        curatedReference: null,
         curatedCatalog: null,
         curatedStatus: null,
         curatedEvidence: null,
@@ -97,6 +121,7 @@ export class EvaluationController {
         this.epoch++;
         this.evidenceEpoch++;
         this.patch({
+            curatedReference: null,
             curatedStatus: null,
             curatedEvidence: null,
             curatedBusy: false,
@@ -421,11 +446,13 @@ export class EvaluationController {
                         status.operation_id !== first.operation_id)
                 )
                     throw Error("EvaluationInvalidReply");
+                const cases = status.snapshot?.report.cases;
                 this.patch({
                     curatedStatus: status,
                     curatedCase:
                         this.state.curatedCase ??
-                        status.snapshot?.report.cases[0]?.id ??
+                        cases?.find((row) => row.id === this.state.curatedReference?.id)?.id ??
+                        cases?.[0]?.id ??
                         null,
                 });
                 if (epoch !== this.epoch) return;
@@ -507,6 +534,16 @@ export class EvaluationController {
             )
                 this.patch({ curatedError: this.errorCode(error) });
         }
+    }
+    keepCuratedReference() {
+        const { shown, busy, curatedBusy, curatedStatus: run } = this.state;
+        const row = this.curatedSelected();
+        if (!this.canReadCurated() || !shown || busy || curatedBusy || !run || run.running || !row)
+            return;
+        this.patch({ curatedReference: caseOutcomes(run, row) });
+    }
+    clearCuratedReference() {
+        this.patch({ curatedReference: null });
     }
     curatedSelectCase(id: string) {
         if (

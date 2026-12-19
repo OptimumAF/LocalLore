@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { EvaluationController } from "./evaluation-controller";
+import { caseOutcomes, type EvaluationController } from "./evaluation-controller";
 import type { EvaluationCheck, EvaluationTurn } from "./evaluation-model";
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
@@ -56,6 +56,66 @@ function turnOutcome(turn: EvaluationTurn, native: boolean, failure?: string): s
     return "Turn accepted. Narration source was not recorded.";
 }
 
+type Outcomes = ReturnType<typeof caseOutcomes>;
+type Result = Outcomes["turns"][number];
+function compareCell(result?: Result) {
+    return result
+        ? `${result.phase} · r${result.revision}${result.fallback ? " · fallback" : ""}`
+        : "No recorded turn";
+}
+
+function CaseComparison({ kept, current }: { kept: Outcomes; current: Outcomes }) {
+    const before = new Map(kept.turns.map((t) => [t.id, t]));
+    const after = new Map(current.turns.map((t) => [t.id, t]));
+    if (before.size !== kept.turns.length || after.size !== current.turns.length)
+        return <p>Repeated turn IDs prevent a reliable comparison.</p>;
+    return (
+        <>
+            <p>
+                {current.binding !== kept.binding || current.lane !== kept.lane
+                    ? "Run bindings or lanes differ. Compare recorded outcomes only."
+                    : "Run bindings match. The model may still respond differently."}{" "}
+                Inspection below uses the open run.
+            </p>
+            <table>
+                <caption>{current.id} · recorded outcomes by turn ID</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Turn</th>
+                        {[kept, current].map((row) => (
+                            <th scope="col" key={row.run}>
+                                {row === kept ? "Reference" : "Open run"} · {row.lane}
+                                <small>{row.status} · {row.failed} of {row.checks} checks failed</small>
+                            </th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>
+                    {[...new Set([...before.keys(), ...after.keys()])].map((id) => {
+                        const left = before.get(id), right = after.get(id);
+                        return (
+                            <tr key={id}>
+                                <th scope="row">{id}</th>
+                                <td>{compareCell(left)}</td>
+                                <td>
+                                    {compareCell(right)}
+                                    {left && right && (
+                                        <small>
+                                            {left.hash === right.hash
+                                                ? "State fingerprint matches"
+                                                : "State fingerprint differs"}
+                                        </small>
+                                    )}
+                                </td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </>
+    );
+}
+
 export function EvaluationEvidencePanel({
     controller: c,
     context,
@@ -68,6 +128,7 @@ export function EvaluationEvidencePanel({
         snapshot = status?.snapshot,
         report = snapshot?.report,
         selected = c.curatedSelected(),
+        kept = s.curatedReference,
         turn = selected?.turns.find((entry) => entry.id === s.curatedTurn);
     const [lane, setLane] = useState<"scripted" | "native">("scripted"),
         [consent, setConsent] = useState(false);
@@ -135,6 +196,18 @@ export function EvaluationEvidencePanel({
             <button disabled={busy} onClick={() => void c.curatedShow()}>
                 Open curated run library
             </button>
+            {kept && (
+                <div>
+                    <p>
+                        Comparing with {kept.id} · {kept.lane} · run {kept.run}.
+                        This reference clears when you close results or change context.
+                    </p>
+                    <button onClick={() => c.clearCuratedReference()}>Clear comparison</button>
+                    {report && !report.cases.some((row) => row.id === kept.id) && (
+                        <p>The open run has no checkpoint for this story.</p>
+                    )}
+                </div>
+            )}
             {s.curatedCatalog && (
                 <>
                     <label>
@@ -386,6 +459,21 @@ export function EvaluationEvidencePanel({
                     {selected && (
                         <>
                             <h4>{selected.id}</h4>
+                            {!kept ? (
+                                <button disabled={busy} onClick={() => c.keepCuratedReference()}>
+                                    Keep this story for comparison
+                                </button>
+                            ) : selected.id !== kept.id ? (
+                                report.cases.some((row) => row.id === kept.id) && (
+                                    <button disabled={busy} onClick={() => c.curatedSelectCase(kept.id)}>
+                                        Return to {kept.id}
+                                    </button>
+                                )
+                            ) : status && status.run_id !== kept.run ? (
+                                <CaseComparison kept={kept} current={caseOutcomes(status, selected)} />
+                            ) : (
+                                <p>Open another retained run or rerun this story to compare it.</p>
+                            )}
                             {attention.length > 0 && <ul>{attention.map(renderCheck)}</ul>}
                             {passed.length > 0 && (
                                 <details key={JSON.stringify([status?.run_id, selected.id])}>

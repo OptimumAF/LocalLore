@@ -457,6 +457,16 @@ const cu = new EvaluationController(async (name, args) => {
         assert.equal(args.query.clientId, originalClient);
         return { ...curatedStatus, client_id: originalClient };
     }
+    if (args.action === "open" && args.query.runId === token) {
+        const second = structuredClone(curatedStatus);
+        second.run_id = token;
+        second.snapshot.report.cases.unshift({
+            ...second.snapshot.report.cases[0],
+            id: "mock-case-1",
+        });
+        second.completed_cases = second.snapshot.checkpointed_stories = 2;
+        return second;
+    }
     if (args.action === "evidence") {
         if (heldEvidence) return await heldEvidence;
         return badEvidence ?? evidence;
@@ -490,6 +500,17 @@ assert(!curatedMarkup.includes("<img"));
 assert(curatedMarkup.includes("not retained"));
 assert(curatedMarkup.includes("0 passed · 1 failed · 0 unsupported"));
 assert(curatedMarkup.includes("First canonical failure · spent-potion"));
+cu.keepCuratedReference();
+assert.equal(cu.get().curatedReference.id, "spent-potion");
+assert(!JSON.stringify(cu.get().curatedReference).includes(roleText));
+await cu.curatedOpen(token);
+assert.equal(cu.get().curatedStatus.run_id, token);
+assert.equal(cu.get().curatedReference.run, id);
+assert.equal(cu.get().curatedCase, "spent-potion");
+assert.equal(cu.get().curatedEvidence, null);
+assert.equal(cu.get().curatedTurn, null);
+await cu.curatedOpen(id);
+cu.curatedSelectTurn("gift-0");
 for (const mutate of [
     (v) => (v.evidence.binding_sha256 = "d".repeat(64)),
     (v) => (v.run_id = token),
@@ -516,6 +537,7 @@ releaseRetirement();
 assert.equal(retiredSnapshots.length, 1);
 assert.equal(retiredSnapshots[0].shown, false);
 assert.equal(retiredSnapshots[0].curatedStatus, null);
+assert.equal(retiredSnapshots[0].curatedReference, null);
 assert.equal(retiredSnapshots[0].curatedEvidence, null);
 releaseEvidence(evidence);
 await oldEvidence;

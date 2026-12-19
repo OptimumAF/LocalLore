@@ -1765,11 +1765,20 @@ pub(super) fn possible_gesture(
 /// An explicit hypothetical cannot supply a role, consent, or a performed clause.
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
-    text.ends_with('?')
-        && !text
-            .trim_end_matches('?')
-            .contains(['.', '?', '!', ';', '\n'])
-        && [
+    let Some(body) = text.strip_suffix('?') else { return false; };
+    if body.contains(['.', '!', ';', '\n']) { return false; }
+    if let Some((_, consequence)) = body.trim_end_matches('?').split_once('?') {
+        // Two questions can form one conditional. Keep invitations and
+        // unrelated interruptions out of a purely speculative turn.
+        let mut words = consequence.split_whitespace();
+        if consequence.contains('?')
+            || !matches!(words.next(), Some("would" | "could" | "might"))
+            || matches!(words.next(), None | Some("you" | "we" | "i"))
+        {
+            return false;
+        }
+    }
+    [
             "what would happen if ",
             "what could happen if ",
             "what happens if ",
@@ -1816,7 +1825,11 @@ pub(super) fn answer_hypothetical(
             })
         })
         .collect::<Vec<_>>();
-    let consultation = if let Some(who) = delegated {
+    let pair = lower.split_once('?').filter(|(_, tail)| !tail.trim().is_empty());
+    let consultation = if pair.is_some() {
+        // A question about a specific consequence needs its own reply.
+        None
+    } else if let Some(who) = delegated {
         Some([
             format!("We could give {who} a choice and try their version once before we commit."),
             format!(
@@ -1934,12 +1947,14 @@ pub(super) fn answer_hypothetical(
     // The speaker and all listeners must share this context. Earlier ideas
     // are alternatives, not evidence that any of them were carried out.
     let exchange = scene.recent.iter().rev().take(2).collect::<Vec<_>>();
-    let revised = (!exchange.is_empty() && trip.is_empty()).then(|| {
+    let revised = if let Some((idea, consequence)) = pair {
+        Some(format!("Speak as {} in {}. {}. An idea under discussion: {}. Answer this follow-up directly: {}? Explain whether the idea could have that effect, and why. No rule or special permission has been established. No one has acted. Give one short spoken sentence.", scene.speaker,scene.here,scene.disposition,json!(idea),consequence.trim()))
+    } else { (!exchange.is_empty() && trip.is_empty()).then(|| {
         format!(
             "You are {}. {} In your last exchange (most recent first): {}. The visitor now asks {}. What difference would this new idea make? Give one practical consequence, reason or reservation. No one has acted. Speak directly in one short sentence, without repeating the question.",
             scene.speaker, scene.disposition, json!(exchange), json!(draft),
         )
-    });
+    }) };
     let situated = || format!(
         "You are {}, at {}. {}\nWhat you can see: {}. {trip}\nThe visitor asks about an action that hasn't happened: {}. Give one practical possibility or limitation in character. Answer using could, might, or would. Do not assign work, agree to a task, or say that anyone did it. Answer in one brief sentence.",
         scene.speaker, scene.here, scene.disposition, json!(scene.evidence), json!(draft),

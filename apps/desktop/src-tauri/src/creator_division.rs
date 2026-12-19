@@ -446,6 +446,31 @@ fn terms(
     Some((helper.into(), player.into(), recipient))
 }
 
+fn surroundings(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let words = named_parties::tokens(draft);
+    if !scene.perception_limits.is_empty()
+        || !words.iter().any(|w| matches!(w.as_str(), "see" | "visible" | "view" | "around" | "surroundings"))
+        || words.len() > 10
+    {
+        return None;
+    }
+    let question = ask_model(
+        format!("Question: {}. Classify view only for a broad request to describe the immediate surroundings. Select specific for questions about a particular object, person or an action.", json!(draft)),
+        "subject", &["view", "specific"], 14, generate,
+    )?;
+    if question != "view" { return None; }
+    let place = scene.current_place.as_deref().unwrap_or(&scene.here);
+    let prompt = format!("Speak as {}. Place: {}. Your own role: {}. Your visitor asks {}. What is close enough to see? Mention a nearby detail from the place or your role. Only say what is visible to you now. No decisions or other people's actions. One short spoken sentence.", scene.speaker, place, scene.own_persona, json!(draft));
+    utter(prompt, generate).filter(|line| {
+        !scene.assigns_self_as_other(line)
+            && (shares_subject(line, place) || (!scene.own_persona.is_empty() && shares_subject(line, &scene.own_persona)))
+    })
+}
+
 /// Direct the next beat from receipts, keeping the player's half and
 /// the accepted recipient's half independent and separately witnessed.
 pub(super) fn follow_through(
@@ -467,6 +492,16 @@ pub(super) fn follow_through(
             "intent", &["options", "floor", "information"], 16, &mut generate,
         );
         if relation.as_deref() == Some("information") && !responding_to_offer(scene, draft) {
+            // A broad question about this place can be answered without
+            // exposing the private exchange that led to the invitation.
+            if let Some(line) = surroundings(scene, draft, &mut generate) {
+                let label = "Ask about the surroundings";
+                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+                let text = format!("Open scene: {wire}");
+                if check(&text, label, "Scene conversation", None) {
+                    return Some((text, label));
+                }
+            }
             // Scope only this prediction. A short invitation with no strong
             // subject words otherwise matches *every* later question. Leave
             // the witnessed request open in the campaign for a return to it.
@@ -476,7 +511,7 @@ pub(super) fn follow_through(
         }
         if relation.as_deref() == Some("options") {
             for instruction in ["Pick one option and say why.", "Name the option you like best in your own words."] {
-                let prompt = format!("You are {} at {}. Your concerns: {}. You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. {instruction} You can disagree. No promises, past actions or stage directions.", scene.speaker, scene.here, scene.disposition, json!(role.answer), json!(draft));
+                let prompt = format!("You are {} at {}. Your concerns: {}. You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. {instruction} You can disagree. No promises, past actions or stage directions.", scene.speaker, scene.here, scene.own_persona, json!(role.answer), json!(draft));
                 let Some(line) = utter(prompt, &mut generate) else { continue; };
                 if !shares_subject(&line, draft) || scene.assigns_self_as_other(&line)
                     || !Engine::nonbinding_answer(&line, &role.answer)

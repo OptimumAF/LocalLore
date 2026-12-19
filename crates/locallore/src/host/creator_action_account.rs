@@ -33,6 +33,7 @@ pub(super) struct ActionQuestion {
     anchors: Vec<String>,
     asks_means: bool,
     asks_material: bool,
+    asks_result: bool,
 }
 
 impl ActionQuestion {
@@ -61,6 +62,7 @@ impl ActionQuestion {
         let mut asks_means = false;
         let mut asks_material = false;
         let mut immediate = false;
+        let mut asks_result = false;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -82,6 +84,16 @@ impl ActionQuestion {
             ["what", "did", "i", "use", "to", _, object @ ..] => {
                 asks_means = true;
                 object.to_vec()
+            }
+            // A question about means can name the effect rather than the
+            // player's gesture. Use its subject to locate their account.
+            // Neither the effect nor the suggested verb is evidence.
+            ["how", "did", "i", verb, tail @ ..]
+                if matches!(tail.first(), Some(&("the" | "my" | "that" | "this" | "a" | "an"))) =>
+            {
+                asks_result = matches!(*verb, "make" | "get");
+                action = Some((*verb).to_owned());
+                tail.to_vec()
             }
             ["where", "did", "i", verb, tail @ ..]
             | ["what", "did", "i", verb, tail @ ..]
@@ -121,7 +133,7 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material })
+        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material, asks_result })
     }
 
     pub(super) fn immediate(&self) -> bool {
@@ -190,6 +202,19 @@ impl ActionQuestion {
         let Some(at) = terms.iter().position(|word| word == relation) else { return false; };
         at >= 3 && !terms[..at].iter().any(|w| matches!(w.as_str(), "to" | "from" | "and"))
             && terms[at + 1..].iter().any(|w| noun_key(w) == noun_key(target))
+    }
+
+    // Only use the alternate reading for a causative question with a
+    // subject and predicate. A compound noun can still match the direct
+    // verb and full object instead. No proposed consequence is recorded.
+    fn result_clause(&self, terms: &[String]) -> bool {
+        let [subject @ .., _] = self.anchors.as_slice() else { return false; };
+        self.asks_result && !subject.is_empty() && terms.iter().enumerate().any(|(at, word)| {
+            at >= 3 && matches!(word.as_str(), "until" | "so")
+                && terms[at + 1..].windows(subject.len() + 1).any(|span| {
+                    subject.iter().zip(span).all(|(a, w)| noun_key(w) == noun_key(a))
+                })
+        })
     }
 
     fn material_relation(&self, terms: &[String]) -> bool {
@@ -268,12 +293,11 @@ impl ActionQuestion {
                     })
                     // A purpose or an attempt ("I try to ...") is not
                     // the action itself. Keep coordinated player actions.
-                    && self.action.as_ref().is_none_or(|v| {
+                    && (self.result_clause(&terms) || self.matches_subject(clause) && self.action.as_ref().is_none_or(|v| {
                         related(v, verb) || self.same_placement(&terms) || terms.windows(2).any(|pair| {
                             pair[0] == "and" && related(v, &pair[1])
                         })
-                    })
-                    && self.matches_subject(clause)
+                    }))
                     && (!self.asks_material || self.material_relation(&terms))
                     && (!self.asks_means || clause.rsplit_once(" to ").is_some_and(|(act, purpose)| {
                         words(act).count() >= 4 && self.matches_subject(purpose)

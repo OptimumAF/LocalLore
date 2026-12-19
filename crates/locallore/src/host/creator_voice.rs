@@ -897,6 +897,10 @@ impl CreatorVoiceContext {
         })
     }
 
+    pub fn shared_audience(&self) -> bool {
+        self.character.shared_audience
+    }
+
     pub fn missing_action_subject(&self) -> Option<String> {
         if !self.character.action_question || self.character.relevant_result.is_some()
             || self.observation_gap.is_none() {
@@ -928,7 +932,11 @@ impl CreatorVoiceContext {
                 "i'm not sure",
             ]
             .iter()
-            .any(|start| line.starts_with(start));
+            .any(|start| line.starts_with(start))
+                || self.character.action_question && self.shared_audience()
+                    && line.strip_prefix("i ").and_then(|s| s.split_once(' '))
+                        .is_some_and(|(modal, rest)| matches!(modal, "can't" | "cannot" | "couldn't")
+                            && (rest.starts_with("answer ") || rest.starts_with("speak ")));
             // A statement of uncertainty cannot supply a positive identification
             // or number in the second half of the sentence.
             let common = "i me my we our you your here there from have has had don t do not haven can cannot couldn could say tell know yet enough information evidence seen checked personally counted count headcount number who how many anyone someone people that whether what if the a an of is are to at this hear heard waiting right now sure m s for about outside over been exactly";
@@ -941,6 +949,7 @@ impl CreatorVoiceContext {
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
+                            || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")
                             || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))
                 });
@@ -1608,6 +1617,8 @@ struct SharedCharacterContext {
     relevant_result: Option<WitnessedResult>,
     #[serde(skip)]
     action_question: bool,
+    #[serde(skip)]
+    shared_audience: bool,
     #[serde(skip)]
     personal_history: Option<PersonalHistory>,
 }
@@ -3592,6 +3603,7 @@ fn shared_character_context(
         witnessed_work,
         relevant_result,
         action_question: action_question.is_some(),
+        shared_audience: !other_listeners.is_empty(),
         personal_history,
     })
 }

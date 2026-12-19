@@ -571,7 +571,30 @@ impl Definition {
     }
 }
 
-pub(crate) fn encode(definition: Definition) -> Result<Vec<u8>, String> {
+// Early illustrated editions stored their full-resolution cover in the
+// scene list, including in local campaigns. Use a reviewed Studio-scale
+// copy for these exact images, even when exporting without a renderer.
+// Never trust a title name, local identifier or claim of bundled origin.
+fn portable_scene_art(definition: &mut Definition) {
+    if definition.scene_images.len() > MAX_SCENE_IMAGES {
+        return;
+    }
+    for image in &mut definition.scene_images {
+        if image.src.len() > MAX_PORTRAIT_BYTES || check_portrait(&image.src).is_ok() {
+            continue;
+        }
+        let digest = locallore::inspection::sha256(image.src.as_bytes());
+        let copies: std::collections::BTreeMap<&str, &str> = serde_json::from_str(
+            include_str!("../../../../content/stories/portable-artwork.json"),
+        ).expect("reviewed scene artwork");
+        if let Some(copy) = copies.get(digest.as_str()) {
+            image.src = copy.to_string();
+        }
+    }
+}
+
+pub(crate) fn encode(mut definition: Definition) -> Result<Vec<u8>, String> {
+    portable_scene_art(&mut definition);
     definition.validate()?;
     let mut bytes = serde_json::to_vec_pretty(&TitleFile {
         format: FORMAT.into(),
@@ -605,7 +628,7 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
     ) {
         return Err("UnsupportedTitleVersion".into());
     }
-    let file: TitleFile = serde_json::from_slice(bytes).map_err(|error| {
+    let mut file: TitleFile = serde_json::from_slice(bytes).map_err(|error| {
         let message = error.to_string();
         for (prefix, explanation) in [
             ("missing field `", "Missing required field"),
@@ -619,6 +642,7 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
         }
         format!("TitleField: Check the title schema near line {}, column {} for an unknown, missing or incorrectly typed field.", error.line(), error.column())
     })?;
+    portable_scene_art(&mut file.definition);
     file.definition.validate()?;
     if file.version != file.definition.file_version() {
         return Err("TitleField: version 1 requires no publication metadata, version 2 requires publication without a public creator ID, version 3 requires publication.creatorId, and version 4 requires endingLinks.".into());

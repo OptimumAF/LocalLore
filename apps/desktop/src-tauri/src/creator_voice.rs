@@ -269,7 +269,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let request = Generation {
                     role: Role::Narrator, max_tokens: 75,
                     schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
-                    prompt: format!("Speak as {}. {} The visitor asks {} about the gesture. You missed it. Only {} saw it and told you about it. Answer the visitor directly in one short line. Say you didn't see it and credit {} by name. No embellishments. Return text.",
+                    prompt: format!("Speak as {}. {} The visitor asks {} about the gesture. You missed it. {} saw it and told you about it. Answer the visitor directly in one short line. Say you didn't see it and credit {} by name. No embellishments. Return text.",
                         context.speaker(), context.speaking_style(), json!(context.player_words()), observer, observer),
                 };
                 let raw = match attempt.generate(request) {

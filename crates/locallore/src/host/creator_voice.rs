@@ -2742,7 +2742,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     .and_then(|t| t.evidence.strip_prefix("I saw that ")?.strip_suffix('.'))
                     .map(str::to_owned);
                 if effects.gameplay.iter().any(|g| g.title == "Listener recalls the account" && g.agreement == Some(source)) {
-                    indirect_observer = engine.indirect_observer(speaker, &audience, source);
+                    indirect_observer = engine.indirect_observer(speaker, audience, source);
                 }
                 witnessed_motion = Some((source, reply.text.clone()));
             }
@@ -2994,7 +2994,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         && accepted_outcomes.is_empty() {
         observation_gap = Some("I can’t tell what you did from what I heard.".into());
     }
-    let trial_words = learned_skill.is_some() || trial_setup.is_some();
+    let use_original = learned_skill.is_some() || trial_setup.is_some() || indirect_observer.is_some();
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),
         field_method: proposed_study,
@@ -3033,7 +3033,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                 .request()
                 .intent
                 .original_input()
-                .filter(|_| trial_words)
+                .filter(|_| use_original)
                 .unwrap_or(text),
             900,
         ),

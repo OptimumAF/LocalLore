@@ -54,9 +54,8 @@ impl Engine {
             && terms.iter().any(|w| w == "you")
             && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "there"))
             && terms.iter().any(|w| matches!(w.as_str(), "see" | "saw" | "witness" | "present" | "there" | "firsthand"))
-            && terms.iter().all(|w| matches!(w.as_str(), "did" | "you" | "see" | "it" | "that" | "yourself"
-                | "in" | "person" | "firsthand" | "actually" | "really" | "witness" | "there"
-                | "were" | "when" | "happened" | "to" | "present" | "personally" | "saw" | "so"))
+            && terms.len() <= 11
+            && !terms.iter().any(|w| matches!(w.as_str(), "and" | "or" | "if" | "my" | "the" | "a" | "your"))
         {
             let previous = self.receipts().last()?.events().iter().find_map(|e| match e.outcome() {
                 Effect::CreatorDialogue(effect) if e.witnesses().contains(speaker)

@@ -23,6 +23,9 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
     private var pending: Job? = null
     private var disposed = false
     private var pageBoundary: Pair<StoryRecordQuery, Pair<Int, Long>>? = null
+    // Only cursors from accepted pages. The first page has a null cursor.
+    // Always re-read through the same lens instead of retaining visible rows.
+    private val previousPages = ArrayDeque<String?>()
 
     private fun publish(value: StoryRecordState) {
         mutable.value = value
@@ -73,11 +76,16 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
     }
     fun next() {
         val current = mutable.value
-        val context = current.context ?: return
-        if (!disposed && !current.loading && current.nextCursor != null)
-            load(StoryRecordQuery(context, current.section, current.search, current.nextCursor,
-                promiseFilter = current.promiseFilter, relationshipTarget = current.relationshipTarget,
-                knowledgeFilter = current.knowledgeFilter))
+        val query = pageBoundary?.first ?: return
+        if (disposed || current.loading || current.eventDetail != null || current.nextCursor == null) return
+        previousPages.addLast(current.cursor)
+        load(query.copy(cursor = current.nextCursor), paging = true)
+    }
+    fun previous() {
+        val current = mutable.value
+        val query = pageBoundary?.first ?: return
+        if (disposed || current.loading || current.eventDetail != null || previousPages.isEmpty()) return
+        load(query.copy(cursor = previousPages.removeLast()), paging = true)
     }
     fun first() {
         val current = mutable.value
@@ -91,7 +99,7 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
         val context = current.context ?: return
         if (!disposed && !current.loading) load(StoryRecordQuery(context, current.section, current.search, current.cursor,
             promiseFilter = current.promiseFilter, relationshipTarget = current.relationshipTarget,
-            knowledgeFilter = current.knowledgeFilter))
+            knowledgeFilter = current.knowledgeFilter), paging = true)
     }
     fun openEvent(sequence: Long) {
         val current = mutable.value
@@ -166,9 +174,12 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
         pending = null
         publish(mutable.value.copy(eventDetail = null))
     }
-    private fun load(query: StoryRecordQuery) {
+    private fun load(query: StoryRecordQuery, paging: Boolean = false) {
         val identity = query.copy(cursor = null)
-        if (query.cursor == null || pageBoundary?.first != identity) pageBoundary = null
+        if (!paging || pageBoundary?.first != identity) {
+            previousPages.clear()
+            pageBoundary = null
+        }
         val boundary = pageBoundary?.second
         val ticket = ++generation
         pending?.cancel()
@@ -192,6 +203,7 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
                 page.entries.forEach { validateEntry(it, query, page.storyTime) }
                 if (boundary != null) check(page.total == boundary.first && page.storyTime == boundary.second)
                 check(page.nextCursor == null || (page.nextCursor != query.cursor && page.entries.isNotEmpty() &&
+                    previousPages.size + 1 < page.total && page.nextCursor !in previousPages &&
                     page.nextCursor.toByteArray(Charsets.UTF_8).size in 1..128))
                 pageBoundary = identity to (page.total to page.storyTime)
                 publish(mutable.value.copy(loading = false, storyTime = page.storyTime, total = page.total,
@@ -237,6 +249,7 @@ internal class StoryRecordController(private val reader: StoryRecordReader, priv
         generation++
         pending?.cancel()
         pending = null
+        previousPages.clear()
         pageBoundary = null
         publish(StoryRecordState())
     }

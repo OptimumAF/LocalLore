@@ -73,6 +73,7 @@ fun StoryRecordDialog(
     onFocusRelationship: (StoryRecordEntry) -> Unit = {},
     onAllRelationships: () -> Unit = {},
     onKnowledgeFilter: (StoryRecordKnowledgeFilter) -> Unit = {},
+    onPrevious: (() -> Unit)? = null,
 ) {
     if (!state.visible) return
     val actionKey = RecordActionKey(state)
@@ -334,6 +335,14 @@ fun StoryRecordDialog(
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     .testTag("story-record-first"),
                             ) { Text("First page") }
+                            if (onPrevious != null && state.cursor != null) {
+                                OutlinedButton(
+                                    onClick = { act { onPrevious() } },
+                                    enabled = canQuery,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        .testTag("story-record-previous"),
+                                ) { Text("Previous page") }
+                            }
                             OutlinedButton(
                                 onClick = { act { onNext() } },
                                 enabled = canQuery && state.problem == null && state.nextCursor != null,

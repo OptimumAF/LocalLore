@@ -311,10 +311,31 @@ type Offer = {
     opening: string;
 };
 
-async function earnedEnding(branch: TimelineBranch): Promise<string | null> {
+async function earnedEnding(campaign: SourceCampaign): Promise<string | null> {
+    // A source can be removed or revised while the suggestion is on screen.
+    // Check its edition as well as the saved branch head on both clicks.
+    const { title, branch, links } = campaign;
+    const current = creatorLibrary.get().titles.find(
+        (row) =>
+            !row.rehearsalFor &&
+            row.id === title.id &&
+            row.scope.story === branch.scope.story &&
+            row.scope.branch === title.scope.branch,
+    );
+    if (!current) throw Error("EpisodeUnavailable");
+    const key = await portableEditionKey(current);
+    if (
+        !links.some(
+            (link) =>
+                link.sourceEditionKey === key && sourceMatches(current, link),
+        )
+    )
+        throw Error("EditionChanged");
     const ending = await window.__TAURI__.core.invoke("episode_ending", {
         head: { scope: branch.scope, revision: branch.revision },
     });
+    if (!creatorLibrary.get().titles.includes(current))
+        throw Error("EditionChanged");
     if (
         ending !== null &&
         (typeof ending !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(ending))
@@ -368,31 +389,42 @@ export function EarlierCampaignOpening({
                 );
             const found: SourceCampaign[] = [];
             let compatible = false;
+            let unreadable = false;
             for (const source of installed) {
-                const digest = await portableEditionKey(source).catch(
-                    () => undefined,
-                );
-                const matches = links.filter(
-                    (link) =>
-                        sourceMatches(source, link) &&
-                        link.sourceEditionKey === digest,
-                );
-                if (!matches.length) continue;
-                compatible = true;
-                const branches = await readCreatorSessions(source);
-                for (const branch of branches) {
-                    if (branch.revision > 0)
-                        found.push({ title: source, branch, links: matches });
+                try {
+                    const digest = await portableEditionKey(source);
+                    const matches = links.filter(
+                        (link) =>
+                            sourceMatches(source, link) &&
+                            link.sourceEditionKey === digest,
+                    );
+                    if (!matches.length) continue;
+                    compatible = true;
+                    const branches = await readCreatorSessions(source);
+                    for (const branch of branches) {
+                        if (branch.revision > 0)
+                            found.push({
+                                title: source,
+                                branch,
+                                links: matches,
+                            });
+                    }
+                } catch {
+                    unreadable = true;
                 }
             }
             setCampaigns(found);
-            setMessage(
-                found.length
-                    ? ""
-                    : compatible
-                      ? "There are no played campaigns in a linked edition."
-                      : "A compatible source edition is not installed. You can still choose any opening.",
-            );
+            if (unreadable) {
+                setMessage(
+                    "Some earlier campaigns could not be checked. Refresh to try again or choose any opening.",
+                );
+            } else if (!found.length) {
+                setMessage(
+                    compatible
+                        ? "There are no played campaigns in a linked edition."
+                        : "A compatible source edition is not installed. Import the earlier adventure or choose any opening.",
+                );
+            }
         } catch {
             setCampaigns([]);
             setMessage(
@@ -412,7 +444,7 @@ export function EarlierCampaignOpening({
         if (!campaign) return;
         setBusy(true);
         try {
-            const endingId = await earnedEnding(campaign.branch);
+            const endingId = await earnedEnding(campaign);
             const ending = campaign.title.creator_rules?.endings.find(
                 (row) => row.id === endingId,
             );
@@ -449,17 +481,14 @@ export function EarlierCampaignOpening({
     async function apply(confirmed: Offer) {
         setBusy(true);
         try {
-            if (
-                (await earnedEnding(confirmed.campaign.branch)) !==
-                confirmed.endingId
-            )
+            if ((await earnedEnding(confirmed.campaign)) !== confirmed.endingId)
                 throw Error("EpisodeChanged");
             onApply(confirmed.openingId);
             setMessage("Opening selected. You can change it before you start.");
         } catch {
             setOffer(undefined);
             setMessage(
-                "That campaign changed. Refresh the campaign list to try again.",
+                "That campaign or edition changed or could not be read. Refresh earlier campaigns to try again.",
             );
         } finally {
             setBusy(false);

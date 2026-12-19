@@ -571,6 +571,23 @@ pub(super) fn follow_through(
         }
     }
     let role = scene.division.as_ref()?;
+    // A helper can look around during a job without taking the question
+    // as a cue. Keep the pending roles out of the observation prompt.
+    let observation = |generate: &mut _| {
+        if let Some(line) = surroundings(scene, draft, generate) {
+            let label = "Ask about the surroundings";
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+            let text = format!("Open scene: {wire}");
+            return Some((text, label));
+        }
+        None
+    };
+    if role.helper == scene.speaker && role.step == "accept"
+        && draft.trim().ends_with('?')
+        && !draft.trim().trim_end_matches('?').contains(['?', '.', ';', '!', '\n'])
+    {
+        if let Some(answer) = observation(&mut generate).filter(|(text, label)| check(text, label, "Scene conversation", None)) { return Some(answer); }
+    }
     // An alternative offered to the person who actually heard the invitation
     // continues this exchange. Generic preference Q&A would lose its source.
     if scene.carried_job && role.recipient_here
@@ -585,14 +602,7 @@ pub(super) fn follow_through(
         if relation.as_deref() == Some("information") && !responding_to_offer(scene, draft) {
             // A broad question about this place can be answered without
             // exposing the private exchange that led to the invitation.
-            if let Some(line) = surroundings(scene, draft, &mut generate) {
-                let label = "Ask about the surroundings";
-                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
-                let text = format!("Open scene: {wire}");
-                if check(&text, label, "Scene conversation", None) {
-                    return Some((text, label));
-                }
-            }
+            if let Some(answer) = observation(&mut generate).filter(|(text, label)| check(text, label, "Scene conversation", None)) { return Some(answer); }
             // Scope only this prediction. A short invitation with no strong
             // subject words otherwise matches *every* later question. Leave
             // the witnessed request open in the campaign for a return to it.

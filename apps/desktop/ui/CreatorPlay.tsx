@@ -634,7 +634,9 @@ function CharacterDetails({
         ({ text }) => text === actor.confidence,
     );
     const dialogue = exchanges.filter(
-        (exchange) => exchange.creator?.input_kind !== "action",
+        (exchange) =>
+            exchange.listenerIds?.includes(actor.id) &&
+            exchange.creator?.input_kind !== "action",
     );
     // Receiving an account does not make the listener its original observer.
     const nameOf = (id: string) =>
@@ -645,7 +647,9 @@ function CharacterDetails({
         const people = report.listeners.map(nameOf).filter(Boolean);
         return people.length ? "Shared with " + people.join(", ") : "Firsthand account";
     };
-    const records = exchanges.flatMap(({ id, originalScope, creator }) =>
+    const records = (history?.exchanges ?? []).slice().reverse().filter(
+        (exchange) => !exchange.arrival,
+    ).flatMap(({ id, originalScope, creator, actor: addressed, listenerIds }) =>
         (creator?.gameplay ?? [])
             .filter(
                 ({ kind }) =>
@@ -655,6 +659,11 @@ function CharacterDetails({
                     kind === "applied" ||
                     kind === "shared",
             )
+            // An exchange may include a wider audience than the account itself.
+            // Explicit testimony supersedes the exchange's participant list.
+            .filter(({ testimony }) => testimony
+                ? testimony.observer === actor.id || testimony.listeners.includes(actor.id)
+                : addressed.id === actor.id || listenerIds?.includes(actor.id))
             .map(({ kind, title, detail, source, testimony }, index) => ({
                 key: `${id}-${source}-${index}`,
                 shared: kind === "shared",
@@ -749,14 +758,17 @@ function CharacterDetails({
                     <ul className="sheet-records">
                         {dialogue.map((exchange) => {
                             const text = playerWords(exchange);
+                            const participation = exchange.actor.id === actor.id
+                                ? `You addressed ${actor.name}`
+                                : `Heard your exchange with ${exchange.actor.name}`;
                             return (
                                 <li key={exchange.id}>
-                                    <span>{text}</span>
+                                    <span><strong>{participation}</strong><br />{text}</span>
                                     <CreatorSource
                                         history={history}
                                         source={exchange.after}
                                         originalScope={exchange.originalScope}
-                                        context={`Witnessed player dialogue. ${text}`}
+                                        context={`${participation}. ${text}`}
                                         onOpen={onOpenExchange}
                                     />
                                 </li>

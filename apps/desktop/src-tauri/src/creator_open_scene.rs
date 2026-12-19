@@ -1830,6 +1830,7 @@ pub(super) fn recommend(
     let mut terms = question.split_whitespace();
     if !terms.next()?.eq_ignore_ascii_case("who")
         || !matches!(terms.next()?.to_ascii_lowercase().as_str(), "should" | "could" | "would")
+        || terms.next().is_none_or(|w| w.eq_ignore_ascii_case("have"))
         || scene.own_persona.is_empty()
     {
         return None;
@@ -1859,7 +1860,12 @@ pub(super) fn recommend(
     };
     // Keep the question on a retry. A physical description alone
     // cannot answer a request for a recommendation.
-    suggest(ask("Pick one of us two. Be brief.")).or_else(|| {
+    let words = named_parties::tokens(question);
+    let direct = scene.co_listeners.is_empty() && !scene.present_helpers.iter().any(|name| {
+        name.split_whitespace().next().is_some_and(|first|
+            words.iter().any(|w| w.eq_ignore_ascii_case(first)))
+    });
+    direct.then(|| suggest(ask("Pick one of us two. Be brief."))).flatten().or_else(|| {
         suggest(ask(&format!("Suggest {choices}. Tell me why, in eight words.")))
     })
 }

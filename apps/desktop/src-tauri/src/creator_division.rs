@@ -126,7 +126,7 @@ fn confirm_own_task(
 
 fn exact<'a>(draft: &'a str, span: &str) -> Option<&'a str> {
     let span = span.trim().trim_matches(['.', '?', '!', ',', ';', ' ']);
-    if span.split_whitespace().count() < 2 {
+    if span.split_whitespace().count() < 2 && !Engine::short_helper_role(draft, span) {
         return None;
     }
     let at = draft
@@ -530,6 +530,17 @@ fn surroundings(
         || !words.iter().any(|w| matches!(w.as_str(), "see" | "visible" | "view" | "around" | "surroundings"))
         || words.len() > 10
     {
+        return None;
+    }
+    // A past action is not part of a room description. Only use a
+    // movement that everyone in the conversation actually witnessed.
+    if words.windows(2).any(|w| w == ["see", "me"]) {
+        let direct = words.iter().filter(|w| w.as_str() != "actually")
+            .map(String::as_str).eq(["what", "did", "you", "see", "me", "do"]);
+        if direct {
+            let (_, motion) = scene.shared_demonstrations.first()?;
+            return super::free_voice::firsthand(&scene.speaker, draft, motion, generate);
+        }
         return None;
     }
     let question = ask_model(

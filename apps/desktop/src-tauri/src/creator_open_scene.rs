@@ -1923,30 +1923,9 @@ pub(super) fn assess_attempt(
             return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
     }
-    // A described attempt does not establish an auditory measurement.
-    // Do not feed the proposed count to the model as an observed result.
-    let query = named_parties::tokens(question);
-    if query.iter().any(|w| w == "hear")
-        && query.iter().any(|w| w == "you")
-        && query.iter().any(|w| w == "many" || w == "count")
-    {
-        let prompt = format!("A friend describes an attempt: {attempt}. Explain why you can't confirm how many you heard. One concise sentence in first person.");
-        let repair = "You have no verified count. Say why you can't confirm how many you heard. One concise sentence in first person.";
-        for task in [prompt, repair.to_owned()] {
-            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, task, &mut generate)
-                .filter(|s| {
-                    let lower = s.to_lowercase().replace('’', "'");
-                    lower.starts_with("i ") && (lower.contains("can't") || lower.contains("cannot"))
-                        && !lower.contains(" but ") && !lower.contains("you heard")
-                        && !lower.contains("i heard ") && s.matches('.').count() == 1
-                        && scene.unsupported_object(draft, s).is_none()
-                })
-            {
-                let wire = json!({"act":Act::Respond,"original":draft,"line":line});
-                return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
-            }
-        }
-        return None;
+    if let Some(line) = super::spoken_question::unverified_count(scene, draft, question, &mut generate) {
+        let wire = json!({"act":Act::Respond,"original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
     }
     let stance = if tentative {
         "Discuss the possibility only. They haven't performed it."

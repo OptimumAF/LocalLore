@@ -279,9 +279,30 @@ fn quoted_part(text: &str, span: Option<&str>) -> Result<String, Error> {
         .map(str::to_owned)
         .ok_or(Error::Rule)
 }
+impl Engine {
+    /// Accept a complete one-word instruction only when the entire slot
+    /// between the two participants is that verb. It grants no action.
+    pub fn short_helper_role(original: &str, span: &str) -> bool {
+        if !span.chars().all(char::is_alphabetic) || span.chars().count() < 3 {
+            return false;
+        }
+        let lower = original.trim().to_ascii_lowercase();
+        let Some((lead, rest)) = lower.split_once(" while i ") else { return false; };
+        let Some((address, action)) = lead.rsplit_once(" you ") else { return false; };
+        matches!(address, "how about" | "can" | "could" | "would" | "will")
+            && action.eq_ignore_ascii_case(span)
+            && !rest.contains([';', '.', '!', '\n'])
+            && rest.trim_end_matches('?').split_whitespace().count() >= 2
+    }
+}
+
 // A model may copy a sentence after the quoted responsibility. Retain the
 // contiguous job clause alone; an unrelated question remains in the player turn.
 fn task_span(original: &str, proposed: Option<&str>, player: bool) -> Result<String, Error> {
+    if let Some(span) = proposed.filter(|s| !player && Engine::short_helper_role(original, s)) {
+        let end = original.to_ascii_lowercase().find(" while i ").ok_or(Error::Rule)?;
+        return original.get(end - span.len()..end).map(str::to_owned).ok_or(Error::Rule);
+    }
     let quoted = quoted_part(original, proposed)?;
     let task = quoted
         .split(['.', '!', '?', ';', '\n'])

@@ -2186,6 +2186,38 @@ pub(super) fn answer_demonstration(
 }
 
 /// A request for auditory feedback does not itself make a sound.
+pub(super) fn unverified_count(
+    scene: &WayfindingScene,
+    draft: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    // A described attempt does not establish an auditory measurement.
+    // Do not feed the proposed count to the model as an observed result.
+    let query = super::named_parties::tokens(question);
+    if query.iter().any(|w| w == "hear")
+        && query.iter().any(|w| w == "you")
+        && query.iter().any(|w| w == "many" || w == "count")
+    {
+        let prompt = format!("A friend describes an attempt: {draft}. Explain why you can't confirm how many you heard. One concise sentence in first person.");
+        let repair = "You have no verified count. Say why you can't confirm how many you heard. One concise sentence in first person.";
+        for task in [prompt, repair.to_owned()] {
+            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, task, generate)
+                .filter(|s| {
+                    let lower = s.to_lowercase().replace('’', "'");
+                    lower.starts_with("i ") && (lower.contains("can't") || lower.contains("cannot"))
+                        && !lower.contains(" but ") && !lower.contains("you heard")
+                        && !lower.contains("i heard ") && s.matches('.').count() == 1
+                        && scene.unsupported_object(draft, s).is_none()
+                })
+            {
+                return Some(line);
+            }
+        }
+    }
+    None
+}
+
 fn sound_check(
     scene: &WayfindingScene,
     draft: &str,

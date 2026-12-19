@@ -588,10 +588,15 @@ fn open_floor(
         "Your role: {}. {} {audience} who asks: {q}? Speak as yourself. Say what you'd like or what you'd rather keep to yourself. No other voices.",
         scene.speaker, scene.own_persona,
     );
-    free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
-        .filter(|line| !scene.assigns_self_as_other(line)
-            && spoken_question::displayable_speech(line, &scene.own_persona)
-            && scene.unsupported_object(draft, line).is_none())
+    let short = format!(
+        "You are {}. {} {audience}. The visitor asks: {q}? Give one short sentence about what you prefer. You may decline.",
+        scene.speaker, scene.own_persona,
+    );
+    [prompt, short].into_iter().find_map(|p|
+        free_voice::spoken_reply(&scene.speaker, draft, p, generate)
+            .filter(|line| !scene.assigns_self_as_other(line)
+                && spoken_question::displayable_speech(line, &scene.own_persona)
+                && scene.unsupported_object(draft, line).is_none()))
 }
 
 pub(super) fn offered_preference(

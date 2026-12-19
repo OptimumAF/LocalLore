@@ -95,7 +95,11 @@ function reportImportFailure(failure: unknown) {
         : presentFailure(failure, "import");
 }
 
-async function checkImage(src: string, errorCode: string) {
+async function checkImage(
+    src: string,
+    errorCode: string,
+    forSceneExport = false,
+): Promise<string> {
     try {
         if (!src.startsWith(portraitPrefix) || src.length > 240_000)
             throw new Error();
@@ -103,26 +107,25 @@ async function checkImage(src: string, errorCode: string) {
         const bytes = Uint8Array.from(atob(encoded), (char) =>
             char.charCodeAt(0),
         );
-        const bitmap = await createImageBitmap(
-            new Blob([bytes], { type: "image/webp" }),
-        );
+        const file = new Blob([bytes], { type: "image/webp" });
+        const bitmap = await createImageBitmap(file);
         try {
-            if (
-                bitmap.width < 1 ||
-                bitmap.height < 1 ||
-                bitmap.width > 600 ||
-                bitmap.height > 600
-            )
-                throw new Error();
+            if (!bitmap.width || !bitmap.height) throw new Error();
+            if (bitmap.width <= 600 && bitmap.height <= 600) return src;
+            if (!forSceneExport) throw new Error();
         } finally {
             bitmap.close();
         }
+        // Studio's encoder bounds both dimensions and the encoded length.
+        // Only the outgoing copy changes. Keep already-portable bytes exact
+        // so re-export and linked-ending checks keep the same edition key.
+        return await readCreatorPortrait(file);
     } catch {
         throw new Error(errorCode);
     }
 }
 
-async function checkDefinitionImages(definition: Definition) {
+async function checkDefinitionImages(definition: Definition, outgoing = false) {
     for (const portrait of [
         definition.portrait,
         definition.supportingCharacter?.portrait,
@@ -132,8 +135,10 @@ async function checkDefinitionImages(definition: Definition) {
         if (portrait && !bundledPortrait.test(portrait))
             await checkImage(portrait, "InvalidTitlePortrait");
     }
-    for (const image of definition.sceneImages ?? [])
-        await checkImage(image.src, "InvalidTitleSceneImage");
+    for (const image of definition.sceneImages ?? []) {
+        const src = await checkImage(image.src, "InvalidTitleSceneImage", outgoing);
+        if (outgoing) image.src = src;
+    }
 }
 
 async function portablePortrait(portrait?: string) {
@@ -194,7 +199,7 @@ async function makeDefinition(entry: CreatorTitle, persist = true): Promise<Defi
         },
         creator_rules: normalizeCreatorRules(title.creator_rules),
     };
-    await checkDefinitionImages(definition);
+    await checkDefinitionImages(definition, true);
     return definition;
 }
 

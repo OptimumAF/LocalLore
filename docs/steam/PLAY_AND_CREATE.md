@@ -114,7 +114,7 @@ Library’s **Import title file** previews a `.locallore-title` before you add i
 | Opening, world and a speaker's opening | 400 characters, 512 bytes each |
 | Speaker persona | 280 characters, 512 bytes |
 | Scene image label | 40 characters, 120 bytes |
-| Scene images | Four embedded WebP images up to 600 × 600 pixels, with 240,000 bytes total across their **encoded data URLs** |
+| Scene images | Four embedded WebP images up to 600 × 600 pixels, with 240,000 bytes total across their **encoded data URLs**. Export and Studio copies scale down larger local covers. Your original stays at full size. |
 | Practical object affordance | 1–4 words, 32 characters, 80 bytes |
 | Keyword note | 240 characters and 240 bytes |
 | Stat name | 20 characters, 80 bytes |

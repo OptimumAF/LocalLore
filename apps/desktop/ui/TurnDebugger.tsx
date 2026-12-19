@@ -1,12 +1,109 @@
 import type { ReactNode } from "react";
 import type { Controller } from "./controller";
 import { sameScope, type State } from "./model";
-import type { V2PlayState } from "./v2-play-controller";
+import type { V2PlayState, V2Receipt } from "./v2-play-controller";
 import { attemptKey, traceStages } from "./trace-model";
 const label = (value: string) => value.replaceAll("_", " ");
 const duration = (us: number) => `${(us / 1000).toFixed(2)} ms`;
 const tokens = (value: { value: number; basis: string } | null) =>
     value ? `${value.value} (${value.basis})` : "Not reported";
+const record = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+const count = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const fallbackReasons = [
+    "missing",
+    "budget",
+    "malformed",
+    "unsupported",
+    "binding",
+    "gap",
+    "overlap",
+    "open_tail_before_end",
+    "unprovable_closure",
+    "source_mismatch",
+];
+const recordedReason = (value: unknown) =>
+    value === null ||
+    (typeof value === "string" && fallbackReasons.includes(value));
+function RecordedContext({
+    receipt,
+    observer,
+}: {
+    receipt: V2Receipt;
+    observer: string;
+}) {
+    const context = receipt.play?.context;
+    const policy = receipt.play?.context_policy;
+    const unavailable = <p>Recorded context coverage is unavailable for this receipt.</p>;
+    if (
+        !record(context) ||
+        !record(context.scope) ||
+        !record(context.coverage) ||
+        !((context.version === 1 && context.compiler_version === 1) ||
+            ((context.version === 2 || context.version === 3) && context.compiler_version === 2)) ||
+        context.scope.story !== receipt.request.scope.story ||
+        context.scope.branch !== receipt.request.scope.branch ||
+        context.head !== receipt.request.expected_revision ||
+        context.observer !== observer ||
+        !recordedReason(context.source_fallback_reason) ||
+        (policy !== undefined && policy !== "state_relevant_memory_v1" && policy !== "state_recent_transcript_v1")
+    )
+        return unavailable;
+    const coverage = context.coverage;
+    const { mode, set_fallback_reason, covered_through, raw_delta_after } = coverage;
+    if (
+        (mode !== "raw" && mode !== "verified") ||
+        !recordedReason(set_fallback_reason) ||
+        !count(covered_through) ||
+        covered_through > receipt.request.expected_revision ||
+        raw_delta_after !== covered_through ||
+        (mode === "raw" && (set_fallback_reason === null || covered_through !== 0)) ||
+        (mode === "verified" && (set_fallback_reason !== null || context.source_fallback_reason !== null))
+    )
+        return unavailable;
+    const counters = [
+        ["Packets used", coverage.packets_used],
+        ["Packets falling back to raw data", coverage.packets_fell_back],
+        ["Time-span fallback packets", coverage.timespan_fallback_packets],
+        ["Mandatory fallback packets", coverage.mandatory_fallback_packets],
+        ["Cached event candidates", coverage.cached_event_candidates],
+        ["Raw event candidates", coverage.raw_event_candidates],
+    ] as const;
+    if (!counters.every(([, value]) => count(value))) return unavailable;
+    const reason = (value: unknown) =>
+        typeof value === "string" ? label(value) : "None recorded";
+    const fields = [
+        ["Historical context basis", `r${receipt.request.expected_revision} · ${observer}`],
+        ["Record / compiler version", `${context.version} / ${context.compiler_version}`],
+        ["Context policy", typeof policy === "string" ? label(policy) : "Not recorded"],
+        ["Coverage mode", mode === "verified" ? "Verified proof accepted" : "Raw history"],
+        ["Source rejection", reason(context.source_fallback_reason)],
+        ["Compiler fallback", reason(set_fallback_reason)],
+        ["Covered through revision", covered_through],
+        ["Raw delta after revision", covered_through],
+        ...counters,
+    ] as const;
+    return (
+        <details>
+            <summary>Recorded context coverage</summary>
+            <dl className="trace-provenance">
+                {fields.map(([name, value]) => (
+                    <div key={name}>
+                        <dt>{name}</dt>
+                        <dd>{String(value)}</dd>
+                    </div>
+                ))}
+            </dl>
+            <p>
+                These recorded counts describe the original compiler call.
+                Verified coverage can still fall back for individual packets.
+                Selected source IDs and reasons are unavailable in this receipt.
+                Candidate counts do not establish which records reached the model.
+            </p>
+        </details>
+    );
+}
 const eligibilityReasons = {
     disposed: "This window is closing.",
     hidden: "Open the turn debugger first.",
@@ -520,6 +617,10 @@ export function TurnDebugger({
                                         canonical effects.
                                     </p>
                                     <p>{v2Receipt.narration}</p>
+                                    <RecordedContext
+                                        receipt={v2Receipt}
+                                        observer={selected.identity.observer}
+                                    />
                                     <details>
                                         <summary>Accepted proposal and events</summary>
                                         <pre>

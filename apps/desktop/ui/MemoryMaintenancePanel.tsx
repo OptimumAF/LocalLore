@@ -75,9 +75,23 @@ export function MemoryMaintenancePanel({
                 <dd>{job?.status ?? (s.reply ? "No job" : "Not read")}</dd>
                 {job && (
                     <>
-                        <dt>Processed through revision</dt>
+                        <dt>Job generation</dt>
+                        <dd>{job.generation}</dd>
+                        <dt>Job basis</dt>
+                        <dd>
+                            r{job.basis_revision}
+                            {job.basis_revision < context.expected_head
+                                ? ` · earlier than accepted head r${context.expected_head}`
+                                : ""}
+                        </dd>
+                        <dt>Job progress through revision</dt>
                         <dd>
                             {job.next_from} of {job.basis_revision}
+                        </dd>
+                        <dt>Progress meaning</dt>
+                        <dd>
+                            Recorded job progress. Verified summary coverage
+                            and freshness require a separate inspection.
                         </dd>
                         {job.last_error && (
                             <>

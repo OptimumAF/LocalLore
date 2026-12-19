@@ -640,6 +640,34 @@ impl ConversationMove<'_> {
         }))
     }
 
+    /// For a personal remark, retry from the particular shared fact the
+    /// player referred to. A short subject can select a source, never
+    /// authorize a response: checked_lead still checks the final words.
+    pub fn discussion_basis(&self) -> Option<(usize, &str)> {
+        if self.addressed_request || self.requires_lead() || self.accepted.is_some()
+            || self.player.contains('?')
+        {
+            return None;
+        }
+        let topic = words(self.player).collect::<Vec<_>>();
+        self.leads.iter().enumerate()
+            .flat_map(|(i, lead)| lead.split_inclusive(['.', '!'])
+                .map(move |line| (i + 1, line.trim())))
+            .filter(|(_, line)| line.chars().count() <= 180
+                && words(line).any(|word| voice_keyword(&word)))
+            .filter_map(|(index, line)| {
+                let hits = voice_relevance(&topic, line);
+                let subject = topic.windows(2).any(|pair| {
+                    matches!(pair[0].as_str(), "a" | "an" | "the" | "my")
+                        && pair[1].chars().count() >= 3
+                        && words(line).any(|word| word == pair[1])
+                });
+                (subject || hits > 0).then_some(((subject, hits), index, line))
+            })
+            .max_by_key(|(weight, ..)| *weight)
+            .map(|(_, index, line)| (index, line))
+    }
+
     fn counteroffer_context(&self) -> String {
         let Some(motive) = self.motive else { return String::new(); };
         let role = self.character

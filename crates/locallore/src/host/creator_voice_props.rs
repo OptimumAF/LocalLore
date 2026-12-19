@@ -24,7 +24,15 @@ fn head(tail: &[String]) -> Option<&str> {
             && !in_list(w, HANDLE)
             && !in_list(w, SUBJECT_VERB)
     });
-    phrase.last().map(String::as_str)
+    // A repeat can modify the operation ("tilt the glass again").
+    // Check the actual object even when the adverb precedes a place.
+    let mut last = None;
+    for word in phrase {
+        if word != "again" || last.is_none() {
+            last = Some(word.as_str());
+        }
+    }
+    last
 }
 
 fn introduced_in_proposal(tokens: &[String], at: usize, object: &str) -> bool {

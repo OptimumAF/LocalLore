@@ -1400,7 +1400,15 @@ pub(super) fn propose(
     let proposed_aim = quotes_from(draft, &proposed.purpose, 160);
     let demonstration_in_reply = demonstration.is_some();
     let previous_idea = scene.suggestion_for(draft);
-    let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
+    // Closing something in hand can look like a scene ending. Give
+    // the model a separate chance to recognise a physical gesture. No
+    // inferred object, payment or completion is awarded from this check.
+    let handling = !speech && !retiring_tactic && !selected.is_empty()
+        && matches!(act, Act::Finish | Act::Respond)
+        && lower.split_whitespace().nth(2) == Some("my")
+        && scene.division.is_none()
+        && !shared.iter().any(|s| s.contains("Your accepted responsibility:"));
+    let movement = ((act == Act::Observe || handling) && explicit.is_none() && stated.is_none()
         && !performs_display && !scene.agreed_player_attempt
         && (previous_idea.is_some() || proposed_aim.is_empty() || {
             // A verbatim action without its pronoun is sometimes returned
@@ -1418,6 +1426,9 @@ pub(super) fn propose(
                     actor.eq_ignore_ascii_case("i") && rest.trim() == aim)
         }))
         .then(|| demonstration.or_else(|| present_action(draft, &mut generate))).flatten();
+    if handling && movement.is_some() {
+        act = Act::Observe;
+    }
     // A material being sought isn't an established object. An incidental
     // noun phrase can also include part of the action ("a hand along").
     let detail = if movement.is_some() && (!explicit_new_prop
@@ -1570,6 +1581,8 @@ pub(super) fn propose(
     let suggestion = movement.as_ref().and(previous_idea);
     if let Some(idea) = suggestion {
         prompt = format!("What you just suggested: {} Their action: {}. Speak to them about the detail that catches your eye in their version. Up to 12 words. No narration.",json!(idea),json!(draft));
+    } else if handling && movement.is_some() {
+        prompt = format!("You are at the {}. A visitor just did this in front of you: {} Ask them a short question about that specific action in the second person.",scene.here,json!(draft));
     } else if movement.is_some() {
         prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
     } else if let Some(asked) = answer {

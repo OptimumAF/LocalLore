@@ -766,7 +766,7 @@ impl Context<'_> {
         if input.contains(['\n', ';', '"', '“', '”']) {
             return None;
         }
-        if recipe.plain_confidences() {
+        if recipe.spoken_confidences() {
             if text.trim_end().ends_with('?') {
                 return None;
             }

@@ -566,6 +566,34 @@ impl CreatorVoiceContext {
 }
 
 impl ConversationMove<'_> {
+    // A method in the question is itself a lead. The speaker can ask
+    // about testing it without having to turn a different fact from the
+    // opening into a joint undertaking.
+    pub fn proposed_method(&self) -> Option<&str> {
+        if self.requires_lead() || !self.addressed_request || self.accepted.is_some()
+            || !self.player.trim_end().ends_with('?')
+        {
+            return None;
+        }
+        let terms = words(self.player).collect::<Vec<_>>();
+        if !matches!(terms.get(1)?.as_str(), "i" | "we")
+            || terms.iter().any(|w| matches!(w.as_str(), "borrow" | "lend" | "permission"))
+        {
+            return None;
+        }
+        let method = terms.iter().skip(3).position(|w| matches!(w.as_str(), "with" | "using" | "by"))? + 4;
+        terms[method..].iter().any(|word| voice_keyword(word)).then_some(self.player)
+    }
+
+    pub fn asks_about_method(&self, line: &str) -> bool {
+        let topic = words(self.player).collect::<Vec<_>>();
+        let answer = words(line).collect::<Vec<_>>();
+        voice_relevance(&topic, line) > 0
+            && !answer.windows(2).any(|pair| pair[0] == "my"
+                && topic.windows(2).any(|other| other == pair))
+            && !words(self.speaker).next().is_some_and(|name| answer.contains(&name))
+    }
+
     pub fn chosen_direction(&self) -> Option<(&str, &str)> {
         self.directed_work
             .then(|| (self.player, self.accepted.unwrap_or(self.leads[0])))

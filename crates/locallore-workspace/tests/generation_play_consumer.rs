@@ -1,12 +1,13 @@
 //! Actual SQLite -> native Host prepare -> production Play, synthetic role outputs only.
 //! The final two cases explicitly use a fake persistence port to inject read errors.
 use locallore::{
+    author_correction::{AuthorCorrectionInputV1, AuthorCorrectionOperationV1},
     contracts::*,
     engine::Engine,
     host::{Host, HostGenerationSnapshot, Persistence, SavedTurn, WorkspaceSummary},
     inference::*,
     inspection_query::{Observer, Query, View},
-    memory_coverage::{CoverageRead, FallbackReason},
+    memory_coverage::{CoverageRead, FallbackReason, MAX_PACKETS},
     play::PlayProfile,
 };
 use locallore_storage::{
@@ -179,6 +180,223 @@ fn drain(store: &mut Store, observer: &str, head: u64) {
         info = store.publish_memory_job_step(prepared, &|| false).unwrap();
     }
     panic!("fixed input exceeded packet ceiling")
+}
+
+#[test]
+fn long_corrected_history_uses_verified_player_observations_and_raw_tail() {
+    const PROMISE: &str = "Keep the ancient beacon promise alive.";
+    const OBSERVED: &str = "OLD-OBSERVED-ORCHARD-MARKER";
+    const CORRECTED: &str = "PRIVATE-CORRECTED-ORCHARD-MARKER";
+    const REASON: &str = "PRIVATE-LONG-AUTHOR-REASON";
+    const PARENT: &str = "PARENT-FUTURE-INTERFERENCE";
+    const TAIL: &str = "CURRENT-PLAYER-TAIL";
+
+    let temp = Temp::new();
+    let mut store = temp.store();
+    let mut initial = seed();
+    initial.facts.get_mut("relic-location").unwrap().proposition = OBSERVED.into();
+    let root_scope = initial.scope.clone();
+    store
+        .create_story("Synthetic long verified actor consumer", initial)
+        .unwrap();
+    typed(
+        &mut store,
+        "old-promise",
+        vec![Command::Promise {
+            id: "long-beacon-duty".into(),
+            to: "mira".into(),
+            terms: PROMISE.into(),
+            deadline: 5000,
+            return_item: None,
+        }],
+    );
+    let correction = AuthorCorrectionInputV1 {
+        version: 1,
+        parent: root_scope.clone(),
+        expected_parent_revision: 1,
+        fork_revision: 1,
+        child_branch: "verified-long".into(),
+        operation: AuthorCorrectionOperationV1::ReplaceFactProposition {
+            fact: "relic-location".into(),
+            expected_proposition: OBSERVED.into(),
+            replacement: CORRECTED.into(),
+        },
+        reason: REASON.into(),
+    };
+    let plan = store
+        .prepare_author_correction(&correction, &|| false)
+        .unwrap();
+    let child = store
+        .apply_author_correction(&plan, &|| false)
+        .unwrap()
+        .scope;
+    typed(
+        &mut store,
+        "later-parent",
+        vec![Command::Say {
+            text: PARENT.into(),
+            audience: ["mira".into()].into(),
+        }],
+    );
+
+    // All distractors are ordinary accepted receipts on the corrected scope.
+    // Keep a current Engine in parallel to avoid an extra full resume per turn.
+    let mut engine = store.resume(&child).unwrap().engine;
+    assert_eq!(engine.domain_version(), 2);
+    assert_eq!(engine.revision(), 2);
+    let append = |store: &mut Store, engine: &mut Engine, turn: &str, commands| {
+        let request = engine.request(turn, Intent::Actions(commands));
+        let proposal = Engine::proposal(&request).unwrap();
+        let approved = engine.preview(&request, &proposal).unwrap();
+        store.begin_turn(&request).unwrap();
+        assert_eq!(store.commit_prepared(&approved).unwrap(), approved);
+        assert_eq!(
+            engine
+                .commit(&request, &proposal, approved.narration())
+                .unwrap(),
+            approved
+        );
+    };
+    for batch in 0..128 {
+        append(
+            &mut store,
+            &mut engine,
+            &format!("long-ledger-{batch}"),
+            (0..8)
+                .map(|slot| Command::Say {
+                    text: format!("Ledger {}", batch * 8 + slot),
+                    audience: ["mira".into()].into(),
+                })
+                .collect(),
+        );
+    }
+    assert_eq!(engine.revision(), 1026);
+    let stored = store.resume(&child).unwrap().engine;
+    assert_eq!(stored.canonical_bytes(), engine.canonical_bytes());
+    let basis = stored.revision();
+    let mut job = store
+        .ensure_selected_domain2_memory_job(
+            &MemoryJobRequest {
+                scope: child.clone(),
+                observer: "player".into(),
+                expected_head: basis,
+            },
+            &stored,
+            &|| false,
+        )
+        .unwrap();
+    for _ in 0..MAX_PACKETS {
+        if job.status == MemoryJobStatus::Complete {
+            break;
+        }
+        assert_eq!(job.status, MemoryJobStatus::Ready);
+        let prepared = store
+            .prepare_memory_job_step(&job.handle, &|| false)
+            .unwrap();
+        job = store.publish_memory_job_step(prepared, &|| false).unwrap();
+    }
+    assert_eq!(job.status, MemoryJobStatus::Complete);
+    assert_eq!(job.next_from, basis);
+    assert_eq!(
+        store.resume(&child).unwrap().engine.canonical_bytes(),
+        stored.canonical_bytes()
+    );
+
+    append(
+        &mut store,
+        &mut engine,
+        "raw-tail",
+        vec![Command::Say {
+            text: TAIL.into(),
+            audience: ["mira".into()].into(),
+        }],
+    );
+    let before = store.resume(&child).unwrap().engine;
+    assert_eq!(before.revision(), basis + 1);
+    let selected = store
+        .context_snapshot(
+            &MemoryJobRequest {
+                scope: child.clone(),
+                observer: "player".into(),
+                expected_head: before.revision(),
+            },
+            &|| false,
+        )
+        .unwrap();
+    assert!(matches!(selected.coverage, CoverageRead::VerifiedActor(_)));
+    assert_eq!(selected.engine.canonical_bytes(), before.canonical_bytes());
+    drop(store);
+
+    let host = locallore_workspace::open(&temp.path(), true).unwrap();
+    let resumed = call(&host, json!({"op":"resume","scope":child}));
+    assert_eq!(resumed["status"], "ok", "{resumed}");
+    let session = resumed["data"]["session"].as_str().unwrap();
+    let calls = configure(&host);
+    let request = before.request(
+        "verified-long-wait",
+        Intent::FreeText {
+            kind: PlayInputKind::Action,
+            text: "I wait for one tide tick.".into(),
+        },
+    );
+    let committed = accepted(&host, session, &request);
+    let context = &committed["data"]["receipt"]["play"]["context"];
+    assert_eq!(context["version"], 3);
+    assert_eq!(context["compiler_version"], 2);
+    assert_eq!(context["scope"], json!(child));
+    assert_eq!(context["observer"], "player");
+    assert_eq!(context["head"], before.revision());
+    assert!(context["source_fallback_reason"].is_null());
+    let coverage = &context["coverage"];
+    assert_eq!(coverage["mode"], "verified");
+    assert_eq!(coverage["covered_through"], basis);
+    assert_eq!(coverage["raw_delta_after"], basis);
+    assert!(coverage["packets_used"].as_u64().unwrap() > 0);
+    assert!(coverage["cached_event_candidates"].as_u64().unwrap() > 0);
+    assert!(coverage["raw_event_candidates"].as_u64().unwrap() > 0);
+    let seen = calls.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    for generated in seen.iter() {
+        assert_eq!(generated.scope, child);
+        assert_eq!(generated.revision, before.revision());
+        let Input::Structured { role, prompt, .. } = &generated.input else {
+            panic!("structured role required");
+        };
+        for forbidden in [CORRECTED, REASON, PARENT, "NPC-ONLY-SOURCE-947"] {
+            assert!(!prompt.contains(forbidden), "{role} leaked {forbidden}");
+        }
+        if role == "director" {
+            assert!(prompt.contains(PROMISE));
+            assert!(prompt.contains(OBSERVED));
+            assert!(prompt.contains(TAIL));
+        }
+    }
+    drop(seen);
+    drop(host);
+    let mut store = temp.store();
+    let after = store.resume(&child).unwrap().engine;
+    assert_eq!(after.revision(), before.revision() + 1);
+    assert!(after.extends_accepted_history(&before).unwrap());
+    assert_eq!(store.resume(&root_scope).unwrap().engine.revision(), 2);
+    let saved = store
+        .lookup_turn(&child, &request.turn)
+        .unwrap()
+        .receipt
+        .unwrap();
+    assert_eq!(committed["data"]["receipt"], json!(saved));
+    drop(store);
+    let reopened = locallore_workspace::open(&temp.path(), true).unwrap();
+    let resumed = call(&reopened, json!({"op":"resume","scope":child}));
+    let session = resumed["data"]["session"].as_str().unwrap();
+    let cold_calls = configure(&reopened);
+    let status = op(&reopened, session, &request, "turn_status");
+    assert_eq!(status["data"]["phase"], "committed");
+    assert_eq!(status["data"]["receipt"], committed["data"]["receipt"]);
+    assert!(cold_calls.lock().unwrap().is_empty());
+    println!(
+        "verified actor long history: {coverage}; retained synthetic Store {}",
+        temp.path().display()
+    );
 }
 
 #[test]

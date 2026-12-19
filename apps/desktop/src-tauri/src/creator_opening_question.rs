@@ -1820,12 +1820,26 @@ pub(super) fn paired_detail(
 ) -> Option<(String, &'static str)> {
     let (lead, rest) = draft.split_at(draft.find('?')? + 1);
     let first = question_for_speaker(&scene.speaker, lead)?.to_lowercase();
-    let (target, place, PlacementQuestionKind::Actor) = placement_question(&first)? else {
+    let opening = scene.opening_evidence.as_deref()?;
+    // Resolve the pronoun before parsing. Keep the common target
+    // parser strict for callers without access to witnessed history.
+    let prior = if rest.trim().is_empty() {
+        let line = scene.shared_previous_reply.as_deref()?.trim_end_matches('.');
+        let prior = placement_parts(line, None, None)?;
+        let (_, object) = first.split_once(' ')?;
+        let (_, reference) = object.split_once(' ')?;
+        if !matches!(reference, "it" | "it there") {
+            return None;
+        }
+        Some(prior)
+    } else {
+        None
+    };
+    let resolved = prior.map(|(_, _, object, _)| first.replacen(" it", &format!(" {object}"), 1));
+    let (target, place, PlacementQuestionKind::Actor) = placement_question(resolved.as_deref().unwrap_or(&first))? else {
         return None;
     };
-    let opening = scene.opening_evidence.as_deref()?;
-    let follow_up = rest.trim().is_empty() && target == "it";
-    if !follow_up {
+    if prior.is_none() {
         let second = question_for_speaker(&scene.speaker, rest.trim())?.to_lowercase();
         // A separate decision, hypothetical, or request must still pass
         // through whole-turn interpretation.
@@ -1842,14 +1856,8 @@ pub(super) fn paired_detail(
             return Some((format!("Open scene: {wire}"), "Ask about the opening"));
         }
     }
-    let prior = if follow_up {
-        let line = scene.shared_previous_reply.as_deref()?.trim_end_matches('.');
-        Some(placement_parts(line, None, place)?)
-    } else {
-        None
-    };
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
-        let parts = placement_parts(fact.strip_suffix('.')?, (!follow_up).then_some(target), place)?;
+        let parts = placement_parts(fact.strip_suffix('.')?, Some(target), place)?;
         if prior.is_some_and(|source| source != parts) {
             return None;
         }
@@ -1859,7 +1867,7 @@ pub(super) fn paired_detail(
     if candidates.next().is_some() {
         return None;
     }
-    let direction = if follow_up {
+    let direction = if prior.is_some() {
         format!("Who put it there? You saw {}. Answer with just their name.", json!(fact))
     } else {
         format!("Tell someone what happened. Use the past tense of {} Start with the same name, keep every detail.", json!(fact))
@@ -1874,7 +1882,7 @@ pub(super) fn paired_detail(
     let data = serde_json::from_str::<Value>(&raw).ok()?;
     let line = data["reply"].as_str()?.trim();
     let claim = line.trim_end_matches(['.', '!']);
-    if !(follow_up && claim.eq_ignore_ascii_case(actor))
+    if !(prior.is_some() && claim.eq_ignore_ascii_case(actor))
         && placement_parts(claim, None, place) != Some((actor, past, object, location))
     {
         return None;

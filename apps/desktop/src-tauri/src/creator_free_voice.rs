@@ -24,10 +24,16 @@ pub(super) fn priority(
     speaker: &str,
     style: &str,
     words: &str,
+    repair: bool,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    let instruction = if repair {
+        "Respect the person whose decision it is. What small thing can you offer to make that possible now? Use one short sentence in your own words. No new objects. No promises."
+    } else {
+        "Suggest a specific way to help them without deciding for them. Respond to the meaning of their words, including idioms. Speak one short sentence."
+    };
     let prompt = format!(
-        "You are {speaker}. {style}\nThe visitor tells you: {} Suggest a specific way to help them without deciding for them. Respond to the meaning of their words, including idioms. Speak one short sentence.",
+        "You are {speaker}. {style}\nThe visitor tells you: {} {instruction}",
         json!(words)
     );
     spoken_reply(speaker, words, prompt, generate)

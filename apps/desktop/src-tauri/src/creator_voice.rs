@@ -1112,7 +1112,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial) {
                     let recall = attempt.generate(Generation {
                         role: Role::Director,
-                        prompt: format!("Question: {}. Does this earlier statement by the same player answer it? {}. Choose yes only if the player gave a choice.", json!(draft), json!(quote)),
+                        prompt: if locallore::engine::Engine::part_question(&draft) {
+                            format!("Earlier in a shared plan the visitor offered: {}. Now that same visitor asks: {}. Are they asking to be reminded of the part they offered to play? Yes if they want their proposed role. No for a different subject or proof an event already happened.", json!(quote), json!(draft))
+                        } else {
+                            format!("Question: {}. Does this earlier statement by the same player answer it? {}. Choose yes only if the player gave a choice.", json!(draft), json!(quote))
+                        },
                         schema: Some(json!({"type":"object","additionalProperties":false,
                             "properties":{"answer":{"enum":["yes","no"]}},"required":["answer"]})),
                         max_tokens: 14,
@@ -1137,12 +1141,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             // Without a source for this audience, ask for the player's
             // choice instead of quoting a different person's earlier job.
-            if locallore::engine::Engine::declaration_question(&draft).is_some()
+            if (locallore::engine::Engine::declaration_question(&draft).is_some() || locallore::engine::Engine::part_question(&draft))
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial)
             {
                 let reminder = attempt.generate(Generation {
                     role: Role::Narrator,
-                    prompt: format!("Your friend asks: {} You don't know. Ask your friend what their choice was. Use a brief question.", json!(draft)),
+                    prompt: format!("Your friend asks: {} You don't know. Ask your friend what their {} was. Use a brief question.", json!(draft), if locallore::engine::Engine::part_question(&draft) { "role" } else { "choice" }),
                     schema: Some(json!({"type":"object","additionalProperties":false,
                         "properties":{"reply":{"type":"string","pattern":r"^(Can|Could|Would|Will) you [a-zA-Z, ’'-]{7,96}[?]$"}},
                         "required":["reply"]})),

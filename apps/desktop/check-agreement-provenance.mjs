@@ -7,7 +7,8 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const compiled = await build({
     stdin: {
         contents: `export { AgreementSources, CreatorSource, AuthoredStoryRecord } from "./ui/AuthoredStoryRecord";
-                   export { ReaderRelationships } from "./ui/ReaderConnections";
+                   export { ReaderRelationships, ReaderInventory } from "./ui/ReaderConnections";
+                   export { parseCreatorState } from "./ui/creator-play-effects";
                    export { createElement } from "react";
                    export { renderToStaticMarkup } from "react-dom/server";`,
         resolveDir: root,
@@ -20,7 +21,7 @@ const compiled = await build({
     write: false,
     banner: { js: `import { createRequire } from "node:module"; const require = createRequire(${JSON.stringify(import.meta.url)});` },
 });
-const { AgreementSources, CreatorSource, AuthoredStoryRecord, ReaderRelationships, createElement, renderToStaticMarkup } =
+const { AgreementSources, CreatorSource, AuthoredStoryRecord, ReaderRelationships, ReaderInventory, parseCreatorState, createElement, renderToStaticMarkup } =
     await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].contents).toString("base64"));
 
 const scope = { story: "garden", branch: "main" };
@@ -56,4 +57,44 @@ for (const source of [agreement.id, agreement.source]) {
     CreatorSource({ history, source, onOpen }).props.onClick();
 }
 assert.deepEqual(opened, [3, 55]);
-console.log("Agreement provenance: two reader surfaces, unchanged and unresolved citations, exact original/latest boundaries passed (synthetic presentation only).");
+// Display names cannot identify which character entered an agreement.
+const other = { ...actor, id: "other", place: "Garden" };
+const cast = [{ ...actor, place: "Bridge" }, other];
+const pledge = {
+    ...agreement, source: agreement.id, status: "agreed",
+    partner_id: actor.id, promisor_id: "player",
+};
+function sheets(entry) {
+    const creator = parseCreatorState({ turns: 2, stats: [], notes: [], agreements: [entry] });
+    const record = { ...history, playerId: "player", participants: cast, creator };
+    return [
+        render(ReaderRelationships, { cast, history: record, onOpen }),
+        render(AuthoredStoryRecord, { scope, history: record, title: {}, onOpenExchange: onOpen }),
+    ];
+}
+for (const markup of sheets(pledge)) {
+    assert.equal(markup.split("<button").length - 1, 1);
+    assert.match(markup, /Promised by you/);
+}
+const [relationships] = sheets(pledge);
+assert.match(relationships, /Fern · Bridge[\s\S]*Open commitment/);
+assert.match(relationships, /Fern · Garden/);
+assert.doesNotMatch(relationships.split("Fern · Garden")[1], /Open commitment/);
+for (const markup of sheets({ ...pledge, promisor_id: actor.id })) {
+    assert.match(markup, /Promised by Fern/);
+}
+for (const markup of sheets({ ...pledge, status: "proposed" })) {
+    assert.doesNotMatch(markup, /Promised by/);
+}
+for (const item of [agreement, { ...pledge, partner_id: "missing" }]) {
+    const [markup] = sheets(item);
+    assert.doesNotMatch(markup.split("Unmatched agreements")[0], /Keep the envelope private/);
+    assert.match(markup, /Unmatched agreements[\s\S]*Keep the envelope private/);
+}
+assert.throws(() => sheets({ ...pledge, partner_id: 42 }), /could not be read/);
+const custody = [{ name: "Brass key", holder: actor.name, allocation: "loan", source: 3 }];
+const held = { ...history, creator: { custody } };
+assert.doesNotMatch(render(ReaderRelationships, { cast, history: held, onOpen }), /Brass key/);
+assert.match(render(ReaderInventory, { history: held, onOpen }), /Brass key/);
+assert.match(render(ReaderRelationships, { cast: [actor], history: held, onOpen }), /Brass key/);
+console.log("Agreement provenance: exact original/latest boundaries, promisor attribution, namesakes, ambiguous custody and legacy sources passed (synthetic presentation only).");

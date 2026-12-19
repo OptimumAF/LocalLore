@@ -10,6 +10,7 @@ import type { Scope } from "./model";
 import type { CreatorActor, CreatorHistory } from "./creator-play";
 import {
     activePartnerCommitment,
+    AgreementResponsibility,
     AgreementSources,
     CreatorSource,
     PartnerCommitmentRow,
@@ -110,6 +111,25 @@ export function ReaderRelationships({
     onEarlier,
 }: Props & { cast: CreatorActor[]; onEarlier?: () => void }) {
     const older = history?.earlier ?? 0;
+    const commitments = (history?.creator?.agreements ?? []).map((item) => {
+        // Older stories can have name-only records. Never assign a promise
+        // to two people, or replace an unknown identity with a namesake.
+        const matches = cast.filter((actor) => item.partner_id === undefined
+            ? actor.name === item.partner : actor.id === item.partner_id);
+        return { item, owner: matches.length === 1 ? matches[0] : undefined };
+    });
+    const agreementRow = ({ item, owner }: (typeof commitments)[number]) => (
+        <li key={"agreement-" + item.id}>
+            <span>
+                <strong>{!owner && `${item.partner} · `}{standing[item.status]}</strong>
+                <AgreementResponsibility agreement={item} history={history} />
+                <br />
+                {item.terms}
+            </span>
+            <AgreementSources agreement={item} history={history} onOpen={onOpen} />
+        </li>
+    );
+    const unmatched = commitments.filter(({ owner }) => !owner);
     return (
         <>
             {older > 0 && (
@@ -127,12 +147,13 @@ export function ReaderRelationships({
             )}
             {cast.map((actor) => {
                 const partner = activePartnerCommitment(history, actor.id);
-                const agreements = (history?.creator?.agreements ?? []).filter(
-                    (item) => item.partner === actor.name,
-                );
-                const custody = (history?.creator?.custody ?? []).filter(
-                    (item) => item.holder === actor.name,
-                );
+                const agreements = commitments.filter(({ owner }) => owner === actor);
+                const namesakes = cast.filter((person) => person.name === actor.name);
+                // Custody provides a display name only. Inventory still lists
+                // the item and its source when that name is ambiguous.
+                const custody = namesakes.length === 1 && actor.name !== history?.playerName
+                    ? (history?.creator?.custody ?? []).filter((item) => item.holder === actor.name)
+                    : [];
                 const involved = (history?.exchanges ?? [])
                     .filter(
                         (turn) =>
@@ -158,7 +179,12 @@ export function ReaderRelationships({
                 );
                 return (
                     <section className="sheet-section" key={actor.id}>
-                        <h3>{actor.name}</h3>
+                        <h3>
+                            {actor.name}
+                            {namesakes.length > 1 && ` · ${actor.place}`}
+                            {namesakes.some(other => other !== actor && other.place === actor.place) &&
+                                ` (${namesakes.indexOf(actor) + 1})`}
+                        </h3>
                         {last && (
                             <p>
                                 {participation}.{" "}
@@ -220,22 +246,7 @@ export function ReaderRelationships({
                                         )}
                                     </li>
                                 ))}
-                                {agreements.map((item) => (
-                                    <li key={"agreement-" + item.id}>
-                                        <span>
-                                            <strong>
-                                                {standing[item.status]}
-                                            </strong>
-                                            <br />
-                                            {item.terms}
-                                        </span>
-                                        <AgreementSources
-                                            agreement={item}
-                                            history={history}
-                                            onOpen={onOpen}
-                                        />
-                                    </li>
-                                ))}
+                                {agreements.map(agreementRow)}
                                 {custody.map((item) => (
                                     <li key={"held-" + item.name}>
                                         <span>
@@ -273,6 +284,15 @@ export function ReaderRelationships({
                     </section>
                 );
             })}
+            {unmatched.length > 0 && (
+                <section className="sheet-section">
+                    <h3>Unmatched agreements</h3>
+                    <p className="sheet-dim">The record does not identify a unique partner in this cast.</p>
+                    <ul className="sheet-records">
+                        {unmatched.map(agreementRow)}
+                    </ul>
+                </section>
+            )}
         </>
     );
 }

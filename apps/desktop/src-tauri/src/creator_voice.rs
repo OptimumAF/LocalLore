@@ -490,8 +490,8 @@ pub(crate) async fn creator_turn_voice_for_player(
         // asserting a new observation or volunteering the player's next move.
         let decision_question = context.new_priority().map(|goal| {
             (goal, "What specific part of this goal could you help the visitor with? Offer to help by asking them a question about their plan.")
-        }).or_else(|| (context.is_plain_discussion() && wayfinding::declined_movement(context.player_words()))
-            .then_some((context.player_words(), "They are avoiding that gesture. Ask what alternative they would prefer, taking their reason into account.")));
+        }).or_else(|| (context.is_plain_discussion() && (wayfinding::declined_movement(context.player_words()) || wayfinding::negative_proposal(context.player_words())))
+            .then_some((context.player_words(), "They are declining that approach. Ask what alternative they would prefer, taking their reason into account.")));
         if let (Some((subject, task)), Some(profile)) = (decision_question, attempt.profile()) {
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
             if let Some(text) = free_voice::follow(context.speaker(), &context.speaking_style(), subject,
@@ -755,6 +755,38 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 !p.earns_ending && p.last_effect.is_none() && !p.practical && !p.witnessed_reply)
             {
                 return fallback(Fallback::Grounded);
+            }
+            // The demonstration ledger only knows performed gestures. When
+            // the same audience heard a description instead, preserve the
+            // distinction: the character can report words, never certify sight.
+            if let Some(account) = scene.reported_action.as_ref().filter(|_| {
+                original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical
+                    && p.last_effect.as_ref().is_some_and(|(e, _)| e.title == "Account unheard"))
+            }) {
+                let request = Generation {
+                    role: Role::Narrator, max_tokens: 98,
+                    prompt: format!(
+                        "You heard the visitor say {}. Remind them what they told you in a short sentence. Change I to you and my to your. Retain the action and materials. Do not claim you saw it.",
+                        json!(account)),
+                    schema: Some(json!({"type":"object","properties":{"text":{"type":"string",
+                        "pattern":r"^(I remember you saying you |I heard you say you |You mentioned you |You said you )[^.?!\n]{7,195}[.]$"}},
+                        "required":["text"],"additionalProperties":false})),
+                };
+                if let Some(reply) = attempt.generate(request).ok()
+                    .and_then(|raw| serde_json::from_str::<ModelReply>(&raw).ok())
+                    .filter(|r| scene.matches_account(&r.text)) {
+                    let label = "Recall the spoken action";
+                    let text = format!("Open scene: {}", json!({"act":"respond","line":reply.text,"original":draft}));
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision,
+                        &speaker, &listeners, &text, Some(reading)).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label:label.into() }, model_profile:profile,
+                        };
+                    }
+                }
             }
             // Answer from the witnessed clause during voice generation.
             // Reinterpreting the query as someone's choice would commit a

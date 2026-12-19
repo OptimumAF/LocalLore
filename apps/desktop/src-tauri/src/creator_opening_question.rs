@@ -1089,6 +1089,9 @@ pub(super) fn witnessed_gesture<'a>(
     let subject = [
         "do you remember ",
         "can you recall ",
+        "can you remind me ",
+        "could you remind me ",
+        "would you remind me ",
         "did you see ",
         "do you recall ",
         "did you notice ",

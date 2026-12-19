@@ -21,7 +21,7 @@ fn related(a: &str, b: &str) -> bool {
                 .is_some_and(|extra| extra.len() == 1 && base.ends_with(extra))
     };
     noun_key(a) == noun_key(b)
-        || matches!((a, b), ("make", "made") | ("made", "make") | ("wind", "wound") | ("wound", "wind"))
+        || matches!((a, b), ("make", "made") | ("made", "make") | ("wind", "wound") | ("wound", "wind") | ("run", "ran") | ("ran", "run"))
         || doubled(a, b)
         || doubled(b, a)
         || (placement(a) && placement(b))
@@ -66,7 +66,8 @@ impl ActionQuestion {
             .collect::<Vec<_>>()
             .as_slice()
         {
-            ["what", "did", "i", "do", "with", subject @ ..] => subject.to_vec(),
+            ["what", "did", "i", "do", "with", subject @ ..]
+            | ["can" | "could" | "would", "you", "remind", "me", "what", "i", "did", "with", subject @ ..] => subject.to_vec(),
             // The question names the purpose of a prop. The account can
             // express this relationship from either end ("used X as Y",
             // "folded X into Y", "made Y with X"). Preserve the account

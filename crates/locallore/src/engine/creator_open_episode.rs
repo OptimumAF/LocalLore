@@ -748,6 +748,21 @@ impl Engine {
         })
     }
 
+    /// Limit word recall to a question about the player's own decision.
+    /// A request for permission or to decide now has no historical source.
+    pub fn declaration_question(draft: &str) -> Option<[String; 2]> {
+        let query = draft.trim().strip_suffix('?')?;
+        if query.contains(['?', '.', '!', ';', '\n']) { return None; }
+        let question = words(query).collect::<Vec<_>>();
+        let address = question.windows(3).find(|w| w[0] == "did" && matches!(w[1].as_str(), "i" | "we"))?;
+        if !matches!(address[2].as_str(), "call" | "name" | "choose" | "pick" | "settle")
+            || !question.iter().any(|w| matches!(w.as_str(), "what" | "which"))
+        {
+            return None;
+        }
+        Some([address[1].clone(), address[2].clone()])
+    }
+
     /// Recall a declaration as the player's words, not proof that a
     /// requested action happened. Search only the current branch and
     /// require the entire present audience to have heard the statement.
@@ -757,16 +772,8 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Option<(u64, String)> {
-        let query = draft.trim().strip_suffix('?')?;
-        if query.contains(['?', '.', '!', ';', '\n']) || !audience.contains(speaker) {
-            return None;
-        }
-        let question = words(query).collect::<Vec<_>>();
-        let address = question.windows(3).find(|w| w[0] == "did" && matches!(w[1].as_str(), "i" | "we"))?;
-        let verb = address[2].as_str();
-        if !matches!(verb, "call" | "name" | "choose" | "pick" | "settle") {
-            return None;
-        }
+        if !audience.contains(speaker) { return None; }
+        let address = Self::declaration_question(draft)?;
         for receipt in self.receipts().iter().rev().take(24) {
             for event in receipt.events() {
                 let Effect::Said(said) = event.outcome() else { continue; };
@@ -780,7 +787,7 @@ impl Engine {
                     continue;
                 }
                 let parts = words(clause).collect::<Vec<_>>();
-                let Some(start) = parts.windows(2).position(|w| w == &address[1..]) else { continue; };
+                let Some(start) = parts.windows(2).position(|w| w == address) else { continue; };
                 if start > 1 || parts.len() <= start + 2
                     || parts.iter().any(|s| matches!(s.as_str(), "if" | "unless" | "not" | "whether"))
                 {

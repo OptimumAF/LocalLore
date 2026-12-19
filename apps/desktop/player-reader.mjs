@@ -423,7 +423,7 @@ export async function createPlayer(paths, options) {
         await page
             .getByRole("button", { name: "Discover", exact: true })
             .waitFor({ timeout: 30000 });
-        const field = page.locator(".reader-composer textarea:visible");
+        const field = page.locator(".reader-compose-form textarea:visible");
         const button = (name) =>
             page.getByRole("button", { name, exact: true });
         async function settled() {
@@ -768,7 +768,7 @@ export async function createPlayer(paths, options) {
                     return page.evaluate(() => {
                         const focus = document.activeElement;
                         const composer = document.querySelector(
-                            ".reader-composer textarea",
+                            ".reader-compose-form textarea",
                         );
                         const bounds = composer?.getBoundingClientRect();
                         const history =

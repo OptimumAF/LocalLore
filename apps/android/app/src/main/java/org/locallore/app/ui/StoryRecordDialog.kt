@@ -159,6 +159,10 @@ fun StoryRecordDialog(
                         "Player-visible lens · read only",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    state.lastTurnMemory?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("story-record-memory"))
+                    }
                     Text(
                         "Statements and beliefs keep their own labels. " +
                             "They do not establish world facts.",

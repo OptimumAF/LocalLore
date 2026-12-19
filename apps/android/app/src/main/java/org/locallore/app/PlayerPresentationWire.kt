@@ -17,7 +17,10 @@ internal data class PlayerPresentation(
     val messages: List<SceneMessage>,
     val inventory: List<PlayerInventoryItem>,
     val playerProfile: PlayerSelfProfile,
+    val latestFreeTextTurn: PresentedTurn?,
 )
+
+internal data class PresentedTurn(val turn: String, val inputHead: Long)
 
 internal object PlayerPresentationWire {
     private val identifier = Regex("[A-Za-z0-9_-]{1,64}")
@@ -67,11 +70,13 @@ internal object PlayerPresentationWire {
         val identities = mutableSetOf<Pair<PlayDraftScope, String>>()
         val allEvents = mutableSetOf<Long>()
         var previous = 0L
+        var latest: PresentedTurn? = null
         for (index in 0 until turns.length()) {
             val turn = turns.getJSONObject(index).also { it.fields("original_scope", "turn", "event_ids", "intent", "narration") }
             val original = scope(turn.getJSONObject("original_scope"))
             require(original.story == selectedScope.story)
-            require(identities.add(original to turn.id("turn")))
+            val turnId = turn.id("turn")
+            require(identities.add(original to turnId))
             val events = turn.getJSONArray("event_ids")
             require(events.length() > 0)
             for (i in 0 until events.length()) {
@@ -79,7 +84,11 @@ internal object PlayerPresentationWire {
                 require(sequence in 1..expectedRevision && sequence > previous && allEvents.add(sequence))
                 previous = sequence
             }
-            val text = intent(turn.getJSONObject("intent"))
+            val input = turn.getJSONObject("intent")
+            val text = intent(input)
+            if (index == turns.length() - 1 && previous == expectedRevision &&
+                original == selectedScope && input.text("kind") == "free_text")
+                latest = PresentedTurn(turnId, integer(events.get(0)) - 1)
             val narration = turn.text("narration")
             val ordinal = start + index
             messages += SceneMessage(ordinal * 2 + 1, text, true)
@@ -87,7 +96,7 @@ internal object PlayerPresentationWire {
         }
         PlayerPresentation(domain, selectedScope, expectedRevision, observer, rules, inventory.has("potion"),
             Collections.unmodifiableList(ArrayList(messages)),
-            Collections.unmodifiableList(ArrayList(inventoryItems.sortedBy { it.id })), playerProfile)
+            Collections.unmodifiableList(ArrayList(inventoryItems.sortedBy { it.id })), playerProfile, latest)
     } catch (failure: WorkspaceFailure) { throw failure }
     catch (_: Exception) { throw WorkspaceFailure("Malformed") }
 

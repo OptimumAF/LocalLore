@@ -877,10 +877,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     .filter(|(_, tail)| !tail.trim_end_matches('.').contains(['.', '?', ';', '!', '\n']))
                 {
                     let fact = format!("Your friend wants to {activity} They set this boundary: {boundary}.");
-                    if let Some(line) = free_voice::follow(&scene.speaker, &scene.disposition, &fact,
-                        "Respect their boundary. Ask what else you could do, or if they would prefer privacy.", &mut |r| attempt.generate(r))
-                        .filter(|s| scene.unsupported_object(&draft,s).is_none())
-                    {
+                    let activity = activity.trim_end_matches('.');
+                    let prompt = format!("Your friend wants to {activity} privately. Ask them if they want you to give them space.");
+                    let question = free_voice::follow(&scene.speaker, "", &prompt,
+                        "Respect their boundary. Address your friend as you.", &mut |r| attempt.generate(r))
+                        .filter(|s| scene.unsupported_object(&draft,s).is_none() && !s.to_lowercase().contains(format!(" me to {activity}").as_str()))
+                        .or_else(|| free_voice::follow(&scene.speaker, &scene.disposition, &fact,
+                            "Respect their boundary. Ask what else you could do, or if they would prefer privacy.", &mut |r| attempt.generate(r))
+                            .filter(|s| scene.unsupported_object(&draft,s).is_none()));
+                    if let Some(line) = question {
                         let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
                         let label = "Respect the boundary";
                         let reading = locallore::contracts::DialogueInterpretation {

@@ -4,6 +4,7 @@ import { sameScope } from "./model";
 import type { Action, FakeMode } from "./model";
 import type { V2BoundPage, V2PlayController } from "./v2-play-controller";
 import type { RowV2, SourceV2, ViewV2 } from "./v2-view-model";
+import { V2ReceiptProvenance } from "./V2ReceiptProvenance";
 
 const views: ViewV2[] = [
     "profiles",
@@ -924,6 +925,7 @@ export function V2PlayPanel({
                         {displayedReceipt.events.at(-1)?.sequence}
                     </p>
                     <p className="record-value">{displayedReceipt.narration}</p>
+                    <V2ReceiptProvenance receipt={displayedReceipt} />
                     <button
                         disabled={
                             c.observer.kind !== "player" ||

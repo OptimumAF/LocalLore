@@ -2297,10 +2297,9 @@ pub(super) fn immediate_feedback(
     let cue = scene.expressive_cue.as_ref().filter(|cue| !withheld &&
         cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
     let prompts = if witness_query && !withheld && (literal || cue.is_some()) {
-        [
-            format!("My movement: {act}. Tell me what you saw me do in one brief sentence. Use I saw you."),
-            format!("A friend just wrote: {act}. Tell them what you noticed. A single observation, no interpretation."),
-        ]
+        let prompt = format!("My movement: {act}. Tell me what you saw me do in one brief sentence. Use I saw you.");
+        let limit = act.split_whitespace().count() + 4;
+        [prompt.clone(), format!("{prompt} Keep it under {limit} words.")]
     } else if withheld {
         [
             format!("The speaker did NOT perform the action. Explain that lack of evidence in one short sentence. They said: {} Answer as the person watching. Start with I can't.", json!(draft)),
@@ -2320,6 +2319,11 @@ pub(super) fn immediate_feedback(
         let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
         let wording = line.to_lowercase();
         let subject = if withheld { question } else { act };
+        // A witness may describe the movement, but a second invented
+        // action is not part of the observation. Retry a shorter reading.
+        if witness_query && !withheld && wording.contains(" and ") && !action.contains(" and ") {
+            continue;
+        }
         if withheld && !wording.replace('’', "'").split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "cannot" | "unsure")) {
             continue;
         }

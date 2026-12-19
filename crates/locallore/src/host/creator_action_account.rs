@@ -66,7 +66,8 @@ impl ActionQuestion {
             .collect::<Vec<_>>()
             .as_slice()
         {
-            ["what", "did", "i", "do", "with", subject @ ..] => subject.to_vec(),
+            ["what", "did", "i", "do", "with", subject @ ..]
+            | ["can" | "could" | "would", "you", "remind", "me", "what", "i", "did", "with", subject @ ..] => subject.to_vec(),
             // The question names the purpose of a prop. The account can
             // express this relationship from either end ("used X as Y",
             // "folded X into Y", "made Y with X"). Preserve the account

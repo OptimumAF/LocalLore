@@ -81,6 +81,16 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         if !(definite && (proposal || spatial || handling || perception) || instrument) {
             continue;
         }
+        // In "I can see that working with ..." the demonstrative is
+        // the object, followed by a participle. Keep checking subsequent
+        // phrases (and real nouns such as "that working clock").
+        if matches!(pair[0].as_str(), "see" | "saw")
+            && matches!(pair[1].as_str(), "that" | "this")
+            && tokens.get(index + 2).is_some_and(|w| w.ends_with("ing"))
+            && tokens.get(index + 3).is_none_or(|w| in_list(w, BOUNDARY) || in_list(w, SPATIAL))
+        {
+            continue;
+        }
         let at = index + 1;
         // In "make the X more/less Y", Y describes the change. It isn't
         // the thing being changed. Still check X (including any modifiers).

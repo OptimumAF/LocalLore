@@ -490,8 +490,8 @@ pub(crate) async fn creator_turn_voice_for_player(
         // asserting a new observation or volunteering the player's next move.
         let decision_question = context.new_priority().map(|goal| {
             (goal, "What specific part of this goal could you help the visitor with? Offer to help by asking them a question about their plan.")
-        }).or_else(|| (context.is_plain_discussion() && wayfinding::declined_movement(context.player_words()))
-            .then_some((context.player_words(), "They are avoiding that gesture. Ask what alternative they would prefer, taking their reason into account.")));
+        }).or_else(|| (context.is_plain_discussion() && (wayfinding::declined_movement(context.player_words()) || wayfinding::negative_proposal(context.player_words())))
+            .then_some((context.player_words(), "They are declining that approach. Ask what alternative they would prefer, taking their reason into account.")));
         if let (Some((subject, task)), Some(profile)) = (decision_question, attempt.profile()) {
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
             if let Some(text) = free_voice::follow(context.speaker(), &context.speaking_style(), subject,

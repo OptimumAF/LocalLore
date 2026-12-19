@@ -85,6 +85,15 @@ pub(super) fn explicit_outcome(effect: Option<&str>) -> bool {
     })
 }
 
+// A withheld action does not by itself establish a positive goal. A
+// separate clause can still name a replacement goal or a withdrawal.
+pub(super) fn negative_proposal(draft: &str) -> bool {
+    let text = draft.trim().trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+    !text.contains(['.', '?', ';', '!', '\n', ','])
+        && ["i won't ", "i will not ", "i'm not going to ", "i am not going to ", "i refuse to "]
+            .iter().any(|prefix| text.starts_with(prefix))
+}
+
 // Check only the declined tactic with the physical parser. The affirmative
 // probe is never submitted or saved. A new priority needs its own wording.
 pub(super) fn declined_movement(draft: &str) -> bool {
@@ -790,7 +799,7 @@ pub(super) fn read(
     if intent == Intent::Goal {
         if let Some(objective) = stated_goal(draft) {
             route.terms = objective.to_owned();
-        } else if declined_movement(draft) {
+        } else if declined_movement(draft) || negative_proposal(draft) {
             return None;
         }
     }

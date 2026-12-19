@@ -436,7 +436,18 @@ fn present_action(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let sentence = draft.trim().trim_end_matches(['.', '!']);
+    let full = draft.trim().trim_end_matches(['.', '!']);
+    // A short exclamation may precede a performed action. Keep the
+    // full turn for intent and narration. Never trim a second actor,
+    // conditions, or a separate first-person decision into an action.
+    let sentence = full.split_once(['.', '!'])
+        .filter(|(prefix, _)| {
+            let words = prefix.split_whitespace();
+            words.clone().count() <= 3 && !prefix.contains(['?', ';', '"', '“', '”'])
+                && !words.into_iter().any(|word| matches!(word.to_ascii_lowercase().as_str(),
+                    "i" | "we" | "if" | "unless" | "you" | "they" | "he" | "she"))
+        })
+        .map_or(full, |(_, rest)| rest.trim());
     let (actor, action) = sentence.split_once(char::is_whitespace)?;
     if !actor.eq_ignore_ascii_case("i")
         || sentence.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
@@ -1279,7 +1290,7 @@ pub(super) fn propose(
     let detail = if movement.is_some() && (!explicit_new_prop
         || lower.contains(&format!(" for a {}", detail.to_lowercase()))
         || detail.split_whitespace().next_back().is_some_and(|word|
-            matches!(word, "down" | "up" | "along" | "across" | "over" | "under" | "through")))
+            matches!(word, "down" | "up" | "along" | "across" | "over" | "under" | "through" | "between" | "behind")))
     {
         ""
     } else { detail };

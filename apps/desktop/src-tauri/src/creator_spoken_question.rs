@@ -2271,6 +2271,8 @@ pub(super) fn immediate_feedback(
     {
         return None;
     }
+    let witness_query = lower.split_whitespace().any(|w| matches!(w, "saw" | "heard" | "noticed"))
+        && lower.contains("what you ");
     let prompt = format!("Explain the meaning of the question \"{question}\" in a few words. Is it requesting an action (task) or asking what is detectable right now (observation)?");
     let decision = generate(Generation {
         role: Role::Director, prompt, max_tokens: 67,
@@ -2278,7 +2280,7 @@ pub(super) fn immediate_feedback(
     }).ok()?;
     let sense: Value = serde_json::from_str(&decision).ok()?;
     let meaning = sense["meaning"].as_str()?.to_lowercase();
-    if sense["kind"] != "observation"
+    if !witness_query && sense["kind"] != "observation"
         && !meaning.split(|c: char| !c.is_alphabetic()).any(|w| matches!(w,
             "seen" | "visible" | "detected" | "audible" | "perceive" | "heard"))
     {
@@ -2287,7 +2289,12 @@ pub(super) fn immediate_feedback(
     // A declined demonstration supplies neither a gesture nor an observation.
     let cue = scene.expressive_cue.as_ref().filter(|cue| !withheld &&
         cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
-    let prompts = if withheld {
+    let prompts = if witness_query && !withheld && (literal || cue.is_some()) {
+        [
+            format!("My movement: {act}. Tell me what you saw me do in one brief sentence. Use I saw you."),
+            format!("A friend just wrote: {act}. Tell them what you noticed. A single observation, no interpretation."),
+        ]
+    } else if withheld {
         [
             format!("The speaker did NOT perform the action. Explain that lack of evidence in one short sentence. They said: {} Answer as the person watching. Start with I can't.", json!(draft)),
             format!("Someone asks: {question} You cannot. Explain in eight words why you are unsure."),
@@ -2368,13 +2375,15 @@ pub(super) fn check_perception(
         let referent = subject.last()?;
         let known = scene.evidence.first()?;
         let prompts = [
-            format!("You know: {known} Your friend: {draft} Suggest one question for {group}. Begin with We could ask {group}. Answer in 14 words."),
+            format!("Scene: {known} {draft} How might you ask {group} to help? One sentence. Begin with We could ask {group} to."),
+            format!("Read this question: {query} Suggest a practical way to find out. Start with Let’s ask {group} to. Respond in 12 words."),
             format!("Your friend asks: {query} Suggest a test. Ask {group} what they notice without giving the answer away. One short sentence."),
         ];
         return prompts.into_iter().find_map(|prompt| {
             super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
                 let words = super::named_parties::tokens(line);
-                words.len() > subject.len() + 4
+                !line.contains(['…','“','”']) && !line.contains("...")
+                    && !line.contains(", '") && words.len() > subject.len() + 4
                     && words.contains(referent)
                     && words.iter().any(|s| matches!(s.as_str(), "ask" | "try" | "check" | "test" | "compare"))
                     && !scene.assigns_self_as_other(line)

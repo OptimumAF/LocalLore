@@ -2869,7 +2869,7 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         return Some(Generation {
             role: Role::Narrator,
             prompt: if context.shared_audience() {
-                format!("You are {}. The whole group lacks a shared account of this action. Tell the visitor you cannot say from what everyone here heard. Don't say what you know or don't know privately. One short sentence.", context.speaker())
+                format!("You are {}. Say you can't answer here in front of everyone. One brief sentence.", context.speaker())
             } else {
                 format!("You are {}. Someone asks what they did. You lack any information about the {}. Say so to them in a short sentence, mentioning the {}. No guess or explanation.", context.speaker(), subject, subject)
             },

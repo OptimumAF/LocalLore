@@ -137,11 +137,14 @@ export function ReaderRelationships({
                 const participation = last?.actor.id === actor.id
                     ? "You addressed " + actor.name
                     : actor.name + " was present for your exchange with " + last?.actor.name;
-                const decisions = involved
+                // A player's promise can be broken out of the other party's
+                // earshot. This sheet explains the player's record. The
+                // affected party is not necessarily a witness to that turn.
+                const decisions = (history?.exchanges ?? [])
                     .flatMap((turn) =>
-                        (turn.creator?.gameplay ?? []).filter(
-                            (e) => e.trust?.observer === actor.id,
-                        ),
+                        (turn.creator?.gameplay ?? [])
+                            .filter((effect) => effect.trust?.observer === actor.id)
+                            .map((item) => ({ item, turn, present: involved.includes(turn) })),
                     )
                     .reverse();
                 const practice = (history?.creator?.practice ?? []).filter(
@@ -167,19 +170,27 @@ export function ReaderRelationships({
                         practice.length +
                         decisions.length ? (
                             <ul className="sheet-records">
-                                {decisions.map((item, i) => (
+                                {decisions.map(({ item, turn, present }, i) => (
                                     <li key={`trust-${item.source}-${i}`}>
                                         <span>
                                             <strong>{item.title}</strong>
                                             <br />
                                             {item.detail}
+                                            {!present && (
+                                                <small className="sheet-dim">
+                                                    <br />
+                                                    {actor.name} was outside this conversation.
+                                                </small>
+                                            )}
                                         </span>
                                         <CreatorSource
                                             history={history}
                                             source={item.source}
+                                            originalScope={turn.originalScope}
+                                            context={actor.name + " · " + item.title}
                                             onOpen={onOpen}
                                         />
-                                        {item.trust?.basis !== undefined && (
+                                        {item.trust?.basis !== undefined && item.trust.basis !== item.source && (
                                             <span>
                                                 Earlier exchange{" "}
                                                 <CreatorSource

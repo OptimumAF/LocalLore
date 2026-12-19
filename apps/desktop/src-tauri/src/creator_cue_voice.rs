@@ -511,10 +511,16 @@ fn react_to_move(
             "A friend asks: {} You have just seen them {}. Tell them one change you would suggest or what you would be concerned about. One brief spoken sentence.",
             json!(question), motion.replace("your ", "their ")
         );
-        [reaction, alternative].into_iter().find_map(|prompt| {
+        let method = format!(
+            "A colleague asks {} How would you do it? Give one specific way of putting their suggestion into practice. Use one short sentence.",
+            json!(question)
+        );
+        [reaction, method, alternative].into_iter().find_map(|prompt| {
             speak("suggestion", prompt, generate).filter(|s| {
+                let terms = words(s);
                 relevant(s) && !super::spoken_question::echoes_player(question, s)
-                    && words(s).iter().any(|word| subject.contains(word))
+                    && terms.iter().any(|word| subject.contains(word))
+                    && terms.iter().any(|word| !subject.contains(word))
             })
         })
     }).flatten();

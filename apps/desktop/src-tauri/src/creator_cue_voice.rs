@@ -508,18 +508,23 @@ fn react_to_move(
         // in the performance prompt. Even a retry needs the means at hand.
         let gesture = draft.split_whitespace().collect::<Vec<_>>().join(" ");
         let mime = movement.iter().any(|w| matches!(w.as_str(), "mime" | "miming" | "pretend" | "imitate"));
-        let shaped = motion.split_whitespace().collect::<Vec<_>>()
-            .windows(2).any(|p| matches!(p, ["into", "a" | "an"]));
-        if mime || shaped {
+        // "Into" can signal either a shape or an actual container.
+        // Keep both available to the speaker, without assuming an extra
+        // prop or putting a performed action into the speaker's mouth.
+        if mime || motion.split_whitespace().any(|w| w == "into") {
             let direction = if mime {
                 format!("A friend pretends to be something: {gesture} What can they do with that gesture to make the effect clearer? Give one short direction, mentioning a body part.")
             } else {
-                format!("You are giving stage directions. {gesture} Give a movement to convey the idea. Use only hands or clothing. Short answer.")
+                let shown = gesture.strip_prefix("I ").unwrap_or(&gesture);
+                format!("I am showing you how I {shown} Give me a direction using only what is in my hands or the shape of my hands. One short practical sentence.")
             };
             let adjustment = format!("A friend is showing you this movement. {gesture} Answer them with a small change they could make to that motion. Give one specific physical direction. Speak directly to them. No additional tools.");
-            return [direction, adjustment].into_iter().find_map(|attempt| {
-                speak("suggestion", attempt, generate)
-                    .filter(|s| relevant(s) && !super::spoken_question::echoes_player(question, s))
+            let advice = format!("Your friend asks this while showing you a gesture: {gesture} Directly answer them with advice in twelve words using only what they just showed you.");
+            return [direction, advice, adjustment].into_iter().find_map(|attempt| {
+                speak("suggestion", attempt, generate).filter(|s| {
+                    relevant(s) && !super::spoken_question::echoes_player(question, s)
+                        && !s.starts_with("I ") && !s.starts_with("My ")
+                })
             });
         }
         let reaction = format!(

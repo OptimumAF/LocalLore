@@ -604,7 +604,17 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let opening_prompt = opening_narration
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
-                if let Some(prompt) = opening_prompt {
+                if let Some(account) = context.witnessed_result().filter(|result|
+                    use_dialogue_retry && result.player_account && context.observation_gap().is_none()
+                ) {
+                    // The first attempt can copy a paraphrase from the
+                    // question. On retry keep the exact source and no other
+                    // story material. The original evidence checks still run.
+                    request.prompt = format!(
+                        "Recount this sentence to the speaker: {} Begin with \"You told me you\", change the action to past tense and \"my\" to \"your\". Keep every noun. Do not paraphrase.",
+                        json!(account.detail)
+                    );
+                } else if let Some(prompt) = opening_prompt {
                     request.prompt = prompt;
                 } else if let Some((index, concern, situation)) = next_move.as_ref()
                     .and_then(ConversationMove::counteroffer_basis)

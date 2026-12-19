@@ -754,6 +754,11 @@ impl Engine {
         let query = draft.trim().strip_suffix('?')?;
         if query.contains(['?', '.', '!', ';', '\n']) { return None; }
         let question = words(query).collect::<Vec<_>>();
+        // A phrasal verb such as picking up a tool is about the actual
+        // action. Don't substitute a verbal choice for physical evidence.
+        if question.windows(2).any(|w| w == ["pick", "up"] || w == ["call", "out"]) {
+            return None;
+        }
         let address = question.windows(3).find(|w| w[0] == "did" && matches!(w[1].as_str(), "i" | "we"))?;
         if !matches!(address[2].as_str(), "call" | "name" | "choose" | "pick" | "settle")
             || !question.iter().any(|w| matches!(w.as_str(), "what" | "which"))
@@ -789,6 +794,7 @@ impl Engine {
                 let parts = words(clause).collect::<Vec<_>>();
                 let Some(start) = parts.windows(2).position(|w| w == address) else { continue; };
                 if start > 1 || parts.len() <= start + 2
+                    || parts.windows(2).any(|w| w == ["pick", "up"] || w == ["call", "out"])
                     || parts.iter().any(|s| matches!(s.as_str(), "if" | "unless" | "not" | "whether"))
                 {
                     continue;

@@ -1126,7 +1126,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             {
                 let reminder = attempt.generate(Generation {
                     role: Role::Narrator,
-                    prompt: format!("They ask: {} You cannot recall their choice. Ask them to share their decision. One short question.", json!(draft)),
+                    prompt: format!("Your friend asks: {} You don't know. Ask your friend what their choice was. Use a brief question.", json!(draft)),
                     schema: Some(json!({"type":"object","additionalProperties":false,
                         "properties":{"reply":{"type":"string","pattern":r"^(Can|Could|Would|Will) you [a-zA-Z, ’'-]{7,96}[?]$"}},
                         "required":["reply"]})),

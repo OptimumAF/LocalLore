@@ -7,7 +7,7 @@ import type {
     CreatorTurnVoice,
     CreatorVoiceFallbackReason,
 } from "./creator-play";
-import type { CreatorSceneValue } from "./creator-play-effects";
+import type { CreatorSceneValue, CreatorState } from "./creator-play-effects";
 import { sameScope, type Scope } from "./model";
 import { ReaderVoice } from "./ReaderTranscript";
 
@@ -88,6 +88,56 @@ export function CreatorSource({
         </button>
     ) : (
         <small className="sheet-dim">Source event {source}</small>
+    );
+}
+
+type PartnerCommitment = NonNullable<
+    CreatorState["direction"]
+>["partners"][string];
+
+export function activePartnerCommitment(
+    history: CreatorHistory | null,
+    actorId: string,
+) {
+    const partner = history?.creator?.direction?.partners[actorId];
+    // Terms come from the player’s accepted invitation or revised arrangement.
+    // Finished invitations are historical exchanges only.
+    return partner && partner.role !== "finished" ? partner : undefined;
+}
+
+export function PartnerCommitmentRow({
+    actorName,
+    partner,
+    history,
+    onOpen,
+}: {
+    actorName: string;
+    partner: PartnerCommitment;
+    history: CreatorHistory | null;
+    onOpen: (boundary: number) => void;
+}) {
+    if (partner.role === "finished") return null;
+    const status = {
+        companion: "Agreed to accompany you for one visit",
+        visiting: "One agreed visit underway",
+        stationary: "Agreed to stay at their post",
+    }[partner.role];
+    return (
+        <li>
+            <span>
+                <strong>
+                    {actorName} · {status}
+                </strong>
+                <br />
+                {partner.terms}
+            </span>
+            <CreatorSource
+                history={history}
+                source={partner.source}
+                context={`${actorName} · Commitment terms: ${partner.terms}`}
+                onOpen={onOpen}
+            />
+        </li>
     );
 }
 
@@ -405,6 +455,10 @@ export function AuthoredStoryRecord({
 
     const { goal, agreements, custody, ending, scenes, work } =
         history.creator ?? {};
+    const partners = (history.participants ?? []).flatMap((actor) => {
+        const partner = activePartnerCommitment(history, actor.id);
+        return partner ? [{ actor, partner }] : [];
+    });
     const clues = title.creator_rules?.endings.flatMap((ending) => {
         const hint = ending.hint?.trim();
         if (!hint) return [];
@@ -464,6 +518,22 @@ export function AuthoredStoryRecord({
                     </p>
                 )}
             </section>
+            {!!partners.length && (
+                <section className="sheet-section">
+                    <h3>Current partner commitments</h3>
+                    <ul className="sheet-records">
+                        {partners.map(({ actor, partner }) => (
+                            <PartnerCommitmentRow
+                                key={actor.id}
+                                actorName={actor.name}
+                                partner={partner}
+                                history={history}
+                                onOpen={onOpenExchange}
+                            />
+                        ))}
+                    </ul>
+                </section>
+            )}
             {!!custody?.length && (
                 <section className="sheet-section">
                     <h3>Custody</h3>

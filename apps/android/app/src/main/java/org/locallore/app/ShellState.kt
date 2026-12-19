@@ -3,7 +3,15 @@ package org.locallore.app
 
 enum class DemoAction { GIVE_POTION, TRY_ABILITY }
 enum class DemoMode { ACCEPTED, MALFORMED, REJECTED, DELAYED, FAILED }
-data class SceneMessage(val id: Long, val text: String, val isPlayer: Boolean)
+/** The player's addressees, distinct from the actual witnesses on each source event. */
+data class MessageAddress(val audience: String, val requestedSpeaker: String?)
+data class SceneMessage(
+    val id: Long,
+    val text: String,
+    val isPlayer: Boolean,
+    val address: MessageAddress? = null,
+    val witnessedRecall: String? = null,
+)
 
 /** Read-only projection of one validated native observer inventory row. */
 data class PlayerInventoryItem(val id: String, val quantity: Int)

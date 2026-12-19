@@ -122,6 +122,13 @@ internal fun assertCapturedPresentation(messages: List<SceneMessage>, case: Pres
         assertEquals(row.getLong("id"), actual.id)
         assertEquals(row.getBoolean("player"), actual.isPlayer)
         val turn = case.turns.getJSONObject(index / 2)
+        val input = turn.getJSONObject("intent")
+        if (actual.isPlayer && input.getString("kind") == "dialogue") {
+            val listeners = input.getJSONObject("value").getJSONArray("audience")
+            val audience = (0 until listeners.length()).joinToString(", ") { listeners.getString(it) }
+            assertEquals(MessageAddress(audience, null), actual.address)
+        } else assertNull(actual.address)
+        assertNull(actual.witnessedRecall)
         if (actual.isPlayer && turn.getJSONObject("intent").getString("kind") == "actions") {
             assertEquals(canonicalPresentationJson(JSONArray(row.getString("text"))),
                 canonicalPresentationJson(JSONArray(actual.text)))

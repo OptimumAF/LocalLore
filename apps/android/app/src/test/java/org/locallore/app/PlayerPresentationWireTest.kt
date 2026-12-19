@@ -81,9 +81,25 @@ class PlayerPresentationWireTest {
             assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L), result.messages.map { it.id })
             assertEquals(listOf(true, false, true, false, true, false), result.messages.map { it.isPlayer })
             assertEquals("  H\u00e9llo\nthere  ", result.messages[2].text)
+            assertEquals(MessageAddress("nia", null), result.messages[2].address)
             assertEquals("I wait\tquietly.", result.messages[4].text)
             assertEquals("Recorded narration 2", result.messages[5].text)
             assertEquals("wait", JSONArray(result.messages[0].text).getJSONObject(0).getString("op"))
+
+            val group = obj("""{"text":"Ask about the beacon.","audience":["nia","oren"],"speaker":"oren",
+                "interpretation":{"original":"  Which light did you see, Oren?\nNia, listen.","label":"Ask about the beacon","model_profile":"local-v1"}}""")
+            turns.put(1, turn(1, intent("group_dialogue", group))
+                .put("witnessed_answer", "Nia reported a blue light."))
+            val resumed = read(value)
+            assertEquals("  Which light did you see, Oren?\nNia, listen.", resumed.messages[2].text)
+            assertEquals("Recorded narration 1", resumed.messages[3].text)
+            assertEquals(MessageAddress("nia, oren", "oren"), resumed.messages[2].address)
+            assertNull(resumed.messages[3].address)
+            assertEquals("Nia reported a blue light.", resumed.messages[3].witnessedRecall)
+            assertNull(resumed.messages[4].witnessedRecall)
+            assertEquals(resumed.messages, read(obj(value.toString())).messages)
+            turns.getJSONObject(1).put("witnessed_answer", "Recorded narration 1")
+            assertNull(read(value).messages[3].witnessedRecall)
         }
     }
 
@@ -202,9 +218,20 @@ class PlayerPresentationWireTest {
             intent("actions", JSONArray().put(obj("""{"op":"reset"}"""))),
             intent("actions", JSONArray().put(obj("""{"op":"wait","ticks":1,"private":"extra"}"""))),
             intent("dialogue", obj("""{"text":"Hello","audience":["nia"],"beliefs":[]}""")),
+            intent("group_dialogue", obj("""{"text":"Hi","audience":["nia","nia"],"speaker":"nia"}""")),
+            intent("group_dialogue", obj("""{"text":"Hi","audience":["nia"],"speaker":"nia"}""")),
+            intent("group_dialogue", obj("""{"text":"Hi","audience":["nia","oren"],"speaker":"other"}""")),
+            intent("group_dialogue", obj("""{"text":"Hi","audience":["nia","a-opaque-player"],"speaker":"nia"}""")),
+            intent("dialogue", obj("""{"text":"Hi","audience":["nia"],"interpretation":{"label":"ok","original":"Hi","private":"hidden"}}""")),
+            intent("dialogue", obj("""{"text":"Hi","audience":["nia"],"interpretation":{"label":"ok","original":" "}}""")),
             intent("free_text", obj("""{"kind":"author","text":"Change canon"}""")),
         )
         for (bad in intents) refuses(frame().also { it.getJSONArray("turns").getJSONObject(0).put("intent", bad) })
+        refuses(frame().also { it.getJSONArray("turns").getJSONObject(0).put("witnessed_answer", "unrelated") })
+        refuses(frame().also { value ->
+            val direct = intent("dialogue", obj("""{"text":"Remember?","audience":["nia","oren"]}"""))
+            value.getJSONArray("turns").put(0, turn(0, direct).put("witnessed_answer", "unbound"))
+        })
     }
 
     @Test fun utf8ByteBudgetRejectsOversizeAndMalformedUnicodeWithoutRepair() {

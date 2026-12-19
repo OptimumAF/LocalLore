@@ -72,7 +72,9 @@ internal object PlayerPresentationWire {
         var previous = 0L
         var latest: PresentedTurn? = null
         for (index in 0 until turns.length()) {
-            val turn = turns.getJSONObject(index).also { it.fields("original_scope", "turn", "event_ids", "intent", "narration") }
+            val turn = turns.getJSONObject(index)
+            val base = arrayOf("original_scope", "turn", "event_ids", "intent", "narration")
+            if (turn.has("witnessed_answer")) turn.fields(*base, "witnessed_answer") else turn.fields(*base)
             val original = scope(turn.getJSONObject("original_scope"))
             require(original.story == selectedScope.story)
             val turnId = turn.id("turn")
@@ -85,14 +87,22 @@ internal object PlayerPresentationWire {
                 previous = sequence
             }
             val input = turn.getJSONObject("intent")
-            val text = intent(input)
+            val message = intent(input, observer)
+            val recall = if (turn.has("witnessed_answer")) {
+                require(message.address != null)
+                // The native lens binds recall to a named respondent or a single listener.
+                require(message.address.requestedSpeaker != null ||
+                    input.getJSONObject("value").getJSONArray("audience").length() == 1)
+                turn.text("witnessed_answer").also { require(it.isNotBlank()) }
+            } else null
             if (index == turns.length() - 1 && previous == expectedRevision &&
                 original == selectedScope && input.text("kind") == "free_text")
                 latest = PresentedTurn(turnId, integer(events.get(0)) - 1)
             val narration = turn.text("narration")
             val ordinal = start + index
-            messages += SceneMessage(ordinal * 2 + 1, text, true)
-            messages += SceneMessage(ordinal * 2 + 2, narration, false)
+            messages += SceneMessage(ordinal * 2 + 1, message.text, true, address = message.address)
+            messages += SceneMessage(ordinal * 2 + 2, narration, false,
+                witnessedRecall = recall?.takeUnless { it == narration })
         }
         PlayerPresentation(domain, selectedScope, expectedRevision, observer, rules, inventory.has("potion"),
             Collections.unmodifiableList(ArrayList(messages)),
@@ -123,7 +133,9 @@ internal object PlayerPresentationWire {
             strings(value.getJSONArray("goals"), ids = false)).detachedCopy()
     }
 
-    private fun intent(value: JSONObject): String {
+    private data class PresentedInput(val text: String, val address: MessageAddress? = null)
+
+    private fun intent(value: JSONObject, observer: String): PresentedInput {
         value.fields("kind", "value")
         return when (value.text("kind")) {
             "actions" -> value.getJSONArray("value").let { actions ->
@@ -139,18 +151,43 @@ internal object PlayerPresentationWire {
                         "believe" -> command.put("claim_event", command.unsigned64("claim_event", positive = true))
                     }
                 }
-                rendered.toString()
+                PresentedInput(rendered.toString())
             }
-            "dialogue" -> value.getJSONObject("value").let {
-                it.fields("text", "audience"); strings(it.getJSONArray("audience"), ids = true)
-                it.text("text", 2048)
-            }
+            "dialogue", "group_dialogue" -> dialogue(value.getJSONObject("value"),
+                value.text("kind") == "group_dialogue", observer)
             "free_text" -> value.getJSONObject("value").let {
                 it.fields("kind", "text"); require(it.text("kind") in setOf("action", "dialogue"))
-                it.text("text", 2048)
+                PresentedInput(it.text("text", 2048))
             }
             else -> error("Unknown accepted intent")
         }
+    }
+
+    private fun dialogue(value: JSONObject, group: Boolean, observer: String): PresentedInput {
+        val keys = mutableListOf("text", "audience")
+        if (group) keys += "speaker"
+        if (value.has("interpretation")) keys += "interpretation"
+        value.fields(*keys.toTypedArray())
+        val audience = strings(value.getJSONArray("audience"), ids = true)
+        require(audience.isNotEmpty())
+        val speaker = if (group) value.id("speaker").also {
+            require(audience.size in 2..6 && it in audience && observer !in audience)
+        } else null
+        val resolved = value.text("text", 2048)
+        // Match Intent::original_input. Never substitute a model interpretation or
+        // model profile for the player's own words in an inherited conversation.
+        val text = if (value.has("interpretation")) value.getJSONObject("interpretation").let {
+            if (it.has("model_profile")) {
+                it.fields("original", "label", "model_profile")
+                require(it.text("model_profile", 64).matches(Regex("[a-zA-Z0-9._-]+")))
+            } else it.fields("original", "label")
+            val label = it.text("label", 640)
+            require(label.isNotBlank() && label.codePointCount(0, label.length) <= 160 && label.none(Char::isISOControl))
+            it.text("original", 2048).also { original ->
+                require(original.isNotBlank() && original.none { ch -> ch.isISOControl() && ch != '\n' && ch != '\t' })
+            }
+        } else resolved
+        return PresentedInput(text, MessageAddress(audience.joinToString(", "), speaker))
     }
 
     /** Closed existing Command shapes; no availability, cost or world-state rules are executed. */

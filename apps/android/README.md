@@ -713,6 +713,13 @@ and [privacy boundaries](../../docs/PRIVACY_AND_THREAT_MODEL.md).
 
 ## Browse the player story record
 
+On a supported saved conversation, **Addressed to** shows the original listeners
+by actor ID. A group line also names the person **Asked to answer**. These
+labels describe the request. Check **Open event** for who actually witnessed
+each action. The transcript keeps the player's original words and narration.
+When the engine supplies a distinct recollection for that audience, it appears
+separately below the narration.
+
 Open **Story record** from an idle saved story to inspect **Progression**, **History**,
 **Relationships**, **Knowledge**, or **Promises**. Each read uses the Rust engine's player lens at
 the selected story's accepted revision. Search is literal, limited to visible rows;

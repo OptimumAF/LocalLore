@@ -8,7 +8,11 @@ import {
 import { getPlayerPreferenceEdit } from "./desktop-preferences";
 import type { Scope } from "./model";
 import type { CreatorActor, CreatorHistory } from "./creator-play";
-import { CreatorSource } from "./AuthoredStoryRecord";
+import {
+    activePartnerCommitment,
+    CreatorSource,
+    PartnerCommitmentRow,
+} from "./AuthoredStoryRecord";
 
 type Props = {
     history: CreatorHistory | null;
@@ -121,6 +125,7 @@ export function ReaderRelationships({
                 </section>
             )}
             {cast.map((actor) => {
+                const partner = activePartnerCommitment(history, actor.id);
                 const agreements = (history?.creator?.agreements ?? []).filter(
                     (item) => item.partner === actor.name,
                 );
@@ -165,11 +170,20 @@ export function ReaderRelationships({
                                 />
                             </p>
                         )}
-                        {agreements.length +
+                        {partner ||
+                        agreements.length +
                         custody.length +
                         practice.length +
                         decisions.length ? (
                             <ul className="sheet-records">
+                                {partner && (
+                                    <PartnerCommitmentRow
+                                        actorName={actor.name}
+                                        partner={partner}
+                                        history={history}
+                                        onOpen={onOpen}
+                                    />
+                                )}
                                 {decisions.map(({ item, turn, present }, i) => (
                                     <li key={`trust-${item.source}-${i}`}>
                                         <span>

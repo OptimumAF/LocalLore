@@ -460,10 +460,14 @@ pub(super) fn named_dialogue_listener(
     text: &str,
 ) -> Result<Option<String>, Error> {
     let text = text.trim().to_lowercase();
-    let introduction = text
-        .strip_prefix("hello ")
-        .or_else(|| text.strip_prefix("hey "))
-        .unwrap_or(&text);
+    // The first complete address can include a salutation or a
+    // vocative on its own line. Match only whole names. A name in the
+    // body of the question need not be the person being addressed.
+    let introduction = text.trim_start_matches(['“', '"']).trim_start();
+    let introduction = introduction
+        .split_once(|ch: char| ch.is_whitespace() || ch == ',')
+        .filter(|(word, _)| matches!(*word, "hey" | "hello" | "hi"))
+        .map_or(introduction, |(_, rest)| rest.trim_start_matches(',').trim_start());
     let trailing_name = text
         .rsplit_once(',')
         .map(|(_, tail)| tail.trim().trim_end_matches(['.', '?', '!']));
@@ -473,7 +477,10 @@ pub(super) fn named_dialogue_listener(
     let addresses = |label: &str| {
         introduction
             .strip_prefix(label)
-            .is_some_and(|rest| rest.trim_start().starts_with([',', ':']))
+            .is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('\n')
+                    || rest.trim_start().starts_with([',', ':', '!', '?', '—'])
+            })
             || trailing_name == Some(label)
             || speech
                 .and_then(|rest| rest.strip_prefix(label))
@@ -484,14 +491,15 @@ pub(super) fn named_dialogue_listener(
     let mut matches = engine.state().actors.iter().filter(|(id, actor)| {
         *id != &engine.seed().player && (addresses(id) || addresses(&actor.name.to_lowercase()))
     });
-    let Some((listener, _)) = matches.next() else {
+    let Some((listener, actor)) = matches.next() else {
         return Ok(None);
     };
-    let actors = &engine.state().actors;
-    let player = actors.get(&engine.seed().player).ok_or(Error::UnknownReference)?;
-    if matches.next().is_some()
-        || !actors.get(listener).is_some_and(|actor| actor.alive && actor.location == player.location)
-    {
+    let player = engine
+        .state()
+        .actors
+        .get(&engine.seed().player)
+        .ok_or(Error::UnknownReference)?;
+    if matches.next().is_some() || !actor.alive || actor.location != player.location {
         return Err(Error::ClarificationRequired);
     }
     Ok(Some(listener.clone()))

@@ -2147,6 +2147,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             let checked_work = |text: &str, label: &str| {
                 let spoken = checked_answer(text, label)?;
+                if !speech_only && spoken.title == "Work account"
+                    && spoken_question::sound_audience(&draft).is_some()
+                {
+                    return None;
+                }
                 // An actor's latest job can be unrelated to the question.
                 // If the original words resolved a source (including no
                 // witness), a model paraphrase must report that same source.
@@ -2390,12 +2395,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() {reading} else {fallback(Fallback::Stale)};
                 }
             }
-            // Asking whether others can perceive a new movement is not
-            // a request to quote a helper's earlier completed work.
-            let new_motion = proposed_motion.is_some() || literal_motion.is_some();
-            if let Some(reading) = division::interpret(&scene,&draft,&profile,current_record.as_ref().map(|e| e.title.as_str()),|r| attempt.generate(r),checked_work)
-                .filter(|answer| !new_motion || !matches!(answer, CreatorInterpretation::LocalModel { candidate, .. } if candidate.label == "Ask what they heard"))
-            {
+            if let Some(reading) = division::interpret(&scene,&draft,&profile,current_record.as_ref().map(|e| e.title.as_str()),|r| attempt.generate(r),checked_work) {
                 return if current() {reading} else {fallback(Fallback::Stale)};
             }
             if current_record.as_ref().is_some_and(|e| matches!(e.title.as_str(),"Work account" | "Shift started")) {

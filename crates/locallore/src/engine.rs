@@ -842,7 +842,7 @@ impl Engine {
         record: &crate::play::PlayRecord,
         recorded_history: bool,
     ) -> Result<Receipt, Error> {
-        if record.prompt_version == crate::play::listener_reply::PROMPT_VERSION {
+        if matches!(record.prompt_version.as_str(), crate::play::listener_reply::PROMPT_VERSION | crate::play::recipient_reply::PROMPT_VERSION) {
             // Only a Core-prepared receipt or exact recorded history is eligible.
             // A caller-made PlayRecord cannot assign an NPC a line of dialogue.
             if !recorded_history {
@@ -1008,7 +1008,7 @@ impl Engine {
     /// Revalidate a prepared engine value; callers cannot supply accepted events as authority.
     pub fn commit_prepared(&mut self, receipt: &Receipt) -> Result<Receipt, Error> {
         if let Some(play) = receipt.play() {
-            if play.prompt_version == crate::play::listener_reply::PROMPT_VERSION {
+            if matches!(play.prompt_version.as_str(), crate::play::listener_reply::PROMPT_VERSION | crate::play::recipient_reply::PROMPT_VERSION) {
                 return self.commit_listener_reply(receipt.request(), receipt.proposal(), play);
             }
             if play.prompt_version == crate::play::lesson_action::PROMPT_VERSION {
@@ -1030,7 +1030,11 @@ impl Engine {
             return Ok(receipt);
         }
         let staged = self.stage_play_v25(request, proposal, &|| false)?;
-        let receipt = crate::play::listener_reply::validated_receipt(self, &staged, record)?;
+        let receipt = if record.prompt_version == crate::play::recipient_reply::PROMPT_VERSION {
+            crate::play::recipient_reply::validated_receipt(self, &staged, record)?
+        } else {
+            crate::play::listener_reply::validated_receipt(self, &staged, record)?
+        };
         self.append_play(receipt.clone())?;
         Ok(receipt)
     }

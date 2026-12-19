@@ -19,6 +19,7 @@ pub(crate) mod director_budget;
 mod director_construction;
 pub(crate) mod lesson_action;
 pub mod listener_reply;
+pub(crate) mod recipient_reply;
 mod literal_director;
 mod mechanical_fallback;
 mod quay_narration;

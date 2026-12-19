@@ -15,6 +15,15 @@ pub struct StagedPlayV25 {
     pub(super) evidence: NarratorEvidenceV22,
 }
 impl StagedPlayV25 {
+    pub(crate) fn recipient_binding(&self, text: &str) -> Result<String, Error> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"locallore-staged-recipient-v1\0");
+        hash.update(self.basis.digest);
+        hash.update(serde_json::to_vec(&(&self.approved, text)).map_err(|_| Error::TooLarge)?);
+        Ok(format!("recipient-v1-{:x}", hash.finalize()))
+    }
+
     pub fn approved(&self) -> &Receipt {
         &self.approved
     }

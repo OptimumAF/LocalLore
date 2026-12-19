@@ -638,6 +638,7 @@ enum GenerationLane {
     ScopedDialogue,
     Lesson,
     DirectListener,
+    Recipient,
     Standard,
 }
 
@@ -657,6 +658,10 @@ impl GenerationLane {
                 .is_ok_and(|id| id.is_some())
         {
             Self::DirectListener
+        } else if local.listener_replies
+            && crate::play::recipient_reply::command(engine, request).is_some()
+        {
+            Self::Recipient
         } else {
             Self::Standard
         }
@@ -3139,6 +3144,12 @@ impl Host {
                             &local.profile, sink,
                         )?.ok_or(Error::Agency);
                     }
+                    GenerationLane::Recipient => {
+                        return crate::play::recipient_reply::prepare(
+                            &engine, &work.request, &mut provider(local), &work.cancel,
+                            &local.profile, sink,
+                        );
+                    }
                     GenerationLane::Standard => {}
                 }
             }
@@ -3761,6 +3772,10 @@ fn trace_provenance(
                 GenerationLane::Lesson => (
                     crate::play::lesson_action::PROMPT_VERSION,
                     crate::play::lesson_action::SCHEMA_ID,
+                ),
+                GenerationLane::Recipient => (
+                    crate::play::recipient_reply::PROMPT_VERSION,
+                    crate::play::recipient_reply::PROMPT_VERSION,
                 ),
                 GenerationLane::DirectListener => (
                     crate::play::listener_reply::PROMPT_VERSION,

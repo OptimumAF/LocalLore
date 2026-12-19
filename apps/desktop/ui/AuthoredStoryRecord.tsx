@@ -97,6 +97,21 @@ export function CreatorSource({
 
 type AgreementRecord = NonNullable<CreatorState["agreements"]>[number];
 
+export function AgreementResponsibility({
+    agreement,
+    history,
+}: {
+    agreement: AgreementRecord;
+    history: CreatorHistory | null;
+}) {
+    // A conversation partner need not be the person who promised to act.
+    const who = agreement.promisor_id;
+    if (!who || agreement.status === "proposed" || agreement.status === "declined") return null;
+    const name = who === history?.playerId ? "you"
+        : who === agreement.partner_id ? agreement.partner : undefined;
+    return name ? <> · Promised by {name}</> : null;
+}
+
 export function AgreementSources({
     agreement,
     history,
@@ -549,6 +564,7 @@ export function AuthoredStoryRecord({
                                 <li key={agreement.id}>
                                     <span>
                                         <strong>{agreement.partner}</strong> · {agreement.status}
+                                        <AgreementResponsibility agreement={agreement} history={history} />
                                         <br />
                                         {agreement.terms}
                                     </span>

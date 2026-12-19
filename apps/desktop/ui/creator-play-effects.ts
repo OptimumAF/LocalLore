@@ -217,6 +217,8 @@ export type CreatorState = {
     agreements?: {
         id: number;
         partner: string;
+        partner_id?: string;
+        promisor_id?: string;
         terms: string;
         status: (typeof agreementStatuses)[number];
         source: number;
@@ -395,6 +397,9 @@ export function parseCreatorState(value: unknown): CreatorState | undefined {
                 object(agreement) &&
                 source(agreement.id) &&
                 strings(agreement, ["partner", "terms"]) &&
+                [agreement.partner_id, agreement.promisor_id].every(
+                    (id) => id === undefined || (typeof id === "string" && id.length > 0),
+                ) &&
                 agreementStatuses.some(
                     (status) => status === agreement.status,
                 ) &&

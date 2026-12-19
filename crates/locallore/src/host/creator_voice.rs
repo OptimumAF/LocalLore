@@ -381,6 +381,7 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub firsthand_motion: Option<String>,
     pub indirect_observer: Option<String>,
+    pub discuss_relay: bool,
     #[serde(skip)]
     pub witnessed_signal: Option<String>,
     #[serde(skip)]
@@ -3009,6 +3010,9 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         witnessed_motion,
         firsthand_motion,
         indirect_observer,
+        discuss_relay: matches!(&receipt.request().intent,
+            Intent::Dialogue { interpretation: Some(i), .. } | Intent::GroupDialogue { interpretation: Some(i), .. }
+                if i.label == "Discuss passing on the account"),
         witnessed_signal,
         trial_setup,
         set_aside,

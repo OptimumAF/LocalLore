@@ -533,16 +533,23 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     if let Some((source, observer)) = &scene.received_motion_source {
-        let intent = ask_model(
+        let relay = named_parties::tokens(draft).iter().any(|w| matches!(w.as_str(),
+            "tell" | "repeat" | "share" | "explain" | "say" | "pass"));
+        let intent = if relay {
+            ask_model(
+                format!("Previous topic: a gesture someone described to you. Player asks {}. Advice = discussing how much you could say about it to others. Action = asking you to deliver something now. Other = asking about a different subject or object.", json!(draft)),
+                "intent", &["advice","action","other"], 16, &mut generate,
+            )
+        } else { ask_model(
             format!("Classify the question {}. Your previous topic was a gesture described to you by someone else. Report means asking about that account or whether you personally saw the gesture. Sound means asking about hearing the sound of something. Other means a new request or different subject.", json!(draft)),
             "intent", &["report", "sound", "other"], 16, &mut generate,
-        );
-        if intent.as_deref() == Some("report") {
+        ) };
+        if matches!(intent.as_deref(), Some("report" | "advice")) {
             // Use the existing recall operation, including its original
             // audience and gesture checks. A stale match must not substitute
             // another testimony for the source found in this turn.
             let text = format!("Recall a received account: {observer} — {draft}");
-            let label = "Ask where the account came from";
+            let label = if relay { "Discuss passing on the account" } else { "Ask where the account came from" };
             if check(&text, label, "Listener recalls the account", Some(*source)) {
                 return Some((text, label));
             }

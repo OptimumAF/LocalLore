@@ -269,8 +269,10 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let request = Generation {
                     role: Role::Narrator, max_tokens: 75,
                     schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
-                    prompt: format!("Reply to {} in your own words. Your firsthand perspective: I missed the gesture. I heard about it from {}. In one short line say I and name the source. No new facts.",
-                        json!(context.player_words()), observer),
+                    prompt: if context.discuss_relay {
+                        format!("Answer in first person. You can pass along {}'s description of the gesture. You cannot know what it meant. Name the witness and mention that limit in a single sentence.",observer)
+                    } else { format!("Reply to {} in your own words. Your firsthand perspective: I missed the gesture. I heard about it from {}. In one short line say I and name the source. No new facts.",
+                        json!(context.player_words()), observer) },
                 };
                 let raw = match attempt.generate(request) {
                     Ok(raw) => raw, Err(reason) => return fallback(reason),
@@ -289,7 +291,14 @@ pub(crate) async fn creator_turn_voice_for_player(
                         let plain = reply.to_lowercase().replace('’', "'");
                         let missed = ["i didn't see", "i did not see", "i missed", "i didn't witness", "i wasn't there", "i only heard"]
                             .iter().any(|term| plain.contains(term));
-                        (missed && (plain.contains("heard") || plain.contains("told me"))
+                        let valid = if context.discuss_relay {
+                            (plain.contains("i can ") || plain.contains("i could "))
+                                && (plain.contains("mean") || plain.contains("meant") || plain.contains("interpret"))
+                                && (plain.contains("can't") || plain.contains("cannot") || plain.contains("don't") || plain.contains("couldn't"))
+                        } else {
+                            missed && (plain.contains("heard") || plain.contains("told me"))
+                        };
+                        (valid
                             && !["i saw", "i witnessed", "we saw", "i told", "you told", "?", "you didn't"].iter().any(|term| plain.contains(term))
                             && context.ungrounded_prop(reply).is_none()).then(|| reply.to_owned())
                     }) else { return fallback(Fallback::WordingRejected); };

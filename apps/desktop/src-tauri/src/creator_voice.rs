@@ -770,9 +770,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // before open-ended performance or a retrospective work account.
             let revised_job = division::revises_offered_role(&scene, &draft)
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical);
-            let visual_cue = scene.division.as_ref().is_some_and(|role|
+            let duty_cue = scene.division.as_ref().is_some_and(|role|
                 role.helper == scene.speaker && role.step == "accept" && role.recipient.is_none()
                     && (locallore::engine::Engine::visual_duty_reference(&draft, &role.helper_task)
+                        || locallore::engine::Engine::explicit_referenced_work_cue(&draft, &role.helper_task)
                         || locallore::engine::Engine::explicit_work_cue(&draft, &role.helper_task, true)));
             // Give the listener the opportunity to accept, counter or decline
             // before a gesture-only reaction consumes the entire message.
@@ -805,7 +806,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            if requests_help || revised_job || visual_cue || division::refers_to_offer(&scene, &draft)
+            if requests_help || revised_job || duty_cue || division::refers_to_offer(&scene, &draft)
                 || scene.suggested_performer.is_some() || revision_offer.is_some()
                 || division::responding_to_offer(&scene, &draft)
             {

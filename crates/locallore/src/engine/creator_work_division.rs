@@ -1619,6 +1619,20 @@ impl Engine {
                 let parts = words.iter().map(String::as_str).collect::<Vec<_>>();
                 let parts = parts.strip_prefix(&["please"]).unwrap_or(&parts);
                 let parts = parts.strip_suffix(&["now"]).unwrap_or(parts);
+                // A possessive points at the addressee's agreed work, not
+                // a new object. Keep this on the short-reference path so
+                // a second open duty prevents an arbitrary choice. Require
+                // a standalone imperative (no quoted, conditional or
+                // reassigned work in an earlier clause).
+                if draft.trim().trim_end_matches(['.', '!']) == clause.trim()
+                    && {
+                        let cue = parts.strip_prefix(&["now"]).unwrap_or(parts);
+                        let cue = cue.strip_suffix(&["please"]).unwrap_or(cue);
+                        matches!(cue, ["do", "your", "part" | "bit" | "share"])
+                    }
+                {
+                    return true;
+                }
                 let ["go", "ahead", "with", "the" | "that" | "this", reference @ ..] = parts else {
                     return false;
                 };

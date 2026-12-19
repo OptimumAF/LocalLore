@@ -14,6 +14,31 @@ pub(super) fn draft(
         "Speak as {speaker} to one visitor. {direction} The visitor says {}. {task} Give a brief, natural spoken reply, no stage directions, labels or quotes. Speak only for yourself. Return JSON with text.",
         json!(words)
     );
+    spoken_reply(speaker, words, prompt, generate)
+}
+
+/// The goal has already been checked and saved. Respond to the whole
+/// utterance so the voice can hear the qualification, not just the short
+/// phrase stored as the next objective.
+pub(super) fn priority(
+    speaker: &str,
+    style: &str,
+    words: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt = format!(
+        "You are {speaker}. {style}\nThe visitor tells you: {} Suggest a specific way to help them without deciding for them. Respond to the meaning of their words, including idioms. Speak one short sentence.",
+        json!(words)
+    );
+    spoken_reply(speaker, words, prompt, generate)
+}
+
+fn spoken_reply(
+    speaker: &str,
+    words: &str,
+    prompt: String,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
     let raw = generate(Generation {
         role: Role::Narrator,
         prompt,

@@ -711,7 +711,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
     let listeners = listeners.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
         if let Some(profile) = attempt.profile() {
-            let Ok(scene) = host.creator_wayfinding_scene(&session, &scope, revision, &speaker, &draft, &listeners)
+            let Ok(mut scene) = host.creator_wayfinding_scene(&session, &scope, revision, &speaker, &draft, &listeners)
                 else { return fallback(Fallback::Stale); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
             let current = || attempt.current();
@@ -762,7 +762,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }
             }
-            if let Some((text,label)) = division::follow_through(&scene, &draft, |r| attempt.generate(r),
+            if let Some((text,label)) = division::follow_through(&mut scene, &draft, |r| attempt.generate(r),
                 |text, label, title, source| {
                     let reading = locallore::contracts::DialogueInterpretation {
                         original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),

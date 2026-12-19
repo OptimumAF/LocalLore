@@ -5130,6 +5130,12 @@ fn mutual_condition(reply: &str) -> bool {
 }
 
 impl Engine {
+    /// A response to new options must not grant permission for the old
+    /// invitation. Use the same interpretation as the saved choice.
+    pub fn nonbinding_answer(line: &str, original_invitation: &str) -> bool {
+        stance(line, original_invitation, true) != Some("accept")
+    }
+
     pub fn mutual_work_condition(reply: &str) -> bool {
         mutual_condition(reply)
     }

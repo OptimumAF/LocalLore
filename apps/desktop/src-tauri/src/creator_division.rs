@@ -126,7 +126,7 @@ fn confirm_own_task(
 
 fn exact<'a>(draft: &'a str, span: &str) -> Option<&'a str> {
     let span = span.trim().trim_matches(['.', '?', '!', ',', ';', ' ']);
-    if span.split_whitespace().count() < 2 && !Engine::short_helper_role(draft, span) {
+    if span.split_whitespace().count() < 2 {
         return None;
     }
     let at = draft
@@ -324,7 +324,7 @@ fn terms(
         return None;
     }
     let action_first = action_and_request(draft);
-    let sequential = sequential_roles(draft).or(action_first);
+    let sequential = sequential_roles(draft).or(action_first).or_else(|| Engine::short_work_roles(draft));
     let low = draft.to_ascii_lowercase();
     let boundaries = [
         " while i",
@@ -539,7 +539,10 @@ fn surroundings(
             .map(String::as_str).eq(["what", "did", "you", "see", "me", "do"]);
         if direct {
             let (_, motion) = scene.shared_demonstrations.first()?;
-            return super::free_voice::firsthand(&scene.speaker, draft, motion, generate);
+            let query = words.iter().filter(|w| w.as_str() != "actually")
+                .cloned().collect::<Vec<_>>().join(" ");
+            return super::free_voice::firsthand(&scene.speaker, draft, motion, generate)
+                .or_else(|| super::free_voice::firsthand(&scene.speaker, &format!("{query}?"), motion, generate));
         }
         return None;
     }

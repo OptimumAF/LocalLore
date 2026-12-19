@@ -280,28 +280,36 @@ fn quoted_part(text: &str, span: Option<&str>) -> Result<String, Error> {
         .ok_or(Error::Rule)
 }
 impl Engine {
-    /// Accept a complete one-word instruction only when the entire slot
-    /// between the two participants is that verb. It grants no action.
-    pub fn short_helper_role(original: &str, span: &str) -> bool {
-        if !span.chars().all(char::is_alphabetic) || span.chars().count() < 3 {
-            return false;
+    /// A short role can stand alone when its full boundaries and both
+    /// participants are explicit. Don't accept fragments of a longer job.
+    pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
+        let input = original.trim().strip_suffix('?')?.trim_end();
+        let lower = input.to_ascii_lowercase();
+        let prefix = ["how about you ", "can you ", "could you ", "would you ", "will you "]
+            .into_iter().find(|p| lower.starts_with(p))?;
+        let split = lower.find(" while i ")?;
+        let helper = input.get(prefix.len()..split)?.trim();
+        let player = input.get(split + " while i ".len()..)?.trim();
+        let short = |role: &str| role.chars().count() >= 3 && role.chars().all(char::is_alphabetic);
+        if !short(helper) && !short(player)
+            || helper.is_empty() || player.is_empty() || lower.contains(['.', ';', '?', '!', '\n', '"', '“', '”'])
+            || words(input).any(|word| matches!(word.as_str(),
+                "not" | "never" | "unless" | "if" | "was" | "did" | "were" | "had" | "instead" | "without"))
+        {
+            return None;
         }
-        let lower = original.trim().to_ascii_lowercase();
-        let Some((lead, rest)) = lower.split_once(" while i ") else { return false; };
-        let Some((address, action)) = lead.rsplit_once(" you ") else { return false; };
-        matches!(address, "how about" | "can" | "could" | "would" | "will")
-            && action.eq_ignore_ascii_case(span)
-            && !rest.contains([';', '.', '!', '\n'])
-            && rest.trim_end_matches('?').split_whitespace().count() >= 2
+        Some((helper, player))
     }
 }
 
 // A model may copy a sentence after the quoted responsibility. Retain the
 // contiguous job clause alone; an unrelated question remains in the player turn.
 fn task_span(original: &str, proposed: Option<&str>, player: bool) -> Result<String, Error> {
-    if let Some(span) = proposed.filter(|s| !player && Engine::short_helper_role(original, s)) {
-        let end = original.to_ascii_lowercase().find(" while i ").ok_or(Error::Rule)?;
-        return original.get(end - span.len()..end).map(str::to_owned).ok_or(Error::Rule);
+    if let Some((helper, actor)) = Engine::short_work_roles(original) {
+        let role = if player { actor } else { helper };
+        if !role.contains(char::is_whitespace) && proposed.is_some_and(|s| role.eq_ignore_ascii_case(s)) {
+            return Ok(role.to_owned());
+        }
     }
     let quoted = quoted_part(original, proposed)?;
     let task = quoted

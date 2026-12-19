@@ -1810,6 +1810,55 @@ fn placement_parts<'a>(
     })
 }
 
+/// A second question about the same thing needs the *whole* observation.
+/// A list of the speaker's previous lines drops both the object and the
+/// observer. Keep the person, modifiers and position bound to one fact.
+pub(super) fn paired_detail(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let (first, rest) = draft.split_at(draft.find('?')? + 1);
+    let first = question_for_speaker(&scene.speaker, first)?.to_lowercase();
+    let second = question_for_speaker(&scene.speaker, rest.trim())?.to_lowercase();
+    let (target, place, PlacementQuestionKind::Actor) = placement_question(&first)? else {
+        return None;
+    };
+    let target = target.strip_suffix(" here").unwrap_or(target);
+    // Ask about appearance. A change of topic or request for action
+    // must still go through whole-turn interpretation.
+    if !matches!(tokens(&second).next()?, "what" | "which" | "how")
+        || !tokens(&second).any(|w| w == "it" || w == "its")
+        || tokens(&second).any(|w| matches!(w, "you" | "i" | "we" | "would" | "can" | "could" | "should" | "if"))
+    {
+        return None;
+    }
+    let mut matches = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
+        let (person, _, object, _) = placement_parts(fact.strip_suffix('.')?, Some(target), place)?;
+        Some((fact, person, without_determiner(object)))
+    });
+    let (fact, actor, object) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("Speak as {}. Answer both questions in one short sentence. Visitor: {}. What you saw: {}. Include the person's name and the complete description of the object. Only say what you saw. No new action.", scene.speaker, json!(draft), json!(fact)),
+        max_tokens: 68,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":160}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let data = serde_json::from_str::<Value>(&raw).ok()?;
+    let line = data["reply"].as_str()?.trim();
+    let claim = line.trim_end_matches(['.', '!']);
+    let valid = placement_parts(claim, Some(target), place).is_some_and(|(person, _, item, where_)| {
+        person == actor && without_determiner(item) == object && fact.trim_end_matches('.').ends_with(where_)
+    });
+    let line = if valid { line } else { fact };
+    let wire = json!({"act":"respond","basis":fact,"line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), "Ask about the opening"))
+}
+
 // Resolve either end of a single relation. The player need not repeat
 // every adjective. Only the source's words can describe the actual object.
 pub(super) fn placed_detail(

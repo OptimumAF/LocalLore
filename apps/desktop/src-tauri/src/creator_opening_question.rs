@@ -1835,8 +1835,7 @@ pub(super) fn perception(
             && !tokens(other).any(|w| matches!(w, "will" | "should" | "may" | "borrow"))
     }) && touch;
     let about_hue = !text.contains('?') && has("feel") && words.iter().any(|word| colour_term(word));
-    let test = !text.contains('?') && ((has("dark") || has("darkness")) && has("hand")
-        || touch && has("apart")) && (has("how") || has("what") && has("do"));
+    let test = locallore::host::creator_voice::tactile_comparison(draft);
     let (basis, prompt, label) = if paired || about_hue {
         let mut observed = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
             let mut terms = tokens(fact);
@@ -1856,7 +1855,7 @@ pub(super) fn perception(
         let prompt = if paired {
             format!("Answer both questions in one spoken line. Visitor asks: {} Answer with this visible color: {hue}. Admit that you cannot tell the texture from looks.", json!(draft))
         } else {
-            format!("Visible color: {hue}. Someone asks: {draft} Explain in ordinary language which sense can detect it and what remains unknown. 16 words.")
+            format!("{draft} Tell me in one short sentence why I can't. Use the word {hue}.")
         };
         (fact, prompt, "Ask about the evidence")
     } else if test {

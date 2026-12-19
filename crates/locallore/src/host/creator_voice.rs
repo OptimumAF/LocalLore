@@ -38,7 +38,7 @@ pub use next_move::{ConversationMove, PersonalHistory, WitnessedResult};
 
 #[path = "creator_voice_evidence.rs"]
 mod evidence;
-pub use evidence::{colour_term, texture_term};
+pub use evidence::{colour_term, tactile_comparison, texture_term};
 
 #[path = "creator_wayfinding.rs"]
 mod wayfinding;
@@ -3151,6 +3151,7 @@ fn shared_character_context(
     // everything a player can work with. For advice only, keep a
     // bounded window around a match in the same shared world fact.
     // Never join confidences or use a character bio as equipment.
+    let tactile = tactile_comparison(draft);
     let advice_context = eligible_facts.iter().filter_map(|fact| {
         let sentences: Vec<_> = fact.split_inclusive(['.', '!', '?']).map(str::trim)
             .filter(|s| !s.is_empty()).collect();
@@ -3160,7 +3161,8 @@ fn shared_character_context(
         if score == 0 || sentences.len() < 2 { return None; }
         let start = index.saturating_sub(2);
         let excerpt = sentences[start..(index + 1).max(3).min(sentences.len())].join(" ");
-        (excerpt.chars().count() <= 440).then_some((score, excerpt))
+        let contrast = tactile && words(&excerpt).filter(|w| texture_term(w)).take(2).count() == 2;
+        (excerpt.chars().count() <= 440).then_some(((contrast, score), excerpt))
     }).max_by_key(|(score, _)| *score).map(|(_, s)| s);
     // A question about someone else may use their description only when
     // both participants actually share it. Cast membership alone is private.

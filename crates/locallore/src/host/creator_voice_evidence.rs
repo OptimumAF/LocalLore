@@ -987,6 +987,27 @@ pub fn colour_term(word: &str) -> bool {
     COLOUR_TERMS.split_whitespace().skip(3).any(|term| term.eq_ignore_ascii_case(word))
 }
 
+/// Rank a touch reference only for a method question. Do not treat
+/// an inability to see as evidence that a particular test succeeded.
+pub fn tactile_comparison(question: &str) -> bool {
+    let Some(text) = question.trim().strip_suffix('?') else { return false; };
+    if text.contains(['?', '!', '.', ';', '"', '“', '”']) {
+        return false;
+    }
+    let tokens = words(text).collect::<Vec<_>>();
+    let has = |term| tokens.iter().any(|w| w == term);
+    let no_sight = tokens.windows(2).any(|pair| matches!(
+        (pair[0].as_str(), pair[1].as_str()),
+        ("without", "looking" | "seeing") | ("eyes", "shut" | "closed")
+    ));
+    let tactile = tokens.iter().any(|word| matches!(word.as_str(),
+        "touch" | "feel" | "fingertip" | "dark" | "darkness"
+    ));
+    (no_sight || tactile)
+        && (has("apart") || has("hand") || has("compare"))
+        && (has("how") || has("what") && has("do"))
+}
+
 const TEXTURE_TERMS: &str = "grain texture ribbed rough smooth ridged polished pitted splintered worn coarse fine ridges grooves groove soft hard prickly slick sticky fuzzy";
 pub fn texture_term(word: &str) -> bool {
     TEXTURE_TERMS.split_whitespace().skip(2).any(|term| term.eq_ignore_ascii_case(word))

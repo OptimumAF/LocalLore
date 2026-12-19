@@ -1,4 +1,11 @@
-import { useState, useSyncExternalStore, type ChangeEvent } from "react";
+import {
+    useEffect,
+    useMemo,
+    useState,
+    useSyncExternalStore,
+    type ChangeEvent,
+} from "react";
+import { titleCopyLabel } from "./ListingMetadata";
 import {
     creatorOpenings,
     creatorSessionName,
@@ -27,7 +34,11 @@ function sourceMatches(title: CreatorTitle, link: EndingLink) {
 }
 
 function editionLabel(title: CreatorTitle) {
-    return `${title.title} · ${title.publication ? `Edition ${title.publication.edition}` : "Legacy edition"}`;
+    const edition = title.publication
+        ? `Edition ${title.publication.edition}`
+        : "Legacy edition";
+    const copy = titleCopyLabel(title, creatorLibrary.get().titles);
+    return [title.title, edition, copy].filter(Boolean).join(" · ");
 }
 
 export function EndingLinksEditor({
@@ -47,15 +58,53 @@ export function EndingLinksEditor({
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState("");
     const links = draft.endingLinks ?? [];
-    const sources = titles.filter(
-        (title) =>
-            title.id !== draft.id &&
-            (!title.publication ||
-                title.publication.titleId !== draft.publication?.titleId) &&
-            title.kind !== "character" &&
-            !title.rehearsalFor &&
-            title.creator_rules?.endings.length,
+    const sources = useMemo(
+        () =>
+            titles.filter(
+                (title) =>
+                    title.id !== draft.id &&
+                    (!title.publication ||
+                        title.publication.titleId !==
+                            draft.publication?.titleId) &&
+                    title.kind !== "character" &&
+                    !title.rehearsalFor &&
+                    title.creator_rules?.endings.length,
+            ),
+        [titles, draft.id, draft.publication?.titleId],
     );
+    const [expanded, setExpanded] = useState(false);
+    const [verified, setVerified] = useState<{
+        sources: CreatorTitle[];
+        links: EndingLink[];
+        byKey: Map<string, CreatorTitle>;
+    }>();
+
+    // Two copies can share an edition number and ending ID. Use the same
+    // portable identity as the campaign lookup, even for legacy editions.
+    useEffect(() => {
+        if (!expanded || !links.length) return;
+        let current = true;
+        async function check() {
+            const byKey = new Map<string, CreatorTitle>();
+            for (const title of sources) {
+                if (!links.some((link) => sourceMatches(title, link))) continue;
+                const key = await portableEditionKey(title).catch(
+                    () => undefined,
+                );
+                if (!current) return;
+                if (key) byKey.set(key, title);
+            }
+            setVerified({ sources, links, byKey });
+        }
+        void check();
+        return () => {
+            current = false;
+        };
+    }, [expanded, links, sources]);
+    const checked =
+        verified?.sources === sources && verified.links === links
+            ? verified.byKey
+            : undefined;
     const source = sources.find((title) => title.id === sourceId);
     const endings = source?.creator_rules?.endings ?? [];
     const openings = draft.creator_rules?.alternate_openings ?? [];
@@ -120,7 +169,10 @@ export function EndingLinksEditor({
     }
 
     return (
-        <details className="creator-field">
+        <details
+            className="creator-field"
+            onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
             <summary>Link earlier endings</summary>
             <p>
                 A player can choose an earlier campaign to get an opening
@@ -129,9 +181,11 @@ export function EndingLinksEditor({
             {links.length > 0 && (
                 <ul>
                     {links.map((link, index) => {
-                        const linked = sources.find((title) =>
-                            sourceMatches(title, link),
-                        );
+                        const candidate = checked?.get(link.sourceEditionKey);
+                        const linked =
+                            candidate && sourceMatches(candidate, link)
+                                ? candidate
+                                : undefined;
                         const ending = linked?.creator_rules?.endings.find(
                             (row) => row.id === link.sourceEndingId,
                         );
@@ -144,9 +198,9 @@ export function EndingLinksEditor({
                             >
                                 {linked
                                     ? editionLabel(linked)
-                                    : link.sourceEdition === undefined
-                                      ? "Legacy source edition"
-                                      : `Source edition ${link.sourceEdition}`}{" "}
+                                    : !checked
+                                      ? "Checking source edition…"
+                                      : `${link.sourceEdition ? `Edition ${link.sourceEdition}` : "Legacy edition"} unavailable · Link ${link.sourceEditionKey.slice(-8)}`}{" "}
                                 {" · "}
                                 {ending?.title ?? link.sourceEndingId} →{" "}
                                 {opening?.title ?? "Opening removed"}{" "}

@@ -662,8 +662,9 @@ bound to the exact story and timeline. It stays hidden while that scope is unres
 when a different scope settles; switching back does not revive an older draft.
 Restoration never sends a turn. Up to 8192 UTF-8 text bytes plus bounded identity
 metadata can be saved; sending still requires at most 2048 bytes. Larger or
-Unicode-invalid editor text is omitted when saving, with a re-entry notice on
-restoration, without truncating the live editor. This is not persistence after
+Unicode-invalid editor text triggers a warning while editing. Saving omits that
+text without truncating the live editor. After restoration the re-entry notice
+survives switching Action and Dialogue until you type again. This is not persistence after
 force-stop, task dismissal or an ordinary cold launch. Accepted prose and state
 come from saved engine receipts. Existing typed sample actions and fake
 modes remain available as separate regression fixtures.

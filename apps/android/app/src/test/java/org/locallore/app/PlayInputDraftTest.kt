@@ -74,6 +74,7 @@ class PlayInputDraftTest {
     @Test fun savedTextBoundIsUtf8BasedAndDoesNotChangeTheExistingSendBound() {
         for (text in listOf("a".repeat(8192), "é".repeat(4096), "🌊".repeat(2048))) {
             val draft = PlayDraft(first, PlayInput(PlayInputKind.DIALOGUE, text))
+            assertNull(draftRestoreWarning(text))
             val saved = checkNotNull(savePlayDraft(draft))
             assertEquals("full", saved[5])
             assertEquals(draft, restorePlayDraft(saved))
@@ -87,6 +88,7 @@ class PlayInputDraftTest {
         for (text in listOf("a".repeat(8193), "é".repeat(4097), "🌊".repeat(2049),
             "\uD800", "\uDC00", "\uD800x", "x\uDC00")) {
             val draft = PlayDraft(first, PlayInput(PlayInputKind.DIALOGUE, text))
+            assertNotNull(draftRestoreWarning(text))
             val saved = checkNotNull(savePlayDraft(draft))
             assertEquals(listOf(1, "story-a", "root", "dialogue", "", "omitted"), saved)
             val restored = checkNotNull(restorePlayDraft(saved))
@@ -102,6 +104,10 @@ class PlayInputDraftTest {
         assertEquals(restored, repeated)
         assertTrue(repeated.resolve(null, pending = true).textNotRestored)
         assertTrue(repeated.edit(first, otherStory, dialogue).textNotRestored)
+        val modeOnly = repeated.edit(first, first, PlayInput(PlayInputKind.ACTION, ""))
+        assertTrue(modeOnly.textNotRestored)
+        assertEquals(modeOnly, restorePlayDraft(savePlayDraft(modeOnly)))
+        assertFalse(modeOnly.edit(first, first, dialogue).textNotRestored)
         val edited = repeated.edit(first, first, dialogue)
         assertFalse(edited.textNotRestored)
         assertEquals("full", checkNotNull(savePlayDraft(edited))[5])

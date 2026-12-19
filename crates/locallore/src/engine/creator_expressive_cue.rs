@@ -852,8 +852,25 @@ impl Engine {
             let first = action_text.trim_end_matches(['.', '!']);
             let first = first
                 .split_once(" and wait for ")
-                .or_else(|| first.split_once(" until ").and_then(|(pose, wait)| pose.split_once(", ").filter(|(_,hold)| hold.split_whitespace().all(|w| matches!(w,"then" | "pause" | "wait" | "freeze" | "still" | "hold"))).map(|(part,_)| (part,wait))))
-                .filter(|(_, tail)| !tail.contains(['.', '!', '?', ';']) && !tail.contains(" and ") && (tail.contains(" to ") || first.contains(" until ")))
+                .or_else(|| {
+                    first.split_once(" until ").and_then(|(pose, wait)| {
+                        pose.split_once(", ")
+                            .filter(|(_, hold)| {
+                                hold.split_whitespace().all(|w| {
+                                    matches!(
+                                        w,
+                                        "then" | "pause" | "wait" | "freeze" | "still" | "hold"
+                                    )
+                                })
+                            })
+                            .map(|(part, _)| (part, wait))
+                    })
+                })
+                .filter(|(_, tail)| {
+                    !tail.contains(['.', '!', '?', ';'])
+                        && !tail.contains(" and ")
+                        && (tail.contains(" to ") || first.contains(" until "))
+                })
                 .map_or(first, |(action, _)| action);
             if let Some(part) = first.strip_prefix("i ") {
                 if let Some(proposed) = idea(&format!("i could {part}"))

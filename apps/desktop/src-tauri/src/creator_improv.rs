@@ -912,16 +912,29 @@ pub(in super::super) fn plan_reply(
         schema: Some(json!({"type":"object","additionalProperties":false,
             "properties":{"intent":{"enum":["proposal","other"]}},"required":["intent"]})),
     }).ok()?;
-    if serde_json::from_str::<Value>(&reading).ok()?["intent"] != "proposal" {return None;}
+    if serde_json::from_str::<Value>(&reading).ok()?["intent"] != "proposal" {
+        return None;
+    }
     // Separate perspective from direct quotation. Giving the visitor's
     // "I'll ..." to the actor verbatim invites a first-person role swap.
     let mut parts = offer.split_whitespace();
-    if parts.next()?.eq_ignore_ascii_case("i") {parts.next()?;}
-    let act = parts.map(|word| match word.to_ascii_lowercase().as_str(){
-        "my"=>"their", "me"=>"them", "myself"=>"themselves", _=>word
-    }).collect::<Vec<_>>().join(" ");
-    if act.is_empty() {return None}
+    if parts.next()?.eq_ignore_ascii_case("i") {
+        parts.next()?;
+    }
+    let act = parts
+        .map(|word| match word.to_ascii_lowercase().as_str() {
+            "my" => "their",
+            "me" => "them",
+            "myself" => "themselves",
+            _ => word,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if act.is_empty() {
+        return None;
+    }
     for prompt in [
+        format!("A friend is planning this: {}. Suggest a way to keep the timing right when they {act}. Mention what they use in the movement. Offer one short tip directly to them about that motion.",json!(draft)),
         format!("Your friend wants to {act} in front of an audience. Give them a tip for making the shape clear from far away. One sentence. Address them as you."),
         format!("A performer wants to {act}. What angle would make the movement clear to the audience? Give a short specific tip addressed to the performer. Mention their material."),
         format!("A visitor wants to {act}. Someone else gets a choice: {}. Give the visitor a short practical tip on their part of this scene. Address the visitor as you. One sentence.",json!(choice)),
@@ -931,7 +944,7 @@ pub(in super::super) fn plan_reply(
         let reply = named_parties::tokens(&line);
         let choice_words = named_parties::tokens(choice);
         let other_act = choice_words.get(2);
-        if line.chars().count() <= 173 && !line.contains("your friend")
+        if line.chars().count() <= 173 && !line.contains("their part") && !line.contains("your friend")
             && !reply.iter().any(|word| matches!(word.as_str(), "i" | "my" | "we" | "our"))
             && !other_act.is_some_and(|act| reply.contains(act) && !reply.contains(&choice_words[0]))
             && !scene.assigns_self_as_other(&line)

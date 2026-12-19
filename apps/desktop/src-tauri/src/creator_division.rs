@@ -1325,6 +1325,42 @@ pub(super) fn discussion_of_duty(draft: &str) -> Option<bool> {
         && !tokens.iter().any(|w| matches!(*w, "i" | "instead" | "and" | "but"))).then_some(pause)
 }
 
+// A reminder is speech, not permission to carry out the job. Work from
+// the active helper's witnessed terms, not from an occupation or goal.
+fn shared_reminder(
+    clause: &[&str],
+    question: &str,
+    task: &str,
+    player: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    if clause.len() > 16 || !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
+        || !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
+        || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "now" | "yet"))
+        || !clause.iter().any(|w| w.starts_with("agree") || matches!(*w, "did" | "roles" | "parts" | "jobs" | "plan" | "work"))
+    {
+        return None;
+    }
+    let prompt = format!("What is the visitor asking? {} Label: agreement if asking to recall our own agreement, roles or split of tasks, result if asking what we have actually done, other if asking about anything else.",json!(question));
+    if ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
+        return None;
+    }
+    let own = task.trim_end_matches(['.', '!']);
+    let theirs = player.trim_end_matches(['.', '!']);
+    if own.is_empty() || theirs.is_empty() || Engine::agreed_work_action(theirs) != theirs {
+        return None;
+    }
+    let prompt = format!("Question: {question} Remind your friend of your agreement using both phrases: 'I agreed to {own}' and 'you would {theirs}'. One natural sentence.");
+    let line = utter(prompt, generate)?;
+    // Both clauses must still be attributed to their original parties,
+    // with no result, reply on behalf of someone else or additional terms.
+    let answer = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+    let after = answer.strip_prefix("i agreed to ")?.strip_prefix(&own.to_lowercase())?;
+    let join = after.strip_suffix(&theirs.to_lowercase())?.trim_matches([',',' ']);
+    matches!(join, "and you would" | "you would" | "while you would" | "and you'd" | "while you'd")
+        .then_some(line)
+}
+
 fn asks_for_role(
     clause: &[&str],
     draft: &str,
@@ -1555,6 +1591,11 @@ pub(super) fn pending_answer(
                 other => Some(other),
             })
             .collect::<Vec<_>>();
+        if role.condition.is_none() {
+            if let Some(line) = shared_reminder(&clause, draft, task, &role.player_task, &mut generate) {
+                return agreement_reply(draft, profile, &line, preview);
+            }
+        }
         if matches!(
             clause.as_slice(),
             ["what", "did", "you", "agree" | "commit", "to"]

@@ -747,6 +747,58 @@ impl Engine {
         })
     }
 
+    /// Find original replies to demonstrated ideas, before asking the
+    /// director which (if any) the player is asking to hear again. Recheck
+    /// both audiences on replay. A private suggestion cannot be quoted to
+    /// an expanded group, even if the gesture was public.
+    pub(crate) fn advice_after_motion(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Vec<(u64, String)> {
+        let Some(question) = draft.trim().strip_suffix('?') else { return Vec::new(); };
+        if question.contains(['?', '.', '!', ';', '\n'])
+            || !words(question).any(|w| matches!(w.as_str(), "you" | "your"))
+            || !words(question).any(|w| matches!(w.as_str(), "did" | "was" | "were" | "had" | "again"))
+        {
+            return Vec::new();
+        }
+        // Require a subject in the original answer, not just a question
+        // about an earlier event. Allow number and inflection differences.
+        let subject = |word: String| {
+            let root = crate::story_authoring::creator_noun_key(&word);
+            let root = root.strip_suffix("ing").or_else(|| root.strip_suffix("ed")).unwrap_or(root);
+            (root.len() >= 4 && !matches!(root, "your" | "what" | "which" | "have" | "that"
+                | "were" | "them" | "with" | "would" | "could" | "again" | "suggest"))
+                .then(|| root.to_owned())
+        };
+        let topic: BTreeSet<_> = words(question).filter_map(subject).collect();
+        if topic.is_empty() { return Vec::new(); }
+        let visible = |e: &crate::contracts::AcceptedEvent| {
+            e.witnesses().contains(&self.seed.player) && audience.is_subset(e.witnesses())
+        };
+        self.receipts().iter().rev().take(24).filter_map(|receipt| {
+            let (wire, addressed, _) = receipt.request().intent.addressed_dialogue()?;
+            if addressed != speaker { return None; }
+            let proposal = parse(wire).ok()?;
+            if proposal.expressive_cue.is_none() || proposal.duet
+                || !proposal.original.ends_with('?') || proposal.original.len() > 400
+                || !receipt.events().iter().all(visible)
+            {
+                return None;
+            }
+            let answer = receipt.events().iter().find_map(|e| {
+                let Effect::Said(said) = e.outcome() else { return None; };
+                (said.speaker == speaker && said.text.len() <= 190
+                    && !said.text.ends_with('?') && !said.text.contains(['“', '”']))
+                    .then_some(said)
+            })?;
+            words(&answer.text).filter_map(subject).any(|w| topic.contains(&w))
+                .then(|| (answer.source, answer.text.clone()))
+        }).take(4).collect()
+    }
+
     pub(crate) fn own_suggestion_followup(
         &self,
         speaker: &str,
@@ -1029,6 +1081,13 @@ pub(in crate::engine) fn accept(
             || !p.basis.is_empty()
         {
             return Err(Error::Rule);
+        }
+        // A direct quotation carries no claim of acceptance or performance.
+        // Only the exact sourced words can take this path.
+        if line.starts_with('“') && engine.advice_after_motion(speaker, audience, &p.original)
+            .iter().any(|(seq, advice)| *seq == original_source && line == format!("“{advice}”"))
+        {
+            return Ok(recall_own_suggestion(&p.original, source, original_source, line, recipe));
         }
         let (prior, _, lines) = engine
             .own_suggestion_followup(speaker, audience, &p.original)

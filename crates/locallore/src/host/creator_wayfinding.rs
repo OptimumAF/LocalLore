@@ -156,6 +156,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub inquiry: Option<(String, Vec<String>)>,
     #[serde(skip)]
+    pub recent_advice: Vec<(u64, String)>,
+    #[serde(skip)]
     pub own_suggestion: Option<(u64, String, [String; 2])>,
     #[serde(skip)]
     pub position_question: Option<(String, Vec<String>)>,
@@ -918,6 +920,7 @@ impl Host {
             situated_account: character.situated_account,
             declared_cost: character.declared_cost,
             position_question: engine.scene_position_question(speaker, &audience, draft),
+            recent_advice: engine.advice_after_motion(speaker, &audience, draft),
             own_suggestion: engine.own_suggestion_followup(speaker, &audience, draft),
             inquiry: engine
                 .creator_scoped_inquiry(speaker, &audience, draft)

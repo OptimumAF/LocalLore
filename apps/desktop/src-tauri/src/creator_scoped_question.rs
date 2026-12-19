@@ -709,6 +709,39 @@ pub(super) fn cost_answer(
     })
 }
 
+pub(super) fn previous_idea(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    if scene.recent_advice.is_empty() { return None; }
+    // Give the director the actual words to evaluate. Classifying a
+    // question about an earlier proposal without seeing it was routinely
+    // mistaken for an invitation to invent another one.
+    for (source, advice) in &scene.recent_advice {
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt: format!("My question: {}. Does the following quotation answer that question? {}. Answer yes or no.",json!(draft),json!(advice)),
+            schema: Some(json!({"type":"object","properties":{"answer":{"enum":["yes","no"]}},
+                "required":["answer"],"additionalProperties":false})),
+            max_tokens: 15,
+        }).ok()?;
+        if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "yes" { continue; }
+        let wire = json!({"act":"respond","original":draft,"line":format!("“{advice}”"),"own_suggestion":source});
+        let text = format!("Open scene: {wire}");
+        let label = "Recall their earlier words";
+        if checked(&text,label).as_deref() == Some("Own suggestion recalled") {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label:label.into() },
+                model_profile:profile.into(),
+            });
+        }
+    }
+    None
+}
+
 pub(super) fn own_suggestion(
     scene: &WayfindingScene,
     draft: &str,

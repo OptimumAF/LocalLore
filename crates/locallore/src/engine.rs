@@ -17,7 +17,7 @@ pub use creator_gameplay::coordination::CreatorPlacement;
 pub(crate) use creator_gameplay::literal_creator_action;
 pub(crate) use creator_gameplay::social_accord::Stage as SocialAccordStage;
 pub use creator_gameplay::work_division::{
-    RelayView, ShiftView, TrialReference, TrialSighting, ProposedDivision, WorkDivisionView,
+    NamedDutyAccount, RelayView, ShiftView, TrialReference, TrialSighting, ProposedDivision, WorkDivisionView,
 };
 pub(crate) use creator_gameplay::work_division::{DUTY_EVENT, DUTY_EVENT_RELEASED};
 mod creator_inquiry;

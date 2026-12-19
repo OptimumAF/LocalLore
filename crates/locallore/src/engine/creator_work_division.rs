@@ -6,6 +6,13 @@ use crate::engine::creator_scene_position::view_checks::{
     releases_scene_condition,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedDutyAccount {
+    pub helper: String,
+    pub asks_terms: bool,
+    pub receipt: Option<(u64, String)>,
+}
+
 fn supposes_waiting(question: &[String], recipe: CreatorRecipe) -> bool {
     question.first().is_some_and(|word| {
         matches!(word.as_str(), "what" | "would" | "how")
@@ -2271,7 +2278,7 @@ impl Engine {
         speaker: &str,
         audience: &BTreeSet<String>,
         draft: &str,
-    ) -> Option<(String, bool, Option<(u64, String)>)> {
+    ) -> Option<NamedDutyAccount> {
         let question = draft.trim().strip_suffix('?')?;
         if question.contains(['?', '.', '!', ';', '"', '“']) || !audience.contains(speaker) {
             return None;
@@ -2318,7 +2325,7 @@ impl Engine {
                     .then(|| (latest.source, latest.answer.clone()))
             }
         });
-        Some((actor.name.clone(), asks_terms, quoted))
+        Some(NamedDutyAccount { helper: actor.name.clone(), asks_terms, receipt: quoted })
     }
 
     fn division_history(&self) -> impl Iterator<Item = (&WorkDivisionView, &BTreeSet<String>)> {
@@ -6252,7 +6259,7 @@ pub(super) fn accept(
         {
             return Err(Error::Rule);
         }
-        let (name, _, receipt) = engine.named_duty_account(speaker, audience, original).ok_or(Error::Rule)?;
+        let NamedDutyAccount { helper: name, receipt, .. } = engine.named_duty_account(speaker, audience, original).ok_or(Error::Rule)?;
         let valid = match receipt {
             Some((prior, words)) => r.source == Some(prior) &&
                 line.strip_suffix(&format!("“{words}”")).is_some_and(|intro| {

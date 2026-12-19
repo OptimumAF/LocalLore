@@ -122,7 +122,7 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub present_helpers: Vec<String>,
     #[serde(skip)]
-    pub named_duty: Option<(String, bool, Option<(u64, String)>)>,
+    pub named_duty: Option<crate::engine::NamedDutyAccount>,
     #[serde(skip)]
     pub direct_questions: Vec<(u64, String, [String; 2])>,
     #[serde(skip)]

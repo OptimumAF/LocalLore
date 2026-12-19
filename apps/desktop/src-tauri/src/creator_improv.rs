@@ -832,11 +832,79 @@ fn changed_plan(
     None
 }
 
+// A question can supply the subject and ask for a performance in
+// one breath. Keep both clauses. A literal queue or a line on paper
+// is not a song just because the player used the word "line".
+fn musical_request(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let words = named_parties::tokens(draft);
+    if !words.iter().any(|w| matches!(w.as_str(), "line" | "song" | "verse" | "chorus" | "lullaby"))
+        || words.iter().any(|w| matches!(w.as_str(), "if" | "never" | "not" | "won" | "did"))
+        || draft.contains(['“', '"']) || chooses_time_passage(draft)
+    {
+        return None;
+    }
+    let intent = generate(wayfinding::meaning(draft)).ok()?.to_lowercase();
+    if !named_parties::tokens(&intent).iter().any(|w|
+        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "lullaby"))
+    {
+        return None;
+    }
+    // Only a literal span of the player's own text may be used as
+    // their subject. Don't adopt the director's invented name.
+    let identify = |text: &str, generate: &mut dyn FnMut(Generation) -> Result<String, Fallback>| {
+        let raw = generate(Generation {
+            role: Role::Director,
+            prompt: format!("Request: {}. What is the title of the requested song? Just the title, no verbs or pronouns.", json!(text)),
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"subject":{"type":"string","pattern":r"^[a-zA-Z '’-]{2,44}$"}},
+                "required":["subject"]})),
+            max_tokens: 39,
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let title = parsed["subject"].as_str()?.trim();
+        (title.split_whitespace().count() <= 5 && title.len() >= 3
+            && text.to_lowercase().contains(&title.to_lowercase())
+            && !matches!(title.to_lowercase().as_str(), "first line" | "the first line" | "song" | "line"))
+            .then(|| title.to_owned())
+    };
+    let title = identify(draft, generate).or_else(|| {
+        let earlier = scene.shared_cue_context.first()?;
+        let last = scene.shared_previous_reply.as_ref()?;
+        if !creative_cue(earlier, true) || last.is_empty() { return None; }
+        identify(earlier, generate)
+    })?;
+    for prompt in [
+        format!("Compose a song about {title}. Give the very first line only. Use the title in a short lyrical image."),
+        format!("Write a single vivid lyric for this request: {}. Sing about {title}. No introduction.",json!(draft)),
+    ] {
+        let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:85,
+            schema:Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},
+                "required":["reply"]}))}).ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+        if line.chars().count() < 140 && !line.contains(['“', '”', '"', '*'])
+            && !scene.assigns_self_as_other(&line)
+            && named_parties::tokens(&title).iter().any(|t| t.len() > 2
+                && named_parties::tokens(&line).contains(t))
+        {
+            return wire(draft, &format!("“{line}”"));
+        }
+    }
+    None
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
+    if let Some(line) = musical_request(scene, draft, &mut generate) {
+        return Some((line, "Improvise together"));
+    }
     if asks_for_feedback(scene, draft) {
         return impression(scene, draft, &mut generate)
             .map(|wire| (wire, "Discuss the performance"));

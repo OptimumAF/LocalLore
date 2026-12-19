@@ -584,7 +584,9 @@ export function V2PlayPanel({
                     <p role="alert">
                         {state.error === "ClarificationRequired"
                             ? "No action taken. Which single action do you want to try? For a handoff, include the item and who should receive it. Choose Dialogue to discuss it first."
-                            : state.error}
+                            : state.error === "Inventory"
+                              ? "The action didn’t change your inventory. Check what you hold and the full quantity. A borrowed item can only go back to its lender."
+                              : state.error}
                     </p>
                 )}
                 {inspection && (

@@ -2467,6 +2467,42 @@ pub(super) fn interpret(
     interpret_plan(scene, draft, profile, checked, draft, generate, preview)
 }
 
+// Offer and condition belong to different people. Give the speaker a
+// chance to object before asking the director about recruitment. The
+// proposed task is context, never an executable action or a new agreement.
+fn consider_volunteer(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: &mut impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (_, task) = draft.split_once(char::is_whitespace)?;
+    let (_, task) = task.trim_start().split_once(char::is_whitespace)?;
+    let (_, task) = task.trim_start().split_once(char::is_whitespace)?;
+    let task = task.trim().trim_end_matches(['.', '!']);
+    let scene_cue = scene.current_place.as_deref().unwrap_or(&scene.here);
+    let outlook = &scene.disposition;
+    let prompt = format!("You are {}. {outlook}. Scene: {scene_cue}. Your colleague volunteers to {}. In a short reply addressed to them as you, explain why this might help or what concerns you. Mention a detail from their offer. Nothing has happened yet.", scene.speaker, json!(task));
+    let retry = format!("Your colleague offers to {}. {outlook}. Ask them a specific question about their method, naming a detail of their plan. One sentence.",json!(task));
+    let line = [prompt, retry].into_iter().find_map(|request| {
+        utter(request, generate).filter(|s| {
+            s.ends_with(['.', '?', '!'])
+                && shares_subject(s, task)
+                && !spoken_question::echoes_player(draft, s)
+                && !scene.assigns_self_as_other(s)
+                && scene.unsupported_object(draft, s).is_none()
+        })
+    })?;
+    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+    let label = "Respond to the offer";
+    (preview(&text, label).as_deref() == Some("Scene conversation"))
+        .then(|| CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate { text, label: label.into() },
+            model_profile: profile.into(),
+        })
+}
+
 fn interpret_plan(
     scene: &WayfindingScene,
     draft: &str,
@@ -2715,6 +2751,16 @@ fn interpret_plan(
                 .as_deref()
                 .is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line))
     });
+    // A single volunteered infinitive has a named performer. Do not
+    // turn it into an invitation just because the arrangement needs consent.
+    if matches!(checked, None | Some("Work still open"))
+        && checked_execution.is_none() && !hazard && !quoted_cue && !draft.contains(['?', ';', '\n'])
+        && !draft.trim_end_matches(['.', '!']).contains(['.', '!'])
+        && matches!(tokens.as_slice(), ["i", "offer" | "volunteer", "to", _, ..])
+        && !tokens.iter().any(|word| matches!(*word, "you" | "we" | "us"))
+    {
+        return consider_volunteer(scene, draft, profile, &mut generate, &mut preview);
+    }
     let sequential = sequential_roles(plan).is_some() || action_and_request(plan).is_some();
     let proposal =
         if sequential {

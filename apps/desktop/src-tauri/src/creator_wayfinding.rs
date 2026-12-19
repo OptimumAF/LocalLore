@@ -615,7 +615,11 @@ pub(super) fn grounded_route(
             });
         if asks_about
             || picked == Intent::Goal
-            || (picked == Intent::Recruit && asks_permission_for_self)
+            || (picked == Intent::Recruit
+                && (asks_permission_for_self
+                    || only_questions(draft)
+                        && words.first().is_some_and(|w| matches!(w.as_str(),
+                            "what" | "where" | "why" | "how" | "which" | "when" | "who"))))
         {
             return Intent::Talk;
         }

@@ -531,6 +531,10 @@ export async function createPlayer(paths, options) {
                     return view();
                 case "resume":
                     await navigate("Library");
+                    // Imported episodes wait for their catalog to confirm the
+                    // preferred branch. Read the settled accessible names, as
+                    // the Library command does, before checking uniqueness.
+                    await settled();
                     {
                         const target = page.getByRole("button", {
                             name: a.label || /^Continue .+ from /,

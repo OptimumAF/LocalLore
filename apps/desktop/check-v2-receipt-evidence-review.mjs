@@ -319,11 +319,12 @@ function deferred() {
 async function settle() {
     for (let n = 0; n < 40; n++) await Promise.resolve();
 }
-async function fixture({ multiple = false, play = null } = {}) {
+async function fixture({ multiple = false, play = null, speech = null } = {}) {
     let current = context(),
         request = null,
         committed = null;
     if (multiple || play) current = { ...current, playMode: "local" };
+    if (speech) current = { ...current, playMode: "local", inputKind: "dialogue" };
     const calls = [],
         f = {
             calls,
@@ -343,7 +344,8 @@ async function fixture({ multiple = false, play = null } = {}) {
     const gateway = {
         call: async (command) => {
             calls.push(clone(command));
-            if (command.op === "play_snapshot_v2") return snapshot(current);
+            if (command.op === "play_snapshot_v2")
+                return { ...snapshot(current), inventory: clone(speech?.inventory ?? {}) };
             if (command.op === "inspection_query") {
                 const q = command.query;
                 let reply = page(q);
@@ -364,6 +366,17 @@ async function fixture({ multiple = false, play = null } = {}) {
             if (command.op === "submit" || command.op === "free_text") {
                 request = clone(command.request);
                 committed = nativeLikeReceipt(request, multiple);
+                if (speech) {
+                    const { audience, text } = speech;
+                    const event = committed.events[0];
+                    committed.proposal.commands = [{ op: "say", audience, text }];
+                    committed.narration = "You speak to the listener.";
+                    event.participants = [...audience, "player"].sort();
+                    event.witnesses = speech.witnesses ?? [...event.participants];
+                    event.outcome = {
+                        effect: "said", speaker: "player", audience, text, source: event.sequence,
+                    };
+                }
                 if (play) {
                     committed.play = {
                         version: 1,
@@ -431,7 +444,8 @@ async function fixture({ multiple = false, play = null } = {}) {
     try {
         controller.selectedContextChanged(current);
         await controller.refresh(false);
-        if (multiple)
+        if (speech) controller.setDraft(speech.text);
+        else if (multiple)
             controller.setDraft("Give Mira the potion and wait one tick.");
         else if (play) controller.setDraft("Give Mira the potion.");
         await controller.send();
@@ -572,6 +586,39 @@ for (const [name, play, narration, selection] of [
         assert.equal(f.calls.length, 0);
         f.select({ view: "lab", observer: { kind: "character", id: "mira" } });
         assert(!f.render().html.includes("Recorded inference profile"));
+        f.controller.dispose();
+    });
+}
+for (const [name, override, shown] of [
+    ["private listener", {}, true],
+    ["different listener", { audience: ["oren"] }, false],
+    ["group", { audience: ["mira","oren"] }, false],
+    ["missing witness", { witnesses: ["player"] }, false],
+]) {
+    test(`current loan on speech receipt · ${name}`, "new-ui", async () => {
+        const speech = {
+            text: "Is it time to bring it back?",
+            audience: ["mira"],
+            inventory: {
+                compass: { owner: "player", quantity: 1, return_to: "mira", healing: false },
+                ink: { owner: "player", quantity: 1, return_to: null, healing: false },
+            },
+            ...override,
+        };
+        const f = await fixture({ speech, play: { fallback: true } });
+        const read = () => f.render().html.includes("Open loans with this listener");
+        assert.equal(read(), shown);
+        assert.equal(f.calls.length, 0);
+        if (shown) {
+            assert.match(f.render().html, /compass · quantity 1 · return to mira/);
+            f.select({ revision: 4 });
+            await f.controller.refresh(false);
+            assert(f.controller.get().receipt, "prior receipt retained on the same branch");
+            assert(!read(), "later snapshot is not this receipt");
+        }
+        f.select({ view: "lab", observer: { kind: "character", id: "mira" } });
+        assert(!read());
+        noWrites(f);
         f.controller.dispose();
     });
 }

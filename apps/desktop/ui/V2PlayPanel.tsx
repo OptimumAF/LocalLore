@@ -4,7 +4,7 @@ import { sameScope } from "./model";
 import type { Action, FakeMode } from "./model";
 import type { V2BoundPage, V2PlayController } from "./v2-play-controller";
 import type { RowV2, SourceV2, ViewV2 } from "./v2-view-model";
-import { RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
+import { ReceiptLoans, RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
 
 const views: ViewV2[] = [
     "profiles",
@@ -460,6 +460,17 @@ export function V2PlayPanel({
     const displayedReceipt = state.receipt;
     const originalRequest = (state.pending ?? state.uncertain)?.request;
     const renderedSnapshot = state.snapshot;
+    const receiptSnapshot =
+        c.view === "play" &&
+        c.observer.kind === "player" &&
+        displayedReceipt &&
+        renderedSnapshot &&
+        renderedSnapshot.player.observer === c.player &&
+        renderedSnapshot.revision === c.revision &&
+        sameScope(renderedSnapshot.scope, c.scope) &&
+        sameScope(displayedReceipt.request.scope, c.scope)
+            ? renderedSnapshot
+            : null;
     const paging = state.inspectionPaging;
     const renderedNextCursor = inspection?.page.next_cursor ?? null;
     const sameInspectionOwner = () => {
@@ -925,18 +936,16 @@ export function V2PlayPanel({
                         {displayedReceipt.events.at(-1)?.sequence}
                     </p>
                     <p className="record-value">{displayedReceipt.narration}</p>
+                    {receiptSnapshot && !busy && !state.readBusy && (
+                        <ReceiptLoans receipt={displayedReceipt} snapshot={receiptSnapshot} />
+                    )}
                     <V2ReceiptProvenance receipt={displayedReceipt} />
-                    {c.observer.kind === "player" &&
-                        renderedSnapshot &&
-                        renderedSnapshot.player.observer === c.player &&
-                        renderedSnapshot.revision === c.revision &&
-                        sameScope(renderedSnapshot.scope, c.scope) &&
-                        sameScope(displayedReceipt.request.scope, c.scope) &&
+                    {receiptSnapshot &&
                         displayedReceipt.play?.context !== undefined && (
                             <RecordedContext
                                 title="Memory coverage on this turn"
                                 receipt={displayedReceipt}
-                                domain={renderedSnapshot.domain_version}
+                                domain={receiptSnapshot.domain_version}
                                 observer={c.player}
                             />
                         )}

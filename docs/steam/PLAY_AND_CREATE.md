@@ -1,5 +1,7 @@
 # Play a local story
 
+**Pick up a lesson.** Open Tools → Character sheet to check your assessment and training. After a lesson, you can revisit the invitation and see whether you answered. Completing the assignment and answering the invitation are separate choices.
+
 **Check a promise.** Open Tools → Relationships to see who promised to act when the record identifies them. Choose **View exchange**, or compare **Original agreement** and **Latest change** if the terms changed. If an older promise could belong to more than one character, look under **Unmatched agreements**. Inventory still shows the recorded holder of a borrowed item when two people share a name.
 
 **Find an accepted event.** In Tools → Timeline → Browse full story record, use **Search accepted events** to find an event number such as `#20`, a character name, or displayed consequence. Results show the recorded turn reference, story time, participants, witnesses, consequence and whether the event was inherited from an earlier branch. Use **Continue event search** to check the next batch of older-to-newer events. The search covers the player-visible accepted history at the current saved revision. Recorded statements and beliefs retain their meaning as statements and beliefs. The separate turn comparison shows derived state changes.

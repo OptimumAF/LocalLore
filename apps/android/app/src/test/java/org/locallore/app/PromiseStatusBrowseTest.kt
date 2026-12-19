@@ -62,6 +62,7 @@ class PromiseStatusBrowseTest {
     private fun status(filter: StoryRecordPromiseFilter) = when (filter) {
         StoryRecordPromiseFilter.ALL, StoryRecordPromiseFilter.OPEN -> "open"
         StoryRecordPromiseFilter.OVERDUE -> "overdue"
+        StoryRecordPromiseFilter.FULFILLED -> "fulfilled"
     }
 
     private fun answer(q: StoryRecordQuery): StoryRecordPage {
@@ -81,6 +82,7 @@ class PromiseStatusBrowseTest {
     @Test fun presetCommandsUseExactNativeStatusTokensWithoutExposingThemAsTheUserSearch() {
         for ((filter, expected) in listOf(StoryRecordPromiseFilter.ALL to "",
             StoryRecordPromiseFilter.OPEN to "\"status\":\"open\"",
+            StoryRecordPromiseFilter.FULFILLED to "\"status\":\"fulfilled\"",
             StoryRecordPromiseFilter.OVERDUE to "\"status\":\"overdue\"")) {
             val q = query(filter)
             val wire = StoryRecordWire.command("retained-session", q).getJSONObject("query")
@@ -136,6 +138,9 @@ class PromiseStatusBrowseTest {
         for (bad in listOf<Any>("OPEN", "pending", 1, true, JSONObject.NULL))
             rejected(open, data(open, listOf(row("bad").put("status", bad))))
         rejected(open, data(open, listOf(row("looks-open-in-terms", "fulfilled"))))
+        val fulfilled = query(StoryRecordPromiseFilter.FULFILLED)
+        rejected(fulfilled, data(fulfilled, listOf(row("still-open"))))
+        rejected(fulfilled, data(fulfilled, listOf(row("private", "fulfilled", "mira", "oren"))))
         rejected(query(StoryRecordPromiseFilter.OVERDUE),
             data(query(StoryRecordPromiseFilter.OVERDUE), listOf(row("not-overdue", "open"))))
         rejected(open, data(open, listOf(row("hidden", from = "mira", to = "oren"))))
@@ -174,6 +179,14 @@ class PromiseStatusBrowseTest {
         controller.next(); advanceUntilIdle(); controller.first(); advanceUntilIdle()
         assertNull(calls.last().cursor)
         assertEquals(StoryRecordPromiseFilter.OVERDUE, calls.last().promiseFilter)
+        controller.promiseFilter(StoryRecordPromiseFilter.FULFILLED); advanceUntilIdle()
+        controller.next(); advanceUntilIdle()
+        assertEquals(next, calls.last().cursor)
+        assertEquals(StoryRecordPromiseStatus.FULFILLED, controller.state.value.entries.single().promiseStatus)
+        assertEquals(listOf(inherited), controller.state.value.entries.single().scopedEventSources)
+        controller.previous(); advanceUntilIdle()
+        assertEquals(query(StoryRecordPromiseFilter.FULFILLED), calls.last())
+        assertEquals(8, controller.state.value.entries.size)
         assertTrue(calls.all { it.context == context })
         controller.dispose()
     }

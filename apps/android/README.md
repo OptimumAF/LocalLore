@@ -699,10 +699,14 @@ and [privacy boundaries](../../docs/PRIVACY_AND_THREAT_MODEL.md).
 ## Browse the player story record
 
 Open **Story record** from an idle saved story to inspect **Progression**, **History**,
-**Relationships**, or **Knowledge**. Each read uses the Rust engine's player lens at
+**Relationships**, **Knowledge**, or **Promises**. Each read uses the Rust engine's player lens at
 the selected story's accepted revision. Search is literal, limited to visible rows;
 pages contain at most eight records. Seed/event references explain recorded values.
 Statements, beliefs, discoveries, narration, and known world facts retain separate labels.
+
+In **Promises**, choose **Open**, **Overdue** or **Fulfilled** to find an agreement
+by its recorded status. Entering a search instead looks across all statuses.
+**Previous page** returns one page within the current search or filter.
 
 Browsing never submits a turn, invokes inference, advances time, or changes accepted
 history. Closing, leaving the foreground, starting a turn, switching stories, recovery,

@@ -583,7 +583,9 @@ export function V2PlayPanel({
                 {state.error && (
                     <p role="alert">
                         {state.error === "ClarificationRequired"
-                            ? "No action taken. Which single action do you want to try? For a handoff, include the item and who should receive it. Choose Dialogue to discuss it first."
+                            ? c.playMode === "local" && c.inputKind === "dialogue"
+                                ? "Nothing was said. Check that the person you named is here and that the name identifies one listener. Your draft is still here."
+                                : "No action taken. Which single action do you want to try? For a handoff, include the item and who should receive it. Choose Dialogue to discuss it first."
                             : state.error === "Inventory"
                               ? "The action didn’t change your inventory. Check what you hold and the full quantity. A borrowed item can only go back to its lender."
                               : state.error}

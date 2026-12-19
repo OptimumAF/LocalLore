@@ -58,6 +58,14 @@ fn introduced_in_proposal(tokens: &[String], at: usize, object: &str) -> bool {
 // have requires support even in a statement without a modal verb.
 fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
     let tokens: Vec<_> = words(line).collect();
+    // A participle after a comma starts a fresh clause. Keep scanning
+    // that clause for other objects, but don't include it in the noun
+    // before it. Keep the full token stream for proposal context.
+    let mut count = 0;
+    let breaks = line.split(',').filter_map(|part| {
+        count += words(part).count();
+        tokens.get(count).is_some_and(|w| w.ends_with("ing")).then_some(count)
+    }).collect::<Vec<_>>();
     let proposal = tokens.iter().any(|w| {
         in_list(
             w,
@@ -102,7 +110,8 @@ fn unsupported(line: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         let at = index + 1;
         // In "make the X more/less Y", Y describes the change. It isn't
         // the thing being changed. Still check X (including any modifiers).
-        let tail = &tokens[at + 1..];
+        let end = breaks.iter().copied().find(|&i| i > at + 1).unwrap_or(tokens.len());
+        let tail = &tokens[at + 1..end];
         let noun = if matches!(pair[0].as_str(), "make" | "makes" | "made" | "making") {
             tail.iter()
                 .position(|w| matches!(w.as_str(), "more" | "less"))

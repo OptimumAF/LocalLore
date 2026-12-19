@@ -2383,7 +2383,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         // missing object without granting custody or access.
                         let supplied = !practical && !scene.agreed_player_attempt
                             && direct == Some("Work still open")
-                            && open.includes_placement(&draft);
+                            && (open.includes_placement(&draft) || open.is_demonstration());
                         if supplied || (generic || open.changes_course() || open_scene::player_offers_view(&scene, &draft))
                             && direct.is_none()
                         {

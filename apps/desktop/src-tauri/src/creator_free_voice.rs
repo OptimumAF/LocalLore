@@ -151,6 +151,10 @@ pub(super) fn firsthand(
 ) -> Option<String> {
     use locallore::engine::Engine;
 
+    // Completed roles can store a display sentence. Personal actions
+    // store a clause. Normalize for comparison only, keeping the receipt.
+    let clause = motion.trim_end_matches('.').to_lowercase();
+    let motion = clause.as_str();
     let prompt = format!(
         "Your friend asks “{player}” Answer as witness. Your observation: {motion}. Give a concise answer in second person using the same words."
     );

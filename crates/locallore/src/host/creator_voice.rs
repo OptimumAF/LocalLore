@@ -3289,10 +3289,11 @@ fn shared_character_context(
             {
                 return None;
             }
-            let (stance, fallback) = trust.voice_stance()?;
+            let (stance, cause, fallback) = trust.voice_stance()?;
             Some(PersonalHistory {
                 source: effect.source,
                 stance,
+                cause,
                 fallback,
             })
         })

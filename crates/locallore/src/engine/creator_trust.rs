@@ -61,15 +61,15 @@ impl GameplayTurn {
 
 impl TrustRecord {
     /// First-person context for a later check-in by the same witness.
-    pub(crate) fn voice_stance(&self) -> Option<(&'static str, &'static str)> {
+    pub(crate) fn voice_stance(&self) -> Option<(&'static str, &'static str, &'static str)> {
         use TrustKind::*;
         Some(match self.kind {
-            ConfidenceProtected => ("relieved that the person asking kept your confidence", "I feel easier talking to you after you kept that between us."),
-            ConfidenceDisclosed => ("guarded about personal information because the person asking shared your confidence", "I feel exposed after that conversation traveled. I need a little room."),
-            LoanKept => ("pleased that the person asking kept the bargain about the borrowed item", "I feel easier about sharing the work after you kept our bargain."),
-            LoanDiverted => ("uneasy because the person asking changed the use of the borrowed item", "I'm still uneasy about where our loan ended up."),
-            PromiseBroken => ("wary after the person asking broke their promise to you", "I'm still wary about relying on that promise."),
-            TermsRevised => ("more at ease because the person asking discussed changing your agreement", "I appreciate that you brought the change to me."),
+            ConfidenceProtected => ("relieved", "you kept my secret", "I feel easier talking to you after you kept that between us."),
+            ConfidenceDisclosed => ("guarded", "you shared my secret", "I feel exposed after that conversation traveled. I need a little room."),
+            LoanKept => ("pleased", "you kept our bargain about the borrowed item", "I feel easier about sharing the work after you kept our bargain."),
+            LoanDiverted => ("uneasy", "you changed how you used the borrowed item", "I'm still uneasy about where our loan ended up."),
+            PromiseBroken => ("wary", "you broke your promise to me", "I'm still wary about relying on that promise."),
+            TermsRevised => ("more at ease", "you talked to me about changing our agreement", "I appreciate that you brought the change to me."),
             _ => return None,
         })
     }

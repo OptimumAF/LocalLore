@@ -604,7 +604,19 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let opening_prompt = opening_narration
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
-                if let Some(account) = context.witnessed_result().filter(|result|
+                if let Some(history) = context.personal_checkin().filter(|_| use_dialogue_retry) {
+                    // The original audience check still applies. A scene recap
+                    // on retry can put a different event in the actor's mouth.
+                    request.prompt = format!(
+                        "Explain how you feel to the person who asks. One short sentence. The reason, from your point of view: '{}'. No new decisions or events.",
+                        history.cause
+                    );
+                    if let Some(schema) = &mut request.schema {
+                        schema["properties"]["text"]["pattern"] = json!(format!(
+                            r"^I (feel|am|still feel) {} [^.!?\n]{{7,106}}[.]$", history.stance
+                        ));
+                    }
+                } else if let Some(account) = context.witnessed_result().filter(|result|
                     use_dialogue_retry && result.player_account && context.observation_gap().is_none()
                 ) {
                     // The first attempt can copy a paraphrase from the
@@ -2677,9 +2689,8 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
             max_tokens: 105,
         });
     } else if let Some(history) = context.personal_checkin() {
-        let emotion = history.stance.replace("the person asking", "your friend");
         let question = json!(context.player_words());
-        format!("You feel {emotion}. Your friend asks: {question}. Tell your friend directly how you feel and why. Use I for yourself and you for your friend. One short sentence. No new decisions. {focus} Return JSON with one field named text.")
+        format!("Visitor: {question}. Speak directly to the visitor. Your feeling: {}. Your reason in your own words: '{}'. Say how that affects your trust in them in a single short sentence. Use I for yourself and you for the visitor. No new decisions. {focus} Return JSON with one field named text.", history.stance, history.cause)
     } else if let Some(limit) = context.limiting_fact() {
         let data = json!({"speaker":context.speaker(), "proposal":context.player_words(), "constraint":limit});
         format!("Speak as the person who knows this constraint: {data}. Explain in one short sentence why the suggested approach cannot proceed. Name the object and its actual limitation. Let the player choose a revision. Never invent a way to remove the constraint. {focus} Return JSON with one field named text.")

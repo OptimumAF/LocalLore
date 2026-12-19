@@ -13,17 +13,17 @@ pub(super) fn speak(
     let (facts, instruction, start) = match decision {
         AskInPrivate => (
             json!({"others listening":true}),
-            "A visitor wants to make a private promise in front of others. Ask them to speak with you in private first.",
+            "You're in a crowd. Someone wants to make you a private promise. Speak directly to that person and ask to be alone with them first. One sentence, state why you need privacy.",
             "(Let's|Can we|Could we|I'd like to|I would rather|Please)",
         ),
         HeardDisclosure => (
             json!({"just heard":"a personal account"}),
-            "A visitor just told you something personal. Acknowledge what they chose to share without naming details or assuming how they feel.",
+            "A visitor just told you something personal. Speak directly to them. Thank them for what they shared or express a hesitation. One short sentence. No new details or promises.",
             "(I appreciate|Thank you|Thanks|I'm glad|I hear)",
         ),
         RespectSilence => (
             json!({"visitor":"chose silence"}),
-            "The visitor won't discuss something private. Respect that boundary without naming any details.",
+            "You just heard a visitor decline to discuss something private. Show that you respect that boundary in a short sentence addressed to the visitor.",
             "(I understand|I respect|I appreciate|Thanks|That's|We can)",
         ),
         Confidence { subject } => (
@@ -154,15 +154,12 @@ pub(super) fn speak(
             role: Role::Narrator,
             max_tokens: 90,
             prompt: match decision {
-                AskInPrivate => "You're in a crowd. Someone wants to make you a private promise. Speak directly to that person and ask to be alone with them first. One sentence, state why you need privacy.".to_string(),
-                RespectSilence => "You just heard a visitor decline to discuss something private. Show that you respect that boundary in a short sentence addressed to the visitor.".to_string(),
-                HeardDisclosure => "A visitor just told you something personal. Speak directly to them. Thank them for what they shared or express a hesitation. One short sentence. No new details or promises.".to_string(),
-                Confidence { subject } => {
-                if take == 0 {
+                AskInPrivate | RespectSilence | HeardDisclosure => instruction.to_owned(),
+                Confidence { subject } if take == 0 => {
                     format!("Your friend just gave their word to keep {} private. Tell them why their discretion matters to you. Name the subject. Speak directly to them in one short sentence.",json!(subject))
-                } else {
-                    format!("A friend offered to keep {} private. In a single short sentence, thank them for keeping it private. Mention the subject by name.",json!(subject))
                 }
+                Confidence { subject } => {
+                    format!("A friend offered to keep {} private. In a single short sentence, thank them for keeping it private. Mention the subject by name.",json!(subject))
                 }
                 _ => prompt.clone(),
             },
@@ -330,7 +327,7 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
     }
     match decision {
         AskInPrivate => has(&["private", "alone", "just us"]) && !has(&["promise", "agree", "them", "already", "you must"]),
-        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand"]) && !has(&["i'll", "i will", "you shared", "for sharing", "i promise"]),
+        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand"]) && !has(&["i'll", "i will", "shar", "telling", "i promise"]),
         HeardDisclosure => has(&["hear", "thank", "appreciate", "shar", "telling"]) && !has(&["i'll", "i will", "i promise", "agreement", "promise", "betray"]),
         Confidence { subject } => {
             overlaps(&lower, subject)

@@ -6,6 +6,7 @@ use serde::Serialize;
 pub struct PersonalHistory {
     pub source: u64,
     pub stance: &'static str,
+    pub cause: &'static str,
     pub fallback: &'static str,
 }
 
@@ -46,12 +47,16 @@ impl PersonalHistory {
         let line = text.to_lowercase().replace('’', "'");
         let first_person =
             line.starts_with("i ") || line.starts_with("i'm") || line.starts_with("i've");
-        let context = format!("{} {}", self.stance, self.fallback);
+        let context = format!("{} {} {}", self.stance, self.cause, self.fallback);
         let words = words(text).collect::<Vec<_>>();
         first_person
             && !text.ends_with('?')
             && text.split_terminator(['.', '!', '?']).count() == 1
             && voice_relevance(&words, &context) >= 1
+            && (line.contains(self.stance) || line.contains(self.cause))
+            && !line.contains("i shared")
+            && !line.contains("i broke")
+            && !line.contains("i kept")
             && ![
                 "i had to",
                 "will ",

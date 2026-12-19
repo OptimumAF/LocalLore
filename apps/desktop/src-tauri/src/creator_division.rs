@@ -1337,7 +1337,10 @@ fn shared_reminder(
 ) -> Option<String> {
     // A joint visit supplies a purpose even when nobody uses the word
     // "plan". Distinguish it from looking around or asking about results.
-    let visit = at_recipient && clause.iter().any(|w| matches!(*w, "here" | "come" | "came" | "visit"));
+    let visit = at_recipient
+        && clause.iter().any(|w| matches!(*w, "why" | "purpose" | "for" | "came" | "come"))
+        && clause.iter().any(|w| matches!(*w, "here" | "come" | "came" | "visit"))
+        && !clause.iter().any(|w| matches!(*w, "can" | "see" | "hear" | "leave"));
     if clause.len() > 16 || !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
         || !visit && !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
         || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "yet"))

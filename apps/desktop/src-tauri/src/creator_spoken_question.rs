@@ -2123,8 +2123,10 @@ pub(super) fn immediate_feedback(
         return None;
     }
     let literal = locallore::engine::Engine::visible_player_action(draft).is_some();
-    if !literal && act.to_lowercase().split_whitespace().any(|w| matches!(w,
-        "if" | "could" | "might" | "would" | "will" | "promise" | "pretend" | "not" | "never" | "locked"))
+    let action = act.to_lowercase().replace('’', "'");
+    let withheld = action.split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "never" | "refuse" | "cannot"));
+    if !literal && action.split_whitespace().any(|w| matches!(w,
+        "if" | "could" | "might" | "would" | "will" | "promise" | "pretend" | "locked"))
     {
         return None;
     }
@@ -2141,12 +2143,18 @@ pub(super) fn immediate_feedback(
     {
         return None;
     }
-    let cue = scene.expressive_cue.as_ref().filter(|cue|
+    // A declined demonstration supplies neither a gesture nor an observation.
+    let cue = scene.expressive_cue.as_ref().filter(|cue| !withheld &&
         cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
-    let prompts = [
+    let prompts = if withheld {
+        [
+            format!("You are {}. There was no demonstration. Someone says {}. Give a brief first-person answer about what you cannot tell.", scene.speaker, json!(draft)),
+            format!("Someone asks: {question} You cannot. Explain in eight words why you are unsure."),
+        ]
+    } else { [
         format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence."),
         format!("You are {}. Your friend says {}. They are doing the action, you are only watching. Tell them what you can notice about their movement, in one short sentence. Begin with I.", scene.speaker, json!(draft))
-    ];
+    ] };
     for prompt in prompts {
         let raw = generate(Generation {
             role: Role::Narrator, prompt, max_tokens: 94,
@@ -2156,8 +2164,12 @@ pub(super) fn immediate_feedback(
         // question without copying the visitor's side of the dialogue.
         let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
         let wording = line.to_lowercase();
+        let subject = if withheld { question } else { act };
+        if withheld && !wording.replace('’', "'").split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "cannot" | "unsure")) {
+            continue;
+        }
         if !wording.starts_with("i ") || wording.contains(" my ") || wording.contains(" will ")
-            || !act.split(|c: char| !c.is_alphabetic()).any(|word| word.len() > 3 && wording.contains(&word.to_lowercase()))
+            || !subject.split(|c: char| !c.is_alphabetic()).any(|word| word.len() > 3 && wording.contains(&word.to_lowercase()))
             || names_another_place(scene, draft, &line)
         {
             continue;

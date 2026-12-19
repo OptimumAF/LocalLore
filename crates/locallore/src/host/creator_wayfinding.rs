@@ -36,7 +36,7 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub personal_checkin: bool,
     #[serde(skip)]
-    pub received_motion_source: Option<(u64, String)>,
+    pub received_motion_source: Option<(u64, String, bool)>,
     #[serde(skip)]
     pub last_shared_movement: Option<String>,
     /// Consecutive player lines, newest first, for short cue follow-ups.

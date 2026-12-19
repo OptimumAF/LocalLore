@@ -270,7 +270,9 @@ pub(crate) async fn creator_turn_voice_for_player(
                     let request = Generation {
                         role: Role::Narrator, max_tokens: 75,
                         schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
-                        prompt: if context.discuss_relay && pass==0 {
+                        prompt: if context.delivery_check {
+                            format!("The visitor asks if you have shared the story. Rephrase: {} told me about it, but I have not told anyone else. Name your source, use first person, keep the facts.", observer)
+                        } else if context.discuss_relay && pass==0 {
                             format!("Your friend asks: {}\nRephrase these points together in first person. Can repeat: what {} saw. Cannot know: what the gesture meant. Include the name. One short line.", context.player_words(), observer)
                         } else if context.discuss_relay {
                             format!("Your friend asks: {}\nRephrase your view: I can pass on what {} saw but I can’t speak for what you meant. Include the name. One short line.", context.player_words(), observer)
@@ -294,7 +296,11 @@ pub(crate) async fn creator_turn_voice_for_player(
                             let plain = reply.to_lowercase().replace('’', "'");
                             let missed = ["i didn't see", "i did not see", "i missed", "i didn't witness", "i wasn't there", "i only heard"]
                                 .iter().any(|term| plain.contains(term));
-                            let valid = if context.discuss_relay {
+                            let valid = if context.delivery_check {
+                                plain.contains("told me")
+                                    && (plain.contains("i haven't") || plain.contains("i have not"))
+                                    && (plain.contains("shared") || plain.contains("passed") || plain.contains("told anyone"))
+                            } else if context.discuss_relay {
                                 (plain.contains("i can ") || plain.contains("i could "))
                                     && (plain.contains("mean") || plain.contains("meant") || plain.contains("interpret"))
                                     && (plain.contains("can't") || plain.contains("cannot") || plain.contains("don't") || plain.contains("couldn't") || plain.contains("without guessing"))

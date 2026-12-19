@@ -544,6 +544,7 @@ function ConfidenceField({
 
 function SupportingCharacterFields({
     firstPlace,
+    additionalSpeakers,
     sectionId,
     value,
     onChange,
@@ -551,13 +552,32 @@ function SupportingCharacterFields({
     examples,
 }: {
     firstPlace: string;
+    additionalSpeakers: number;
     examples: ReactNode;
     sectionId: string;
     value?: CreatorSupportingCharacter;
     onChange: (value?: CreatorSupportingCharacter) => void;
     onPickPortrait: (file?: File) => void;
 }) {
+    const [confirmRemoval, setConfirmRemoval] = useState(false);
+    const removalHeadingId = useId();
+    const toggleButton = useRef<HTMLButtonElement>(null);
+    const keepCastButton = useRef<HTMLButtonElement>(null);
+    const showRemoval = !!value && additionalSpeakers > 0 && confirmRemoval;
+
+    useEffect(() => {
+        if (showRemoval) keepCastButton.current?.focus();
+    }, [showRemoval]);
+    useEffect(() => {
+        if (!value || !additionalSpeakers) setConfirmRemoval(false);
+    }, [value, additionalSpeakers]);
+
     function toggle() {
+        if (value && additionalSpeakers > 0) {
+            setConfirmRemoval(true);
+            return;
+        }
+        setConfirmRemoval(false);
         onChange(
             value
                 ? undefined
@@ -578,6 +598,7 @@ function SupportingCharacterFields({
             </p>
             <button
                 type="button"
+                ref={toggleButton}
                 className="creator-button creator-rule-add"
                 aria-expanded={!!value}
                 onClick={toggle}
@@ -586,6 +607,46 @@ function SupportingCharacterFields({
                     ? "Remove supporting character"
                     : "Add supporting character"}
             </button>
+            {showRemoval && (
+                <section
+                    className="creator-panel"
+                    aria-labelledby={removalHeadingId}
+                >
+                    <h3 id={removalHeadingId}>
+                        Remove the supporting character and other speakers?
+                    </h3>
+                    <p>
+                        This also removes {additionalSpeakers} additional{" "}
+                        {additionalSpeakers === 1 ? "speaker" : "speakers"},
+                        including their authored details and agendas. Review any
+                        story rules that referred to them before previewing again.
+                    </p>
+                    <div className="creator-actions">
+                        <button
+                            ref={keepCastButton}
+                            type="button"
+                            className="creator-button"
+                            onClick={() => {
+                                setConfirmRemoval(false);
+                                toggleButton.current?.focus();
+                            }}
+                        >
+                            Keep cast
+                        </button>
+                        <button
+                            type="button"
+                            className="creator-button"
+                            onClick={() => {
+                                setConfirmRemoval(false);
+                                onChange(undefined);
+                                toggleButton.current?.focus();
+                            }}
+                        >
+                            Remove supporting character and other speakers
+                        </button>
+                    </div>
+                </section>
+            )}
             {value && (
                 <>
                     <label>
@@ -961,6 +1022,7 @@ function DetailFields({
             {draft.kind === "story" && (
                 <SupportingCharacterFields
                     firstPlace={draft.place.trim() || fallback.place}
+                    additionalSpeakers={draft.ensemble?.length ?? 0}
                     examples={examplesFor(
                         "supporting",
                         draft.supportingCharacter?.name ?? "",

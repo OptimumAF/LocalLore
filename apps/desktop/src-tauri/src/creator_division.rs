@@ -892,8 +892,10 @@ pub(super) fn question_receipt(
             }
             None => {
                 let subject = if *terms { "what was agreed" } else { "whether the work actually happened" };
-                let line = utter(
-                    format!("As {} reply to {}. You can't verify {subject} for {name}. A promise alone is not completion. Give one short sentence beginning I don't know or I can't say. Do not invent a task.",scene.speaker,json!(draft)),&mut generate,
+                // A three-word admission of uncertainty is a complete answer.
+                let line = utter_with_minimum(
+                    format!("As {} reply to {}. You can't verify {subject} for {name}. Answer briefly in first person beginning I don't know. Refer to {name} without inventing any task or result.",scene.speaker,json!(draft)),
+                    2, &mut generate,
                 )?;
                 (line, None)
             }

@@ -2263,6 +2263,7 @@ impl Engine {
             place: loc.clone(),
         })
     }
+
     /// A named helper's commitment and performance are distinct speech
     /// acts. Search only this audience's history, never the global task.
     pub(crate) fn named_duty_account(
@@ -2287,16 +2288,24 @@ impl Engine {
         if !asks_terms && !has("done") && !(has("do") && has("actually")) {
             return None;
         }
+        // Only the grammatical subject of this question. A helper named
+        // as a recipient ("what did you promise Jo?") isn't the author.
+        let start = terms.iter().position(|s| s == "what")?;
+        let subject = match &terms[start + 1..] {
+            [was, it, name, ..] if was == "was" && it == "it" => name,
+            [aux, name, ..] if matches!(aux.as_str(), "did" | "has" | "had") => name,
+            _ => return None,
+        };
         let mut people = self.state.actors.iter().filter(|(id, a)| {
             *id != &self.seed.player && id.as_str() != speaker &&
-                words(&a.name).next().is_some_and(|first| has(&first))
+                words(&a.name).next().as_ref() == Some(subject)
         });
         let (_, actor) = people.next().filter(|_| people.next().is_none())?;
         let witnessed = self.division_history().find(|(r, seen)| {
             r.speaker == actor.name && r.helper == actor.name && !r.answer.is_empty()
                 && seen.contains(&self.seed.player) && audience.is_subset(seen)
                 && matches!(r.step.as_str(), "accept" | "counter" | "decline" | "perform" | "carry")
-        }).map(|(r, _)| r.clone());
+        }).map(|(r, _)| r);
         let quoted = witnessed.and_then(|latest| {
             if asks_terms {
                 self.division_history().find(|(r, seen)| r.origin == latest.origin
@@ -2306,7 +2315,7 @@ impl Engine {
                     .map(|(r, _)| (r.source, r.answer.clone()))
             } else {
                 matches!(latest.step.as_str(), "perform" | "carry")
-                    .then_some((latest.source, latest.answer))
+                    .then(|| (latest.source, latest.answer.clone()))
             }
         });
         Some((actor.name.clone(), asks_terms, quoted))

@@ -2181,7 +2181,14 @@ function CreatorConversation({
             {pending && !busy && session && (
                 <div className="reader-status authored-turn-recovery">
                     {pending.committed && pending.expectVoice && (
-                        <span>Your turn is saved. The local reply hasn’t finished.</span>
+                        <span role="status">
+                            {pending.arrivalDraft && pending.request.intent.kind !== "actions"
+                                ? <>Your first part is saved. {pending.arrivalDraft === departure?.departure
+                                    ? `Travel to ${departure.place} is still a draft.`
+                                    : "The rest is still a draft."}</>
+                                : "Your turn is saved."}{" "}
+                            The local reply hasn’t finished.
+                        </span>
                     )}
                     <button type="button" disabled={opening || (pending.expectVoice && waitingForModel)}
                         onClick={() => void send()}>

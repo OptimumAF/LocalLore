@@ -339,6 +339,13 @@ Choose a stage’s first failure to focus the expected and actual values and
 select the associated turn when it exists. For a check with no saved turn,
 the previous inspection clears and the comparison remains visible.
 
+Choose **Keep this story for comparison** and open a different retained run
+or rerun the story. The table matches turns by ID and shows changes in
+outcomes, revisions, fallback use and state fingerprints. A missing turn has
+no recorded outcome. Different run bindings can reflect different inputs.
+Evidence inspection always follows the open run. **Clear comparison**,
+closing results or changing context releases the in-memory reference.
+
 Story Lab also provides a dedicated [memory comparison reader](../../docs/desktop/D07_COMPARISON_READER.md)
 for actual protocol2/3 paired/rollout cohorts. The app's native picker explicitly
 asks to inspect private evidence. Rust retains source validation, actual Query2

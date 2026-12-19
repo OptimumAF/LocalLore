@@ -2502,7 +2502,18 @@ pub(super) fn respond_to_motion(
     }
     // A short quoted cue can ask for attention without creating a job.
     // Let the witness ask for direction, leaving the visitor's choice open.
-    let follow_through = proposed_pose
+    // A third person's perception does not follow from the visitor's pose.
+    // The speaker can suggest a test without answering for the other person.
+    let question = speech.split_inclusive(['.', '!', '?']).find(|q| q.ends_with('?'));
+    let observer = question.and_then(|q| {
+        let words = super::named_parties::tokens(q);
+        let mut others = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+            .filter(|actor| super::named_parties::tokens(actor).first().is_some_and(|w| words.contains(w)));
+        let who = others.next().filter(|_| others.next().is_none())?;
+        words.iter().any(|w| matches!(w.as_str(), "see" | "hear" | "feel" | "notice" | "tell" | "sense"))
+            .then_some(who)
+    });
+    let follow_through = proposed_pose && observer.is_none()
         && locallore::engine::Engine::proposed_bounded_motion(draft).as_deref() == Some(motion);
     if proposed_pose && !follow_through && speech != draft && !speech.contains('?') {
         let prompt = format!("You are {}. A visitor speaks to you while making a gesture. Their words: {} Ask them a question using one of their words. Offer an action you might take to help. Leave the choice to them.", scene.speaker, json!(speech));
@@ -2519,7 +2530,13 @@ pub(super) fn respond_to_motion(
             }
         }
     }
-    let mut prompt = if follow_through {
+    let mut prompt = if let Some(other) = observer {
+        let available = if scene.present_helpers.contains(other) { "here" } else { "elsewhere" };
+        format!(
+            "You are {}, at {}. {} You saw the visitor's gesture: {}. The visitor asks: {}. {other} is {available}. You cannot know what {other} sensed. Suggest a concrete way to find out with {other}, in one sentence. Keep it a proposal.",
+            scene.speaker, scene.here, scene.own_persona, json!(motion), json!(speech),
+        )
+    } else if follow_through {
         // Keep the instruction and the visitor's movement in distinct roles.
         // Only the immediately shared line can complete an elliptical answer.
         let earlier = scene.shared_previous_reply.as_ref().map_or_else(String::new, |reply| {

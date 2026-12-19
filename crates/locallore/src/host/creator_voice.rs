@@ -899,7 +899,8 @@ impl CreatorVoiceContext {
             || self.observation_gap.is_none() {
             return None;
         }
-        Some(action_account::ActionQuestion::addressed(&self.player_words, &self.character.speaker)?.subject())
+        let question = action_account::ActionQuestion::addressed(&self.player_words, &self.character.speaker)?;
+        (!question.immediate()).then(|| question.subject())
     }
 
     pub fn observation_gap(&self) -> Option<&str> {
@@ -3317,7 +3318,8 @@ fn shared_character_context(
                 && event.witnesses().contains(speaker)
                 && audience.is_none_or(|listeners| listeners.is_subset(event.witnesses()))
         };
-        engine.receipts().iter().enumerate().rev().skip(skip_receipts).find_map(|(index, prior)| {
+        let limit = if question.immediate() { 1 } else { usize::MAX };
+        engine.receipts().iter().enumerate().rev().skip(skip_receipts).take(limit).find_map(|(index, prior)| {
             // A division of work records the agreement. A separate statement in
             // the same turn remains the player's account, never proof of the job.
             let mut observed = false;
@@ -3400,7 +3402,7 @@ fn shared_character_context(
         // In "Name, what did I ...?" a match on Name alone can revive
         // an unrelated exchange. Require the subject from the question.
         .filter(|effect| action_question.as_ref().is_none_or(|question| {
-            effect.title != "In their own words" && question.matches_subject(&effect.detail)
+            !question.immediate() && effect.title != "In their own words" && question.matches_subject(&effect.detail)
         }))
         .filter_map(|effect| {
             let result = effect

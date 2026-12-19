@@ -3201,6 +3201,20 @@ fn interpret_plan(
         let Some(line) = line else {
             continue;
         };
+        // A literal quotation may have a straight single quote on each
+        // side. Only normalize the wrapper around a byte-exact witnessed
+        // statement. Pass the attribution and the full answer through the
+        // existing host checks; never rewrite contractions within them.
+        let line = if let Some(role) = record.filter(|r| next == "recall" && !r.answer.is_empty()) {
+            let quoted = format!("'{}'", role.answer);
+            if let Some(intro) = line.strip_suffix(&quoted) {
+                format!("{intro}“{}”", role.answer)
+            } else {
+                line
+            }
+        } else {
+            line
+        };
         if next == "perform" {
             let role = checked_execution?;
             let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);

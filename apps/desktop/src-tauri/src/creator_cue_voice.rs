@@ -648,6 +648,11 @@ pub(super) fn respond(
             json!({"act":"respond","rehearsal":true,"interrupted":true,"expressive_cue":cue.motion,"original":draft,"line":line})
         )
     };
+    if cue.reply == CueReply::Explore {
+        if let Some(line) = super::open_scene::improv::plan_reply(scene, draft, &mut generate) {
+            return Some(respond(&line));
+        }
+    }
     let stage = cue.stage.as_ref().map_or("", |(s, _)| s.as_str());
     let image = &cue.image;
     if image.is_empty()

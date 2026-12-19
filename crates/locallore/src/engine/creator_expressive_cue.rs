@@ -712,6 +712,29 @@ impl Engine {
 }
 
 impl Engine {
+    // A proposal can distribute roles without enlisting anybody. Isolate the
+    // prospective clauses so a small model needn't infer who "I" refers to
+    // from a summary containing several people. Neither role becomes a fact.
+    pub fn proposed_parts(text: &str) -> Option<(&str, &str)> {
+        let mut player = None;
+        let mut others = None;
+        for sentence in text.split(['.', '!', '?', ';', ',', '\n']) {
+            for part in sentence.split(" and ") {
+                let part = part.trim();
+                let low = part.to_lowercase().replace('’', "'");
+                let mut words = low.split_whitespace();
+                let subject = words.next().unwrap_or_default();
+                let modal = matches!(words.next(), Some("can" | "will" | "could" | "might"));
+                if subject == "i'll" || subject == "i" && modal {
+                    player = Some(part);
+                } else if modal && matches!(subject, "they" | "she" | "he") {
+                    others = Some(part);
+                }
+            }
+        }
+        Some((player?, others?))
+    }
+
     fn rehearsal(
         &self,
         speaker: &str,
@@ -737,6 +760,15 @@ impl Engine {
         }
         if let Some(motion) = idea(lower) {
             return Some(cue(CueReply::Explore, motion));
+        }
+        if let Some((player, _)) = Self::proposed_parts(lower) {
+            let (_, mut action) = player.split_once(' ')?;
+            if player.starts_with("i ") {
+                action = action.split_once(' ')?.1;
+            }
+            if let Some(motion) = idea(&format!("i could {action}")) {
+                return Some(cue(CueReply::Explore, motion));
+            }
         }
         let (basis, previous) = if interrupted {
             self.interrupted_proposal(speaker, audience)?
@@ -813,6 +845,44 @@ impl Engine {
         } else {
             lower
         };
+        // A visible demonstration may end by leaving someone else a choice.
+        // Only the performer's movement is witnessed. A request to pass time
+        // or do other work still belongs to the corresponding resolver.
+        if Self::proposed_parts(&previous.original).is_some() {
+            let first = action_text.trim_end_matches(['.', '!']);
+            let first = first
+                .split_once(" and wait for ")
+                .or_else(|| {
+                    first.split_once(" until ").and_then(|(pose, wait)| {
+                        pose.split_once(", ")
+                            .filter(|(_, hold)| {
+                                hold.split_whitespace().all(|w| {
+                                    matches!(
+                                        w,
+                                        "then" | "pause" | "wait" | "freeze" | "still" | "hold"
+                                    )
+                                })
+                            })
+                            .map(|(part, _)| (part, wait))
+                    })
+                })
+                .filter(|(_, tail)| {
+                    !tail.contains(['.', '!', '?', ';'])
+                        && !tail.contains(" and ")
+                        && (tail.contains(" to ") || first.contains(" until "))
+                })
+                .map_or(first, |(action, _)| action);
+            if let Some(part) = first.strip_prefix("i ") {
+                if let Some(proposed) = idea(&format!("i could {part}"))
+                    .filter(|p| {
+                        tokens(p).any(|w| motion_part(w) && tokens(&motion).any(|old| old == w))
+                    })
+                    .filter(|_| !part.contains(['.', '!', '?', ';']))
+                {
+                    return Some(cue(CueReply::Attempt(basis, previous.original), proposed));
+                }
+            }
+        }
         if let Some(action) = attempt(action_text, &motion) {
             return Some(cue(CueReply::Attempt(basis, previous.original), action));
         }

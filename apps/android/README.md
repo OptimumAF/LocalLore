@@ -673,7 +673,10 @@ typed demo shortcuts.
 Input is bounded to 2048 UTF-8 bytes with valid Unicode. Text remains unchanged
 across the native request and exact-key recovery. Pending work disables editing;
 **Cancel** stops preparation. Drafts remain after rejection or an accepted head
-update. For saved stories, one unsent draft uses Android saved-instance state,
+update. If the app cannot confirm the turn or its cancellation, choose **Recover
+saved progress** before trying another turn. Check the latest saved reply first.
+The interrupted turn may already have completed even if your draft is still visible.
+For saved stories, one unsent draft uses Android saved-instance state,
 bound to the exact story and timeline. It stays hidden while that scope is unresolved and is cleared
 when a different scope settles; switching back does not revive an older draft.
 Restoration never sends a turn. Up to 8192 UTF-8 text bytes plus bounded identity

@@ -1752,6 +1752,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if let Some(answer) = scoped_question::previous_idea(&scene, &draft, &profile,
+                |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
+                return if current() { answer } else { fallback(Fallback::Stale) };
+            }
             if scene.own_suggestion.is_some() {
                 let answer = scoped_question::own_suggestion(
                     &scene, &draft, &profile,

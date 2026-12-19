@@ -709,6 +709,45 @@ pub(super) fn cost_answer(
     })
 }
 
+pub(super) fn previous_idea(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    if scene.recent_advice.is_empty() { return None; }
+    let classify = |prompt: String| Generation {
+        role: Role::Director,
+        prompt,
+        schema: Some(json!({"type":"object","properties":{"kind":{"enum":["previous","new","other"]}},
+            "required":["kind"],"additionalProperties":false})),
+        max_tokens: 16,
+    };
+    let raw = generate(classify(format!(
+        "Classify the question: {} Answer previous for recalling your own earlier suggestion or words, new for wanting fresh advice or action, other for anything else.",
+        json!(draft)
+    ))).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["kind"] != "previous" { return None; }
+    for (source, setup, advice) in &scene.recent_advice {
+        let raw = generate(classify(format!(
+            "Your friend asked {}. Your answer was {}. Now they ask {}. Is what they ask for in your answer? Choose previous if that answer contains what they want to recall, new if different, other if unsure.",
+            json!(setup), json!(advice), json!(draft)
+        ))).ok()?;
+        if serde_json::from_str::<Value>(&raw).ok()?["kind"] != "previous" { continue; }
+        let wire = json!({"act":"respond","original":draft,"line":format!("“{advice}”"),"own_suggestion":source});
+        let text = format!("Open scene: {wire}");
+        let label = "Recall their earlier words";
+        if checked(&text,label).as_deref() == Some("Own suggestion recalled") {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label:label.into() },
+                model_profile:profile.into(),
+            });
+        }
+    }
+    None
+}
+
 pub(super) fn own_suggestion(
     scene: &WayfindingScene,
     draft: &str,

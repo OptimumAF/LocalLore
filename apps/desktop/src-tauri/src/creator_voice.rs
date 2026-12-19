@@ -838,6 +838,31 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial) {
+                if let Some(prop) = named_parties::offered_prop(&draft, &scene, revision) {
+                    let prompt = format!(
+                        "You're {}. {}\nYou just watched this: {} The player is holding the {prop} out to you and offering you a turn. In a single line of dialogue, suggest something playful you could try with the {prop}, or hesitate for a personal reason. Name the {prop}. It's still an offer. Speak only for yourself, no stage directions. JSON text.",
+                        scene.speaker, scene.disposition, scene.shared_demonstrations[0].1.replacen("You ", "They ", 1)
+                    );
+                    if let Some(line) = free_voice::spoken_reply(&scene.speaker, &draft, prompt, &mut |r| attempt.generate(r))
+                        .filter(|s| !scene.assigns_self_as_other(s))
+                    {
+                        let label = "Respond to the offer";
+                        let wire = json!({"act":"respond","original":draft,"line":line,"personal_words":{}});
+                        let text = format!("Open scene: {wire}");
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(
+                            &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                        ).as_deref() == Some("In their own words") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate:CreatorActionCandidate { text, label: label.into() }, model_profile:profile,
+                            };
+                        }
+                    }
+                }
+            }
             if let Some(text) = division::recall_aside(&scene, &draft, listeners.is_empty(), |r| attempt.generate(r)) {
                 let label = "Recall the aside";
                 let reading = locallore::contracts::DialogueInterpretation {

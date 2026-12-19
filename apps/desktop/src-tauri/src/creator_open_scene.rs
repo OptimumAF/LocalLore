@@ -145,7 +145,7 @@ fn basis(scene: &WayfindingScene) -> Vec<String> {
 // Offer only phrases present in the player's own utterance as incidental
 // objects. Whether the detail matters is a model decision. Permission or
 // capability is not conferred by mentioning something.
-fn detail_phrases(draft: &str) -> Vec<String> {
+pub(super) fn detail_phrases(draft: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut noun: Vec<&str> = Vec::new();
     let mut reading = false;

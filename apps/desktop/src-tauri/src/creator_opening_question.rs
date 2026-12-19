@@ -1857,8 +1857,16 @@ pub(super) fn paired_detail(
         }
     }
     let mut candidates = opening_sentences(opening).filter_map(|fact| {
-        let parts = placement_parts(fact.strip_suffix('.')?, Some(target), place)?;
-        if prior.is_some_and(|source| source != parts) {
+        let parts = placement_parts(fact.strip_suffix('.')?, None, place)?;
+        // A description may leave out a middle modifier. Every
+        // supplied modifier still has to belong to this one noun,
+        // in order. The noun itself is never optional.
+        let known = without_determiner(parts.2).to_lowercase();
+        let mut available = tokens(&known);
+        if tokens(target).last() != tokens(&known).last()
+            || !tokens(target).all(|word| available.any(|token| token == word))
+            || prior.is_some_and(|source| source != parts)
+        {
             return None;
         }
         Some((fact, parts))

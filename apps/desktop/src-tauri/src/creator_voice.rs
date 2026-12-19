@@ -1752,7 +1752,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            if !recruit && !player_moves() && scene.division.is_none() && safe_to_direct {
+            if !recruit && !player_moves() && safe_to_direct {
                 if let Some(answer) = scoped_question::new_idea(&scene, &draft, &profile,
                     |r| attempt.generate(r), |text, label| checked_answer(text,label).map(|e|e.title)) {
                     return if current() { answer } else { fallback(Fallback::Stale) };

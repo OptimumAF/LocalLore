@@ -719,14 +719,13 @@ pub(super) fn new_idea(
     let (_, question, prior) = scene.alternative.as_ref()?;
     // Offering a suggestion is not undertaking a job. Keep explicit
     // invitations, performed actions and questions about past words separate.
-    let raw = generate(Generation {
-        role: Role::Director,
-        prompt: format!("Request: {}. Does my friend want me to suggest a new idea in words, or do something for them? Answer idea or action.", json!(draft)),
-        schema: Some(json!({"type":"object","properties":{"request":{"enum":["idea","action"]}},
-            "required":["request"],"additionalProperties":false})),
-        max_tokens: 15,
-    }).ok()?;
-    if serde_json::from_str::<Value>(&raw).ok()?["request"] != "idea" { return None; }
+    // A forced binary classification commonly picks the first or last
+    // option. Read the request in the director's own paraphrase instead.
+    let intent = generate(super::wayfinding::meaning(draft)).ok()?.to_lowercase();
+    let verb = intent.split_once(" to ")?.1.split_whitespace().next()?;
+    if !matches!(verb, "suggest" | "consider" | "think" | "recommend" | "propose" | "imagine") {
+        return None;
+    }
 
     let problem = question.trim_end_matches('?').rsplit(['.', '!', ';', '\n']).next()?.trim();
     for prompt in [

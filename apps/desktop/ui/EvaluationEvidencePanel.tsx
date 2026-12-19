@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { EvaluationController } from "./evaluation-controller";
-import type { EvaluationTurn } from "./evaluation-model";
+import type { EvaluationCheck, EvaluationTurn } from "./evaluation-model";
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
 const refusalReasons = new Map([
@@ -74,6 +74,22 @@ export function EvaluationEvidencePanel({
     useEffect(() => setConsent(false), [context, lane, status?.run_id]);
     const privateLens = context.endsWith("|omniscient"),
         busy = s.busy || s.curatedBusy;
+    const passed = selected?.checks.filter((check) => check.status === "passed") ?? [];
+    const attention = selected?.checks.filter((check) => check.status !== "passed") ?? [];
+    const renderCheck = (check: EvaluationCheck) => (
+        <li key={check.id}>
+            <button
+                disabled={busy || !check.turn}
+                onClick={() => check.turn && c.curatedSelectTurn(check.turn)}
+            >
+                {check.id}: {check.status}
+            </button>{" "}
+            {check.stage}
+            <pre>
+                {json({ expected: check.expected, actual: check.actual })}
+            </pre>
+        </li>
+    );
     if (!privateLens)
         return (
             <p>
@@ -321,29 +337,13 @@ export function EvaluationEvidencePanel({
                     {selected && (
                         <>
                             <h4>{selected.id}</h4>
-                            <ul>
-                                {selected.checks
-                                    .filter((x) => x.status !== "passed")
-                                    .map((x) => (
-                                        <li key={x.id}>
-                                            <button
-                                                disabled={busy || !x.turn}
-                                                onClick={() =>
-                                                    x.turn &&
-                                                    c.curatedSelectTurn(x.turn)
-                                                }
-                                            >
-                                                {x.id}: {x.status}
-                                            </button>
-                                            <pre>
-                                                {json({
-                                                    expected: x.expected,
-                                                    actual: x.actual,
-                                                })}
-                                            </pre>
-                                        </li>
-                                    ))}
-                            </ul>
+                            {attention.length > 0 && <ul>{attention.map(renderCheck)}</ul>}
+                            {passed.length > 0 && (
+                                <details key={JSON.stringify([status?.run_id, selected.id])}>
+                                    <summary>Passed checks ({passed.length})</summary>
+                                    <ul>{passed.map(renderCheck)}</ul>
+                                </details>
+                            )}
                             <label>
                                 Evaluated turn{" "}
                                 <select

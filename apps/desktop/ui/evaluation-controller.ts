@@ -523,9 +523,9 @@ export class EvaluationController {
         }
     }
     curatedSelectTurn(id: string) {
-        if (this.curatedSelected()?.turns.some((t) => t.id === id)) {
+        if (id === "" || this.curatedSelected()?.turns.some((t) => t.id === id)) {
             this.evidenceEpoch++;
-            this.patch({ curatedTurn: id, curatedEvidence: null });
+            this.patch({ curatedTurn: id || null, curatedEvidence: null });
         }
     }
     curatedSelected() {

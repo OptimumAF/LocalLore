@@ -336,12 +336,12 @@ function titleCategory(title: CreatorTitle) {
 }
 
 function bundledStatus(added: boolean) {
-    return added ? "Official · Added to My Titles" : "Official · Ready to open";
+    return added ? "Official · Included · Added to My Titles" : "Official · Included · Ready to open";
 }
 
 function installedTitleStatus(title: CreatorTitle) {
     const bundled = title.id === featuredStory.id || shelfTitles.some((entry) => entry.id === title.id);
-    return bundled ? bundledStatus(true) : "Added locally";
+    return bundled ? bundledStatus(true) : "Added locally · No store data";
 }
 
 function titleSource(title: CreatorTitle) {
@@ -1441,7 +1441,7 @@ export function LanternDetails({
                     <Cover image="media/tower.webp" title={lantern.title} />
                 </div>
                 <div className="shell-detail-intro">
-                    <small>Interactive story</small>
+                    <small>Interactive story · Official · Included</small>
                     <h1 id="shell-story-title">{lantern.title}</h1>
                     <p>
                         You arrive at the harbor with a wounded hand and one

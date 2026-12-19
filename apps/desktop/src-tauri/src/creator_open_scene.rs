@@ -1504,11 +1504,14 @@ pub(super) fn propose(
     let situation = (consult && scene.recent.is_empty() && !chosen.is_empty()).then(|| {
         let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
         let setup = place.split_inclusive(['.', '!', '?']).take(2).collect::<String>();
-        let supporting = scene.evidence.iter().skip(1)
-            .max_by_key(|s| {
-                let s = s.to_lowercase();
-                terms.iter().filter(|w| s.contains(w.as_str())).count()
-            })?;
+        let setting = setup.to_lowercase();
+        let supporting = scene.evidence.iter().skip(1).max_by_key(|s| {
+            let s = s.to_lowercase();
+            let in_question = terms.iter().filter(|w| s.contains(w.as_str())).count();
+            let in_setting = s.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() > 3 && setting.contains(w)).count();
+            (in_question, in_setting)
+        })?;
         Some(format!("{} {supporting}", setup.trim()))
     }).flatten();
     let subject = if let Some(aim) = stated {
@@ -1571,8 +1574,7 @@ pub(super) fn propose(
         prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
     } else if let Some(asked) = answer {
         prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
-    }
-else if let Some(ref facts) = situation {
+    } else if let Some(ref facts) = situation {
         prompt = format!("We are at {}. {facts}\nI ask: {draft} What would you try? Answer in the first person with one simple proposal. Start with I could.", scene.here);
     }
     let mut line = None;

@@ -961,7 +961,8 @@ impl Engine {
     /// into a direct reply. No third party may be substituted.
     pub fn reciprocal_report(line: &str, task: &str) -> Option<bool> {
         let shifted = Self::reciprocal_task(task)?;
-        Some(Self::completed_agreed_work(line, &shifted))
+        Some(work_terms(line).len() == work_terms(&shifted).len() + 1
+            && Self::completed_agreed_work(line, &shifted))
     }
 
     /// The helper may read their own assigned clause back as a commitment.

@@ -2937,9 +2937,6 @@ fn interpret_plan(
         } else if next == "perform" {
             let role = checked_execution?;
             let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-            let perspective = role.recipient.is_none()
-                .then(|| Engine::reciprocal_task(task)).flatten();
-            let task = perspective.as_deref().unwrap_or(task);
             // In a short anaphoric task the model can copy an object
             // from a tense example instead of keeping the pronoun.
             // Supply only the witnessed job, and vary the repair prompt.
@@ -2972,7 +2969,29 @@ fn interpret_plan(
                     && !q.contains("tell us")
                     && scene.carried_job
             });
-        let line = if asked_to_act {
+        let completed = checked_execution.filter(|r| next == "perform" && r.recipient.is_none())
+            .and_then(|r| Engine::reciprocal_task(Engine::work_action_for_helper(&r.helper_task, &r.helper)));
+        let line = if let Some(expected) = completed {
+            let prompt = format!("In dialogue change \"I will {expected}.\" to the simple past. Say only what you did. Keep the same recipient and object.");
+            if retry == 0 {
+                utter(prompt, &mut generate)
+            } else {
+                // Only repair the reference after unrestricted generation
+                // changed it. The model must supply the action, and the engine
+                // must still verify the verb, pronouns and the whole agreement.
+                let (_, tail) = expected.split_once(' ')?;
+                if !tail.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-') {
+                    continue;
+                }
+                let pattern = format!("^I [A-Za-z-]{{2,22}} {tail}[.!]$");
+                let schema = json!({"type":"object","additionalProperties":false,
+                    "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 60,
+                }).ok()?;
+                spoken_with_minimum(&raw, 3)
+            }
+        } else if asked_to_act {
             let motive = if speaker == &scene.speaker {
                 scene.disposition.as_str()
             } else {

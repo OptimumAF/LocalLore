@@ -8,6 +8,10 @@ The portable title includes four speaking characters in two places, personal con
 
 ## For creators
 
+The original Saturn and River covers are larger than Studio’s 600-pixel transfer limit. Current desktop imports and private adventure exports use the portable artwork for these exact covers. To share with an earlier reader, choose **Export title file** on the current title page.
+
+The portable-artwork.json keys are SHA-256 hashes of the full original scene image data URLs in UTF-8. Each value comes from the matching scene in the desktop title export. The installed artwork and older saves stay intact.
+
 Open the title through **Library → Import title file** in a fresh catalog to start at its authored opening. The title contains the situation and the rules. The player supplies a method. Witness testimony, an offer of help and an earned ending persist separately. In **Studio → Endings → Ending trigger**, select the witness's decision and write the scene that follows. A signed account requires a completed supervised trial, a witness who knows it, an offer, and permission to share. Keeping the account private requires declining an actual offer. A player discussing either possibility earns nothing.
 
 The evidence, two outcomes and changing relationship carry narrative, access and trust through this first arc. The other two original prototypes, *The Hem Before Rain* and *One Note at Oriole Hall*, remain creator examples under development. Their trials work; neither has an earned closing scene in its Sightline edition. Paid content is outside this story.

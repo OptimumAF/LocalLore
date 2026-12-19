@@ -10,10 +10,12 @@ function AuthorRecovery({
     author,
     context,
     restricted = false,
+    onOpenMemory,
 }: {
     author: AuthorController;
     context: AuthorContext | null;
     restricted?: boolean;
+    onOpenMemory?: () => void;
 }) {
     const state = author.get();
     if (
@@ -107,6 +109,15 @@ function AuthorRecovery({
                     >
                         Open confirmed child
                     </button>
+                    {onOpenMemory && (
+                        <button
+                            type="button"
+                            disabled={state.busy || !available}
+                            onClick={onOpenMemory}
+                        >
+                            Open corrected timeline and review memory
+                        </button>
+                    )}
                 </section>
             )}
             {restricted && state.error && (
@@ -123,9 +134,11 @@ function AuthorRecovery({
 export function AuthorPanel({
     author,
     context,
+    onOpenMemory,
 }: {
     author: AuthorController;
     context: AuthorContext | null;
+    onOpenMemory?: () => void;
 }) {
     const state = useSyncExternalStore(
         author.subscribe,
@@ -384,8 +397,11 @@ export function AuthorPanel({
                         <dd>Yes / none</dd>
                         <dt>Derived data</dt>
                         <dd>
-                            Fresh data required. Automatic summary rebuilding is
-                            unavailable here.
+                            Original timeline memory is preserved. The corrected
+                            timeline requires its own derived data. After opening
+                            the confirmed child, use Memory maintenance to review
+                            and explicitly prepare its actor-specific observations.
+                            Model-generated summary rebuilding is unavailable.
                         </dd>
                         <dt>Display digest</dt>
                         <dd>
@@ -451,7 +467,7 @@ export function AuthorPanel({
                     Request cancellation
                 </button>
             )}
-            <AuthorRecovery author={author} context={context} />
+            <AuthorRecovery author={author} context={context} onOpenMemory={onOpenMemory} />
             {state.error && (
                 <p id="author-visible-error" role="alert">
                     Author correction: {state.error}

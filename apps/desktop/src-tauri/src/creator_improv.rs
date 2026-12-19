@@ -849,7 +849,7 @@ pub(in super::super) fn musical_request(
     }
     let intent = generate(wayfinding::meaning(draft)).ok()?.to_lowercase();
     if !named_parties::tokens(&intent).iter().any(|w|
-        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "lullaby"))
+        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "verse" | "lullaby"))
     {
         return None;
     }

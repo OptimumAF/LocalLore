@@ -987,6 +987,21 @@ pub(super) fn answer(
             let first = first.rsplit(['.', '!', '?']).next().unwrap_or(first).trim();
             (first, second.trim().trim_end_matches('?'))
         });
+        // Resolve a reference only against an answer that this speaker gave
+        // in the hearing of this audience. Repeating the question or asking
+        // about one's own new subject must not expose the old private pair.
+        let pair = scene.offered_options.as_ref().filter(|_| preference && alternatives.is_none()
+            && (has("two") || has("those") || has("these") || has("them") || has("one"))
+            && (has("which") || has("prefer") || has("better")));
+        let prior = pair.and_then(|(setup, choices)| {
+            let prompt = format!("You are {}. Earlier someone asked {} and you proposed {}. Now they ask {}. Give YOUR preference between those options and a brief reason in one sentence. Name the option. Nothing has happened yet. Return only your spoken opinion.",scene.speaker,json!(setup),json!(choices),json!(draft));
+            let line = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)?;
+            let keys = named_parties::tokens(&line);
+            let refers = named_parties::tokens(choices).iter().any(|word|
+                word.len() >= 4 && !matches!(word.as_str(),"name"|"like"|"what"|"would"|"have"|"then"|"could") && keys.contains(word));
+            (refers && !scene.assigns_self_as_other(&line) && !spoken_question::echoes_player(draft, &line))
+                .then_some(line)
+        });
         let (focus, grounded) = if let Some((first, second)) = alternatives {
             (format!("The two options just offered are {} and {}. State which you would prefer, or decline both. Center your answer on THAT difference. Your earlier preference may concern something else.", json!(first), json!(second)), false)
         } else {
@@ -1053,7 +1068,7 @@ pub(super) fn answer(
         let suggestion = (grounded && advice && alternatives.is_none()
             && (applied || subject.is_some()) && (has("choose") || has("decide")))
             .then(|| witness_suggestion(scene, draft, &mut generate)).flatten();
-        let line = suggestion.or_else(|| {
+        let line = prior.or(suggestion).or_else(|| {
             let raw = generate(Generation {
                 role: Role::Narrator,
                 prompt,

@@ -12,7 +12,7 @@ Extract your Windows candidate to a writable folder and open **LocalLore Desktop
 
 **Try another method.** You can ask about trying a method and set a condition in the same message. Discussing how to do it leaves the actual work open.
 
-**Invite someone along.** Ask whether they want to come. Once they agree, tell the reader where you’re going and who’s coming. A name or a short place name can work when it identifies one destination. If you include what you want to do there, check the arrival draft. Getting there leaves the next step up to you.
+**Invite someone along.** Ask whether they want to come. Once they agree, tell the reader where you’re going and who’s coming. A name or a short place name can work when it identifies one destination. If you include what you want to do there, check the arrival draft. Getting there leaves the next step up to you. If a line in this scene comes before a sentence like “I walk to the booth,” choose **Send the first part** to try it here or **Say the first part** to speak it as dialogue. Your departure stays in the composer until you send or change it.
 
 Invite someone to walk with you by addressing them directly. Other listeners can hear their decision. Only the person you ask can accept the visit. You still decide when and where to go.
 

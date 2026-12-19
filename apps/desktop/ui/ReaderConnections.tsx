@@ -104,6 +104,35 @@ const standing = {
     fulfilled: "Kept agreement",
 } as const;
 
+function recentContact(history: CreatorHistory | null, actor: CreatorActor) {
+    const turns = history?.exchanges ?? [];
+    for (let index = turns.length - 1; index >= 0; index--) {
+        const turn = turns[index];
+        if (turn.arrival) {
+            // The destination's default resident need not have spoken.
+            if (turn.arrivalVoice?.actor.id === actor.id ||
+                turn.earlierArrivalVoices?.some(voice => voice.actor.id === actor.id))
+                return { turn, text: actor.name + " spoke on arrival" };
+            continue;
+        }
+        const events = turn.creator?.gameplay;
+        // Receiving a helper's question does not imply hearing the private request.
+        const question = events?.find(event => event.heard_question_by === actor.id);
+        if (question)
+            return { turn, source: question.source, text: actor.name + " heard a question from " + turn.actor.name };
+        if (turn.creator?.input_kind === "action") {
+            const observation = events?.find(event => event.event_witness_ids?.includes(actor.id));
+            if (observation)
+                return { turn, source: observation.source, text: actor.name + " witnessed the action" };
+            continue;
+        }
+        if (turn.actor.id === actor.id)
+            return { turn, text: "You addressed " + actor.name };
+        if (turn.listenerIds?.includes(actor.id))
+            return { turn, text: actor.name + " was present for your exchange with " + turn.actor.name };
+    }
+}
+
 export function ReaderRelationships({
     cast,
     history,
@@ -160,10 +189,7 @@ export function ReaderRelationships({
                             turn.actor.id === actor.id ||
                             turn.listenerIds?.includes(actor.id),
                     );
-                const last = involved.filter(turn => !turn.arrival).at(-1);
-                const participation = last?.actor.id === actor.id
-                    ? "You addressed " + actor.name
-                    : actor.name + " was present for your exchange with " + last?.actor.name;
+                const last = recentContact(history, actor);
                 // A player's promise can be broken out of the other party's
                 // earshot. This sheet explains the player's record. The
                 // affected party is not necessarily a witness to that turn.
@@ -187,12 +213,12 @@ export function ReaderRelationships({
                         </h3>
                         {last && (
                             <p>
-                                {participation}.{" "}
+                                {last.text}.{" "}
                                 <CreatorSource
                                     history={history}
-                                    source={last.after}
-                                    originalScope={last.originalScope}
-                                    context={participation}
+                                    source={last.source ?? last.turn.after}
+                                    originalScope={last.turn.originalScope}
+                                    context={last.text}
                                     onOpen={onOpen}
                                 />
                             </p>

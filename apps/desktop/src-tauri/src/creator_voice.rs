@@ -270,7 +270,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                     role: Role::Narrator, max_tokens: 75,
                     schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
                     prompt: if context.discuss_relay {
-                        format!("Answer in first person. You can pass along {}'s description of the gesture. You cannot know what it meant. Name the witness and mention that limit in a single sentence.",observer)
+                        format!("Your friend asks: {}\nRephrase your view: I can pass on what {} saw but I can’t speak for what you meant. Include the name. One short line.", context.player_words(), observer)
                     } else { format!("Reply to {} in your own words. Your firsthand perspective: I missed the gesture. I heard about it from {}. In one short line say I and name the source. No new facts.",
                         json!(context.player_words()), observer) },
                 };

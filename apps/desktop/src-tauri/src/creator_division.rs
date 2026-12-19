@@ -537,7 +537,7 @@ pub(super) fn follow_through(
             "tell" | "repeat" | "share" | "explain" | "say" | "pass"));
         let intent = if relay {
             ask_model(
-                format!("Previous topic: a gesture someone described to you. Player asks {}. Advice = discussing how much you could say about it to others. Action = asking you to deliver something now. Other = asking about a different subject or object.", json!(draft)),
+                format!("Classify this question: {}. Is it about what you could say to other people (advice), ordering you to go do something (action), or something else (other)?", json!(draft)),
                 "intent", &["advice","action","other"], 16, &mut generate,
             )
         } else { ask_model(

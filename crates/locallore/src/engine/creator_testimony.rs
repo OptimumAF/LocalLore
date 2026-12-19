@@ -54,7 +54,9 @@ impl Engine {
             && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "this" | "heard"))
             && terms.iter().any(|w| matches!(w.as_str(), "tell" | "repeat" | "share" | "explain" | "say" | "pass"))
             && !terms.iter().any(|w| matches!(w.as_str(), "me" | "my" | "and" | "instead"))
-            && !self.state.actors.values().any(|actor| words(&actor.name).any(|w| terms.contains(&w)));
+            && !audience.iter().filter(|id| *id != &self.seed.player)
+                .filter_map(|id| self.state.actors.get(id))
+                .any(|actor| words(&actor.name).any(|w| terms.contains(&w)));
         let personal = terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "there"))
             && terms.iter().any(|w| matches!(w.as_str(), "see" | "saw" | "witness" | "present" | "there" | "firsthand"))
             && terms.len() <= 11

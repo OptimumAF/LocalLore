@@ -21,7 +21,7 @@ import {
     PortableTitleImport,
     editionCopyDifferences,
 } from "./PortableTitleTransfer";
-import { titleWithCopy } from "./ListingMetadata";
+import { editionLabel, titleCopyLabel, titleWithCopy } from "./ListingMetadata";
 import { PlayerTimelines } from "./PlayerTimelines";
 import {
     AuthoredDetails,
@@ -467,6 +467,8 @@ function AuthoredArchiveExport({
     ).map(candidate => ({ candidate, differences: editionCopyDifferences(candidate, title) })) : [];
     const edition = editions.find(({ candidate }) => candidate.scope.story === editionStory);
     const editionCopyLabel = edition && titleWithCopy(edition.candidate, titles);
+    const optionName = (item: CreatorTitle) =>
+        [editionLabel(item.publication!.edition), titleCopyLabel(item, titles)].filter(Boolean).join(" · ");
     const editionLocked = preparing || archiveState.busy || !!archiveState.preview;
     useEffect(() => {
         live.current = true;
@@ -542,16 +544,21 @@ function AuthoredArchiveExport({
                                 setError("");
                             }}
                         >
-                            <option value="">{titleWithCopy(title, titles)} (current edition)</option>
+                            <option value="">{optionName(title)} · Current</option>
                             {editionStory && !edition && <option value={editionStory} disabled>Selected edition is unavailable</option>}
                             {editions.map(({ candidate, differences }) => (
                                 <option key={candidate.id} value={candidate.scope.story} disabled={differences.length > 0}>
-                                    {titleWithCopy(candidate, titles)}{differences.length ? ` · Incompatible: ${differences.join(", ")}` : " · Check and export copy"}
+                                    {optionName(candidate)}{differences.length ? " · Incompatible" : " · Updated copy"}
                                 </option>
                             ))}
                         </select>
                     </label>
-                    <p>Export a private adventure with a newer edition for a different local library. LocalLore checks compatibility when preparing the archive. Your current adventure and its edition stay as they are. A library that already has this campaign cannot replace it with the exported copy.</p>
+                    {!archiveState.preview && <>
+                        <p>Choose a version for another Library. Your game here stays on {editionLabel(title.publication!.edition)}.</p>
+                        {editions.map(({ candidate, differences }) => differences.length > 0 && (
+                            <p key={candidate.id}>{optionName(candidate)} needs a new game because these fields changed: {differences.join(", ")}.</p>
+                        ))}
+                    </>}
                     {!preparing && !archiveState.busy && archiveState.preview && (
                         <button type="button" className="shell-secondary" onClick={() => archive.discardPreview()}>
                             Discard preview to change edition

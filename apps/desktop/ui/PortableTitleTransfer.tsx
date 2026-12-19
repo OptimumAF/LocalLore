@@ -396,7 +396,10 @@ function EditionDifferences({ incoming, existing }: { incoming: Definition; exis
             {!storyChanges.length && !listingChanges.length && <p>No differences were found in the compared title fields of {editionLabel(basis)}.</p>}
             <p>{storyChanges.length
                 ? `Keep playing on ${editionLabel(basis)} to preserve your history. The changed story fields prevent a direct match.`
-                : "The compared story fields match. That alone cannot verify a saved campaign or permission to use this edition."} This file can start a new campaign only.</p>
+                : "The compared story fields match. That alone cannot verify a saved campaign or permission to use this edition."} Importing the title leaves all your saves alone.</p>
+            {edition > basis && !storyChanges.length && !listingChanges.includes("creator identity") && (
+                <p>After adding this edition, open the older title and choose Export saved adventure to check whether an updated copy can travel to another Library.</p>
+            )}
             {incoming.opening !== existing.opening && (
                 <details>
                     <summary>Read the installed opening · {editionLabel(basis)}</summary>

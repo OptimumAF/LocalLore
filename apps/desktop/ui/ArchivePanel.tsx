@@ -84,9 +84,7 @@ export function ArchivePanel({
                 <>
                     <h3 id="archive-title">{exportStory.title}</h3>
                     <p>
-                        Take your named episodes, conversations and private
-                        story facts to another local library. This is a snapshot.
-                        Later changes stay in the library where you play.
+                        This private copy includes every timeline and conversation. Changes after export stay in this Library.
                     </p>
                 </>
             ) : player ? (
@@ -170,7 +168,7 @@ export function ArchivePanel({
                     </>
                 )}
                 {exportStory ? (
-                    <button
+                    (exportStory.editionCopyLabel && s.preview) ? null : <button
                         type="button"
                         className="shell-primary"
                         disabled={s.busy || exportStory.preparing}
@@ -330,7 +328,7 @@ export function ArchivePanel({
                     <p>{p.privacy_warning}</p>
                     <p>
                         {exportStory
-                            ? "Import into a library without this campaign. Other campaigns of the same title can coexist. Notes, drafts and custom artwork stay in Player Data."
+                            ? "Import into a library without this campaign. Other campaigns of the same title can coexist. The file can include story artwork. Personal notes and drafts stay in Player Data."
                             : player
                               ? "This private snapshot does not sync later changes. Existing saves stay as they are."
                               : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}

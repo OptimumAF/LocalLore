@@ -300,15 +300,46 @@ function EditionComparison({ selection, latest }: {
     selection: TitleImportReview;
     latest: number;
 }) {
+    const [comparedId, setComparedId] = useState<string>();
     const incoming = selection.definition;
     const edition = incoming.publication?.edition;
     if (!edition || !latest) return null;
-    const basis = selection.separateCopy ? edition : latest;
-    const installed = relatedTitles(selection).filter(t => t.publication?.edition === basis);
-    if (installed.length !== 1) {
-        return <p>Several copies of {editionLabel(basis)} are installed. Check the copy references in Library before choosing a starting point. Compatibility for an existing campaign has not been assessed.</p>;
-    }
-    const existing = installed[0]!;
+    const installed = relatedTitles(selection).sort((a,b) => b.publication!.edition - a.publication!.edition);
+    const preferred = selection.separateCopy ? edition : latest;
+    const candidates = installed.filter(t => t.publication?.edition === preferred);
+    const existing = installed.find(t => t.id === comparedId) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const catalog = creatorLibrary.get().titles;
+    return (
+        <section className="edition-comparison" aria-label="Edition comparison">
+            {installed.length > 1 && (
+                <label>
+                    Compare with installed copy
+                    <select value={existing?.id ?? ""} onChange={event => setComparedId(event.target.value)}>
+                        {!existing && <option value="" disabled>Choose the copy in your Library</option>}
+                        {installed.map(title =>
+                            <option key={title.id} value={title.id}>{titleWithCopy(title, catalog)}</option>
+                        )}
+                    </select>
+                </label>
+            )}
+            {existing
+                ? <EditionDifferences key={existing.id} incoming={incoming} existing={existing} />
+                : <p>Several copies share an edition number. Select your copy to check the changes before adding this file.</p>}
+        </section>
+    );
+}
+
+// Studio stores a copy of the shared opening on each person at the starting
+// location. Report that text once. Keep openings at other locations in the comparison.
+function castForComparison({ supportingCharacter, ensemble = [], place }: Pick<Definition, "supportingCharacter" | "ensemble" | "place">) {
+    return [supportingCharacter, ...ensemble].map(person =>
+        person && person.place.trim() === place.trim() ? { ...person, opening: undefined } : person
+    );
+}
+
+function EditionDifferences({ incoming, existing }: { incoming: Definition; existing: CreatorTitle }) {
+    const basis = existing.publication!.edition;
+    const edition = incoming.publication!.edition;
     const storyChanges: string[] = [];
     const listingChanges: string[] = [];
     if ((incoming.kind ?? "story") !== (existing.kind ?? "story")) storyChanges.push("title type");
@@ -319,8 +350,7 @@ function EditionComparison({ selection, latest }: {
     if (incoming.world !== existing.world || !!incoming.sharedWorld !== !!existing.sharedWorld) storyChanges.push("world");
     if (incoming.characterName !== existing.characterName || incoming.persona !== existing.persona ||
         incoming.confidence !== existing.confidence ||
-        !sameTitleFields(incoming.supportingCharacter, existing.supportingCharacter) ||
-        !sameTitleFields(incoming.ensemble ?? [], existing.ensemble ?? []) ||
+        !sameTitleFields(castForComparison(incoming), castForComparison(existing)) ||
         !sameTitleFields(incoming.castDirectory ?? [], existing.castDirectory ?? [])) storyChanges.push("cast details");
     const { alternate_openings: nextOpenings = [], ...nextRules } = incoming.creator_rules ?? {};
     const { alternate_openings: oldOpenings = [], ...oldRules } = existing.creator_rules ?? {};
@@ -337,19 +367,21 @@ function EditionComparison({ selection, latest }: {
     if (incoming.publication?.advisories !== existing.publication?.advisories) listingChanges.push("content advisories");
     const relation = edition < basis ? "Earlier edition" : edition > basis ? "Newer edition" : "Same edition number";
     return (
-        <section className="edition-comparison" aria-label="Edition comparison">
+        <div role="status" aria-atomic="true">
             <strong>{relation} · {editionLabel(edition)}</strong>
             {storyChanges.length > 0 && <p>Story or presentation differences from {editionLabel(basis)} include {storyChanges.join(", ")}.</p>}
             {listingChanges.length > 0 && <p>Listing differences from {editionLabel(basis)} include {listingChanges.join(", ")}.</p>}
             {!storyChanges.length && !listingChanges.length && <p>No differences were found in the compared title fields of {editionLabel(basis)}.</p>}
-            <p>Compatibility with existing campaigns and publication rights have not been assessed.</p>
+            <p>{storyChanges.length
+                ? `Keep playing on ${editionLabel(basis)} to preserve your history. A change to ${storyChanges[0]} makes an automatic switch unsafe.`
+                : "The compared story fields match. That alone cannot verify a saved campaign or permission to use this edition."} This file can start a new campaign only.</p>
             {incoming.opening !== existing.opening && (
                 <details>
                     <summary>Read the installed opening · {editionLabel(basis)}</summary>
                     <p>{existing.opening}</p>
                 </details>
             )}
-        </section>
+        </div>
     );
 }
 
@@ -514,7 +546,7 @@ export function PortableTitleImport({
                         heading={reviewHeading}
                         editionNotice={editionNotice ? editionNoticeId : undefined}
                     />
-                    <EditionComparison selection={selection} latest={latestEdition} />
+                    <EditionComparison key={selection.key} selection={selection} latest={latestEdition} />
                     {editionNotice && <p id={editionNoticeId}>{editionNotice}</p>}
                     <div className="portable-title-actions">
                         <button

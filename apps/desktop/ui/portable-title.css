@@ -72,6 +72,22 @@
     overflow-wrap: anywhere;
 }
 
+.edition-comparison select {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    margin-top: 0.3rem;
+}
+
+.edition-comparison > * {
+    min-width: 0;
+}
+
+.edition-comparison [role="status"] {
+    display: grid;
+    gap: 0.5rem;
+}
+
 .edition-comparison p {
     margin: 0;
 }

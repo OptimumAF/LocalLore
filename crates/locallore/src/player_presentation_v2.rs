@@ -465,6 +465,27 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                 selected.insert(index);
             }
         }
+        // Keep live obligations reachable even after the original exchange
+        // leaves the reader. Never displace assignment or account citations.
+        let active_goal = creator.goal.iter()
+            .filter(|goal| goal.status == crate::engine::CreatorGoalStatus::Active)
+            .map(|goal| goal.source);
+        let open_agreements = creator.agreements.iter()
+            .filter(|a| matches!(a.status,
+                crate::engine::CreatorAgreementStatus::Agreed
+                | crate::engine::CreatorAgreementStatus::Proposed))
+            .map(|a| a.source)
+            .collect::<BTreeSet<_>>();
+        for source in active_goal.chain(open_agreements.into_iter().rev()) {
+            if selected.len() >= MAX_CITED_TURNS {
+                break;
+            }
+            if let Some(index) = earlier.iter().rposition(|receipt| {
+                receipt.complete() && receipt.events.iter().any(|e| e.sequence() == source)
+            }) {
+                selected.insert(index);
+            }
+        }
         let older = selected
             .into_iter()
             .map(|index| display_turn(engine, &earlier[index]))

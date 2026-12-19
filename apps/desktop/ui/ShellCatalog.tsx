@@ -703,9 +703,9 @@ export function Discover({
         searching || !!activeStyle || !!genre || !!language || source !== "all" || alphabetical;
     const optionCount = [activeStyle, genre, language, source !== "all", alphabetical]
         .filter(Boolean).length;
-    const resetOptions = () => onOptionsChange({
-        genre: "", language: "", playStyle: "", source: "all", alphabetical: false,
-    });
+    const clearedFilters = {
+        genre: "", language: "", playStyle: "", source: "all",
+    } as const;
     const sourceLabel =
         source === "included"
             ? "Included with LocalLore"
@@ -755,8 +755,10 @@ export function Discover({
         installedFeature
             ? onTitle(installedFeature, featuredFocusId)
             : onFeaturedStory(undefined, featuredFocusId);
+    // An included story also belongs to My Titles after it has been added.
+    // Keep a single official card and open its matching local campaign.
     const showStory =
-        includeBundled &&
+        (includeBundled || Boolean(installedFeature)) &&
         filter !== "characters" &&
         !shelfTitles.some(({ id }) => id === feature.id) &&
         matchesStyle(feature) &&
@@ -788,7 +790,7 @@ export function Discover({
     const shelfCards = shelfTitles
         .filter(
             (entry) =>
-                includeBundled &&
+                (includeBundled || titles.some((title) => title.id === entry.id)) &&
                 (filter === "all" ||
                     (filter === "stories") === (entry.kind === "story")) &&
                 matchesStyle(entry) &&
@@ -943,7 +945,7 @@ export function Discover({
                     </label>
                     {optionCount > 0 && (
                         <button type="button" className="shell-secondary" onClick={() => {
-                            resetOptions();
+                            onOptionsChange({ ...clearedFilters, alphabetical: false });
                             searchInput.current?.focus();
                         }}>
                             Reset filters and order
@@ -1034,7 +1036,7 @@ export function Discover({
                     } : undefined}
                     onClearFilters={filtering ? () => {
                         onFilter("all");
-                        resetOptions();
+                        onOptionsChange(clearedFilters);
                         searchInput.current?.focus();
                     } : undefined}
                 />

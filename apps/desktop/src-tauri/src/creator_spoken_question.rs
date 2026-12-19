@@ -2476,7 +2476,9 @@ pub(super) fn respond_to_motion(
     }
     // A short quoted cue can ask for attention without creating a job.
     // Let the witness ask for direction, leaving the visitor's choice open.
-    if proposed_pose && speech != draft && !speech.contains('?') {
+    let follow_through = proposed_pose
+        && locallore::engine::Engine::proposed_bounded_motion(draft).as_deref() == Some(motion);
+    if proposed_pose && !follow_through && speech != draft && !speech.contains('?') {
         let prompt = format!("You are {}. A visitor speaks to you while making a gesture. Their words: {} Ask them a question using one of their words. Offer an action you might take to help. Leave the choice to them.", scene.speaker, json!(speech));
         let question = generate(request(
             Role::Narrator, prompt,
@@ -2491,7 +2493,15 @@ pub(super) fn respond_to_motion(
             }
         }
     }
-    let mut prompt = if speech.contains('?') {
+    let mut prompt = if follow_through {
+        let earlier = scene.shared_previous_reply.as_ref().map_or_else(String::new, |reply| {
+            format!("Your previous words to this player: {}. ", json!(reply))
+        });
+        format!(
+            "You are {} in {}. {} {earlier}The player replies and acts: {}. You saw that {}. Answer their proposal in your own words. Say what you could pick out or what you need to try differently. You have not moved or taken a job. Speak only for yourself in a short line.",
+            scene.speaker, scene.here, scene.own_persona, json!(draft), motion
+        )
+    } else if speech.contains('?') {
         format!(
             "You are {}, speaking to the visitor in {}. {}\nThe visitor just spoke to you: {}. Their gesture: {}.\nReply directly to them, in character. Make a choice about their proposal, or answer the question. Say what would help you, or what specific condition has to change. Speak only for yourself.",
             scene.speaker, scene.here, scene.disposition, json!(speech), json!(motion)

@@ -310,6 +310,15 @@ fn air_path(sentence: &str) -> Option<String> {
     {
         return None;
     }
+    recognizable_shape(shape)?;
+    Some(format!(
+        "you {past} {article} {} with your {}",
+        shape.join(" "),
+        hand.join(" ")
+    ))
+}
+
+fn recognizable_shape(shape: &[String]) -> Option<()> {
     let (outline, modifiers) = shape.split_last()?;
     if modifiers.len() > 2
         || !modifiers.iter().all(|w| {
@@ -353,11 +362,7 @@ fn air_path(sentence: &str) -> Option<String> {
     {
         return None;
     }
-    Some(format!(
-        "you {past} {article} {} with your {}",
-        shape.join(" "),
-        hand.join(" ")
-    ))
+    Some(())
 }
 
 /// Only an explicitly proposed pose can use this reading.
@@ -601,7 +606,12 @@ fn positioned_parts(tokens: &[String]) -> Option<String> {
     let [_, verb, rest @ ..] = &tokens[..] else {
         return None;
     };
-    let past = match verb.as_str() {
+    let past = contact_verb(verb)?;
+    Some(format!("you {past} {}", surface_relation(rest)?))
+}
+
+fn contact_verb(verb: &str) -> Option<&'static str> {
+    Some(match verb {
         "cup" | "cupped" => "cupped",
         "drape" | "draped" => "draped",
         "place" | "placed" => "placed",
@@ -612,8 +622,52 @@ fn positioned_parts(tokens: &[String]) -> Option<String> {
         "lay" | "laid" => "laid",
         "lean" | "leaned" => "leaned",
         _ => return None,
+    })
+}
+
+// A bystander can see a movement repeated without knowing its acoustic
+// result, or an outline in the air without witnessing a mark on the prop.
+// Keep the landmark out of the fact. Only the player's own motion qualifies.
+fn bounded_motion(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
+    if let Some(past) = contact_verb(verb) {
+        let at = rest.iter().position(|s| matches!(s.as_str(), "once" | "twice"))?;
+        let surface = owned_surface(&rest[..at])?;
+        let count = &rest[at];
+        match &rest[at + 1..] {
+            [] => (),
+            [prep, article, noun] if matches!(prep.as_str(), "against" | "along" | "across" | "over")
+                && matches!(article.as_str(), "a" | "an" | "the")
+                && noun.chars().all(char::is_alphabetic) => (),
+            _ => return None,
+        }
+        return Some(format!("you {past} your {surface} {count}"));
+    }
+    let [article, span @ ..] = rest else { return None };
+    if !matches!(article.as_str(), "a" | "an" | "the") { return None; }
+    let at = span.windows(3).position(|w| w == ["in", "the", "air"])?;
+    let (shape, place) = span.split_at(at);
+    recognizable_shape(shape)?;
+    let past = match verb.as_str() {
+        "trace" => "traced",
+        "draw" => "drew",
+        "sketch" => "sketched",
+        "outline" => "outlined",
+        _ => return None,
     };
-    Some(format!("you {past} {}", surface_relation(rest)?))
+    if place.len() > 3 && !matches!(place[3].as_str(), "just" | "above" | "over" | "near" | "beside") {
+        return None;
+    }
+    let mut gesture = format!("you {past} {article} {} in the air", shape.join(" "));
+    if let Some((_, tail)) = sentence.split_once(',') {
+        let lower = tail.trim().to_lowercase();
+        let next = lower.strip_prefix("then ").or_else(|| lower.strip_prefix("and "))?;
+        let other = positioned_motion(&format!("I {}", next.strip_prefix("i ").unwrap_or(next)))?;
+        gesture.push_str(" and ");
+        gesture.push_str(other.strip_prefix("you ")?);
+    }
+    Some(gesture)
 }
 
 /// Only the geometry is proposed for an unrecognized verb. The Director still
@@ -1413,9 +1467,14 @@ impl Engine {
             if Self::visible_player_action(text).is_some() {
                 return None;
             }
-            Self::proposed_body_gesture(text)
+            Self::proposed_body_gesture(text).or_else(|| Self::proposed_bounded_motion(text))
         })
     }
+
+    pub fn proposed_bounded_motion(text: &str) -> Option<String> {
+        physical_clauses(text, bounded_motion)
+    }
+
     pub fn proposed_body_gesture(text: &str) -> Option<String> {
         physical_clauses(text, proposed_body_motion)
     }

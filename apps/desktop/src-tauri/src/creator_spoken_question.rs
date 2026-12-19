@@ -2148,7 +2148,7 @@ pub(super) fn immediate_feedback(
         cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
     let prompts = if withheld {
         [
-            format!("You are {}. There was no demonstration. Someone says {}. Give a brief first-person answer about what you cannot tell.", scene.speaker, json!(draft)),
+            format!("The speaker did NOT perform the action. Explain that lack of evidence in one short sentence. They said: {} Answer as the person watching. Start with I can't.", json!(draft)),
             format!("Someone asks: {question} You cannot. Explain in eight words why you are unsure."),
         ]
     } else { [

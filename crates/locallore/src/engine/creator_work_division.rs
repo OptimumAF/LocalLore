@@ -2936,6 +2936,9 @@ impl Engine {
         {
             return None;
         }
+        if let Some(motion) = Self::directed_work_gesture(role, draft) {
+            return Some(motion);
+        }
         let input = work_terms(draft);
         let task = work_terms(&role.player_task);
         let Some((first, rest)) = input.split_first() else { return None; };
@@ -2965,6 +2968,72 @@ impl Engine {
         }
         Some(format!("You {}.", Self::reciprocal_task(&role.player_task)
             .unwrap_or_else(|| role.player_task.clone())))
+    }
+
+    // The model judges the meaning of a glance or gesture. To be eligible
+    // it must follow a performed share, address this helper alone and have
+    // no extra terms. Record the player's own action even for a paraphrase.
+    pub fn directed_work_gesture(role: &WorkDivisionView, draft: &str) -> Option<String> {
+        let line = draft.trim().trim_end_matches(['.', '!']);
+        if line.contains(['.', '!', '?', ';', '"', '“', '”', '\n']) {
+            return None;
+        }
+        let (action, cue) = line.split_once(" and ").or_else(|| line.split_once(", "))?;
+        let action = action.trim_end_matches(',');
+        let input = work_terms(action);
+        let (first, motion) = input.split_first()?;
+        let task = work_terms(&role.player_task);
+        if first != "i" || task.len() < 2 ||
+            work_terms(line).iter().any(|w| matches!(w.as_str(),
+                "if" | "not" | "never" | "unless" | "without" | "instead" | "before"
+                | "pretend" | "spend" | "pay" | "borrow" | "lend" | "return" | "hand"
+                | "sell" | "buy" | "trade" | "unlock" | "transfer"))
+        {
+            return None;
+        }
+        if motion != task {
+            // Light-verb construction with the same object. Require an
+            // actual movement, never a new owner, item or transfer.
+            let (verb, rest) = motion.split_first()?;
+            let (movement, object) = rest.split_last()?;
+            if verb != "give" || object != &task[1..]
+                || !matches!(movement.as_str(), "twirl" | "turn" | "spin" | "shake" | "wave" | "tap" | "pull" | "push")
+                || !action.to_ascii_lowercase().contains(" a ")
+            {
+                return None;
+            }
+        } else if motion.first()?.as_str() == "give" {
+            return None;
+        }
+        let cue = work_terms(cue);
+        let cue = cue.strip_prefix(&["then".into()]).unwrap_or(&cue);
+        let cue = cue.strip_prefix(&["i".into()]).unwrap_or(cue);
+        let names = work_terms(&role.helper);
+        let target = |s: &[String]| s == names || s == &names[..1] || s == ["you"];
+        let (verb, rest) = cue.split_first()?;
+        if names.is_empty() {
+            return None;
+        }
+        let directed = match verb.as_str() {
+            "glance" | "look" | "smile" | "wave" | "wink" => {
+                let tail = match rest {
+                    [adv, tail @ ..] if matches!(adv.as_str(), "over" | "across" | "back") => tail,
+                    _ => rest,
+                };
+                matches!(tail, [preposition, who @ ..] if matches!(preposition.as_str(), "at" | "toward" | "towards") && target(who))
+            }
+            "give" => {
+                let (gesture, start) = rest.split_last()?;
+                matches!(gesture.as_str(), "smile" | "nod" | "wave" | "glance" | "wink")
+                    && (target(start) || matches!(start, [who @ .., adj] if target(who)
+                        && !matches!(adj.as_str(), "no" | "nothing" | "or" | "and" | "to")))
+            }
+            _ => false,
+        };
+        if !directed { return None; }
+        let performed = action.split_once(char::is_whitespace)?.1.trim();
+        Some(format!("You {}.", Self::reciprocal_task(performed)
+            .unwrap_or_else(|| performed.to_owned())))
     }
 
     /// Recognize the player’s part without treating their words as proof that

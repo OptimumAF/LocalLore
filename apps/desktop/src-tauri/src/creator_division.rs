@@ -813,6 +813,17 @@ pub(super) fn follow_through(
         }
     }
     let coordinated = role.helper == scene.speaker && Engine::joint_work_motion(role, draft).is_some();
+    if coordinated && Engine::directed_work_gesture(role, draft).is_some() {
+        // A look can invite the agreed action or mean something else.
+        // Preserve an interruption or revision as the player's next move.
+        let intent = ask_model(
+            format!("Player agreed to {}. {} agreed to {}. Player now writes {}. Classify the whole turn. Cue means they do their part (possibly in different words) and signal the partner to take their turn. Change means a different act, a delay, or a signal to stop. Other means no cue.",json!(role.player_task),scene.speaker,json!(role.helper_task),json!(draft)),
+            "intent", &["cue", "change", "other"], 16, &mut generate,
+        )?;
+        if intent != "cue" {
+            return None;
+        }
+    }
     let label = "Follow through";
     let (step, effect, prompts) = if let Some(motion) = &scene.player_pickup {
         // Don't feed the previous reply back as a sample for the next one.

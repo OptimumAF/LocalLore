@@ -18,4 +18,6 @@ For detached renderer qualification, `player_assets` returns the SHA-256 and byt
 
 Studio transfers use the selected session’s `exchange` directory. The allowlist in `src-tauri/src/player_stdio.rs` also covers reader preferences, memories, episode recaps, forks and local Workshop cache inspection. A separate `--host-stdio` development harness remains available for its original synthetic checks.
 
+`dialogue_model_catalog` reads the selected profile's model catalog. Its `manage_files` flag is false in background sessions, which can use `select_dialogue_model` to test and select an already installed model through the same verified native selection path as the desktop. Download, import and removal stay in the desktop app.
+
 Send `{"id":"stop","cmd":"shutdown","args":{}}` and await its acknowledgement and process exit. EOF from the controlling process also closes the session. The service drains accepted requests, retires its own inference worker and closes its own story sessions.

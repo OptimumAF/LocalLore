@@ -470,6 +470,29 @@ try {
     ]);
     assert.equal(await contextMode.isDisabled(), true);
     assert.equal(await page.getByText("The larger context window is still saved.").count(), 0);
+
+    await catalog({ models: [bundled, gemma], free_bytes: null, manage_files: false });
+    await refresh.click();
+    await page.getByText(/This background session can switch between models/).waitFor();
+    await gemmaCard.getByText("Not installed · 2,489,757,856 bytes").waitFor();
+    assert.equal(await acquire.count(), 0);
+    assert.equal(await importFile.count(), 0);
+    await catalog({ models: [bundled, installed], free_bytes: null, manage_files: false });
+    await refresh.click();
+    await gemmaCard.getByText("Installed · 2,489,757,856 bytes").waitFor();
+    assert.equal(await gemmaCard.getByRole("button", { name: "Remove model" }).count(), 0);
+    await gemmaCard.getByRole("button", { name: "Use this model" }).click();
+    await catalog({
+        models: [{ ...bundled, selected: false }, { ...installed, selected: true }],
+        free_bytes: null,
+        manage_files: false,
+    });
+    await complete({ phase: "loaded", bundled: false, operation_id: 16 });
+    await gemmaCard.getByText("Selected · 2,489,757,856 bytes").waitFor();
+    assert.deepEqual((await commands()).at(-1), [
+        "select_dialogue_model", { modelId: gemma.id },
+    ]);
+    assert.equal(await bundledCard.getByRole("button", { name: "Use included model" }).isEnabled(), true);
     assert.equal(
         await page.evaluate(() => window.fixture.draft()),
         "Keep this private line.",

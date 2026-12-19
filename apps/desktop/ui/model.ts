@@ -42,6 +42,7 @@ export interface DialogueModel {
 export interface DialogueModelCatalog {
     models: DialogueModel[];
     free_bytes: number | null;
+    manage_files?: boolean;
 }
 export interface ModelState {
     operation_id: number;

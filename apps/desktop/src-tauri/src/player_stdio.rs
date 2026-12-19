@@ -249,6 +249,12 @@ impl Session {
             "model_cancel" => {
                 model_commands::model_cancel_for_player(l, w, m, arg!("operationId")).await
             }
+            "dialogue_model_catalog" => {
+                model_commands::dialogue_model_catalog_for_player(l, w, m, false).await
+            }
+            "select_dialogue_model" => {
+                model_commands::select_dialogue_model_for_player(l, w, m, arg!("modelId")).await
+            }
             "set_context_window" => {
                 model_commands::apply_dialogue_setup(
                     l,

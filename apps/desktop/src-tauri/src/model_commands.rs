@@ -221,14 +221,24 @@ pub async fn dialogue_model_catalog(
     workspace: tauri::State<'_, WorkspaceState>,
     models: tauri::State<'_, Arc<ModelManager>>,
 ) -> Result<Value, String> {
-    workspace
-        .lease
-        .capture(window.label())
-        .map_err(str::to_owned)?;
-    let manager = models.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.dialogue_model_catalog())
-        .await
-        .map_err(|_| "Internal".to_owned())?
+    dialogue_model_catalog_for_player(window.label(), &workspace, &models, true).await
+}
+
+pub(crate) async fn dialogue_model_catalog_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    models: &Arc<ModelManager>,
+    manage_files: bool,
+) -> Result<Value, String> {
+    workspace.lease.capture(label).map_err(str::to_owned)?;
+    let manager = models.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut catalog = manager.dialogue_model_catalog()?;
+        catalog["manage_files"] = Value::Bool(manage_files);
+        Ok(catalog)
+    })
+    .await
+    .map_err(|_| "Internal".to_owned())?
 }
 
 #[tauri::command]
@@ -284,10 +294,19 @@ pub async fn select_dialogue_model(
     models: tauri::State<'_, Arc<ModelManager>>,
     model_id: String,
 ) -> Result<Value, String> {
+    select_dialogue_model_for_player(window.label(), &workspace, &models, model_id).await
+}
+
+pub(crate) async fn select_dialogue_model_for_player(
+    label: &str,
+    workspace: &WorkspaceState,
+    models: &Arc<ModelManager>,
+    model_id: String,
+) -> Result<Value, String> {
     let request = SetupRequest::Select {
         optional: optional_model(&model_id)?,
     };
-    apply_dialogue_setup(window.label(), &workspace, &models, request, None).await
+    apply_dialogue_setup(label, workspace, models, request, None).await
 }
 
 #[tauri::command]

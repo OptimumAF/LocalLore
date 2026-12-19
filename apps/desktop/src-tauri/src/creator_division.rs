@@ -77,6 +77,50 @@ fn own_offer(task: &str, speaker: &str) -> [String; 2] {
     Engine::work_acceptance_lines(task, speaker)
 }
 
+/// Switch perspective only within a direct, unquoted assignment. Keep
+/// the source clause unchanged in the record and in the engine preview.
+fn reciprocal_task(task: &str) -> Option<String> {
+    let mut changed = false;
+    let mut terms = Vec::new();
+    for token in task.trim_end_matches(['.', '!', '?']).split_whitespace() {
+        if !token.chars().all(|c| c.is_alphabetic() || c == '-') {
+            return None;
+        }
+        let replacement = match token.to_ascii_lowercase().as_str() {
+            "me" => "you",
+            "my" => "your",
+            "mine" => "yours",
+            "your" => "my",
+            "yours" => "mine",
+            "you" | "i" | "we" | "our" | "say" | "quote" => return None,
+            _ => token,
+        };
+        changed |= token != replacement;
+        terms.push(replacement);
+    }
+    changed.then(|| terms.join(" "))
+}
+
+fn voice_reciprocal(
+    speaker: &str,
+    task: &str,
+    retry: usize,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let phrase = reciprocal_task(task)?;
+    let prompt = if retry == 0 {
+        format!("You are {speaker}. Write a line of dialogue where you agree to help. Use the exact phrase {} after \"I will\" or \"I'll\". One short sentence in your own voice.",json!(phrase))
+    } else {
+        format!("You are {speaker}. You are taking on this task: {phrase}. Start with I will. Keep the whole phrase {} exactly as written. Speak directly to your friend.",json!(phrase))
+    };
+    let line = utter_with_minimum(prompt, 3, generate)?;
+    let text = line.trim_end_matches(['.', '!']).to_lowercase();
+    let lead = text.strip_suffix(&phrase.to_lowercase())?;
+    // Never change the owner, add work or report a result in an acceptance.
+    (lead.ends_with(' ') && !lead.contains(['.', '!', '?', ';'])
+        && lead.split_whitespace().count() <= 5).then_some(line)
+}
+
 fn confirm_own_task(
     speaker: &str,
     motive: &str,
@@ -2955,6 +2999,11 @@ fn interpret_plan(
                 ""
             };
             answer_offer(retry > 0, speaker, &record?.answer, motive, &mut generate)
+        } else if next == "accept" && retry < 2
+            && proposal.as_ref().is_some_and(|(_, _, recipient)| recipient.is_none())
+            && reciprocal_task(own_task?).is_some()
+        {
+            voice_reciprocal(speaker, own_task?, retry, &mut generate)
         } else if next == "accept" && sequential && retry == 0 {
             let task = own_task?;
             utter(format!("You are {speaker}. {} Your new part is {}. Tell me in a single short sentence what you will do. Keep that exact action. Leave everyone else's decision open.", scene.disposition, json!(task)), &mut generate)

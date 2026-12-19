@@ -4,7 +4,7 @@ import { sameScope } from "./model";
 import type { Action, FakeMode } from "./model";
 import type { V2BoundPage, V2PlayController } from "./v2-play-controller";
 import type { RowV2, SourceV2, ViewV2 } from "./v2-view-model";
-import { ReceiptLoans, RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
+import { listenerAttribution, ReceiptLoans, RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
 
 const views: ViewV2[] = [
     "profiles",
@@ -458,6 +458,7 @@ export function V2PlayPanel({
               : words(c.observer.kind);
     const inspection = state.inspection;
     const displayedReceipt = state.receipt;
+    const listener = displayedReceipt && listenerAttribution(displayedReceipt);
     const originalRequest = (state.pending ?? state.uncertain)?.request;
     const renderedSnapshot = state.snapshot;
     const receiptSnapshot =
@@ -935,6 +936,12 @@ export function V2PlayPanel({
                         {displayedReceipt.request.expected_revision} → r
                         {displayedReceipt.events.at(-1)?.sequence}
                     </p>
+                    {listener && (
+                        <strong>
+                            {listener?.speaker}
+                            {listener?.quote ? " · Quoting you" : " · Reply"}
+                        </strong>
+                    )}
                     <p className="record-value">{displayedReceipt.narration}</p>
                     {receiptSnapshot && !busy && !state.readBusy && (
                         <ReceiptLoans receipt={displayedReceipt} snapshot={receiptSnapshot} />

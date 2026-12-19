@@ -115,7 +115,11 @@ pub fn prepare(
                 "Write one line of dialogue as the listener speaking to the player. The player is YOU in this reply. The listener is I. Echo no instructions. For a memory question, answer from earlier exchanges only. Attribute earlier player speech and promises to the player by beginning with You. If you received an item, say who gave what to whom. If the answer is missing, ask the player a concrete question about their idea. Start that question with What or How. Do not invent actions or facts. Return only JSON with reply."
             };
             let data = serde_json::to_string(&question).map_err(|_| Error::TooLarge)?;
-            let prompt = if repairs > 0 {
+            let prompt = if repairs > 0 && question.heard_words().next().is_some() {
+                let earlier: Vec<_> = question.heard_words().collect();
+                format!("Their earlier words: {}. A visitor asks: {}. Copy their earlier words verbatim in quotation marks if this answers their question. Otherwise, ask a short relevant question.",
+                    if earlier.len() == 1 { json!(earlier[0]) } else { json!(earlier) }, json!(question.player_words()))
+            } else if repairs > 0 {
                 // A rejected line never enters the repair prompt. Ask about the
                 // player's reason, not about another person's facts or decisions.
                 format!("Your friend asks: {}. Ask about their purpose. Mention their object. Use at most eight words beginning with What or How. Return JSON with reply.", json!(question.player_words()))
@@ -137,6 +141,15 @@ pub fn prepare(
             crate::engine::parse_unique(&bytes)
         });
         match answer {
+            // A small model can reverse I/you when paraphrasing the player.
+            // Bind a verbatim selection to exactly one of this listener's
+            // heard statements and keep the quotation visible on replay.
+            Ok(a) if exact_quote(&question, &a.reply).is_some() => {
+                let quoted = exact_quote(&question, &a.reply).ok_or(Error::Narration)?;
+                break Answer {
+                    reply: format!("“{quoted}”"),
+                };
+            }
             Ok(a) if supported(&question, &a.reply) => break a,
             _ if repairs == 0 && repairs < profile.repair_limit => repairs += 1,
             Ok(_) => return Err(Error::Narration),
@@ -232,12 +245,29 @@ fn connective(word: &str) -> bool {
         .any(|w| w == word)
 }
 
+fn exact_quote<'a>(question: &'a ListenerQuestionV1<'_>, line: &str) -> Option<&'a str> {
+    let content = line
+        .strip_prefix('“')
+        .and_then(|s| s.strip_suffix('”'))
+        .or_else(|| line.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+        .unwrap_or(line);
+    question.heard_words().find(|s| {
+        *s == content
+            && s.len() <= 234
+            && !s.contains(['“', '”'])
+            && !s.chars().any(char::is_control)
+    })
+}
+
 // A narrow evidence check for this opt-in English voice. An open question
 // cannot assign a promise or transfer. Statements must attribute a complete
 // witnessed account to the player or describe the exact received item.
 fn supported(question: &ListenerQuestionV1<'_>, text: &str) -> bool {
     if text.len() > 240 || text.trim() != text || text.chars().any(char::is_control) {
         return false;
+    }
+    if text.starts_with('“') && text.ends_with('”') && exact_quote(question, text).is_some() {
+        return true;
     }
     let Some(body) = text.strip_suffix(['?', '.']) else {
         return false;

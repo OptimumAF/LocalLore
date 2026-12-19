@@ -27,7 +27,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.locallore.app.PlayerInventoryItem
 
-/** IDs and quantities only; no item-name inference, action or native query. */
+/** Player-visible stack and return IDs only. No extra actor lookup or action. */
 @Composable
 internal fun PlayerInventorySummary(inventory: List<PlayerInventoryItem>?, enabled: Boolean, onOpen: () -> Unit) {
     TextButton(onClick = onOpen, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -78,6 +78,10 @@ internal fun PlayerInventoryDialog(inventory: List<PlayerInventoryItem>?, onDism
                                 Text(item.id, style = MaterialTheme.typography.bodyLarge)
                                 Text("Quantity · ${item.quantity}", style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.testTag("player-inventory-quantity-${item.id}"))
+                                item.returnTo?.let { recipient ->
+                                    Text("Return to · $recipient", style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.testTag("player-inventory-return-${item.id}"))
+                                }
                             }
                         }
                     }

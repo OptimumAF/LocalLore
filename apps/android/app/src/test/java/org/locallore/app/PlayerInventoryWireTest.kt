@@ -9,7 +9,7 @@ import org.junit.Test
 class PlayerInventoryWireTest {
     private val scope = PlayDraftScope("inventory-native", "corrected")
     private val player = "a-inventory-native-player"
-    private val expected = listOf(PlayerInventoryItem("carry-azure", 7), PlayerInventoryItem("carry-zinc", 3))
+    private val expected = listOf(PlayerInventoryItem("carry-azure", 7), PlayerInventoryItem("carry-zinc", 3, "oren"))
 
     private fun frame(): JSONObject {
         val stream = checkNotNull(javaClass.classLoader?.getResourceAsStream("native-player-inventory-v1.json"))
@@ -40,6 +40,11 @@ class PlayerInventoryWireTest {
         assertTrue(result.messages.isEmpty())
         assertFalse(result.inventory.any { it.id.contains("PRIVATE") || it.id == "potion" || it.id == "brass-key" })
         assertEquals(original, value.toString())
+        // The same stack without a return restriction should be distinguishable in Play.
+        val noLoan = frame()
+        noLoan.getJSONObject("inventory").getJSONObject("carry-zinc").put("return_to", JSONObject.NULL)
+        assertNotEquals(result.inventory, read(noLoan).inventory)
+        assertNull(read(noLoan).inventory.last().returnTo)
     }
 
     @Test fun sortedImmutableInventoryIsDetachedFromJsonAndPreservesStructuralQuantityBounds() {
@@ -59,7 +64,7 @@ class PlayerInventoryWireTest {
         reversed.getJSONObject("carry-zinc").put("quantity", 65535)
         assertEquals(expected, result.inventory)
         // Zero is deliberately a structural wire mutant, not a reachable native stack.
-        assertEquals(listOf(PlayerInventoryItem("carry-azure", 0), PlayerInventoryItem("carry-zinc", 65535)),
+        assertEquals(listOf(PlayerInventoryItem("carry-azure", 0), PlayerInventoryItem("carry-zinc", 65535, "oren")),
             read(value).inventory)
         assertEquals(expected, result.inventory)
     }
@@ -82,6 +87,7 @@ class PlayerInventoryWireTest {
             { it.getJSONObject("inventory").getJSONObject("carry-azure").put("quantity", "7") },
             { it.getJSONObject("inventory").getJSONObject("carry-azure").remove("return_to") },
             { it.getJSONObject("inventory").getJSONObject("carry-zinc").put("return_to", true) },
+            { it.getJSONObject("inventory").getJSONObject("carry-zinc").put("return_to", "not an actor id") },
             { it.getJSONObject("inventory").getJSONObject("carry-azure").put("healing", 1) },
             { it.getJSONObject("inventory").getJSONObject("carry-azure").put("name", "PRIVATE-UNTRUSTED-NAME") },
             { it.getJSONObject("inventory").put("bad item id", it.getJSONObject("inventory").getJSONObject("carry-azure")) },

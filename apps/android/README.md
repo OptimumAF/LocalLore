@@ -738,6 +738,10 @@ each action. The transcript keeps the player's original words and narration.
 When the engine supplies a distinct recollection for that audience, it appears
 separately below the narration.
 
+Open **Inventory** to see what you carry. If a stack has a return restriction,
+**Return to** shows the recorded recipient ID. Checking it leaves the item
+with you. To inspect its source, open **Story record** and choose **Progression**.
+
 Open **Story record** from an idle saved story to inspect **Progression**, **History**,
 **Relationships**, **Knowledge**, or **Promises**. Each read uses the Rust engine's player lens at
 the selected story's accepted revision. Search is literal, limited to visible rows;

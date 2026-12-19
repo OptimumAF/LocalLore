@@ -849,7 +849,7 @@ pub(in super::super) fn musical_request(
     }
     let intent = generate(wayfinding::meaning(draft)).ok()?.to_lowercase();
     if !named_parties::tokens(&intent).iter().any(|w|
-        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "verse" | "lullaby"))
+        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "verse" | "poetic" | "poem" | "lullaby"))
     {
         return None;
     }
@@ -881,6 +881,7 @@ pub(in super::super) fn musical_request(
     })?;
     for prompt in [
         format!("Compose a song about {title}. Give the very first line only. Use the title in a short lyrical image."),
+        format!("Write one line of poetry beginning with {title}. No introduction. Ten words."),
         format!("Write a single vivid lyric for this request: {}. Sing about {title}. No introduction.",json!(draft)),
     ] {
         let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:85,

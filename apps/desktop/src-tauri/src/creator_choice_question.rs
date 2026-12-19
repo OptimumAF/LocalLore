@@ -990,12 +990,21 @@ pub(super) fn answer(
         // Resolve a reference only against an answer that this speaker gave
         // in the hearing of this audience. Repeating the question or asking
         // about one's own new subject must not expose the old private pair.
-        let pair = scene.offered_options.as_ref().filter(|_| preference && alternatives.is_none()
+        let pair = scene.offered_options.iter().enumerate().filter(|_| preference && alternatives.is_none()
             && (has("two") || has("those") || has("these") || has("them") || has("one"))
-            && (has("which") || has("prefer") || has("better")));
+            && (has("which") || has("prefer") || has("better")))
+            .max_by_key(|(idx,(setup,reply))|{
+                let offered = named_parties::tokens(reply);
+                let source = named_parties::tokens(setup);
+                let score = |list:&[String]| tokens.iter().filter(|w| w.len()>=4
+                    && !matches!(**w,"what" | "would" | "could" | "those" | "this" | "these" | "that" | "which" | "like" | "better" | "prefer" | "your")
+                    && list.iter().any(|t| t.trim_end_matches('s') == w.trim_end_matches('s'))).count();
+                (score(&offered), score(&source), std::cmp::Reverse(*idx))
+            }).map(|(_,pair)|pair);
         let prior = pair.and_then(|(setup, choices)| {
             let prompt = format!("You are {}. Earlier someone asked {} and you proposed {}. Now they ask {}. Give YOUR preference between those options and a brief reason in one sentence. Name the option. Nothing has happened yet. Return only your spoken opinion.",scene.speaker,json!(setup),json!(choices),json!(draft));
             let line = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)?;
+            if line.eq_ignore_ascii_case(choices) { return None; }
             let keys = named_parties::tokens(&line);
             let refers = named_parties::tokens(choices).iter().any(|word|
                 word.len() >= 4 && !matches!(word.as_str(),"name"|"like"|"what"|"would"|"have"|"then"|"could") && keys.contains(word));

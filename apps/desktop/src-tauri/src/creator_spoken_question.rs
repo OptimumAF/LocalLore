@@ -154,7 +154,7 @@ pub(super) fn answer(
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
         .collect();
-    let asks_for_words = two_part_question::question_for_someone(draft).is_some() || tokens.windows(3).enumerate().any(|(at, words)| {
+    let asks_for_words = super::two_part_question::question_for_someone(draft).is_some() || tokens.windows(3).enumerate().any(|(at, words)| {
         matches!(
             words[0].as_str(),
             "would" | "could" | "might" | "will" | "can"

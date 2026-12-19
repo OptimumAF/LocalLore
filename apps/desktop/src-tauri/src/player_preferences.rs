@@ -78,7 +78,7 @@ fn read(connection: &Connection) -> rusqlite::Result<Snapshot> {
     let mut snapshot = Snapshot::new();
     for row in rows {
         let (key, value): (String, String) = row?;
-        if !key.starts_with(cleanup::RECEIPT_PREFIX) && !key.starts_with(cleanup::PENDING_PREFIX) {
+        if !cleanup::private_key(&key) {
             snapshot.insert(key, value);
         }
     }
@@ -90,6 +90,10 @@ pub(crate) fn recover_cold_story_cleanup(canon: &Path) -> Result<(), &'static st
         canon,
         &canon.with_file_name(selected_story_preference::FILE_NAME),
     )
+}
+
+pub(crate) fn native_archive_file_identity(path: &Path) -> Result<[u64; 2], String> {
+    cleanup::catalog_identity(path).map_err(str::to_owned)
 }
 
 pub(crate) fn native_template_resources(
@@ -135,9 +139,8 @@ pub(crate) fn dialogue_setup(path: &Path) -> Option<String> {
 
 pub(crate) fn set_dialogue_setup(path: &Path, setup: &str, cpu_only: bool) -> Result<(), String> {
     let mode = if cpu_only { "cpu_only" } else { "auto" };
-    exchange(
+    write_native_model_preferences(
         path,
-        Snapshot::new(),
         Changes::from([
             (DIALOGUE_SETUP_KEY.into(), Some(setup.into())),
             (ACCELERATION_KEY.into(), Some(mode.into())),
@@ -148,20 +151,58 @@ pub(crate) fn set_dialogue_setup(path: &Path, setup: &str, cpu_only: bool) -> Re
 }
 
 fn set_local_model_preference(path: &Path, key: &str, value: &str) -> Result<(), String> {
-    exchange(
+    write_native_model_preferences(
         path,
-        Snapshot::new(),
         Changes::from([(key.into(), Some(value.into()))]),
     )
     .map(|_| ())
     .map_err(str::to_owned)
 }
 
-fn exchange(
+pub(crate) fn require_write_generation(
+    connection: &Connection,
+    expected: Option<u32>,
+) -> Result<(), &'static str> {
+    cleanup::require_generation(connection, expected).map(|_| ())
+}
+
+fn exchange(path: &Path, seed: Snapshot, changes: Changes) -> Result<Snapshot, &'static str> {
+    exchange_with_generation(path, seed, changes, None).map(|(values, _)| values)
+}
+
+fn exchange_with_generation(
+    path: &Path,
+    seed: Snapshot,
+    changes: Changes,
+    expected_generation: Option<u32>,
+) -> Result<(Snapshot, u32), &'static str> {
+    exchange_owned(path, seed, changes, GenerationAdmission::Expected(expected_generation))
+}
+
+enum GenerationAdmission {
+    Expected(Option<u32>),
+    NativeModelSettings,
+}
+
+fn is_native_model_key(key: &str) -> bool {
+    matches!(key, ACCELERATION_KEY | BUNDLED_MODEL_KEY | DIALOGUE_SETUP_KEY)
+}
+
+fn write_native_model_preferences(path: &Path, changes: Changes) -> Result<(Snapshot, u32), &'static str> {
+    // Only dedicated native commands write these device-local settings.
+    // Their writes are independent of a retired or restored campaign.
+    if changes.keys().any(|key| !is_native_model_key(key)) {
+        return Err("InvalidInput");
+    }
+    exchange_owned(path, Snapshot::new(), changes, GenerationAdmission::NativeModelSettings)
+}
+
+fn exchange_owned(
     path: &Path,
     mut seed: Snapshot,
     mut changes: Changes,
-) -> Result<Snapshot, &'static str> {
+    admission: GenerationAdmission,
+) -> Result<(Snapshot, u32), &'static str> {
     validate(
         seed.iter()
             .map(|(key, value)| (key, Some(value)))
@@ -169,14 +210,17 @@ fn exchange(
     )?;
     if seed.is_empty() && changes.is_empty() {
         if !path.try_exists().map_err(|_| "Io")? {
-            return Ok(Snapshot::new());
+            return Ok((Snapshot::new(), 0));
         }
-        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|_| "Io")?;
         connection
             .busy_timeout(selected_story_preference::BUSY_TIMEOUT)
             .map_err(|_| "Io")?;
-        return read(&connection).map_err(|_| "Io");
+        let transaction = connection.transaction().map_err(|_| "Io")?;
+        let generation = cleanup::write_generation(&transaction)?;
+        let values = read(&transaction).map_err(|_| "Io")?;
+        return Ok((values, generation));
     }
 
     let parent = path.parent().ok_or("InvalidInput")?;
@@ -188,6 +232,10 @@ fn exchange(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "Io")?;
+    let generation = match admission {
+        GenerationAdmission::Expected(expected) => cleanup::require_generation(&transaction, expected)?,
+        GenerationAdmission::NativeModelSettings => cleanup::write_generation(&transaction)?,
+    };
     transaction
         .execute_batch(
             "CREATE TABLE IF NOT EXISTS player_preferences (
@@ -197,7 +245,7 @@ fn exchange(
         )
         .map_err(|_| "Io")?;
     let seeded = !seed.is_empty();
-    cleanup::protect_exchange(&transaction, &mut seed, &mut changes)?;
+    cleanup::protect_exchange(&transaction, generation, &mut seed, &mut changes)?;
     // An existing row, including a deletion, owns the key after migration.
     {
         let mut insert = transaction
@@ -243,7 +291,14 @@ fn exchange(
             .collect()
     };
     transaction.commit().map_err(|_| "Io")?;
-    Ok(updated)
+    Ok((updated, generation))
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum PreferenceReply {
+    Snapshot(Snapshot),
+    Versioned { values: Snapshot, generation: u32 },
 }
 
 #[tauri::command]
@@ -252,8 +307,18 @@ pub(crate) async fn player_preferences(
     workspace: tauri::State<'_, WorkspaceState>,
     changes: Option<Changes>,
     seed: Option<Snapshot>,
-) -> Result<Snapshot, String> {
-    player_preferences_for_player(window.label(), workspace.inner(), changes, seed).await
+    generation: Option<u32>,
+    versioned: Option<bool>,
+) -> Result<PreferenceReply, String> {
+    player_preferences_for_player(
+        window.label(),
+        workspace.inner(),
+        changes,
+        seed,
+        generation,
+        versioned,
+    )
+    .await
 }
 
 pub(crate) async fn player_preferences_for_player(
@@ -261,13 +326,11 @@ pub(crate) async fn player_preferences_for_player(
     workspace: &WorkspaceState,
     changes: Option<Changes>,
     seed: Option<Snapshot>,
-) -> Result<Snapshot, String> {
-    if [ACCELERATION_KEY, BUNDLED_MODEL_KEY, DIALOGUE_SETUP_KEY]
-        .iter()
-        .any(|key| {
-            changes.as_ref().is_some_and(|m| m.contains_key(*key))
-                || seed.as_ref().is_some_and(|m| m.contains_key(*key))
-        })
+    generation: Option<u32>,
+    versioned: Option<bool>,
+) -> Result<PreferenceReply, String> {
+    if changes.as_ref().is_some_and(|m| m.keys().any(|key| is_native_model_key(key)))
+        || seed.as_ref().is_some_and(|m| m.keys().any(|key| is_native_model_key(key)))
     {
         return Err("InvalidInput".into());
     }
@@ -278,13 +341,19 @@ pub(crate) async fn player_preferences_for_player(
         .with_file_name(selected_story_preference::FILE_NAME);
     tauri::async_runtime::spawn_blocking(move || {
         lease.dispatch(epoch, || {
-            let mut snapshot =
-                exchange(&path, seed.unwrap_or_default(), changes.unwrap_or_default())
-                    .map_err(str::to_owned)?;
-            snapshot.remove(ACCELERATION_KEY);
-            snapshot.remove(BUNDLED_MODEL_KEY);
-            snapshot.remove(DIALOGUE_SETUP_KEY);
-            Ok(snapshot)
+            let (mut values, generation) = exchange_with_generation(
+                &path,
+                seed.unwrap_or_default(),
+                changes.unwrap_or_default(),
+                generation,
+            )
+            .map_err(str::to_owned)?;
+            values.retain(|key, _| !is_native_model_key(key));
+            if versioned == Some(true) {
+                Ok(PreferenceReply::Versioned { values, generation })
+            } else {
+                Ok(PreferenceReply::Snapshot(values))
+            }
         })
     })
     .await
@@ -294,6 +363,38 @@ pub(crate) async fn player_preferences_for_player(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_model_settings_use_current_generation_without_admitting_stale_reader_writes() {
+        let path = std::env::temp_dir().join(format!(
+            "locallore-native-model-generation-{}.sqlite",
+            crate::exports::identifier().unwrap()
+        ));
+        let note = "locallore.reader-notes.v1.story:synthetic";
+        Connection::open(&path).unwrap().execute_batch(
+            "CREATE TABLE player_preferences (preference_key TEXT PRIMARY KEY, value TEXT);
+             INSERT INTO player_preferences VALUES ('locallore.native-template-write-generation.v1', '1');",
+        ).unwrap();
+        set_dialogue_setup(&path, "synthetic setup", true).unwrap();
+        prefer_bundled_model(&path).unwrap();
+        assert_eq!(local_model_preferences(&path), (true, true));
+        assert_eq!(dialogue_setup(&path).as_deref(), Some("synthetic setup"));
+        assert_eq!(
+            write_native_model_preferences(&path, Changes::from([(note.into(), Some("blocked".into()))])),
+            Err("InvalidInput")
+        );
+        assert_eq!(
+            exchange(&path, Snapshot::new(), Changes::from([(note.into(), Some("stale".into()))])),
+            Err("StaleWriteGeneration")
+        );
+        let (values, generation) = exchange_with_generation(
+            &path, Snapshot::new(), Changes::from([(note.into(), Some("new".into()))]), Some(1),
+        ).unwrap();
+        assert_eq!(generation, 1);
+        assert_eq!(values[note], "new");
+        assert_eq!(local_model_preferences(&path), (true, true));
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn reader_draft_and_bookmark_have_independent_scoped_rows() {

@@ -6,9 +6,11 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) use locallore_storage::{
+pub(super) use locallore_storage::playable_archive::{
     NATIVE_TEMPLATE_CLEANUP_PREFIX as RECEIPT_PREFIX,
     NATIVE_TEMPLATE_PENDING_PREFIX as PENDING_PREFIX,
+    NATIVE_TEMPLATE_RESTORED_PREFIX as RESTORED_PREFIX,
+    NATIVE_TEMPLATE_WRITE_GENERATION as WRITE_GENERATION,
 };
 const RETIRED_LANTERN: &str = "retired:lantern-quay-adventure-v1";
 const RECENT: &str = "locallore.recent-sessions.v1";
@@ -20,6 +22,85 @@ fn id(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+pub(super) fn private_key(key: &str) -> bool {
+    key == WRITE_GENERATION
+        || key.starts_with(RECEIPT_PREFIX)
+        || key.starts_with(PENDING_PREFIX)
+        || key.starts_with(RESTORED_PREFIX)
+}
+
+fn decode_generation(value: &str) -> Result<u32, &'static str> {
+    let generation = value.parse::<u32>().map_err(|_| "InvalidWriteGeneration")?;
+    if generation == 0 || value != generation.to_string() {
+        return Err("InvalidWriteGeneration");
+    }
+    Ok(generation)
+}
+
+pub(super) fn write_generation(connection: &Connection) -> Result<u32, &'static str> {
+    if !table_exists(connection, "player_preferences")? {
+        return Ok(0);
+    }
+    let value = connection
+        .query_row(
+            "SELECT value FROM player_preferences WHERE preference_key = ?1",
+            [WRITE_GENERATION],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map_err(|_| "Io")?;
+    match value {
+        None => Ok(0),
+        Some(Some(value)) => decode_generation(&value),
+        Some(None) => Err("InvalidWriteGeneration"),
+    }
+}
+
+pub(super) fn require_generation(
+    connection: &Connection,
+    expected: Option<u32>,
+) -> Result<u32, &'static str> {
+    let actual = write_generation(connection)?;
+    if expected.unwrap_or(0) != actual {
+        return Err("StaleWriteGeneration");
+    }
+    Ok(actual)
+}
+
+fn restored_stories(
+    connection: &Connection,
+    generation: u32,
+) -> Result<BTreeSet<String>, &'static str> {
+    let mut statement = connection
+        .prepare(
+            "SELECT preference_key, value FROM player_preferences
+             WHERE preference_key >= ?1 AND preference_key < ?2",
+        )
+        .map_err(|_| "Io")?;
+    let rows = statement
+        .query_map(
+            params![RESTORED_PREFIX, "locallore.native-template-restored.v1;"],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .map_err(|_| "Io")?;
+    let mut restored = BTreeSet::new();
+    for row in rows {
+        let (key, value) = row.map_err(|_| "Io")?;
+        let story = key
+            .strip_prefix(RESTORED_PREFIX)
+            .filter(|story| id(story))
+            .ok_or("InvalidWriteGeneration")?;
+        if restored.len() >= super::MAX_ENTRIES {
+            return Err("TooLarge");
+        }
+        if decode_generation(value.as_deref().ok_or("InvalidWriteGeneration")?)? > generation {
+            return Err("InvalidWriteGeneration");
+        }
+        restored.insert(story.to_owned());
+    }
+    Ok(restored)
 }
 
 fn tuple(value: &str) -> Option<Vec<Value>> {
@@ -282,6 +363,7 @@ fn pending_receipts(connection: &Connection) -> Result<Vec<PendingReceipt>, &'st
 
 pub(super) fn protect_exchange(
     connection: &Connection,
+    generation: u32,
     seed: &mut Snapshot,
     changes: &mut Changes,
 ) -> Result<(), &'static str> {
@@ -291,15 +373,20 @@ pub(super) fn protect_exchange(
         .filter(|pending| pending.phase == PendingPhase::StoreMayHaveCommitted)
         .map(|pending| pending.story)
         .collect();
+    if !seed.is_empty() {
+        let mut blocked = restored_stories(connection, generation)?;
+        blocked.extend(retired.iter().chain(&armed).cloned());
+        if !blocked.is_empty() {
+            seed.retain(|key, _| !direct_owner(key).is_some_and(|story| blocked.contains(&story)));
+            for (key, value) in seed {
+                if let Some(filtered) = scrub_aggregate(key, value, &blocked)? {
+                    *value = filtered;
+                }
+            }
+        }
+    }
     if retired.is_empty() && armed.is_empty() {
         return Ok(());
-    }
-    let blocked: BTreeSet<_> = retired.union(&armed).cloned().collect();
-    seed.retain(|key, _| !direct_owner(key).is_some_and(|story| blocked.contains(&story)));
-    for (key, value) in seed {
-        if let Some(filtered) = scrub_aggregate(key, value, &blocked)? {
-            *value = filtered;
-        }
     }
     for (key, value) in changes {
         if let Some(story) = direct_owner(key) {
@@ -344,7 +431,7 @@ enum Disposition {
     Held,
 }
 
-fn catalog_identity(path: &Path) -> Result<[u64; 2], &'static str> {
+pub(super) fn catalog_identity(path: &Path) -> Result<[u64; 2], &'static str> {
     let metadata = std::fs::symlink_metadata(path).map_err(|_| "CatalogIdentity")?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err("CatalogIdentity");
@@ -515,6 +602,30 @@ fn finalize_cleanup(
         ],
     )
     .map_err(|_| "Io")?;
+    // Keep the existing reservation value readable by earlier Desktop builds.
+    // The completed native provenance never passes through player preferences.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS native_template_removal_provenance (
+             story TEXT PRIMARY KEY NOT NULL,
+             receipt TEXT NOT NULL
+         )",
+    )
+    .map_err(|_| "Io")?;
+    let provenance = serde_json::json!({
+        "version": 1,
+        "template": locallore::lantern_adventure::SEED_ID,
+        "nonce": expected.nonce,
+        "story": expected.story,
+        "root": expected.root,
+        "removed_revision": expected.revision,
+        "database": expected.database,
+    });
+    tx.execute(
+        "INSERT INTO native_template_removal_provenance (story, receipt) VALUES (?1, ?2)
+         ON CONFLICT(story) DO UPDATE SET receipt = excluded.receipt",
+        params![expected.story, provenance.to_string()],
+    )
+    .map_err(|_| "Io")?;
     tx.execute(
         "DELETE FROM player_preferences WHERE preference_key = ?1",
         [format!("{PENDING_PREFIX}{}", expected.story)],
@@ -526,7 +637,7 @@ fn finalize_cleanup(
 #[cfg(test)]
 mod native_cleanup_oracle {
     use super::*;
-    use crate::player_preferences::{archive_snapshot, exchange};
+    use crate::player_preferences::{archive_snapshot, exchange, exchange_with_generation};
     use locallore::{contracts::Scope, host::HOST_VERSION, lantern_adventure};
     use locallore_storage::Store;
     use serde_json::json;
@@ -890,6 +1001,249 @@ mod native_cleanup_oracle {
     }
 
     #[test]
+    fn reactivated_scope_refuses_stale_writes_and_new_legacy_seed_values() {
+        let fixture = RecoveryFixture::new(true);
+        let (before, captured) =
+            exchange_with_generation(&fixture.prefs, Snapshot::new(), Changes::new(), None)
+                .unwrap();
+        assert_eq!(captured, 0);
+        assert_eq!(before, fixture.baseline);
+        let old_save = Changes::from([
+            (fixture.note.clone(), Some("queued old note".into())),
+            (RECENT.into(), Some(before[RECENT].clone())),
+        ]);
+        let armed = fixture.arm();
+        let mut store = Store::open(&fixture.canon, None).unwrap();
+        let archive = store
+            .export_archive(&fixture.target.story, &|| false)
+            .unwrap();
+        let plan = store
+            .prepare_story_deletion(&fixture.target, armed.revision, &|| false)
+            .unwrap();
+        store.delete_story(plan, &|| false).unwrap();
+        finalize_cleanup(&fixture.canon, &fixture.prefs, &armed).unwrap();
+        use locallore_storage::ArchiveError;
+        let identity = catalog_identity(&fixture.canon).unwrap();
+        let prepare = |store: &Store| {
+            store
+                .prepare_native_template_restore(archive.bytes(), identity, &|| false)
+                .unwrap()
+        };
+        let exact_digest = prepare(&store).archive_sha256().to_owned();
+        assert!(matches!(
+            store.prepare_native_template_restore(archive.bytes(), [identity[0], 0], &|| false),
+            Err(ArchiveError::NativeTemplateRetirement)
+        ));
+        let plan = prepare(&store);
+        assert_eq!(
+            store.commit_native_template_restore(plan, "different-archive", identity, &|| false),
+            Err(ArchiveError::NativeTemplateRetirement)
+        );
+        let plan = prepare(&store);
+        assert_eq!(
+            store.commit_native_template_restore(plan, &exact_digest, identity, &|| true),
+            Err(ArchiveError::Cancelled)
+        );
+
+        // A journal change after the preview must also be refused under the
+        // commit locks. Only the fixture changes its own journal mode.
+        let journal_plan = prepare(&store);
+        let sidecar = Connection::open(&fixture.prefs).unwrap();
+        let mode = |sql| {
+            sidecar
+                .query_row(sql, [], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+        assert_eq!(mode("PRAGMA journal_mode=WAL"), "wal");
+        assert_eq!(
+            store.commit_native_template_restore(journal_plan, &exact_digest, identity, &|| false),
+            Err(ArchiveError::NativeTemplateRetirement)
+        );
+        assert_eq!(mode("PRAGMA journal_mode"), "wal");
+        assert_eq!(mode("PRAGMA journal_mode=DELETE"), "delete");
+
+        // The preference failure happens after the ordinary canonical inserts.
+        // Reading the other connection after the rollback must see neither update.
+        let blocked = prepare(&store);
+        sidecar
+            .execute_batch(&format!(
+                "CREATE TRIGGER blocked_generation BEFORE INSERT ON player_preferences
+             WHEN NEW.preference_key = '{WRITE_GENERATION}'
+             BEGIN SELECT RAISE(ABORT,'fixture generation write failed'); END;"
+            ))
+            .unwrap();
+        assert!(store
+            .commit_native_template_restore(blocked, &exact_digest, identity, &|| false)
+            .is_err());
+        assert!(store.resume(&fixture.target).is_err());
+        assert_eq!(write_generation(&sidecar), Ok(0));
+        let reserved: bool = sidecar
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM player_preferences WHERE preference_key = ?1)",
+                [format!("{RECEIPT_PREFIX}{}", fixture.target.story)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(reserved);
+        sidecar
+            .execute_batch("DROP TRIGGER blocked_generation")
+            .unwrap();
+        drop(sidecar);
+
+        drop(store);
+        #[cfg(windows)]
+        {
+            use crate::{archive, lease::WindowLease};
+            let selected = fixture.directory.join("chosen-backup.json");
+            std::fs::write(&selected, archive.bytes()).unwrap();
+            let host =
+                std::sync::Arc::new(locallore_workspace::open(&fixture.canon, true).unwrap());
+            let broker = std::sync::Arc::new(archive::ArchiveBroker::default());
+            let lease = std::sync::Arc::new(WindowLease::default());
+            let epoch = lease.begin().unwrap();
+            let done = |initial: Value| {
+                let id = initial["operation_id"].as_u64().unwrap();
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                loop {
+                    let state = broker.status(&lease, epoch, id).unwrap();
+                    if state["running"] == false {
+                        break state;
+                    }
+                    assert!(std::time::Instant::now() < end);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            let preview = || {
+                let host = host.clone();
+                let catalog = fixture.canon.clone();
+                let file = selected.clone();
+                done(
+                    broker
+                        .start(lease.clone(), epoch, move |w| {
+                            archive::preview_restore_input(w, Some(file), &catalog, &host)
+                        })
+                        .unwrap(),
+                )
+            };
+            let reviewed = preview();
+            assert!(reviewed["error"].is_null(), "{reviewed}");
+            assert_eq!(reviewed["result"]["restore_file_sha256"], exact_digest);
+            let token = reviewed["result"]["token"].as_str().unwrap().to_owned();
+            let catalog = fixture.canon.clone();
+            let ordinary = done(
+                broker
+                    .start(lease.clone(), epoch, move |w| {
+                        archive::import(w, &token, &catalog)
+                    })
+                    .unwrap(),
+            );
+            assert_eq!(ordinary["error"], "InvalidArchiveInput");
+
+            let reviewed = preview();
+            assert!(reviewed["error"].is_null(), "{reviewed}");
+            let token = reviewed["result"]["token"].as_str().unwrap().to_owned();
+            let catalog = fixture.canon.clone();
+            let hash = exact_digest.clone();
+            let restored = done(
+                broker
+                    .start(lease.clone(), epoch, move |w| {
+                        archive::restore(w, &token, &hash, &catalog, &host)
+                    })
+                    .unwrap(),
+            );
+            assert!(restored["error"].is_null(), "{restored}");
+            assert_eq!(restored["result"]["status"], "restored");
+            assert_eq!(
+                restored["result"]["root"],
+                serde_json::to_value(&fixture.target).unwrap()
+            );
+            assert_eq!(restored["result"]["restore_file_sha256"], exact_digest);
+            broker.drain(epoch);
+        }
+        #[cfg(not(windows))]
+        {
+            let mut store = Store::open(&fixture.canon, None).unwrap();
+            let choice = prepare(&store);
+            let restored = store
+                .commit_native_template_restore(choice, &exact_digest, identity, &|| false)
+                .unwrap();
+            assert_eq!(restored.root, fixture.target);
+        }
+        let store = Store::open(&fixture.canon, None).unwrap();
+        assert!(matches!(
+            store.prepare_native_template_restore(archive.bytes(), identity, &|| false),
+            Err(ArchiveError::Conflict)
+        ));
+        drop(store);
+        let mut cold = Store::open_read_only(&fixture.canon).unwrap();
+        let exported = cold
+            .export_archive(&fixture.target.story, &|| false)
+            .unwrap();
+        assert_eq!(
+            archive.preview().payload_sha256,
+            exported.preview().payload_sha256
+        );
+        assert!(cold.resume(&fixture.other).is_ok());
+        drop(cold);
+        for generation in [None, Some(captured)] {
+            assert_eq!(
+                exchange_with_generation(
+                    &fixture.prefs,
+                    Snapshot::new(),
+                    old_save.clone(),
+                    generation
+                ),
+                Err("StaleWriteGeneration")
+            );
+        }
+        let unseen_draft = format!(
+            "locallore.reader.draft.v1:{}",
+            json!([fixture.target.story, fixture.target.branch, "invite"])
+        );
+        let legacy = Snapshot::from([
+            (fixture.note.clone(), "legacy note".into()),
+            (
+                unseen_draft.clone(),
+                "legacy draft with no tombstone".into(),
+            ),
+            (RECENT.into(), before[RECENT].clone()),
+        ]);
+        let (_, current) =
+            exchange_with_generation(&fixture.prefs, Snapshot::new(), Changes::new(), None)
+                .unwrap();
+        assert_eq!(current, 1);
+        let (after, _) =
+            exchange_with_generation(&fixture.prefs, legacy, Changes::new(), Some(current))
+                .unwrap();
+        assert!(!after.contains_key(&fixture.note));
+        assert!(!after.contains_key(&unseen_draft));
+        assert_eq!(
+            after[RECENT],
+            json!([format!(
+                "native:{}",
+                json!([fixture.other.story, fixture.other.branch])
+            )])
+            .to_string()
+        );
+        assert!(after.keys().all(|key| !private_key(key)));
+        let (new, _) = exchange_with_generation(
+            &fixture.prefs,
+            Snapshot::new(),
+            Changes::from([
+                (fixture.note.clone(), Some("fresh explicit note".into())),
+                (unseen_draft.clone(), Some("fresh explicit draft".into())),
+            ]),
+            Some(current),
+        )
+        .unwrap();
+        assert_eq!(new[&fixture.note], "fresh explicit note");
+        assert_eq!(new[&unseen_draft], "fresh explicit draft");
+        let reopened = archive_snapshot(&fixture.prefs).unwrap();
+        assert_eq!(reopened[&fixture.note], new[&fixture.note]);
+        assert_eq!(reopened[&unseen_draft], new[&unseen_draft]);
+    }
+
+    #[test]
     fn reviewed_cancellation_and_same_id_restore_keep_saved_preferences_intact() {
         let fixture = RecoveryFixture::new(true);
         let reviewed = stage_review(&fixture.canon, &fixture.prefs, &fixture.target).unwrap();
@@ -1075,6 +1429,7 @@ mod native_cleanup_oracle {
             .unwrap()
             .unwrap();
         assert_eq!(recovered, armed);
+        assert!(!table_exists(&sqlite, "native_template_removal_provenance").unwrap());
         drop(sqlite);
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
         assert_eq!(
@@ -1090,6 +1445,29 @@ mod native_cleanup_oracle {
             Err("CleanupHeld")
         );
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
+
+        let sqlite =
+            Connection::open_with_flags(&fixture.prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert!(!table_exists(&sqlite, "native_template_removal_provenance").unwrap());
+        drop(sqlite);
+
+        let blocked = Connection::open(&fixture.prefs).unwrap();
+        blocked
+            .execute_batch("CREATE TABLE native_template_removal_provenance (unusable TEXT)")
+            .unwrap();
+        assert_eq!(
+            finalize_cleanup(&fixture.canon, &fixture.prefs, &recovered),
+            Err("Io")
+        );
+        assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), fixture.baseline);
+        assert_eq!(
+            lookup_pending(&blocked, &fixture.target.story).unwrap(),
+            Some(recovered.clone())
+        );
+        blocked
+            .execute_batch("DROP TABLE native_template_removal_provenance")
+            .unwrap();
+        drop(blocked);
 
         let startup = command
             .env("LOCALLORE_PENDING_ORACLE_STARTUP", "1")
@@ -1113,11 +1491,52 @@ mod native_cleanup_oracle {
         );
         drop(crate::WorkspaceState::new(fixture.canon.clone()).unwrap());
         assert_eq!(archive_snapshot(&fixture.prefs).unwrap(), after);
-        assert!(lookup_pending(
-            &Connection::open_with_flags(&fixture.prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap(),
-            &fixture.target.story,
-        )
-        .unwrap()
-        .is_none());
+        assert_eq!(
+            exchange(&fixture.prefs, Snapshot::new(), Changes::new()).unwrap(),
+            after
+        );
+        let reopened =
+            Connection::open_with_flags(&fixture.prefs, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert!(lookup_pending(&reopened, &fixture.target.story)
+            .unwrap()
+            .is_none());
+        let reservation: String = reopened
+            .query_row(
+                "SELECT value FROM player_preferences WHERE preference_key = ?1",
+                [format!("{RECEIPT_PREFIX}{}", fixture.target.story)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(reservation, RETIRED_LANTERN);
+        let (story, receipt): (String, String) = reopened
+            .query_row(
+                "SELECT story, receipt FROM native_template_removal_provenance",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(story, fixture.target.story);
+        assert_eq!(
+            serde_json::from_str::<Value>(&receipt).unwrap(),
+            json!({
+                "version": 1,
+                "template": lantern_adventure::SEED_ID,
+                "nonce": recovered.nonce,
+                "story": recovered.story,
+                "root": recovered.root,
+                "removed_revision": recovered.revision,
+                "database": recovered.database,
+            })
+        );
+        assert_eq!(
+            reopened
+                .query_row(
+                    "SELECT COUNT(*) FROM native_template_removal_provenance",
+                    [],
+                    |row| { row.get::<_, i64>(0) }
+                )
+                .unwrap(),
+            1
+        );
     }
 }

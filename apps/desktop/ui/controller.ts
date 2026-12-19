@@ -50,7 +50,8 @@ const adventureSeed = "lantern-quay-adventure-v1";
 
 interface StoryPreference {
     read(): Promise<Scope | null>;
-    write(session: Session): Promise<void>;
+    generation?(): number | null;
+    write(session: Session, generation?: number | null): Promise<void>;
 }
 
 interface Operation {
@@ -290,6 +291,7 @@ export class Controller {
         const preference = this.storyPreference;
         if (!preference || !this.state.workspace) return;
         const scope = session.scope;
+        const generation = preference.generation?.();
         this.continuedStory = { scope, revision };
         this.preferenceWrite = this.preferenceWrite
             .then(async () => {
@@ -299,7 +301,7 @@ export class Controller {
                         sameScope(this.persistedScope, scope))
                 )
                     return;
-                await preference.write(session);
+                await preference.write(session, generation);
                 this.persistedScope = scope;
             })
             .catch(() => {});

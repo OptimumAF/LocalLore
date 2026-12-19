@@ -14,7 +14,7 @@ const file = path.join(output, `archive-${randomUUID()}.cjs`),
     result = await build({
         stdin: {
             contents:
-                'export {ArchiveController} from "./ui/archive-controller";export {ArchivePanel} from "./ui/ArchivePanel";export {decodePreview,decodeStatus,decodeArchiveCompletion} from "./ui/archive-model";export {BrokerRetention} from "./ui/broker-retention";export {createElement} from "react";export {renderToStaticMarkup} from "react-dom/server";',
+                'export {ArchiveController} from "./ui/archive-controller";export {ArchivePanel} from "./ui/ArchivePanel";export {Controller} from "./ui/controller";export {decodePreview,decodeStatus,decodeArchiveCompletion} from "./ui/archive-model";export {BrokerRetention} from "./ui/broker-retention";export {initializePlayerPreferences,getPlayerPreferenceGeneration,getPlayerPreference,getPlayerPreferenceEdit,writePlayerPreference} from "./ui/desktop-preferences";export {createElement} from "react";export {renderToStaticMarkup} from "react-dom/server";',
             resolveDir: root,
             loader: "tsx",
         },
@@ -27,10 +27,16 @@ await writeFile(file, result.outputFiles[0].contents);
 const {
     ArchiveController,
     ArchivePanel,
+    Controller,
     decodePreview,
     decodeStatus,
     decodeArchiveCompletion,
     BrokerRetention,
+    initializePlayerPreferences,
+    getPlayerPreferenceGeneration,
+    getPlayerPreference,
+    getPlayerPreferenceEdit,
+    writePlayerPreference,
     createElement,
     renderToStaticMarkup,
 } = (await import(pathToFileURL(file).href)).default;
@@ -615,7 +621,7 @@ assert.match(
     playerHtml,
     /I reviewed this archive and want to import the full private story/,
 );
-assert.doesNotMatch(playerHtml, /Payload SHA256|Preview private export/);
+assert.doesNotMatch(playerHtml, /Payload SHA256|Preview private export|Selected restore file SHA-256|Original saved identity/);
 await playerArchive.confirm();
 assert.equal(playerCalls.length, 1);
 playerArchive.consent(true);
@@ -626,6 +632,266 @@ assert.deepEqual(playerCalls[1], {
 });
 assert.equal(playerArchive.get().result.status, "imported");
 assert.equal(refreshed, 1);
+
+const exactFile = "b".repeat(64);
+const restorePreview = {
+    ...preview,
+    preview: { ...preview.preview, title: "Lantern Quay backup" },
+    restore_file_sha256: exactFile,
+};
+const oldKey = "locallore.reader-notes.v1.story:synthetic";
+const draftKey = 'locallore.reader.draft.v1:["synthetic","main","player"]';
+const voiceKey = 'locallore.reader.response.v1.["authored-model-v2","synthetic","main","player","turn",0,1]';
+const oldScopedKeys = [
+    'locallore.timeline-name.v1:["synthetic","main"]',
+    'locallore.reader.persona.v1:["synthetic","main"]',
+    'locallore.reader.bookmark.v1:["synthetic","main","player"]',
+    'locallore.reader.response.v1.["reply-length","synthetic","main"]',
+    'locallore.reader.response.v1.["synthetic","main","player","speaker","turn",0,1]',
+    'locallore.reader.response.v1.["authored-interpretation-v1","synthetic","main","player","turn",0,1]',
+    "locallore.imported-episode.v1:synthetic",
+];
+const unrelatedKeys = [
+    "locallore.reader-notes.v1.story:synthetic-neighbor",
+    'locallore.reader.draft.v1:["neighbor","synthetic","player"]',
+    "locallore.reader-notes.v1.title:synthetic",
+];
+const recentKey = "locallore.recent-sessions.v1";
+const previewsKey = "locallore.session-previews.v1";
+const restoredRecent = 'native:["synthetic","main"]';
+const attemptedRecent = 'native:["synthetic","old"]';
+const unrelatedRecent = 'native:["neighbor","new"]';
+const stalePreview = ['["synthetic","old"]', { revision: 2, place: "Stale", exchange: "Stale draft" }];
+const restoredPreview = ['["synthetic","main"]', { revision: 1, place: "Restored", exchange: "Accepted" }];
+const neighborPreview = ['["neighbor","main"]', { revision: 4, place: "Neighbor", exchange: "Accepted" }];
+let releaseOldDraft;
+const oldDraftGate = new Promise((resolve) => { releaseOldDraft = resolve; });
+let generation = 3;
+let values = { [oldKey]: "stale local value" };
+const restoreCalls = [];
+let restoreRefreshed = 0;
+const restoreInvoke = async (command, args) => {
+    restoreCalls.push({ command, args });
+    if (command === "player_preferences") {
+        if (args.changes) {
+            if (args.generation === 3) {
+                if (Object.hasOwn(args.changes, draftKey)) {
+                    await oldDraftGate;
+                    assert.equal(generation, 4);
+                    throw Error("StaleWriteGeneration");
+                }
+                throw Error("WriteFailed");
+            }
+            assert.equal(args.generation, 4);
+            Object.assign(values, args.changes);
+            return values;
+        }
+        assert.equal(args.seed, null);
+        return { generation, values };
+    }
+    if (command === "archive_import_preview") {
+        assert.deepEqual(args, { restoreRemoved: true });
+        return {
+            version: 1,
+            operation_id: 9,
+            running: false,
+            phase: "completed",
+            error: null,
+            result: restorePreview,
+        };
+    }
+    if (command === "archive_import") {
+        assert.deepEqual(args, {
+            token,
+            consent: true,
+            restoreFileSha256: exactFile,
+        });
+        generation = 4;
+        values = {
+            [voiceKey]: "Authoritative restored reply",
+            [recentKey]: JSON.stringify([restoredRecent, 'native:["neighbor","old"]']),
+            [previewsKey]: JSON.stringify([restoredPreview, neighborPreview]),
+        };
+        releaseOldDraft();
+        return {
+            version: 1,
+            operation_id: 10,
+            running: false,
+            phase: "completed",
+            error: null,
+            result: {
+                version: 1,
+                status: "restored",
+                root: scope,
+                branches: 1,
+                committed_turns: 1,
+                restore_file_sha256: exactFile,
+            },
+        };
+    }
+    throw Error(command);
+};
+await initializePlayerPreferences(restoreInvoke);
+assert.equal(getPlayerPreferenceGeneration(), 3);
+assert.equal(getPlayerPreference(oldKey), "stale local value");
+for (const key of [oldKey, voiceKey, ...oldScopedKeys, ...unrelatedKeys]) {
+    await assert.rejects(writePlayerPreference(key, "Failed edit"), /WriteFailed/);
+    assert.deepEqual(getPlayerPreferenceEdit(key), { value: "Failed edit", status: "error" });
+}
+await assert.rejects(writePlayerPreference(recentKey, JSON.stringify([attemptedRecent, unrelatedRecent])), /WriteFailed/);
+await assert.rejects(writePlayerPreference(previewsKey, JSON.stringify([stalePreview, neighborPreview])), /WriteFailed/);
+const oldDraft = assert.rejects(writePlayerPreference(draftKey, "Old delayed draft"), /StaleWriteGeneration/);
+const restoreArchive = new ArchiveController(restoreInvoke, async () => {
+    restoreRefreshed++;
+});
+restoreArchive.contextChanged("restore|library", true, false);
+restoreArchive.show();
+await restoreArchive.previewImport(true);
+const restoreHtml = renderToStaticMarkup(
+    createElement(ArchivePanel, {
+        archive: restoreArchive,
+        controller: { get: () => ({}), selected: () => null },
+        context: "restore|library",
+        allowed: true,
+        onOpenImportedStory: () => {},
+    }),
+);
+assert.match(restoreHtml, /disabled="">Restore original adventure<\/button>/);
+assert.match(restoreHtml, /Review original adventure restore: Lantern Quay backup/);
+assert.match(restoreHtml, /Original saved identity<\/dt><dd><code>synthetic<\/code>/);
+assert.match(restoreHtml, /Original root branch<\/dt><dd>main<\/dd>/);
+assert.match(restoreHtml, /Root revision<\/dt><dd>1<\/dd>/);
+assert.match(restoreHtml, new RegExp(`Selected restore file SHA-256<\\/dt><dd><code[^>]*>${exactFile}`));
+assert.doesNotMatch(restoreHtml, /Import adds a story only/);
+const labRestoreHtml = renderToStaticMarkup(createElement(ArchivePanel, {
+    archive: restoreArchive,
+    controller: { get: () => ({}), selected: () => null },
+    context: "restore|library",
+    allowed: true,
+}));
+assert.match(labRestoreHtml, /Payload SHA256/);
+assert.match(labRestoreHtml, new RegExp(`Selected restore file SHA-256<\\/dt><dd><code[^>]*>${exactFile}`));
+assert.doesNotMatch(labRestoreHtml, /Existing story identity always conflicts/);
+await restoreArchive.confirm();
+assert.equal(
+    restoreCalls.filter((x) => x.command === "archive_import").length,
+    0,
+);
+restoreArchive.consent(true);
+await restoreArchive.confirm();
+await oldDraft;
+assert.equal(restoreArchive.get().result.status, "restored");
+assert.equal(restoreArchive.get().restoreNeedsReopen, false);
+assert.equal(restoreRefreshed, 1);
+assert.equal(getPlayerPreferenceGeneration(), 4);
+assert.equal(getPlayerPreference(oldKey), undefined);
+for (const key of [oldKey, draftKey, ...oldScopedKeys]) {
+    assert.deepEqual(getPlayerPreferenceEdit(key), { value: null, status: "saved" });
+}
+assert.deepEqual(getPlayerPreferenceEdit(voiceKey), { value: "Authoritative restored reply", status: "saved" });
+for (const key of unrelatedKeys) {
+    assert.deepEqual(getPlayerPreferenceEdit(key), { value: "Failed edit", status: "error" });
+}
+assert.deepEqual(getPlayerPreferenceEdit(recentKey), {
+    value: JSON.stringify([restoredRecent, unrelatedRecent]), status: "error",
+});
+assert.deepEqual(getPlayerPreferenceEdit(previewsKey), {
+    value: JSON.stringify([restoredPreview, neighborPreview]), status: "saved",
+});
+assert.equal(restoreCalls.filter(({ command, args }) => command === "player_preferences" && args.changes && args.generation === 4).length, 0);
+await writePlayerPreference(draftKey, "New first line.\nNew second line.");
+assert.equal(values[draftKey], "New first line.\nNew second line.");
+await writePlayerPreference(unrelatedKeys[0], getPlayerPreferenceEdit(unrelatedKeys[0]).value);
+assert.deepEqual(getPlayerPreferenceEdit(unrelatedKeys[0]), { value: "Failed edit", status: "saved" });
+await writePlayerPreference(recentKey, getPlayerPreferenceEdit(recentKey).value);
+assert.deepEqual(JSON.parse(values[recentKey]), [restoredRecent, unrelatedRecent]);
+assert.doesNotMatch(values[recentKey], /"old"/);
+
+// White-box scheduling check on the actual Controller, without native IPC.
+// A queued pointer remembers the generation at scheduling, not when it runs.
+let pointerGeneration = 3;
+let releasePointer;
+const pointerCalls = [];
+const pointerController = new Controller({}, undefined, "restore-pointer-test", undefined, false, {
+    read: async () => null,
+    generation: () => pointerGeneration,
+    write: async (session, generation) => {
+        pointerCalls.push({ session, generation });
+        if (generation !== pointerGeneration) throw Error("StaleWriteGeneration");
+    },
+});
+const pointerSession = { id: "pointer-session", scope, revision: 1 };
+pointerController.state = { ...pointerController.get(), workspace: { stories: [] }, selectedId: pointerSession.id };
+pointerController.preferenceWrite = new Promise((resolve) => { releasePointer = resolve; });
+const delayedPointer = pointerController.rememberSelectedStory(pointerSession, 0, 1);
+pointerGeneration = 4;
+releasePointer();
+await delayedPointer;
+assert.deepEqual(pointerCalls, [{ session: pointerSession, generation: 3 }]);
+assert.equal(pointerController.persistedScope, null);
+await pointerController.rememberSelectedStory(pointerSession, 0, 1);
+assert.deepEqual(pointerCalls.map(({ generation }) => generation), [3, 4]);
+assert.deepEqual(pointerController.persistedScope, scope);
+
+const variantCalls = [];
+const variantArchive = new ArchiveController(async (command, args) => {
+    variantCalls.push({ command, args });
+    if (command === "archive_discard") return true;
+    const result = command === "archive_export_preview"
+        ? { ...preview, kind: "export" }
+        : restorePreview;
+    return { version: 1, operation_id: 12, running: false, phase: "completed", error: null, result };
+}, async () => {});
+variantArchive.contextChanged("archive-variants", true, true);
+variantArchive.show();
+await variantArchive.previewExport("session", scope, 1, "newer-edition-story");
+assert.deepEqual(variantCalls[0], {
+    command: "archive_export_preview",
+    args: { session: "session", scope, expectedRevision: 1, editionStory: "newer-edition-story" },
+});
+const editionHtml = renderToStaticMarkup(createElement(ArchivePanel, {
+    archive: variantArchive,
+    controller: { get: () => ({}), selected: () => null },
+    context: "archive-variants",
+    allowed: true,
+    exportStory: { title: "Garden", editionCopyLabel: "Garden · Edition 2", capture: async () => {}, preparing: false },
+}));
+assert.match(editionHtml, /Edition in this private archive: Garden · Edition 2/);
+assert.match(editionHtml, /export all timelines with Garden · Edition 2/);
+assert.doesNotMatch(editionHtml, /Selected restore file SHA-256|Restore original adventure/);
+variantArchive.discardPreview();
+assert.deepEqual(variantCalls[1], { command: "archive_discard", args: { token } });
+await variantArchive.previewImport(true);
+assert.deepEqual(variantCalls[2], { command: "archive_import_preview", args: { restoreRemoved: true } });
+assert.equal(variantArchive.get().preview.restore_file_sha256, exactFile);
+
+const incorrect = decodeStatus({
+    version: 1,
+    operation_id: 11,
+    running: false,
+    phase: "completed",
+    error: null,
+    result: {
+        version: 1,
+        status: "restored",
+        root: scope,
+        branches: 1,
+        committed_turns: 1,
+        restore_file_sha256: "c".repeat(64),
+    },
+});
+assert.throws(
+    () =>
+        decodeArchiveCompletion(incorrect, "archive_import", {
+            token,
+            kind: "import",
+            story: scope.story,
+            branch: scope.branch,
+            payload_sha256: preview.preview.payload_sha256,
+            restore_file_sha256: exactFile,
+        }),
+    /Wire/,
+);
 
 console.log(
     "PASS: actual archive controller stale-context/consent and strict private metadata fences; inert React previews, including import-only Play with explicit consent (native doubles).",

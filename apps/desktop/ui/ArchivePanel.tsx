@@ -10,7 +10,9 @@ function playerArchiveError(error: string) {
         case "IncompatibleEdition":
             return "LocalLore could not verify this edition against your saved adventure. Choose its original edition to export the existing history.";
         case "NativeTemplateRetirement":
-            return "LocalLore has reserved this adventure for a removal. Your library and archive are unchanged.";
+            return "The adventure's original identity is reserved or this backup cannot restore it here. Use Restore a removed adventure with the matching private backup, or import a copy into another profile.";
+        case "StoryActive":
+            return "This adventure is still open. Close it before trying to restore it.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";
@@ -70,6 +72,7 @@ export function ArchivePanel({
             </button>
         );
     const p = s.preview?.preview;
+    const restoreDigest = s.preview?.restore_file_sha256;
     // Local preview only. A later commit in another window can still
     // introduce a conflict, so native import remains authoritative.
     const collision = s.preview?.kind === "import" &&
@@ -194,6 +197,18 @@ export function ArchivePanel({
                             : "Choose playable archive to review"}
                     </button>
                 )}
+                {onOpenImportedStory && !exportStory && (
+                    <button
+                        type="button"
+                        className="shell-secondary"
+                        disabled={s.busy}
+                        onClick={() => {
+                            if (currentPanel()) void a.previewImport(true);
+                        }}
+                    >
+                        Restore a removed adventure…
+                    </button>
+                )}
                 {(!player || s.busy) && (
                     <button
                         type="button"
@@ -236,9 +251,11 @@ export function ArchivePanel({
             {p && (
                 <div className="archive-preview">
                     <h3>
-                        {player
-                            ? p.title
-                            : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
+                        {restoreDigest
+                            ? `Review original adventure restore: ${p.title}`
+                            : player
+                              ? p.title
+                              : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
                     </h3>
                     {exportStory?.editionCopyLabel && (
                         <p>Edition in this private archive: {exportStory.editionCopyLabel}. Your original adventure stays on its current edition.</p>
@@ -327,13 +344,35 @@ export function ArchivePanel({
                             )}
                         </>
                     )}
+                    {restoreDigest && (
+                        <dl>
+                            {player && (
+                                <>
+                                    <dt>Original saved identity</dt>
+                                    <dd>
+                                        <code>{p.story_id}</code>
+                                    </dd>
+                                    <dt>Original root branch</dt>
+                                    <dd>{p.root_branch}</dd>
+                                    <dt>Root revision</dt>
+                                    <dd>{p.branch_heads[p.root_branch]}</dd>
+                                </>
+                            )}
+                            <dt>Selected restore file SHA-256</dt>
+                            <dd>
+                                <code style={{ overflowWrap: "anywhere" }}>{restoreDigest}</code>
+                            </dd>
+                        </dl>
+                    )}
                     <p>{p.privacy_warning}</p>
                     <p>
-                        {exportStory
-                            ? "Import into a library without this campaign. Other campaigns of the same title can coexist. The file can include story artwork. Personal notes and drafts stay in Player Data."
-                            : player
-                              ? "This private snapshot does not sync later changes. Existing saves stay as they are."
-                              : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
+                        {restoreDigest
+                            ? "Restore returns this previously removed adventure to its original saved identity in this library, using this exact private backup. Other saved adventures remain as they are."
+                            : exportStory
+                              ? "Import into a library without this campaign. Other campaigns of the same title can coexist. The file can include story artwork. Personal notes and drafts stay in Player Data."
+                              : player
+                                ? "This private snapshot does not sync later changes. Existing saves stay as they are."
+                                : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
                     </p>
                     {collision ? (
                         <p role="status">
@@ -358,9 +397,11 @@ export function ArchivePanel({
                                     ? exportStory.editionCopyLabel
                                         ? `I reviewed this private save and want to export all timelines with ${exportStory.editionCopyLabel}.`
                                         : "I reviewed this private save and want to export all timelines."
-                                    : player
-                                      ? "I reviewed this archive and want to import the full private story."
-                                      : "I reviewed this full-private snapshot and understand its identity and exclusions."}
+                                    : restoreDigest
+                                      ? "I want to restore this exact private adventure to its original saved identity in this library."
+                                      : player
+                                        ? "I reviewed this archive and want to import the full private story."
+                                        : "I reviewed this full-private snapshot and understand its identity and exclusions."}
                             </label>
                             <button
                                 type="button"
@@ -372,11 +413,13 @@ export function ArchivePanel({
                             >
                                 {exportStory
                                     ? "Choose folder and save adventure"
-                                    : player
-                                      ? "Import story"
-                                      : s.preview!.kind === "export"
-                                        ? "Choose folder and export exact snapshot"
-                                        : "Confirm staged import"}
+                                    : restoreDigest
+                                      ? "Restore original adventure"
+                                      : player
+                                        ? "Import story"
+                                        : s.preview!.kind === "export"
+                                          ? "Choose folder and export exact snapshot"
+                                          : "Confirm staged import"}
                             </button>
                         </>
                     )}
@@ -400,6 +443,9 @@ export function ArchivePanel({
             {player && !s.error && s.result?.status === "cancelled" && (
                 <p role="status">File selection cancelled.</p>
             )}
+            {player && !s.error && s.result?.status === "restored" && (
+                <p role="status">{s.notice}</p>
+            )}
             {player && !s.error && s.result?.status === "imported" && (
                 <p role="status">Story added to your library.</p>
             )}
@@ -420,26 +466,29 @@ export function ArchivePanel({
                     Partial export cleanup incomplete in the selected folder.
                 </p>
             )}
-            {s.result?.status === "imported" && s.result.root && (
-                <button
-                    type="button"
-                    className={player ? "shell-primary" : undefined}
-                    disabled={player && s.busy}
-                    onClick={() => {
-                        const root = s.result?.root;
-                        if (
-                            !root ||
-                            !currentPanel() ||
-                            a.get().result !== s.result
-                        )
-                            return;
-                        if (onOpenImportedStory) onOpenImportedStory(root);
-                        else void c.resume(root);
-                    }}
-                >
-                    Open imported story
-                </button>
-            )}
+            {(s.result?.status === "imported" ||
+                s.result?.status === "restored") &&
+                !s.restoreNeedsReopen &&
+                s.result.root && (
+                    <button
+                        type="button"
+                        className={player ? "shell-primary" : undefined}
+                        disabled={player && s.busy}
+                        onClick={() => {
+                            const root = s.result?.root;
+                            if (
+                                !root ||
+                                !currentPanel() ||
+                                a.get().result !== s.result
+                            )
+                                return;
+                            if (onOpenImportedStory) onOpenImportedStory(root);
+                            else void c.resume(root);
+                        }}
+                    >
+                        Open imported story
+                    </button>
+                )}
             {!player && (
                 <p>
                     Private export files remain where you save them. A process

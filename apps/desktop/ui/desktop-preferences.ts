@@ -65,7 +65,7 @@ const writes = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 const emptySaved: PreferenceEdit = { value: null, status: "saved" };
 const emptyError: PreferenceEdit = { value: null, status: "error" };
-let store: Invoke | undefined;
+let store: { invoke: Invoke; generation: number } | undefined;
 
 function legacyPreferences(): Record<string, string> {
     const entries: [string, string][] = [];
@@ -93,22 +93,48 @@ function snapshot(value: unknown): Record<string, string> {
     return Object.fromEntries(entries);
 }
 
+function versionedSnapshot(value: unknown) {
+    const reply = value as { generation?: unknown; values?: unknown } | null;
+    if (
+        typeof reply?.generation !== "number" ||
+        !Number.isInteger(reply.generation) ||
+        reply.generation < 0 ||
+        reply.generation > 0xffffffff
+    )
+        throw Error("Player preferences could not be read.");
+    return { generation: reply.generation, values: snapshot(reply.values) };
+}
+
 export async function initializePlayerPreferences(invoke: Invoke) {
     const legacy = legacyPreferences();
     const hasLegacy = Object.keys(legacy).length > 0;
-    let values: Record<string, string>;
+    let values = legacy;
     try {
-        values = snapshot(
+        const current = versionedSnapshot(
             await invoke("player_preferences", {
                 changes: null,
-                seed: hasLegacy ? legacy : null,
+                seed: null,
+                versioned: true,
             }),
         );
-        store = invoke;
+        values = current.values;
+        if (hasLegacy) {
+            const seeded = versionedSnapshot(
+                await invoke("player_preferences", {
+                    changes: null,
+                    seed: legacy,
+                    generation: current.generation,
+                    versioned: true,
+                }),
+            );
+            if (seeded.generation !== current.generation)
+                throw Error("Player preferences changed during startup.");
+            values = seeded.values;
+        }
+        store = { invoke, generation: current.generation };
     } catch {
-        // Keep readable legacy data visible after a native failure. Do not write
-        // a catalog assembled from a fallback snapshot over the native catalog.
-        values = legacy;
+        // A failed seed keeps the last native snapshot read-only. A missing
+        // native snapshot keeps the existing read-only legacy fallback.
     }
     for (const [key, value] of Object.entries(values)) {
         saved.set(key, value);
@@ -118,9 +144,15 @@ export async function initializePlayerPreferences(invoke: Invoke) {
 
 export async function refreshImportedResponses(story: string) {
     if (!store) return;
-    const values = snapshot(
-        await store("player_preferences", { changes: null, seed: null }),
+    const { generation, values } = versionedSnapshot(
+        await store.invoke("player_preferences", {
+            changes: null,
+            seed: null,
+            versioned: true,
+        }),
     );
+    if (generation !== store.generation)
+        throw Error("Reopen LocalLore to refresh the restored profile.");
     const prefixes = ["authored", "authored-model-v2"].map(
         (kind) =>
             responsePrefix + JSON.stringify([kind, story]).slice(0, -1) + ",",
@@ -141,8 +173,140 @@ export async function refreshImportedResponses(story: string) {
     for (const listener of listeners) listener();
 }
 
+// Match the native retirement guard's closed ownership formats. Never infer
+// ownership from a story name appearing in another preference key or value.
+function validId(value: unknown): value is string {
+    return typeof value === "string" && value.length > 0 && value.length <= 64 &&
+        !/[^a-zA-Z0-9_-]/.test(value);
+}
+
+function arrayValue(value: string): unknown[] | undefined {
+    try {
+        const parsed: unknown = JSON.parse(value);
+        return Array.isArray(parsed) ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function scopeOwner(scope: string, count = 2): string | undefined {
+    const parts = arrayValue(scope);
+    return parts?.length === count && parts.every(validId) ? parts[0] : undefined;
+}
+
+function directOwner(key: string): string | undefined {
+    for (const prefix of [storyNotePrefix, importedEpisodePrefix]) {
+        if (key.startsWith(prefix)) {
+            const owner = key.slice(prefix.length);
+            return validId(owner) ? owner : undefined;
+        }
+    }
+    for (const prefix of [timelineNamePrefix, authoredPersonaPrefix]) {
+        if (key.startsWith(prefix)) return scopeOwner(key.slice(prefix.length));
+    }
+    for (const prefix of [readerDraftPrefix, readerBookmarkPrefix]) {
+        if (key.startsWith(prefix)) return scopeOwner(key.slice(prefix.length), 3);
+    }
+    if (!key.startsWith(responsePrefix)) return undefined;
+    const parts = arrayValue(key.slice(responsePrefix.length));
+    if (!parts) return undefined;
+    if (parts.length === 3 && parts[0] === "reply-length" && parts.slice(1).every(validId)) {
+        return parts[1] as string;
+    }
+    if (parts.length !== 7) return undefined;
+    const [kind, , , , turn, before, after] = parts;
+    if (
+        typeof turn !== "string" ||
+        !turn ||
+        turn.includes("\0") ||
+        new TextEncoder().encode(turn).length > 128 ||
+        typeof before !== "number" ||
+        typeof after !== "number" ||
+        !Number.isSafeInteger(before) ||
+        !Number.isSafeInteger(after) ||
+        before < 0 ||
+        before > after
+    ) return undefined;
+    if (typeof kind !== "string") return undefined;
+    if (["authored", "authored-model-v2", "authored-interpretation-v1"].includes(kind)) {
+        return parts.slice(1, 4).every(validId) ? parts[1] as string : undefined;
+    }
+    return parts.slice(0, 4).every(validId) ? parts[0] as string : undefined;
+}
+
+function aggregateOwner(key: string, row: unknown): string | undefined {
+    if (key === recentStorageKey) {
+        if (typeof row !== "string") return undefined;
+        const prefix = ["native:", "authored:"].find((candidate) => row.startsWith(candidate));
+        return prefix ? scopeOwner(row.slice(prefix.length)) : undefined;
+    }
+    return Array.isArray(row) && row.length === 2 && typeof row[0] === "string"
+        ? scopeOwner(row[0])
+        : undefined;
+}
+
+function recoverFailedEdit(
+    key: string,
+    edit: PreferenceEdit,
+    story: string,
+    authoritative?: string,
+): PreferenceEdit | undefined {
+    if (directOwner(key) === story) return undefined;
+    if (key !== recentStorageKey && key !== sessionPreviewsKey) return edit;
+
+    const attempted = edit.value === null ? [] : arrayValue(edit.value);
+    const current = authoritative === undefined ? [] : arrayValue(authoritative);
+    // Invalid whole-map values cannot be split into safe independent edits.
+    if (!attempted || !current) return undefined;
+    const other = (rows: unknown[]) => rows.filter((row) => aggregateOwner(key, row) !== story);
+    const unrelated = other(attempted);
+    const restoredRows = current.filter((row) => aggregateOwner(key, row) === story);
+    if (unrelated.length === attempted.length && !restoredRows.length) return edit;
+    if (JSON.stringify(unrelated) === JSON.stringify(other(current))) return undefined;
+    // Keep the failed unrelated work, but never retry the removed story's
+    // stale rows. Only the authoritative snapshot can supply its restored rows.
+    return { value: JSON.stringify([...restoredRows, ...unrelated]), status: "error" };
+}
+
+export async function refreshRestoredReaderPreferences(story: string) {
+    const previous = store;
+    if (!previous) throw Error("Reopen LocalLore to load the restored story.");
+    await Promise.allSettled([...writes.values()]);
+    const current = versionedSnapshot(
+        await previous.invoke("player_preferences", {
+            changes: null,
+            seed: null,
+            versioned: true,
+        }),
+    );
+    if (
+        store !== previous ||
+        writes.size ||
+        current.generation !== previous.generation + 1
+    )
+        throw Error("Reopen LocalLore to load the restored story.");
+    store = { invoke: previous.invoke, generation: current.generation };
+    saved.clear();
+    for (const [key, edit] of edits) {
+        const retained = edit.status === "error"
+            ? recoverFailedEdit(key, edit, story, current.values[key])
+            : undefined;
+        if (retained) edits.set(key, retained);
+        else edits.delete(key);
+    }
+    for (const [key, value] of Object.entries(current.values)) {
+        saved.set(key, value);
+        if (!edits.has(key)) edits.set(key, { value, status: "saved" });
+    }
+    for (const listener of listeners) listener();
+}
+
 export function getPlayerPreference(key: string) {
     return saved.get(key);
+}
+
+export function getPlayerPreferenceGeneration() {
+    return store?.generation ?? null;
 }
 
 export function playerPreferenceEntries() {
@@ -167,12 +331,15 @@ function showEdit(key: string, edit: PreferenceEdit) {
 
 export function writePlayerPreference(key: string, value: string | null) {
     const edit: PreferenceEdit = { value, status: "saving" };
+    // A delayed save retains the generation in which its edit was made.
+    const owner = store;
     const update = async () => {
-        if (!store) throw Error("Player preferences could not be saved.");
+        if (!owner) throw Error("Player preferences could not be saved.");
         const reply = snapshot(
-            await store("player_preferences", {
+            await owner.invoke("player_preferences", {
                 changes: { [key]: value },
                 seed: null,
+                generation: owner.generation,
             }),
         );
         if (value === null ? Object.hasOwn(reply, key) : reply[key] !== value)

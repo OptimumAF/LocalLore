@@ -272,6 +272,8 @@ impl Session {
                     w,
                     arg!("changes"),
                     arg!("seed"),
+                    arg!("generation"),
+                    arg!("versioned"),
                 )
                 .await?,
             ),

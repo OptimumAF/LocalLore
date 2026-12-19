@@ -44,7 +44,7 @@ impl Engine {
     /// presence in the scene alone does not establish receipt.
     pub(crate) fn received_motion_source(
         &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
-    ) -> Option<(u64, String)> {
+    ) -> Option<(u64, String, bool)> {
         let question = draft.trim().strip_suffix('?')?;
         // A short personal follow-up can point back only to the immediately
         // shared topic. A named object, a new turn or a wider audience must
@@ -57,11 +57,19 @@ impl Engine {
             && !audience.iter().filter(|id| *id != &self.seed.player)
                 .filter_map(|id| self.state.actors.get(id))
                 .any(|actor| words(&actor.name).any(|w| terms.contains(&w)));
+        // A private chain of consultation can establish non-delivery.
+        // Don't infer a negative from merely failing to find a record.
+        let delivery = terms.len() <= 16
+            && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "this"))
+            && terms.iter().any(|w| matches!(w.as_str(), "anybody" | "anyone" | "someone" | "somebody" | "yet"))
+            && matches!(terms.first().map(String::as_str), Some("did" | "have" | "has"))
+            && terms.iter().any(|w| matches!(w.as_str(), "told" | "passed" | "shared" | "repeated" | "relayed" | "tell" | "share" | "pass"))
+            && !terms.iter().any(|w| matches!(w.as_str(), "and" | "my" | "me" | "the" | "a" | "if"));
         let personal = terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "there"))
             && terms.iter().any(|w| matches!(w.as_str(), "see" | "saw" | "witness" | "present" | "there" | "firsthand"))
             && terms.len() <= 11
             && !terms.iter().any(|w| matches!(w.as_str(), "and" | "or" | "if" | "my" | "the" | "a" | "your"));
-        if (personal || relay) && !question.contains(['?', '.', '!', ';', '\n'])
+        if (personal || relay || delivery) && !question.contains(['?', '.', '!', ';', '\n'])
             && terms.iter().any(|w| w == "you")
         {
             let previous = self.receipts().last()?.events().iter().find_map(|e| match e.outcome() {
@@ -74,7 +82,25 @@ impl Engine {
                 "Demonstration recounted" => Some(g.source),
                 _ => None,
             })?;
-            return Some((source, self.indirect_observer(speaker, audience, source)?));
+            if delivery {
+                // The teller's utterance belongs to the same receipt.
+                // Only allow immediately consecutive private recalls between
+                // that telling and this question. Never cross a group reply,
+                // other action, topic change or interruption.
+                for r in self.receipts().iter().rev() {
+                    if r.events().iter().any(|e| e.sequence() == source) { break; }
+                    if !r.events().iter().any(|e| matches!(e.outcome(),
+                        Effect::CreatorDialogue(fx) if fx.gameplay.len() == 1
+                            && fx.gameplay[0].title == "Listener recalls the account"
+                            && fx.gameplay[0].agreement == Some(source)))
+                        || r.events().iter().any(|e| e.witnesses().iter().any(|id|
+                            id != &self.seed.player && id != speaker))
+                    {
+                        return None;
+                    }
+                }
+            }
+            return Some((source, self.indirect_observer(speaker, audience, source)?, delivery));
         }
         if question.contains(['?', '.', '!', ';', '\n'])
             // Hearing a body make a sound is a perception question.
@@ -102,7 +128,7 @@ impl Engine {
                     return None;
                 }
                 let observer = &self.state.actors.get(&report.observer)?.name;
-                Some((entry.source, observer.clone()))
+                Some((entry.source, observer.clone(), false))
             })
         })
     }

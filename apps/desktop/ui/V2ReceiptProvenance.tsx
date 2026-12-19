@@ -62,20 +62,30 @@ export function listenerAttribution(receipt: V2Receipt) {
     const play = receipt.play;
     const [event] = receipt.events;
     if (
-        play?.prompt_version !== "locallore-direct-listener-v1" ||
+        !play ||
         play.fallback !== false ||
         !record(play.narration) ||
         typeof play.narration.speaker !== "string" ||
         play.narration.text !== receipt.narration ||
         receipt.events.length !== 1 ||
+        !event.witnesses.includes(play.narration.speaker)
+    ) return null;
+    if (play.prompt_version === "locallore-recipient-reply-v1") {
+        if (event.outcome.effect !== "given" || event.outcome.to !== play.narration.speaker ||
+            event.outcome.quantity !== 1 || event.outcome.from === event.outcome.to ||
+            receipt.request.intent.kind !== "free_text" || receipt.request.intent.value.kind !== "action" ||
+            typeof event.outcome.item !== "string" || typeof event.outcome.from !== "string" ||
+            !event.witnesses.includes(event.outcome.from)) return null;
+        return { speaker: play.narration.speaker, quote: false, received: event.outcome.item };
+    } else if (play.prompt_version !== "locallore-direct-listener-v1" ||
         event.outcome.effect !== "said" ||
         !Array.isArray(event.outcome.audience) ||
         event.outcome.audience.length !== 1 ||
-        event.outcome.audience[0] !== play.narration.speaker ||
-        !event.witnesses.includes(play.narration.speaker)
+        event.outcome.audience[0] !== play.narration.speaker
     ) return null;
     return {
         speaker: play.narration.speaker,
+        received: null,
         quote: receipt.narration.startsWith("“") && receipt.narration.endsWith("”"),
     };
 }

@@ -58,6 +58,28 @@ export function ReceiptLoans({
     );
 }
 
+export function listenerAttribution(receipt: V2Receipt) {
+    const play = receipt.play;
+    const [event] = receipt.events;
+    if (
+        play?.prompt_version !== "locallore-direct-listener-v1" ||
+        play.fallback !== false ||
+        !record(play.narration) ||
+        typeof play.narration.speaker !== "string" ||
+        play.narration.text !== receipt.narration ||
+        receipt.events.length !== 1 ||
+        event.outcome.effect !== "said" ||
+        !Array.isArray(event.outcome.audience) ||
+        event.outcome.audience.length !== 1 ||
+        event.outcome.audience[0] !== play.narration.speaker ||
+        !event.witnesses.includes(play.narration.speaker)
+    ) return null;
+    return {
+        speaker: play.narration.speaker,
+        quote: receipt.narration.startsWith("“") && receipt.narration.endsWith("”"),
+    };
+}
+
 export function V2ReceiptProvenance({ receipt }: { receipt: V2Receipt }) {
     const play = receipt.play;
     if (!play) return <p>Play provenance was not recorded for this receipt.</p>;
@@ -74,7 +96,10 @@ export function V2ReceiptProvenance({ receipt }: { receipt: V2Receipt }) {
         typeof profile.id === "string"
             ? profile.id
             : "Not recorded";
-    const narration = boundedSelection
+    const listener = listenerAttribution(receipt);
+    const narration = listener
+        ? listener.quote ? "Model selected your exact earlier words" : "Local model reply"
+        : boundedSelection
         ? play.fallback === true
             ? "Authored reply fallback"
             : "Authored wording"

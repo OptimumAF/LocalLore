@@ -105,34 +105,67 @@ pub fn prepare(
         overhead: Duration::ZERO,
     };
     let started = trace.clock();
-    let (bytes, _) = trace.generate(Stage::Director, provider, cancel, || {
-        let instruction = if question.only_promise() {
-            "The player made a promise to the listener. If asked about it, briefly remind them exactly what they promised. Address the player as You and yourself as me. Keep the original terms, no claims about whether they acted. Otherwise ask a practical question about their current subject instead. Do not add facts. Return JSON with reply."
-        } else if question.has_account() {
-            "Write one line of dialogue as the listener speaking to the player. The player is YOU in this reply. The listener is I. Echo no instructions. For a memory question, answer from earlier exchanges only. Attribute earlier player speech and promises to the player by beginning with You. If you received an item, say who gave what to whom. If the answer is missing, ask the player a concrete question about their idea. Start that question with What or How. Do not invent actions or facts. Return only JSON with reply."
-        } else {
-            "The listener has no prior information. Ask the player one practical follow-up question about a specific detail of their question. Start with What or How and end with a question mark. No assertions or invented details. Return JSON with reply."
-        };
-        let data = serde_json::to_string(&question).map_err(|_| Error::TooLarge)?;
-        let prompt = format!("{instruction}\n{data}");
-        crate::engine::check_json_budget(&prompt, MAX_ROLE_INPUT_BYTES)?;
-        let schema = json!({"type":"object","properties":{"reply":{"type":"string","maxLength":240}},"required":["reply"],"additionalProperties":false});
-        let mut call = role_request(request, profile, "director", prompt, schema, profile.deadline_ms);
-        call.schema = PROMPT_VERSION.into();
-        call.budget.max_output_bytes = 1600;
-        call.budget.max_output_tokens = call.budget.max_output_tokens.min(100);
-        Ok(call)
-    })?;
-    trace.capture(crate::turn_capture::Artifact::DirectorOutput(&bytes));
-    let answer: Answer = trace.run(Stage::Parsing, Outcome::Rejected, || {
-        crate::engine::parse_unique(&bytes)
-    })?;
+    let mut repairs = 0;
+    let answer = loop {
+        let overhead = trace.overhead;
+        let (bytes, _) = trace.generate(if repairs == 0 { Stage::Director } else { Stage::Repair }, provider, cancel, || {
+            let instruction = if question.only_promise() {
+                "The player made a promise to the listener. If asked about it, briefly remind them exactly what they promised. Address the player as You and yourself as me. Keep the original terms, no claims about whether they acted. Otherwise ask a practical question about their current subject instead. Do not add facts. Return JSON with reply."
+            } else {
+                "Write one line of dialogue as the listener speaking to the player. The player is YOU in this reply. The listener is I. Echo no instructions. For a memory question, answer from earlier exchanges only. Attribute earlier player speech and promises to the player by beginning with You. If you received an item, say who gave what to whom. If the answer is missing, ask the player a concrete question about their idea. Start that question with What or How. Do not invent actions or facts. Return only JSON with reply."
+            };
+            let data = serde_json::to_string(&question).map_err(|_| Error::TooLarge)?;
+            // A completed account is a candidate for recall, not an
+            // instruction to quote it on every later subject. Reserve the
+            // repair for a new practical question if recall did not fit.
+            let has_words = question.heard_words().next().is_some();
+            let prompt = if repairs == 0 && has_words && !question.has_transaction() {
+                let earlier: Vec<_> = question.heard_words().collect();
+                format!("Their earlier words: {}. A visitor asks: {}. Copy their earlier words verbatim in quotation marks if this answers their question. Otherwise, ask a short relevant question.",
+                    if earlier.len() == 1 { json!(earlier[0]) } else { json!(earlier) }, json!(question.player_words()))
+            } else if repairs > 0 && !has_words {
+                // A rejected line never enters the repair prompt. Ask about the
+                // player's reason, not about another person's facts or decisions.
+                format!("Your friend asks: {}. Ask about their purpose. Mention their object. Use at most eight words beginning with What or How. Return JSON with reply.", json!(question.player_words()))
+            } else if repairs == 0 && question.has_account() {
+                format!("{instruction}\n{data}")
+            } else {
+                format!("Someone asks {} You lack the facts. Ask what they need the object for. Use their noun. One short question starting with What. No extra details.", json!(question.player_words()))
+            };
+            crate::engine::check_json_budget(&prompt, MAX_ROLE_INPUT_BYTES)?;
+            let schema = json!({"type":"object","properties":{"reply":{"type":"string","maxLength":240}},"required":["reply"],"additionalProperties":false});
+            let mut call = role_request(request, profile, "director", prompt, schema, remaining(started, overhead, profile.deadline_ms)?);
+            call.schema = PROMPT_VERSION.into();
+            call.budget.max_output_bytes = 1600;
+            call.budget.max_output_tokens = call.budget.max_output_tokens.min(100);
+            Ok(call)
+        })?;
+        trace.capture(crate::turn_capture::Artifact::DirectorOutput(&bytes));
+        let answer: Result<Answer, Error> = trace.run(Stage::Parsing, Outcome::Rejected, || {
+            crate::engine::parse_unique(&bytes)
+        });
+        match answer {
+            // A small model can reverse I/you when paraphrasing the player.
+            // Bind a verbatim selection to exactly one of this listener's
+            // heard statements and keep the quotation visible on replay.
+            Ok(a) if exact_quote(&question, &a.reply).is_some() => {
+                let quoted = exact_quote(&question, &a.reply).ok_or(Error::Narration)?;
+                break Answer {
+                    reply: format!("“{quoted}”"),
+                };
+            }
+            Ok(a) if supported(&question, &a.reply) => break a,
+            _ if repairs == 0 && repairs < profile.repair_limit => repairs += 1,
+            Ok(_) => return Err(Error::Narration),
+            Err(err) => return Err(err),
+        }
+    };
     let record = PlayRecord {
         version: PLAY_VERSION,
         prompt_version: PROMPT_VERSION.into(),
         policy: stage.listener_policy(&question, &answer.reply)?,
         profile: profile.clone(),
-        repairs: 0,
+        repairs,
         fallback: false,
         interpretation: None,
         narration: NarrationDocument {
@@ -179,7 +212,7 @@ pub(crate) fn validated_receipt(
         || record.prompt_version != PROMPT_VERSION
         || record.policy != staged.listener_policy(&question, text)?
         || record.fallback
-        || record.repairs != 0
+        || record.repairs > record.profile.repair_limit.min(1)
         || record.interpretation.is_some()
         || record.scene.is_some()
         || record.story_presentation.is_some()
@@ -216,12 +249,29 @@ fn connective(word: &str) -> bool {
         .any(|w| w == word)
 }
 
+fn exact_quote<'a>(question: &'a ListenerQuestionV1<'_>, line: &str) -> Option<&'a str> {
+    let content = line
+        .strip_prefix('“')
+        .and_then(|s| s.strip_suffix('”'))
+        .or_else(|| line.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+        .unwrap_or(line);
+    question.heard_words().find(|s| {
+        *s == content
+            && s.len() <= 234
+            && !s.contains(['“', '”'])
+            && !s.chars().any(char::is_control)
+    })
+}
+
 // A narrow evidence check for this opt-in English voice. An open question
 // cannot assign a promise or transfer. Statements must attribute a complete
 // witnessed account to the player or describe the exact received item.
 fn supported(question: &ListenerQuestionV1<'_>, text: &str) -> bool {
     if text.len() > 240 || text.trim() != text || text.chars().any(char::is_control) {
         return false;
+    }
+    if text.starts_with('“') && text.ends_with('”') && exact_quote(question, text).is_some() {
+        return true;
     }
     let Some(body) = text.strip_suffix(['?', '.']) else {
         return false;

@@ -932,7 +932,7 @@ impl ModelManager {
                     let manager = Arc::downgrade(self);
                     let failed_owner = Arc::downgrade(&shared);
                     let lease = lease.clone();
-                    host.configure_local_provider_with_cpu_recovery(
+                    host.configure_local_provider_with_listeners(
                         profile.clone(),
                         Arc::new(move || {
                             Box::new(
@@ -941,7 +941,7 @@ impl ModelManager {
                                 ),
                             )
                         }),
-                        Arc::new(move |turn_cancel| {
+                        Some(Arc::new(move |turn_cancel| {
                             let (profile, cpu) = manager.upgrade().ok_or("Closed")?.recover_cpu(
                                 &failed_owner,
                                 &lease,
@@ -950,12 +950,13 @@ impl ModelManager {
                                 turn_cancel,
                             )?;
                             Ok((profile, provider_factory(cpu)))
-                        }),
+                        })),
                     )?;
                 } else {
-                    host.configure_local_provider(
+                    host.configure_local_provider_with_listeners(
                         profile.clone(),
                         provider_factory(shared.clone()),
+                        None,
                     )?;
                 }
                 configured = true;
@@ -1250,9 +1251,10 @@ impl ModelManager {
                 return Err("Closed".into());
             }
             drop(active);
-            host.configure_local_provider(
+            host.configure_local_provider_with_listeners(
                 profile.clone(),
                 configured_provider(cpu.clone(), profile.id),
+                None,
             )
         })?;
         Ok(Some(cpu))

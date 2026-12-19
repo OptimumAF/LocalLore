@@ -1,4 +1,4 @@
-import { useNamedAudience } from "./useNamedAudience";
+import { privateAddress, useNamedAudience } from "./useNamedAudience";
 import {
     ReaderInventory,
     ReaderRelationships,
@@ -1154,8 +1154,16 @@ function CreatorConversation({
     );
     const writtenDestination = readDestination(draft);
     const deferredHandoff = writtenDestination ? undefined : creatorTravelHandoff(draft, readDestination);
+    const firstPart = clarification?.candidates.find(option =>
+        option.label === "Send the cue first" && draft.trimStart().startsWith(option.text));
+    const remaining = firstPart
+        ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
+        : "";
+    const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
+    const asideLabel = aside?.target ? `To ${aside.target.name} · private`
+        : aside?.problem ? "Private · check the listener" : undefined;
     const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
-        !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
+        !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
         !pending && (!session || waitingForModel));
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
@@ -1271,6 +1279,8 @@ function CreatorConversation({
                 "dialogue:address": owner.id,
                 "dialogue:first-local-reply": value.pending?.expectVoice ? request?.turn : undefined,
                 "dialogue:arrival-draft": value.pending?.arrivalDraft,
+                "dialogue:private-target": request?.intent.kind === "dialogue"
+                    ? request.intent.value.audience[0] : undefined,
                 "dialogue:solo-travel": movement?.op === "move_alone" ? "yes" : undefined,
                 "dialogue:listeners":
                     request?.intent.kind === "group_dialogue"
@@ -1386,6 +1396,9 @@ function CreatorConversation({
                         ({ id, before }) =>
                             id === attempt.basis && before === attempt.revision,
                     );
+                    const privateId = !pendingMove && restored.text["dialogue:private-target"];
+                    const recipient = privateId && restoredCast.find(person => person.id === privateId);
+                    if (privateId && !recipient) throw Error("Stale");
                     const expectVoice = restored.text["dialogue:first-local-reply"] === attempt.basis || decisionReply(exchange);
                     const storedVoice = exchange && parseSavedCreatorTurnVoice(
                         getPlayerPreference(creatorTurnVoiceKey(opened.scope, accepted.playerId, exchange)) ?? null,
@@ -1404,7 +1417,7 @@ function CreatorConversation({
                         }
                         void saveDraft(
                             pendingMove ? { ...loaded, text: loaded.text || restored.text["dialogue:arrival-draft"] || "" }
-                                : { text: "", pending: null },
+                                : { text: restored.text["dialogue:arrival-draft"] ?? "", pending: null },
                             key,
                             accepted.actor,
                             false,
@@ -1418,7 +1431,7 @@ function CreatorConversation({
                         const request = pendingMove
                             ? creatorTravelRequest(opened, destination, restored.text["dialogue:solo-travel"] === "yes")
                             : creatorRequest(
-                                  accepted.actor,
+                                  recipient || accepted.actor,
                                   opened,
                                   resolved?.accepted ?? loaded.text.trim(),
                                   resolved?.label
@@ -1429,7 +1442,7 @@ function CreatorConversation({
                                                 resolved.model_profile,
                                         }
                                       : undefined,
-                                  savedListeners,
+                                  privateId ? [] : savedListeners,
                               );
                         setReaderDraft({
                             ...loaded,
@@ -1441,7 +1454,7 @@ function CreatorConversation({
                                 },
                                 committed: !!exchange,
                                 expectVoice,
-                                arrivalDraft: pendingMove ? restored.text["dialogue:arrival-draft"] : undefined,
+                                arrivalDraft: restored.text["dialogue:arrival-draft"],
                             },
                         });
                     }
@@ -1778,6 +1791,11 @@ function CreatorConversation({
             return;
         }
         if (selectedMove) destination = selectedMove.placeId;
+        if (!destination && aside?.problem) {
+            setError(aside.problem);
+            composer.current?.focus({ preventScroll: true });
+            return;
+        }
         if (aloneHere && !pending && !destination && !deferredHandoff) {
             setError("Nobody is here to hear that. Choose a place to visit or edit your draft.");
             composer.current?.focus({ preventScroll: true });
@@ -1807,6 +1825,8 @@ function CreatorConversation({
             editWordingButton.current?.focus();
             return;
         }
+        const splitting = remaining && selected === firstPart ? firstPart : undefined;
+        const part = splitting?.text ?? draft;
         const sendingDraft: ReaderDraft = asWritten
             ? { text: draft, pending: null }
             : readerDraft;
@@ -1843,9 +1863,9 @@ function CreatorConversation({
             }
             if (!work) {
                 let accepted = sendingDraft.confirmed;
-                let addressed = actor;
-                let audience = listeners;
-                if (!asWritten && !accepted && present.length > 1) {
+                let addressed = aside?.target ?? actor;
+                let audience = aside ? [] : listeners;
+                if (!aside && !asWritten && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
                     const target = named && present.find(person => person.id === named.speaker);
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
@@ -1857,7 +1877,7 @@ function CreatorConversation({
                         }
                     }
                 }
-                if (selected && clarification) {
+                if (selected && clarification && !splitting) {
                     accepted = {
                         original: draft,
                         accepted: selected.text,
@@ -1868,9 +1888,13 @@ function CreatorConversation({
                     const interpretation = await readCreatorInterpretation(
                         addressed,
                         session,
-                        draft,
+                        part,
                         audience,
                     );
+                    if (splitting && interpretation.kind !== "local_model" && interpretation.kind !== "checked") {
+                        setError("The cue is still unclear. Both parts are in your draft.");
+                        return;
+                    }
                     if (interpretation.kind === "clarification") {
                         focusInterpretation.current = true;
                         await saveDraft({
@@ -1886,7 +1910,7 @@ function CreatorConversation({
                     }
                     if (interpretation.kind === "local_model" || interpretation.kind === "checked") {
                         accepted = {
-                            original: draft,
+                            original: part,
                             accepted: interpretation.candidate.text,
                             label: interpretation.candidate.label,
                             model_profile: interpretation.kind === "local_model" ? interpretation.modelProfile : undefined,
@@ -1911,6 +1935,7 @@ function CreatorConversation({
                         audience,
                     ),
                     committed: false,
+                    arrivalDraft: splitting ? remaining : undefined,
                     expectVoice: !!model?.loaded && history?.exchanges.length === 0,
                 };
             }
@@ -2002,7 +2027,7 @@ function CreatorConversation({
                           ) ? sendingDraft.text : "",
                           pending: null,
                       };
-            if (traveling && work.arrivalDraft && nextDraft.text !== work.arrivalDraft)
+            if (work.arrivalDraft && nextDraft.text !== work.arrivalDraft && (traveling || !nextDraft.text))
                 nextDraft.text = [nextDraft.text, work.arrivalDraft].filter(Boolean).join("\n\n");
             void saveDraft(nextDraft, draftKey.current, nextSpeaker, false, traveling ? [] : listeners);
         } catch (failure) {
@@ -2062,7 +2087,9 @@ function CreatorConversation({
             {interpreting && clarification && (
                 <div className="reader-status authored-interpretation">
                     <p id={interpretationPrompt} role="status">
-                        {deferredHandoff
+                        {remaining
+                            ? <>Send the cue to {actor.name} first? Keep “{remaining}” in your draft for the next turn.</>
+                            : deferredHandoff
                             ? `Travel to ${deferredHandoff.destination.place} first and keep the handoff as a draft, or edit who holds the item before you go?`
                             : clarification.candidates.length
                             ? "Which meaning should count for this turn?"
@@ -2517,7 +2544,7 @@ function CreatorConversation({
                                 ? `Message ${actor.name}`
                                 : aloneHere ? "No one here to hear you · Choose a place to visit"
                                 : cast.length > 1
-                                  ? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
+                                  ? asideLabel ?? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
                                   : "Your turn")
                         }
                         status={

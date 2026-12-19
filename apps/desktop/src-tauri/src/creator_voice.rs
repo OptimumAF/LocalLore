@@ -926,6 +926,25 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }
             }
+            if listeners.is_empty() && original.as_ref().is_some_and(|p| !p.earns_ending
+                && !p.practical && !p.runs_trial && p.last_effect.is_none()) {
+                if let Some(text) = division::consider_aside(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Respond privately";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
+            if let Some(split) = division::separate_cue(&scene, &draft) {
+                return if current() { split } else { fallback(Fallback::Stale) };
+            }
             if let Some((text,label)) = division::follow_through(&mut scene, &draft, |r| attempt.generate(r),
                 |text, label, title, source| {
                     let reading = locallore::contracts::DialogueInterpretation {

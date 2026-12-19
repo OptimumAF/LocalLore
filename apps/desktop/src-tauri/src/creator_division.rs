@@ -2351,6 +2351,76 @@ pub(super) fn coordinated_comparison(
     })
 }
 
+/// A private statement is something to react to, not a request for an
+/// account of earlier work. Only a conversational response may be saved.
+pub(super) fn consider_aside(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let words = named_parties::tokens(draft);
+    let words = match words.as_slice() {
+        [first, rest @ ..] if first == "i" => rest,
+        words => words,
+    };
+    let rest = match words {
+        [verb, to, rest @ ..] if verb == "whisper" && to == "to" => rest,
+        [how, verb, rest @ ..] if matches!(how.as_str(), "privately" | "confidentially")
+            && verb == "tell" => rest,
+        _ => return None,
+    };
+    let name = named_parties::tokens(&scene.speaker);
+    let body = match rest {
+        [first, body @ ..] if first == "you" => body,
+        _ => rest.strip_prefix(name.as_slice()).or_else(|| rest.strip_prefix(name.get(..1)?))?,
+    };
+    if body.first()?.as_str() != "that" || body.len() < 3
+        || draft.trim_end_matches(['.', '!']).contains(['?', ';', '.', '!'])
+    {
+        return None;
+    }
+    let subject = body[1..].join(" ");
+    let prompt = format!(
+        "You are {}. {} A friend takes you aside to suggest: {}. Reply privately, in your own voice. Say what you think of this particular idea and why, or ask a specific question about it. No promises or completed actions. One sentence.",
+        scene.speaker, scene.own_persona, json!(subject)
+    );
+    let retry = format!("A friend suggests {}. What do you want to know about this? Ask one short question using a concrete detail of the suggestion.",json!(subject));
+    [prompt, retry].into_iter().find_map(|p| {
+        let line = utter(p, &mut generate)?;
+        if !shares_subject(&subject, &line) || spoken_question::echoes_player(draft, &line)
+            || scene.assigns_self_as_other(&line)
+        {
+            return None;
+        }
+        Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})))
+    })
+}
+
+/// A second declaration can have a different recipient and permissions.
+/// Only offer the split when the first part is independently a complete cue.
+/// The reader resubmits that exact prefix through normal interpretation.
+pub(super) fn separate_cue(scene: &WayfindingScene, draft: &str) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    if role.helper != scene.speaker || draft.contains(['?', '"', '“', '”']) {
+        return None;
+    }
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    let (at, mark) = line.rmatch_indices(['.', '!', ';', '\n']).next()?;
+    let (cue, remaining) = line.split_at(at + mark.len());
+    let cue = cue.trim_end().trim_end_matches(';');
+    if !remaining.trim_start().to_ascii_lowercase().starts_with("i ") {
+        return None;
+    }
+    Engine::joint_work_motion(role, cue)?;
+    Some(CreatorInterpretation::Clarification {
+        candidates: vec![CreatorActionCandidate {
+            label: "Send the cue first".into(),
+            text: cue.into(),
+        }],
+        model_profile: None,
+    })
+}
+
 pub(super) fn unverified_attempt(
     scene: &WayfindingScene,
     draft: &str,

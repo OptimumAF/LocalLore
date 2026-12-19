@@ -374,7 +374,7 @@ function TitleCard({
         metadata.push(editionLabel(title.publication.edition));
         if (title.publication.creator) metadata.push(title.publication.creator);
         if (distinguishEdition && !copyLabel) metadata.push(title.id.slice(-8));
-    } else if (distinguishEdition && !copyLabel) metadata.push(`Edition ${title.id.slice(-8)}`);
+    }
     if (copyLabel) metadata.push(copyLabel);
     return (
         <CatalogCard

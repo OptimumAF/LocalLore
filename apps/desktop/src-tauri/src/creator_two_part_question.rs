@@ -118,24 +118,64 @@ fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
         .next()?
         .trim();
     let lower = question.to_ascii_lowercase();
-    let lead = [
-        "what do you want to ask ",
-        "what would you like to ask ",
-        "what would you ask ",
-        "what will you ask ",
-        "what might you ask ",
-        "which question would you ask ",
-    ]
-    .iter()
-    .find(|lead| lower.starts_with(**lead))?;
-    let (recipient, _) = lower[lead.len()..].split_once(" about ")?;
-    if recipient.is_empty() || recipient.split_whitespace().count() > 6 {
+    let (frame, rest) = lower.split_once(" ask ")?;
+    let (modal, complement) = frame.split_once(" you")?;
+    let (what, auxiliary) = modal.rsplit_once(' ')?;
+    if !matches!(what, "what" | "which question")
+        || !matches!(auxiliary, "do" | "would" | "will" | "might" | "could" | "should")
+        || !matches!(complement.split_whitespace().collect::<Vec<_>>().as_slice(),
+            [] | ["want" | "like" | "hope" | "choose", "to"])
+    {
         return None;
     }
-    let end = lead.len() + recipient.len();
-    let topic = &question[end + 7..];
+    let (recipient, _) = rest.split_once(" about ")?;
+    if recipient.trim().is_empty() || recipient.split_whitespace().count() > 6 {
+        return None;
+    }
+    let start = frame.len() + " ask ".len();
+    let end = start + recipient.len();
+    let topic = question[end + " about ".len()..].trim();
     (!topic.is_empty() && topic.split_whitespace().count() <= 12)
-        .then_some((&question[lead.len()..end], topic))
+        .then_some((&question[start..end], topic))
+}
+
+// The proposed question is a rehearsal, never a delivery. Use the same
+// speaker-visible detail both before Send and when voicing an already
+// committed first exchange. A retry must not append another receipt.
+pub(super) fn rehearse(
+    speaker: &str,
+    place: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (recipient, topic) = question_for_someone(draft)?;
+    let subject = observation_topic(topic);
+    let related = |word: &str| subject.iter().any(|t| stem(t) == stem(word)
+        || stem(t).len() >= 4 && word.starts_with(stem(t)));
+    let evidence = opening_question::opening_sentences(place)
+        .filter(|fact| fact.split_whitespace().count() >= 4)
+        .max_by_key(|fact| observation_topic(fact).iter().filter(|w| related(w)).count())?;
+    let known = observation_topic(evidence);
+    if !known.iter().any(|w| related(w)) { return None; }
+    for prompt in [
+        format!("You are {speaker}. Your own evidence is {}. You want to ask {} about {}. What do YOU want to learn from them about that subject? Write your exact proposed question as if speaking to them directly. Use the subject in the question. Stick to the facts you have.",json!(evidence),json!(recipient),json!(topic)),
+        format!("Here is what you can see: {}. Ask {} a short question about {} using one visible detail. Speak directly to them as you. Let them tell you what it means.",json!(evidence),json!(recipient),json!(topic)),
+    ] {
+        let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:75,
+            schema:Some(json!({"type":"object","properties":{"ask":{"type":"string",
+                "pattern":r"^[A-Z][^.!?\n]{9,112}\?$"}},"required":["ask"],"additionalProperties":false}))}).ok()?;
+        let v: Value = serde_json::from_str(&raw).ok()?;
+        let ask = v["ask"].as_str()?.trim();
+        let words = observation_topic(ask);
+        if ask.chars().count() < 112 && supported_possessions(ask, evidence)
+            && words.iter().any(|w| related(w) || known.contains(w))
+            && !spoken_question::echoes_player(draft, ask)
+            && spoken_question::displayable_speech(ask, "")
+        {
+            return Some(format!("I'd ask {recipient}: {ask}"));
+        }
+    }
+    None
 }
 
 pub(super) fn answer(
@@ -164,6 +204,11 @@ pub(super) fn answer(
     ]
     .iter()
     .any(|q| lower.contains(q));
+    if paired.is_none() && question_for_someone(draft).is_some() {
+        let reply = rehearse(&scene.speaker, scene.current_place.as_deref()?, draft, &mut generate)?;
+        let wire = json!({"act":"respond","original":draft,"line":reply});
+        return Some((format!("Open scene: {wire}"), "Rehearse a question"));
+    }
     let proposed_question = question_for_someone(draft);
     if paired.is_none() && proposed_question.is_none() && !(contextual && perspective) {
         return None;

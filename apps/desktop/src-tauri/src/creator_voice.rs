@@ -428,6 +428,22 @@ pub(crate) async fn creator_turn_voice_for_player(
             }
             return fallback(Fallback::WordingRejected);
         }
+        if let Some(place) = context.first_turn_opening() {
+            if let Some(profile) = attempt.profile() {
+                let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+                if let Some(text) = two_part_question::rehearse(context.speaker(), place, context.player_words(), |r| attempt.generate(r))
+                    .filter(|t| context.ungrounded_prop(t).is_none() && !context.addresses_self(t))
+                {
+                    if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                        return fallback(Fallback::Stale, None);
+                    }
+                    return CreatorVoice::LocalModel {
+                        text, model_profile: profile, presentation: None,
+                        suggested_lead: None, witnessed_event: None,
+                    };
+                }
+            }
+        }
         let gesture = context.witnessed_result()
             .and_then(|r| r.demonstration.as_deref())
             .and_then(|motion| opening_question::witnessed_gesture(motion, context.speaker(), context.player_words()));

@@ -2717,6 +2717,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                                 effect.title.as_str(),
                                 "Account of the view check"
                                     | "Own suggestion recalled"
+                                    | "Player words recalled"
                                     | "Helper’s next choice"
                                     | "Recalls the player’s trial sighting"
                                     | "Recalls the player’s view"

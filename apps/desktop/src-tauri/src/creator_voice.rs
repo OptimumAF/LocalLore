@@ -1092,6 +1092,62 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     };
                 }
             }
+            if let Some((source, quote)) = &scene.player_declaration {
+                if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial) {
+                    let recall = attempt.generate(Generation {
+                        role: Role::Director,
+                        prompt: format!("Question: {}. Does this earlier statement by the same player answer it? {}. Choose yes only if the player gave a choice.", json!(draft), json!(quote)),
+                        schema: Some(json!({"type":"object","additionalProperties":false,
+                            "properties":{"answer":{"enum":["yes","no"]}},"required":["answer"]})),
+                        max_tokens: 14,
+                    }).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                    if recall.is_some_and(|r| r["answer"] == "yes") {
+                        let label = "Recall the player's words";
+                        let wire = json!({"act":"respond","original":draft,
+                            "player_declaration":source,"line":format!("“{quote}”")});
+                        let text = format!("Open scene: {wire}");
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_record(
+                            &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                        ).is_some_and(|r| r.title == "Player words recalled" && r.agreement == Some(*source)) {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                            };
+                        }
+                    }
+                }
+            }
+            // Without a source for this audience, ask for the player's
+            // choice instead of quoting a different person's earlier job.
+            if locallore::engine::Engine::declaration_question(&draft).is_some()
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial)
+            {
+                let reminder = attempt.generate(Generation {
+                    role: Role::Narrator,
+                    prompt: format!("Your friend asks: {} You don't know. Ask your friend what their choice was. Use a brief question.", json!(draft)),
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"reply":{"type":"string","pattern":r"^(Can|Could|Would|Will) you [a-zA-Z, ’'-]{7,96}[?]$"}},
+                        "required":["reply"]})),
+                    max_tokens: 62,
+                }).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                if let Some(line) = reminder.as_ref().and_then(|r| r["reply"].as_str()) {
+                    let label = "Ask about their choice";
+                    let wire = json!({"act":"respond","original":draft,"line":line});
+                    let text = format!("Open scene: {wire}");
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             if let Some((text, source)) = division::question_receipt(&scene, &draft, |r| attempt.generate(r))
                 .or_else(|| division::answer_record(&scene, &draft, |r| attempt.generate(r))
                     .map(|(text, source)| (text, Some(source)))) {

@@ -598,6 +598,9 @@ export function AuthoredResponse({
                 ))}
 
                 {emphasize && quietOutcome}
+                {effects?.gameplay?.some(e => e.title === "Player words recalled") && (
+                    <small>Quoting your earlier words</small>
+                )}
                 {replyFirst && spoken}
                 {deed}
                 {!replyFirst && spoken}

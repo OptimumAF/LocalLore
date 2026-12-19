@@ -900,11 +900,68 @@ pub(in super::super) fn musical_request(
     None
 }
 
+// A proposal can distribute roles without enlisting anybody. Isolate the
+// prospective clauses so a small model needn't infer who "I" refers to
+// from a summary containing several people. Neither role becomes a fact.
+fn proposed_parts(text: &str) -> Option<(&str, &str)> {
+    let mut player = None;
+    let mut others = None;
+    for sentence in text.split(['.', '!', '?', ';', ',', '\n']) {
+        for part in sentence.split(" and ") {
+            let part = part.trim();
+            let low = part.to_lowercase().replace('’', "'");
+            let mut words = low.split_whitespace();
+            let subject = words.next().unwrap_or_default();
+            let modal = matches!(words.next(), Some("can" | "will" | "could" | "might"));
+            if subject == "i'll" || subject == "i" && modal {
+                player = Some(part);
+            } else if modal && matches!(subject, "they" | "she" | "he") {
+                others = Some(part);
+            }
+        }
+    }
+    Some((player?, others?))
+}
+
+fn plan_reply(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (offer, choice) = proposed_parts(draft)?;
+    let reading = generate(Generation {
+        role: Role::Director, max_tokens: 20,
+        prompt: format!("Read the whole message {}. Is the visitor suggesting an arrangement for several people to consider? Use proposal for a shared idea with optional roles. Use other for a deed happening now, promise, request for someone to act now, report of a past event, travel or new objective.", json!(draft)),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"intent":{"enum":["proposal","other"]}},"required":["intent"]})),
+    }).ok()?;
+    if serde_json::from_str::<Value>(&reading).ok()?["intent"] != "proposal" {return None;}
+    let last = scene.shared_previous_reply.as_deref().unwrap_or_default();
+    for prompt in [
+        format!("You are {}. You last said {}. A visitor proposes {}. Their part: {}. The choice for someone else: {}. What could make that work? Offer one vivid practical tip using their materials. Speak to the visitor as you. Nobody has agreed yet. One short sentence.",scene.speaker,json!(last),json!(draft),json!(offer),json!(choice)),
+        format!("A visitor proposes: {}. How could they do this so that {}? Give them one concrete piece of advice about their idea. One sentence addressed to 'you'. Nobody has done anything yet.",json!(offer),json!(choice)),
+    ] {
+        let Some(line) = super::super::free_voice::spoken_reply(&scene.speaker,draft,prompt,generate) else {continue};
+        let reply = named_parties::tokens(&line);
+        if !scene.assigns_self_as_other(&line)
+            && scene.unsupported_object(draft,&line).is_none()
+            && !spoken_question::echoes_player(draft,&line)
+            && named_parties::tokens(offer).iter().any(|word| word.len() >= 4 && reply.contains(word))
+        {
+            return wire(draft,&line);
+        }
+    }
+    None
+}
+
 pub(in super::super) fn answer(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
+    if let Some(line) = plan_reply(scene, draft, &mut generate) {
+        return Some((line, "Improvise together"));
+    }
     if asks_for_feedback(scene, draft) {
         return impression(scene, draft, &mut generate)
             .map(|wire| (wire, "Discuss the performance"));

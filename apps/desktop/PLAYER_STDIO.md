@@ -20,4 +20,6 @@ Studio transfers use the selected session’s `exchange` directory. The allowlis
 
 `dialogue_model_catalog` reads the selected profile's model catalog. Its `manage_files` flag is false in background sessions, which can use `select_dialogue_model` to test and select an already installed model through the same verified native selection path as the desktop. Download, import and removal stay in the desktop app.
 
+`model_status` reports `file_picker_available: false` for background sessions. The generic model-file picker requires a native desktop window; background model loading and status refresh use the already installed files. If package files are missing, use a complete installation and retain the existing player data.
+
 Send `{"id":"stop","cmd":"shutdown","args":{}}` and await its acknowledgement and process exit. EOF from the controlling process also closes the session. The service drains accepted requests, retires its own inference worker and closes its own story sessions.

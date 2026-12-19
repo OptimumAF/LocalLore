@@ -80,6 +80,29 @@ const cases = [
         disabled: [false, false, true],
     },
     {
+        name: "background-missing-model",
+        phase: "failed",
+        resident: false,
+        loaded: false,
+        imported: false,
+        pickerAvailable: false,
+        error: "ModelInvalid",
+        message: "Keep your existing saves and player data.",
+        busy: false,
+        disabled: [true, true],
+    },
+    {
+        name: "background-unloaded-installed-model",
+        phase: "unloaded",
+        resident: false,
+        loaded: false,
+        imported: true,
+        pickerAvailable: false,
+        error: null,
+        busy: false,
+        disabled: [false, true],
+    },
+    {
         name: "pending-unloading",
         phase: "unloading",
         resident: true,
@@ -139,6 +162,9 @@ function status(item) {
         resident: item.resident,
         loaded: item.loaded,
         imported: item.imported ?? true,
+        ...(item.pickerAvailable !== undefined && {
+            file_picker_available: item.pickerAvailable,
+        }),
         error: item.error,
         ...(item.stage && { import_failure_stage: item.stage }),
         ...(item.publicationReason && {
@@ -223,7 +249,9 @@ try {
                 { flag: "wx" },
             );
             const controls = [
-                "Choose GGUF & import local copy",
+                ...(item.pickerAvailable === false
+                    ? []
+                    : ["Choose GGUF & import local copy"]),
                 "Load CPU model",
                 "Unload model & cancel local work",
             ];
@@ -231,6 +259,13 @@ try {
                 controls.map((label) => disabled(html, label)),
                 item.disabled,
             );
+            if (item.pickerAvailable === false) {
+                assert(!text(html).includes("Choose GGUF & import local copy"));
+                assert(!text(html).includes("Import copies approximately"));
+                const before = calls.length;
+                await controller.modelAction("model_import");
+                assert.equal(calls.length, before);
+            }
             const alerts = [
                 ...html.matchAll(/<p\b[^>]*role="alert"[^>]*>([\s\S]*?)<\/p>/g),
             ].map((match) => text(match[1]));

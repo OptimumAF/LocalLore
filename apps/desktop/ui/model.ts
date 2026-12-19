@@ -50,6 +50,7 @@ export interface ModelState {
     phase: string;
     percent: number;
     imported: boolean;
+    file_picker_available?: boolean;
     bundled?: boolean;
     bundled_available?: boolean;
     hardware_acceleration?: HardwareAcceleration;

@@ -243,7 +243,7 @@ impl Session {
                     .await?,
             ),
             "host_call" => host_call_for_player(l, w, p, arg!("input")).await,
-            "model_status" => model_commands::model_status_for_player(l, w, m).await,
+            "model_status" => model_commands::model_status_for_player(l, w, m, false).await,
             "model_load" => model_commands::model_load_for_player(l, w, m).await,
             "model_unload" => model_commands::model_unload_for_player(l, w, m).await,
             "model_cancel" => {

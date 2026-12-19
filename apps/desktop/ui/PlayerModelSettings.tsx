@@ -15,6 +15,7 @@ import {
 import {
     activeModelBackend,
     loadOnLaunch,
+    modelPackageRecovery,
     modelStatus,
 } from "./player-model-status";
 import { importFailureMessage } from "./ModelPanel";
@@ -31,6 +32,12 @@ function modelIssue(model: ModelState | null, visibleError: string | null) {
     if (!model?.error || model.loaded) return;
     if (model.resident)
         return "Unload the model to finish stopping it before loading it again.";
+    if (model.file_picker_available === false) {
+        if (model.error === "WorkerUnavailable")
+            return `The dialogue engine could not start. ${modelPackageRecovery} Check that the Microsoft Visual C++ x64 runtime with OpenMP is installed.`;
+        if (!model.imported) return modelPackageRecovery;
+        return "The model could not start. Check the installed runtime and try loading it again.";
+    }
     const importIssue = importFailureMessage(
         model,
         chooseModelLabel,
@@ -80,6 +87,7 @@ export function PlayerModelSettings({
     }, [c]);
 
     const model = s.model;
+    const pickerUnavailable = model?.file_picker_available === false;
     useEffect(() => {
         if (checking || s.modelBusy || s.disposed) return;
         let active = true;
@@ -150,15 +158,22 @@ export function PlayerModelSettings({
                           modelStatus(model, checking, s.modelBusy)}
                 </span>
             </div>
-            <p>
-                {model?.bundled
-                    ? "The 640 MB Qwen3-0.6B model is included in this installation. Your dialogue stays on this device."
-                    : model?.imported
-                      ? "Your installed model runs on this device. You can change when it starts below."
-                      : "Choose the approved local model to interpret your actions and voice character replies."}
-            </p>
-            {model?.bundled && !model.imported && (
+            {model && (
+                <p>
+                    {model.bundled
+                        ? "The 640 MB Qwen3-0.6B model is included in this installation. Your dialogue stays on this device."
+                        : model.imported
+                          ? "Your installed model runs on this device. You can change when it starts below."
+                          : pickerUnavailable
+                            ? "This session uses installed model files."
+                            : "Choose the approved local model to interpret your actions and voice character replies."}
+                </p>
+            )}
+            {model?.bundled && !model.imported && !pickerUnavailable && (
                 <p role="alert">The included model is incomplete. Verify the installed files in Steam or extract the full standalone ZIP again. You can also choose a local model file.</p>
+            )}
+            {pickerUnavailable && !model?.imported && !issue && (
+                <p role="alert">{modelPackageRecovery}</p>
             )}
             {copying && (
                 <progress
@@ -174,8 +189,10 @@ export function PlayerModelSettings({
             {model?.resident && !s.modelBusy ? (
                 <p>Unloading stops model work and keeps the installed copy.</p>
             ) : (
-                !model?.imported &&
-                !model?.bundled &&
+                model &&
+                !model.imported &&
+                !model.bundled &&
+                !pickerUnavailable &&
                 !s.modelBusy && (
                     <p>
                         Install the approved Qwen3-0.6B Q8_0 GGUF from a local
@@ -213,7 +230,7 @@ export function PlayerModelSettings({
                     >
                         {loadModelLabel}
                     </button>
-                ) : (
+                ) : model && !pickerUnavailable ? (
                     <button
                         type="button"
                         className="shell-primary"
@@ -222,13 +239,20 @@ export function PlayerModelSettings({
                     >
                         {chooseModelLabel}…
                     </button>
-                )}
-                {model?.bundled && model.imported && !model.resident && (
-                    <button type="button" className="shell-secondary" disabled={blocked}
-                        onClick={() => void c.modelAction("model_import")}>
-                        {chooseModelLabel}…
-                    </button>
-                )}
+                ) : null}
+                {!pickerUnavailable &&
+                    model?.bundled &&
+                    model.imported &&
+                    !model.resident && (
+                        <button
+                            type="button"
+                            className="shell-secondary"
+                            disabled={blocked}
+                            onClick={() => void c.modelAction("model_import")}
+                        >
+                            {chooseModelLabel}…
+                        </button>
+                    )}
                 {s.modelBusy && (
                     <button
                         type="button"

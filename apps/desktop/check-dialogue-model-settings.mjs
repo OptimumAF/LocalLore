@@ -493,6 +493,48 @@ try {
         "select_dialogue_model", { modelId: gemma.id },
     ]);
     assert.equal(await bundledCard.getByRole("button", { name: "Use included model" }).isEnabled(), true);
+
+    // The generic file picker capability is independent of the optional catalog.
+    await catalog(null);
+    await publish({
+        file_picker_available: false,
+        bundled: true,
+        imported: false,
+        resident: false,
+        loaded: false,
+        phase: "failed",
+        error: "ModelInvalid",
+        operation_id: 17,
+    });
+    await refresh.click();
+    const recovery = "Keep your existing saves and player data.";
+    await page.getByRole("alert").filter({ hasText: recovery }).waitFor();
+    const chooseFile = page.getByRole("button", { name: "Choose model file…" });
+    const loadModel = page.getByRole("button", { name: "Load model", exact: true });
+    assert.equal(await chooseFile.count(), 0);
+    assert.equal(await loadModel.count(), 0);
+    await gemmaCard.waitFor({ state: "detached" });
+
+    await publish({ imported: true, phase: "unloaded", error: null });
+    await refresh.click();
+    await loadModel.waitFor();
+    assert.equal(await chooseFile.count(), 0);
+    await loadModel.click();
+    await complete({ phase: "loaded", loaded: true, resident: true, operation_id: 18 });
+    await page.getByRole("button", { name: "Unload model", exact: true }).waitFor();
+    assert.deepEqual((await commands()).at(-1), ["model_load", {}]);
+
+    await publish({
+        file_picker_available: true,
+        imported: false,
+        resident: false,
+        loaded: false,
+        phase: "failed",
+        error: "ModelInvalid",
+    });
+    await refresh.click();
+    await chooseFile.waitFor();
+    assert.equal(await chooseFile.isEnabled(), true);
     assert.equal(
         await page.evaluate(() => window.fixture.draft()),
         "Keep this private line.",

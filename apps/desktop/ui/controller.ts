@@ -2095,6 +2095,11 @@ export class Controller {
         await this.modelAction("model_load");
     }
     async modelAction(command: "model_import" | "model_load" | "model_unload") {
+        if (
+            command === "model_import" &&
+            this.state.model?.file_picker_available === false
+        )
+            return;
         await this.runModelOperation(() => this.native(command));
     }
     async setHardwareAcceleration(mode: HardwareAcceleration) {

@@ -74,6 +74,41 @@ struct Reading {
     evidence: usize,
 }
 
+pub(super) fn phrase_question(
+    speaker: &str, draft: &str, evidence: &str, rehearsal: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let (task, label) = if rehearsal {
+        ("Write the single question you might ask a visitor in person. Ask them about their own experience of this detail. Address the listener directly as you. This is a rehearsal.", "Ask what they might say")
+    } else {
+        ("Write one question you might ask the person beside you about what this visible detail means to them. Use the words of the detail. Leave its meaning open.", "Ask what they noticed")
+    };
+    let prompt=format!("You are {}. What you know: {evidence} {task} Write only one natural spoken question. No new claims, names, tools or events. Return JSON text.",speaker);
+    let raw = generate(request(
+        Role::Narrator,
+        prompt,
+        json!({"text":{"type":"string","minLength":8,"maxLength":135}}),
+        &["text"],
+    ))
+    .ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let question = value["text"]
+        .as_str()?
+        .trim()
+        .trim_matches(['“', '”', '"'])
+        .trim();
+    if !question.ends_with('?')
+        || question[..question.len() - 1].contains(['.', '!', '?', ':', ';', '[', ']'])
+        || question.chars().any(char::is_control)
+        || draft
+            .to_lowercase()
+            .contains(&question.to_lowercase().trim_end_matches('?').to_string())
+    {
+        return None;
+    }
+    Some((question.to_owned(), label))
+}
+
 /// Report only a piece of evidence the addressed character can actually see.
 /// Rehearsing a question for another person neither calls them into the room
 /// nor commits the character to telling them anything.
@@ -119,7 +154,7 @@ pub(super) fn answer(
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
         .collect();
-    let asks_for_words = tokens.windows(3).enumerate().any(|(at, words)| {
+    let asks_for_words = two_part_question::question_for_someone(draft).is_some() || tokens.windows(3).enumerate().any(|(at, words)| {
         matches!(
             words[0].as_str(),
             "would" | "could" | "might" | "will" | "can"
@@ -168,40 +203,13 @@ pub(super) fn answer(
         return None;
     }
     let rehearsal = reading.intent == "rehearse";
-    let (task, label) = if rehearsal {
-        ("Write the single question you might ask a visitor in person. Ask them about their own experience of this detail. Address the listener directly as you. This is a rehearsal.", "Ask what they might say")
-    } else {
-        ("Write one question you might ask the person beside you about what this visible detail means to them. Use the words of the detail. Leave its meaning open.", "Ask what they noticed")
-    };
-    let prompt=format!("You are {}. What you know: {evidence} {task} Write only one natural spoken question. No new claims, names, tools or events. Return JSON text.",scene.speaker);
-    let raw = generate(request(
-        Role::Narrator,
-        prompt,
-        json!({"text":{"type":"string","minLength":8,"maxLength":135}}),
-        &["text"],
-    ))
-    .ok()?;
-    let value: Value = serde_json::from_str(&raw).ok()?;
-    let question = value["text"]
-        .as_str()?
-        .trim()
-        .trim_matches(['“', '”', '"'])
-        .trim();
-    if !question.ends_with('?')
-        || question[..question.len() - 1].contains(['.', '!', '?', ':', ';', '[', ']'])
-        || question.chars().any(char::is_control)
-        || draft
-            .to_lowercase()
-            .contains(&question.to_lowercase().trim_end_matches('?').to_string())
-    {
-        return None;
-    }
+    let (question, label) = phrase_question(&scene.speaker, draft, evidence, rehearsal, generate)?;
     // A sourced observation stays verbatim. The model contributes a separate
     // spoken question; asking about an experience is never proof it occurred.
     let spoken = if !rehearsal {
         format!("{evidence} {question}")
     } else {
-        question.into()
+        question
     };
     if spoken.chars().count() > 250 {
         return None;

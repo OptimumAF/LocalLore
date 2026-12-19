@@ -428,7 +428,7 @@ pub(crate) async fn creator_turn_voice_for_player(
             }
             return fallback(Fallback::WordingRejected);
         }
-        if let Some(place) = context.first_turn_opening() {
+        if let Some(place) = context.first_turn_opening().filter(|_| two_part_question::question_for_someone(context.player_words()).is_some()) {
             if let Some(profile) = attempt.profile() {
                 let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
                 if let Some(text) = two_part_question::rehearse(context.speaker(), place, context.player_words(), |r| attempt.generate(r))

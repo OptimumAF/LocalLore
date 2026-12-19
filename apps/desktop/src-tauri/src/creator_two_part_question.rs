@@ -110,7 +110,7 @@ fn supported_possessions(question: &str, evidence: &str) -> bool {
 }
 /// A request to suggest a question is addressed to this speaker. Quoting the
 /// question here does not deliver it to its eventual recipient.
-fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
+pub(super) fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
     let question = draft
         .trim_end()
         .strip_suffix('?')?
@@ -122,9 +122,14 @@ fn question_for_someone(draft: &str) -> Option<(&str, &str)> {
     let (modal, complement) = frame.split_once(" you")?;
     let (what, auxiliary) = modal.rsplit_once(' ')?;
     if !matches!(what, "what" | "which question")
-        || !matches!(auxiliary, "do" | "would" | "will" | "might" | "could" | "should")
-        || !matches!(complement.split_whitespace().collect::<Vec<_>>().as_slice(),
-            [] | ["want" | "like" | "hope" | "choose", "to"])
+        || !matches!(
+            auxiliary,
+            "do" | "would" | "will" | "might" | "could" | "should"
+        )
+        || !matches!(
+            complement.split_whitespace().collect::<Vec<_>>().as_slice(),
+            [] | ["want" | "like" | "hope" | "choose", "to"]
+        )
     {
         return None;
     }
@@ -146,37 +151,46 @@ pub(super) fn rehearse(
     speaker: &str,
     place: &str,
     draft: &str,
-    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    // Do not let the tail of a multi-part turn replace its other acts.
+    if draft
+        .trim()
+        .strip_suffix('?')?
+        .contains(['.', '!', '?', ';', '\n', ','])
+    {
+        return None;
+    }
     let (recipient, topic) = question_for_someone(draft)?;
+    if matches!(recipient.to_ascii_lowercase().as_str(), "me" | "us") {
+        return None;
+    }
     let subject = observation_topic(topic);
-    let related = |word: &str| subject.iter().any(|t| stem(t) == stem(word)
-        || stem(t).len() >= 4 && word.starts_with(stem(t)));
+    let related = |word: &str| {
+        subject
+            .iter()
+            .any(|t| stem(t) == stem(word) || stem(t).len() >= 4 && word.starts_with(stem(t)))
+    };
     let evidence = opening_question::opening_sentences(place)
         .filter(|fact| fact.split_whitespace().count() >= 4)
-        .max_by_key(|fact| observation_topic(fact).iter().filter(|w| related(w)).count())?;
+        .max_by_key(|fact| {
+            observation_topic(fact)
+                .iter()
+                .filter(|w| related(w))
+                .count()
+        })?;
     let known = observation_topic(evidence);
-    if !known.iter().any(|w| related(w)) { return None; }
-    for prompt in [
-        format!("You are {speaker}. What you know: {}. What would you ask {} about {}? Return one direct question for them, phrased as if speaking to them. Ask about something you can see. Let them give it meaning.",json!(evidence),json!(recipient),json!(topic)),
-        format!("Here is what you can see: {}. Ask {} a short question about {} using one visible detail. Speak directly to them as you. Let them tell you what it means.",json!(evidence),json!(recipient),json!(topic)),
-    ] {
-        let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:75,
-            schema:Some(json!({"type":"object","properties":{"question":{"type":"string",
-                "pattern":r"^[A-Z][^.!?\n]{9,112}\?$"}},"required":["question"],"additionalProperties":false}))}).ok()?;
-        let Ok(v) = serde_json::from_str::<Value>(&raw) else {continue};
-        let Some(ask) = v["question"].as_str().map(str::trim) else {continue};
-        if !ask.ends_with('?') || ask[..ask.len()-1].contains(['.','?','!','\n']) { continue; }
-        let words = observation_topic(ask);
-        if ask.chars().count() < 112 && supported_possessions(ask, evidence)
-            && words.iter().any(|w| related(w) || known.contains(w))
-            && !spoken_question::echoes_player(draft, ask)
-            && spoken_question::displayable_speech(ask, "")
-        {
-            return Some(format!("I'd ask {recipient}: {ask}"));
-        }
+    if !known.iter().any(|w| related(w)) {
+        return None;
     }
-    None
+    let (ask, _) = spoken_question::phrase_question(speaker, draft, evidence, true, generate)?;
+    let words = observation_topic(&ask);
+    (ask.chars().count() <= 135
+        && supported_possessions(&ask, evidence)
+        && words.iter().any(|w| related(w) || known.contains(w))
+        && !spoken_question::echoes_player(draft, &ask)
+        && spoken_question::displayable_speech(&ask, ""))
+    .then(|| format!("I'd ask {recipient}: {ask}"))
 }
 
 pub(super) fn answer(
@@ -205,8 +219,12 @@ pub(super) fn answer(
     ]
     .iter()
     .any(|q| lower.contains(q));
-    if paired.is_none() && question_for_someone(draft).is_some() {
-        let reply = rehearse(&scene.speaker, scene.current_place.as_deref()?, draft, &mut generate)?;
+    if let Some(reply) = rehearse(
+        &scene.speaker,
+        scene.current_place.as_deref()?,
+        draft,
+        &mut generate,
+    ) {
         let wire = json!({"act":"respond","original":draft,"line":reply});
         return Some((format!("Open scene: {wire}"), "Rehearse a question"));
     }

@@ -1406,7 +1406,11 @@ pub(super) fn propose(
         let request = if pass == 0 {
             prompt.clone()
         } else if let Some(action) = &movement {
-            format!("I saw you {action}. Mention what caught your eye about that movement. One short sentence. Address them as you.")
+            if action.contains(" for ") {
+                format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")
+            } else {
+                format!("I saw you {action}. What detail stands out? Answer in one short phrase.")
+            }
         } else {
             let prior = acknowledgment.as_ref().map_or_else(String::new, |line| {
                 format!(" Earlier shared exchange: {}.{recall}", json!(line))
@@ -1428,6 +1432,8 @@ pub(super) fn propose(
             if movement.is_some() {
                 let answer = spoken.to_lowercase();
                 if !terms.iter().any(|word| answer.contains(word.trim_end_matches('s')))
+                    || !answer.ends_with(['.', '!', '?'])
+                    || answer.ends_with(",.")
                     || answer.contains("you felt")
                     || answer.starts_with("i ") && draft.split_whitespace().nth(1).is_some_and(|verb|
                         answer[2..].starts_with(&verb.to_lowercase()))

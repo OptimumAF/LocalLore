@@ -269,8 +269,8 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let request = Generation {
                     role: Role::Narrator, max_tokens: 75,
                     schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":145}},"required":["text"],"additionalProperties":false})),
-                    prompt: format!("Speak as {}. {} The visitor asks {} about the gesture. You missed it. {} saw it and told you about it. Answer the visitor directly in one short line. Say you didn't see it and credit {} by name. No embellishments. Return text.",
-                        context.speaker(), context.speaking_style(), json!(context.player_words()), observer, observer),
+                    prompt: format!("Reply to {} in your own words. Your firsthand perspective: I missed the gesture. I heard about it from {}. In one short line say I and name the source. No new facts.",
+                        json!(context.player_words()), observer),
                 };
                 let raw = match attempt.generate(request) {
                     Ok(raw) => raw, Err(reason) => return fallback(reason),
@@ -279,13 +279,19 @@ pub(crate) async fn creator_turn_voice_for_player(
                     return fallback(Fallback::Stale);
                 }
                 let Some(text) = spoken_question::spoken_reply(&raw, context.player_words(), context.speaker())
-                    .filter(|line| {
-                        let plain = line.to_lowercase().replace('’', "'");
-                        line.contains(observer.split_whitespace().next().unwrap_or(observer))
-                            && ["didn't see", "did not see", "missed", "didn't witness", "wasn't there", "only heard"]
-                                .iter().any(|term| plain.contains(term))
-                            && !["i saw", "i witnessed", "we saw", "i told", "you told"].iter().any(|term| plain.contains(term))
-                            && context.ungrounded_prop(line).is_none()
+                    .and_then(|line| {
+                        // Stop at the attribution. A model may keep going and
+                        // assign a motive to a movement the listener missed.
+                        let first = observer.split_whitespace().next()?;
+                        let end = line.find(first)?;
+                        let last = line[end..].find(['.', '!', '?'])?;
+                        let reply = &line[..=end+last];
+                        let plain = reply.to_lowercase().replace('’', "'");
+                        let missed = ["i didn't see", "i did not see", "i missed", "i didn't witness", "i wasn't there", "i only heard"]
+                            .iter().any(|term| plain.contains(term));
+                        (missed && (plain.contains("heard") || plain.contains("told me"))
+                            && !["i saw", "i witnessed", "we saw", "i told", "you told", "?", "you didn't"].iter().any(|term| plain.contains(term))
+                            && context.ungrounded_prop(reply).is_none()).then(|| reply.to_owned())
                     }) else { return fallback(Fallback::WordingRejected); };
                 return CreatorVoice::LocalModel {text,model_profile:profile,
                     presentation:None,suggested_lead:None,witnessed_event:Some(*source)};

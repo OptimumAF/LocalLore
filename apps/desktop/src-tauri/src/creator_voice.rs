@@ -381,9 +381,11 @@ pub(crate) async fn creator_turn_voice_for_player(
             // Only a firsthand account with an unresolved interpretation
             // is replaceable. Preserve attributed and negotiated accounts.
             if let Some(motion) = context.firsthand_motion.as_deref() {
-                if let Some(text) = free_voice::gesture(context.speaker(), &context.speaking_style(),
-                    context.player_words(), motion, true, &mut |r|attempt.generate(r))
-                    .filter(|t|t.split_once(". ").is_some_and(|(_,ask)|context.ungrounded_prop(ask).is_none() && !context.addresses_self(ask)))
+                if let Some(text) = free_voice::firsthand(context.speaker(), context.player_words(),
+                    motion, &mut |r|attempt.generate(r))
+                    .or_else(||free_voice::gesture(context.speaker(), &context.speaking_style(),
+                        context.player_words(), motion, true, &mut |r|attempt.generate(r))
+                        .filter(|t|t.split_once(". ").is_some_and(|(_,ask)|context.ungrounded_prop(ask).is_none() && !context.addresses_self(ask))))
                 {
                     if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
                         return fallback(Fallback::Stale);

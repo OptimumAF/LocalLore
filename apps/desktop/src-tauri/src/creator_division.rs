@@ -1014,35 +1014,6 @@ pub(super) fn answer_record(
             return Some((format!("Open scene: {wire}"),role.source));
         }
     }
-    // A third party may have heard a two-person bargain even if nobody
-    // was to receive a message. Attribute the actual answer only. The
-    // caller revalidates both audience and exact work source on the host.
-    if role.speaker != scene.speaker && role.speaker == role.helper
-        && matches!(role.step.as_str(), "accept" | "decline" | "counter")
-        && !role.answer.is_empty() && !body.contains(['?', '.', '!', ';', '"', '“'])
-    {
-        let terms = named_parties::tokens(body);
-        let subject = named_parties::tokens(&role.speaker);
-        let first = subject.first()?;
-        let named = terms.contains(first) && scene.present_helpers.iter()
-            .chain(scene.exits.iter().flat_map(|(_, people)| people))
-            .filter(|person| *person != &role.speaker)
-            .all(|person| named_parties::tokens(person).first() != Some(first));
-        if named && terms.iter().any(|s| matches!(s.as_str(), "did" | "was" | "has" | "agreed" | "promised"))
-            && !terms.iter().any(|s| matches!(s.as_str(), "if" | "would" | "why" | "instead"))
-        {
-            let intent = ask_model(
-                format!("Classify the question {}. {} answered an offer of work. Terms = asks what they agreed, offered or refused. Outcome = asks what they actually did. Other = asks about something else. Quoting an agreement cannot establish an outcome.", json!(draft),role.speaker),
-                "intent", &["terms","outcome","other"], 16, &mut generate,
-            );
-            if intent.as_deref() == Some("terms") {
-                let quote = format!("{} said, “{}”",role.speaker,role.answer);
-                let wire = json!({"act":"respond","original":draft,"basis":draft,"line":quote,
-                    "division":{"step":"recall","source":role.source}});
-                return Some((format!("Open scene: {wire}"), role.source));
-            }
-        }
-    }
     let recipient = role.recipient.as_deref()?;
     if role.answer.is_empty() || body.contains(['?', '!', '.', ';', '\n', '"', '“']) {
         return None;
@@ -3229,6 +3200,20 @@ fn interpret_plan(
         };
         let Some(line) = line else {
             continue;
+        };
+        // A literal quotation may have a straight single quote on each
+        // side. Only normalize the wrapper around a byte-exact witnessed
+        // statement. Pass the attribution and the full answer through the
+        // existing host checks; never rewrite contractions within them.
+        let line = if let Some(role) = record.filter(|r| next == "recall" && !r.answer.is_empty()) {
+            let quoted = format!("'{}'", role.answer);
+            if let Some(intro) = line.strip_suffix(&quoted) {
+                format!("{intro}“{}”", role.answer)
+            } else {
+                line
+            }
+        } else {
+            line
         };
         if next == "perform" {
             let role = checked_execution?;

@@ -936,14 +936,25 @@ fn plan_reply(
             "properties":{"intent":{"enum":["proposal","other"]}},"required":["intent"]})),
     }).ok()?;
     if serde_json::from_str::<Value>(&reading).ok()?["intent"] != "proposal" {return None;}
-    let last = scene.shared_previous_reply.as_deref().unwrap_or_default();
+    // Separate perspective from direct quotation. Giving the visitor's
+    // "I'll ..." to the actor verbatim invites a first-person role swap.
+    let mut parts = offer.split_whitespace();
+    if parts.next()?.eq_ignore_ascii_case("i") {parts.next()?;}
+    let act = parts.map(|word| match word.to_ascii_lowercase().as_str(){
+        "my"=>"their", "me"=>"them", "myself"=>"themselves", _=>word
+    }).collect::<Vec<_>>().join(" ");
+    if act.is_empty() {return None}
     for prompt in [
-        format!("You are {}. You last said {}. A visitor proposes {}. Their part: {}. The choice for someone else: {}. What could make that work? Offer one vivid practical tip using their materials. Speak to the visitor as you. Nobody has agreed yet. One short sentence.",scene.speaker,json!(last),json!(draft),json!(offer),json!(choice)),
-        format!("A visitor proposes: {}. How could they do this so that {}? Give them one concrete piece of advice about their idea. One sentence addressed to 'you'. Nobody has done anything yet.",json!(offer),json!(choice)),
+        format!("A visitor wants to {act}. Someone else gets a choice: {}. Give the visitor a short practical tip on their part of this scene. Address the visitor as you. One sentence.",json!(choice)),
+        format!("How could someone {act}? Give one small practical tip about the movement. Address them directly in one sentence."),
     ] {
         let Some(line) = super::super::free_voice::spoken_reply(&scene.speaker,draft,prompt,generate) else {continue};
         let reply = named_parties::tokens(&line);
-        if !scene.assigns_self_as_other(&line)
+        let choice_words = named_parties::tokens(choice);
+        let other_act = choice_words.get(2);
+        if !reply.iter().any(|word| matches!(word.as_str(), "i" | "my" | "we" | "our"))
+            && !other_act.is_some_and(|act| reply.contains(act) && !reply.contains(&choice_words[0]))
+            && !scene.assigns_self_as_other(&line)
             && scene.unsupported_object(draft,&line).is_none()
             && !spoken_question::echoes_player(draft,&line)
             && named_parties::tokens(offer).iter().any(|word| word.len() >= 4 && reply.contains(word))

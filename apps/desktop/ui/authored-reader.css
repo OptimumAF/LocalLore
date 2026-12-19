@@ -665,6 +665,10 @@
         display: none;
     }
 
+    .reader-shell .authored-cast-links {
+        font-size: 0.85em;
+    }
+
     .reader-shell .creator-conversation-audience summary {
         padding-block: 0.35rem;
     }
@@ -680,7 +684,7 @@
 
     .reader-shell .authored-header-actions {
         flex-flow: row wrap;
-        font-size: 0.85rem;
+        font-size: 0.85em;
     }
 }
 

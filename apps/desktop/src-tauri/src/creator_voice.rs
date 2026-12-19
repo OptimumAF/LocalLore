@@ -1702,7 +1702,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // interpretation can turn a promise into an invitation or a goal.
             let explicit_wait = open_scene::ends_with_elapsed_interval(&draft);
             if raw_summary.as_ref().is_some_and(|(effect,checked)| {
-                *checked && effect.title != "Follow-up still open"
+                (effect.trust.is_some() || *checked && effect.title != "Follow-up still open")
                     && !(explicit_wait && effect.title == "Action witnessed")
             }) {
                 return fallback(Fallback::Grounded);

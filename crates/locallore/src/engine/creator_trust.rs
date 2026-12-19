@@ -766,6 +766,14 @@ impl Context<'_> {
         if input.contains(['\n', ';', '"', '“', '”']) {
             return None;
         }
+        if recipe.plain_confidences() {
+            if text.trim_end().ends_with('?') {
+                return None;
+            }
+            let normalized = personal_review::confidence_reading(state, &self.engine.seed.player, &input);
+            self.confidence(state, who, normalized.as_deref().unwrap_or(&input), source, &mut turn)?;
+            return Some(turn);
+        }
         let origin = self.origin()?;
         if recipe.job_credit()
             && !text.trim_end().ends_with('?')

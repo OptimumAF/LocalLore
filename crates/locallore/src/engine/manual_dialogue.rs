@@ -504,7 +504,14 @@ impl CreatorRecipe {
     // Only titles with an advancement course need the new interpretation.
     // Each recipe block reserves the same eleven equipment/assignment variants.
     pub(super) fn course_closure(self) -> bool {
-        matches!(self, Self::ScopedTrial(627..) | Self::CompoundPlacement(176..))
+        matches!(self, Self::ScopedTrial(627..=637 | 649..) | Self::CompoundPlacement(176..=186 | 198..))
+    }
+
+    // A spoken confidence does not require a title to have physical tools.
+    // Only plain titles use these variants. Keep historical unrecorded
+    // promises inert, including on a branch containing both generations.
+    pub(super) fn plain_confidences(self) -> bool {
+        matches!(self, Self::ScopedTrial(639 | 650) | Self::CompoundPlacement(188 | 199))
     }
 
     pub(super) fn for_seed(seed: &Seed) -> Self {
@@ -525,14 +532,14 @@ impl CreatorRecipe {
             return match rules.filter(|r| r.follow_on.is_some()) {
                 Some(r) => Self::CompoundPlacement(base + 2 + r.later_assignments.len() as u8),
                 None if has_objects => Self::CompoundPlacement(base),
-                None => Self::CompoundPlacement(base + 1),
+                None => Self::CompoundPlacement(if course { 199 } else { 188 }),
             };
         }
         let base = if course { 627 } else { 616 };
         match rules.filter(|r| r.follow_on.is_some()) {
             Some(rules) => Self::ScopedTrial(base + 2 + rules.later_assignments.len() as u16),
             None if has_objects => Self::ScopedTrial(base),
-            None => Self::ScopedTrial(base + 1),
+            None => Self::ScopedTrial(if course { 650 } else { 639 }),
         }
     }
     pub(super) fn recorded_versions(input_kind: bool, version: Option<u64>) -> &'static [Self] {
@@ -580,6 +587,10 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
+            (true, Some(1449)) => &[Self::ScopedTrial(639)],
+            (true, Some(1460)) => &[Self::ScopedTrial(650)],
+            (true, Some(2188)) => &[Self::CompoundPlacement(188)],
+            (true, Some(2199)) => &[Self::CompoundPlacement(199)],
             (true, Some(version @ 700..=1447)) => {
                 const KINDS: [CreatorRecipe; 748] = {
                     let mut entries = [CreatorRecipe::WitnessedDuty(0); 748];
@@ -3878,7 +3889,7 @@ impl Engine {
                             CreatorGameplayKind::GoalStarted | CreatorGameplayKind::GoalAbandoned
                         )
                     });
-                let relationship = recipe.trust_history()
+                let relationship = (recipe.trust_history() || recipe.plain_confidences())
                     && turn.effects.iter().any(|effect| effect.trust.is_some());
                 let shared_position = local_position
                     && turn.effects.iter().any(|effect| {

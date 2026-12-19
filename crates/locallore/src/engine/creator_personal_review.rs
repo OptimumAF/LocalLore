@@ -148,7 +148,7 @@ fn personal_subject<'a>(
 // Resolve only an explicit commitment, refusal or disclosure. The player's
 // original sentence remains in the receipt. Questions and conditional offers
 // are still ordinary speech and never open or break an agreement here.
-fn confidence_reading(state: &CreatorState, player: &str, line: &str) -> Option<String> {
+pub(super) fn confidence_reading(state: &CreatorState, player: &str, line: &str) -> Option<String> {
     if line.contains(['?', ';', '\n', '.'])
         || [" if ", " unless ", " or ", " but ", " and "]
             .iter()

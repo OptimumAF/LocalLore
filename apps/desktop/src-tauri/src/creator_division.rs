@@ -2476,8 +2476,7 @@ fn consider_volunteer(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
     preview: &mut impl FnMut(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let task = draft.split_whitespace().skip(3).collect::<Vec<_>>().join(" ");
-    let task = task.trim_end_matches(['.', '!']);
+    let task = wayfinding::volunteer_task(draft)?;
     let place = scene.current_place.as_deref().unwrap_or(&scene.here);
     let outlook = &scene.disposition;
     let ask = format!("Your colleague volunteers to {}. Scene: {place}. {outlook}. Speak to your colleague. What could they try or watch out for? Name the object and address them as you.", json!(task));
@@ -2765,15 +2764,12 @@ fn interpret_plan(
                 .as_deref()
                 .is_some_and(|line| Engine::accepts_mutual_work_condition(draft, line))
     });
-    // A single volunteered infinitive has a named performer. Do not
-    // turn it into an invitation just because the arrangement needs consent.
     if matches!(checked, None | Some("Work still open"))
-        && checked_execution.is_none() && !hazard && !quoted_cue && !draft.contains(['?', ';', '\n'])
-        && !draft.trim_end_matches(['.', '!']).contains(['.', '!'])
-        && matches!(tokens.as_slice(), ["i", "offer" | "volunteer", "to", _, ..])
-        && !tokens.iter().any(|word| matches!(*word, "you" | "we" | "us"))
+        && checked_execution.is_none() && !hazard && !quoted_cue
     {
-        return consider_volunteer(scene, draft, profile, &mut generate, &mut preview);
+        if let Some(turn) = consider_volunteer(scene, draft, profile, &mut generate, &mut preview) {
+            return Some(turn);
+        }
     }
     let sequential = sequential_roles(plan).is_some() || action_and_request(plan).is_some();
     let proposal =

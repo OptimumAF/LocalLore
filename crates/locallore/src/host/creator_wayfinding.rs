@@ -1039,7 +1039,9 @@ impl Host {
                 })
             }),
             previous_consultation: engine.receipts().last().is_some_and(|r| {
-                matches!(&r.request().intent,
+                r.events().iter().any(|event| shared(event)
+                    && matches!(event.outcome(), Effect::Said(line) if line.speaker == speaker))
+                    && matches!(&r.request().intent,
                     Intent::Dialogue { interpretation: Some(i), .. }
                     | Intent::GroupDialogue { interpretation: Some(i), .. }
                         if i.label == "Discuss possible terms")

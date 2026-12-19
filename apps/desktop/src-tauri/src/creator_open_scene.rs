@@ -1136,7 +1136,7 @@ pub(super) fn discuss_terms(
         }).ok()?;
         if let Some(line) = spoken_line(&raw, draft, scene)
             .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!'])
-                && !scene.shared_previous_reply.as_ref().is_some_and(|p| p.contains(s)))
+                && !scene.shared_previous_reply.as_ref().is_some_and(|p| spoken_question::echoes_player(p, s)))
         {
             return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
         }

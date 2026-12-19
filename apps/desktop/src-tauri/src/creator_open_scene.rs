@@ -69,6 +69,10 @@ impl SceneReading {
             && placed_before_goal(draft).is_some()
     }
 
+    pub fn is_demonstration(&self) -> bool {
+        self.performed && self.act == Act::Observe && !self.has_purpose
+    }
+
     pub fn answers_question(&self) -> bool {
         self.answers_question && self.candidate.is_some() && self.act == Act::Respond
     }
@@ -1394,6 +1398,7 @@ pub(super) fn propose(
     };
     let stated = WayfindingScene::stated_outcome(draft);
     let proposed_aim = quotes_from(draft, &proposed.purpose, 160);
+    let demonstration_in_reply = demonstration.is_some();
     let movement = (act == Act::Observe && explicit.is_none() && stated.is_none()
         && !performs_display && !scene.agreed_player_attempt
         && (proposed_aim.is_empty() || {
@@ -1401,7 +1406,10 @@ pub(super) fn propose(
             // as the purpose. Ask the director about the complete turn.
             let clause = action_clause(draft);
             let aim = proposed_aim.trim_end_matches(['.', '!']);
-            aim == draft.trim().trim_end_matches(['.', '!']) || aim == clause
+            // The director can mistake the second movement of a compound
+            // demonstration for a separate objective.
+            let second = clause.split_once(" and ").is_some_and(|(_, tail)| tail.trim() == aim);
+            second || aim == draft.trim().trim_end_matches(['.', '!']) || aim == clause
                 || clause.split_once(char::is_whitespace).is_some_and(|(actor, rest)|
                     actor.eq_ignore_ascii_case("i") && rest.trim() == aim)
         }))
@@ -1549,7 +1557,7 @@ pub(super) fn propose(
                 .unwrap_or_default();
             format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if let Some(action) = &movement {
-            if !detail.is_empty() {
+            if !detail.is_empty() || demonstration_in_reply {
                 format!("React to what you see in front of you: I see you {action}. Give your reaction about that visible detail in one sentence.")
             } else if action.contains(" for ") {
                 format!("I saw you {action}. What stands out about that movement? Say it in one short sentence.")
@@ -1577,7 +1585,9 @@ pub(super) fn propose(
             if movement.is_some() {
                 let answer = spoken.to_lowercase();
                 if !movement.as_deref().is_some_and(|action| action.split_whitespace().any(|word|
-                        word.len() > 3 && word != "your" && answer.contains(word.to_lowercase().trim_end_matches('s'))))
+                        word.len() > 3 && word != "your"
+                            && answer.split(|c: char| !c.is_alphanumeric()).any(|token|
+                                token.trim_end_matches('s') == word.to_lowercase().trim_end_matches('s'))))
                     || !answer.ends_with(['.', '!', '?'])
                     || answer.ends_with(",.")
                     || answer.contains("you felt")
@@ -1609,7 +1619,8 @@ pub(super) fn propose(
                         .into();
                 continue;
             }
-            if let Some(object) = scene.unsupported_object(draft, &spoken) {
+            let context = answer.map(|asked| format!("{asked} {draft}"));
+            if let Some(object) = scene.unsupported_object(context.as_deref().unwrap_or(draft), &spoken) {
                 correction = format!("No shared evidence establishes {object:?}. Use only these shared facts: {}. If a prop is missing ask whether it is available.", json!(scene.evidence));
                 continue;
             }

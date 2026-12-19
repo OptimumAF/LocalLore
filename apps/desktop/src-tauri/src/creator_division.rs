@@ -601,10 +601,15 @@ pub(super) fn follow_through(
             return None;
         }
         if relation.as_deref() == Some("options") {
-            for instruction in ["Pick one option and say why.", "Name the option you like best in your own words."] {
-                let prompt = format!("You are {} at {}. Your concerns: {}. You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. {instruction} You can disagree. No promises, past actions or stage directions.", scene.speaker, scene.here, scene.own_persona, json!(role.answer), json!(draft));
+            // Lead with the new question. Repeating it as the last cue
+            // often produces an echo that sounds like a second invitation.
+            let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
+            for prompt in [
+                format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
+                format!("{context} You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. Pick one option and say why. You can disagree. No promises, past actions or stage directions.", json!(role.answer), json!(draft)),
+            ] {
                 let Some(line) = utter(prompt, &mut generate) else { continue; };
-                if !shares_subject(&line, draft) || scene.assigns_self_as_other(&line)
+                if line.contains('?') || !shares_subject(&line, draft) || scene.assigns_self_as_other(&line)
                     || !Engine::nonbinding_answer(&line, &role.answer)
                 {
                     continue;

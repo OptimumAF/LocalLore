@@ -518,6 +518,11 @@ pub fn capture_edition(
             // accepted starting definition and its public presentation.
             w.check()?;
             let incompatible = "IncompatibleEdition";
+            if !crate::portable_title::permits_edition_copy(&prefs, story)
+                || !crate::portable_title::permits_edition_copy(&prefs, target)
+            {
+                return Err(incompatible.into());
+            }
             let installed = store.stories().map_err(error)?.into_iter()
                 .find(|t| t.scope.story == target && target.starts_with("original-")
                     && target != story && &t.title == name)
@@ -542,6 +547,14 @@ pub fn capture_edition(
     let captured = captured
         .with_reader_presentation(&prefs, title, &|| w.cancelled())
         .map_err(error)?;
+    if edition_story.is_some() {
+        // A title extension can change the seed between reads without
+        // advancing this branch. Check the actual bytes before offering Save.
+        let accepted = validate_archive(captured.bytes(), &|| w.cancelled()).map_err(error)?;
+        let (file, seed) = accepted.reader_title().ok_or("IncompatibleEdition")?;
+        crate::portable_title::validate_archived_title(file, seed, &accepted.preview().title)
+            .map_err(|_| "IncompatibleEdition")?;
+    }
     if captured.preview().branch_heads.get(branch) != Some(&expected) {
         return Err("Stale".into());
     }

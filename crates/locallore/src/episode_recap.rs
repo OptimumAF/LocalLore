@@ -1664,6 +1664,8 @@ pub fn project_with_suggestion(
                             | "Unsigned delivery awaits recipient"
                             | "Unsigned account delivered"
                             | "Shared their own preference"
+                            | "In their own words"
+                            | "Answered a witnessed choice"
                             | "Source of the personal choice"
                             | "Kept the preference private"
                             | "View check discussed"
@@ -1691,6 +1693,17 @@ pub fn project_with_suggestion(
             if let (Some(report), Some(answer), Some(person)) =
                 (report, answer, state.actors.get(speaker))
             {
+                // Use the witnessed reply itself. The gameplay summary can
+                // already contain the speaker's name, and a settled preference
+                // is not another task. Preserve any separate open obligation.
+                if matches!(report.title.as_str(), "In their own words" | "Answered a witnessed choice")
+                    && observed.contains(&report.source)
+                    && lead.as_ref().is_some_and(|(source, _)| *source == report.source)
+                    && answer.source == engine.revision()
+                {
+                    lead = Some((report.source, answer.text.clone()));
+                    lead_speaker = Some(person.name.clone());
+                }
                 let attribution = format!("You told me, “{}.”", report.detail);
                 let summary = match report.title.as_str() {
                     "Heard the player's account" => Some(format!("You told {}: “{}.”", person.name, report.detail)),

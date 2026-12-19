@@ -238,6 +238,32 @@ class BranchDeletionShellTest {
         assertEquals(1, deletes.requests.size); assertEquals(0, stories.mutations)
         model.recover(); advanceUntilIdle()
         assertFalse(model.state.value.recoveryRequired); assertEquals("main", model.state.value.selectedStory?.branch)
+
+        // A confirmed removal cannot retain the deleted timeline as the last confirmed view.
+        val source = Stories().apply { failReconcile = true }
+        val deletion = Deletes(source)
+        val confirmed = model(source, deletion)
+        advanceUntilIdle(); confirmed.openBranchDeletion(); advanceUntilIdle()
+        val controller = checkNotNull(confirmed.branchDeletionController)
+        controller.confirm(checkNotNull(controller.state.value.prepared)); advanceUntilIdle()
+        controller.dismiss(); advanceUntilIdle()
+        val failed = confirmed.state.value
+        assertTrue(failed.recoveryRequired)
+        assertNull(failed.selectedStory)
+        assertTrue(failed.messages.isEmpty() && failed.timelines.isEmpty())
+        assertEquals(0, failed.uncommittedDrafts)
+        val draft = PlayDraft(PlayDraftScope("synthetic-story", "parent"), PlayInput(PlayInputKind.DIALOGUE, "discard"))
+        assertNull(savePlayDraft(draft.resolve(null, failed.awaitingDraftScope)))
+        assertTrue(failed.notice.orEmpty().contains("Deletion completed"))
+        assertFalse(failed.notice.orEmpty().contains("retained"))
+        source.failReconcile = false
+        confirmed.recover(); advanceUntilIdle()
+        assertEquals(listOf("main", "child"), confirmed.state.value.timelines.map { it.branch })
+        assertEquals("parent", confirmed.state.value.timelines.last().parentBranch)
+        assertFalse(confirmed.state.value.deletionRefreshPending)
+        assertEquals(2, source.reconciles)
+        assertEquals(listOf(23L), deletion.commits)
+        assertEquals(0, source.mutations)
     }
 
     @Test fun disposalDuringNoncooperativePreviewClosesAndCannotReconcileOrReopen() = runTest(dispatcher) {

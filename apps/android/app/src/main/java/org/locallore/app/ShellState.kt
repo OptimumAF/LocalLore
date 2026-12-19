@@ -53,7 +53,12 @@ data class ShellState(
     /** Process-local response identity for UI cancellation; never serialized or gameplay authority. */
     internal val responseOwner: Any? = null,
     val localRestartRequired: Boolean = false,
-)
+    /** Deletion was acknowledged. No cached selection is safe until the next Library read. */
+    internal val deletionRefreshPending: Boolean = false,
+) {
+    internal val awaitingDraftScope: Boolean
+        get() = persistent && selectedStory == null && !deletionRefreshPending && (busy || recoveryRequired)
+}
 
 sealed interface DemoResult {
     data class Prepared(val session: Long, val operation: Long) : DemoResult

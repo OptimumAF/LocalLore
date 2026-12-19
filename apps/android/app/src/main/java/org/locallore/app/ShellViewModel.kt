@@ -231,13 +231,12 @@ class ShellViewModel internal constructor(
     }
     private fun branchDeletionClosed(deleted: BranchDeleted?, uncertain: Boolean) {
         if (disposed) return
-        publish(mutable.value.copy(deletionActive = false))
         val notice = when {
             uncertain -> "Deletion could not be confirmed and may already have completed. Saved timelines refreshed from local storage."
             deleted != null -> "Timeline removed. Showing the retained saved history."
             else -> "Saved timelines refreshed from local storage."
         }
-        savedOperation(notice) { gateway.reconcileSaved() }
+        refreshAfterDeletion(deleted != null, notice)
     }
 
     fun openDeletion(rendered: ShellState = mutable.value) {
@@ -255,10 +254,21 @@ class ShellViewModel internal constructor(
     }
     private fun deletionClosed(deleted: StoryDeleted?) {
         if (disposed) return
-        publish(mutable.value.copy(deletionActive = false))
-        savedOperation(if (deleted == null) "Saved-story library refreshed." else "Story and all its timelines deleted.") {
-            gateway.reconcileSaved()
-        }
+        refreshAfterDeletion(deleted != null,
+            if (deleted == null) "Saved-story library refreshed." else "Story and all its timelines deleted.")
+    }
+
+    private fun refreshAfterDeletion(confirmed: Boolean, notice: String) {
+        val before = mutable.value
+        if (confirmed) {
+            // Drop the deleted projection and editor scope before I/O. The survivor list,
+            // including retained descendants, must come from the authoritative refresh.
+            publish(ShellState(busy = true, persistent = true, deletionRefreshPending = true,
+                mode = before.mode, potionOwner = "", storageLocation = before.storageLocation,
+                schemaVersion = before.schemaVersion, databaseSchemaVersion = before.databaseSchemaVersion))
+            navigationUpdates?.trySend(null)
+        } else publish(before.copy(deletionActive = false))
+        savedOperation(notice) { checkNotNull(gateway.reconcileSaved()) }
     }
 
     fun openArchive() = openArchive(mutable.value)
@@ -372,6 +382,7 @@ class ShellViewModel internal constructor(
             playerProfile = saved.playerProfile?.detachedCopy(),
             textProvider = saved.textProvider,
             recoveryRequired = false, checkingCancellation = false, localRestartRequired = false,
+            deletionRefreshPending = false,
             notice = if (saved.selectionRestoreUnavailable)
                 "Previously selected timeline is unavailable. Review the library before sending." else notice,
         )
@@ -392,11 +403,14 @@ class ShellViewModel internal constructor(
             try {
                 val saved = operation()
                 if (!disposed && ticket == generation && saved != null) publish(publishSaved(saved, notice))
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
+            } catch (failure: Exception) {
+                // An interrupted read cannot undo an acknowledged delete. Keep a way
+                // back to Library if the view itself is still active.
+                if (failure is CancellationException && !mutable.value.deletionRefreshPending) throw failure
                 if (!disposed && ticket == generation) publish(mutable.value.savedRecoveryFailure(
                     failure, "Saved progress could not be confirmed. Retry recovery; existing saves are retained.",
                 ))
+                if (failure is CancellationException) throw failure
             } finally {
                 if (!disposed && ticket == generation) publish(mutable.value.copy(busy = false, checkingCancellation = false, responseOwner = null))
             }
@@ -422,7 +436,11 @@ class ShellViewModel internal constructor(
         if (!disposed && !workflowBlocksActions() && !before.busy && !before.archiveActive &&
             !before.deletionActive && !before.localRestartRequired && gateway.durable) {
             savedOperation("Saved progress recovered.") {
-                val saved = if (before.storageLocation == null) gateway.initialize() else gateway.recoverSaved()
+                val saved = when {
+                    before.deletionRefreshPending -> gateway.reconcileSaved()
+                    before.storageLocation == null -> gateway.initialize()
+                    else -> gateway.recoverSaved()
+                }
                 checkNotNull(saved)
             }
         }
@@ -784,6 +802,12 @@ class ShellViewModel internal constructor(
 private fun ShellState.savedRecoveryFailure(failure: Exception, fallback: String): ShellState {
     val restart = failure is LocalInferenceUncertain
     val notice = when {
+        deletionRefreshPending -> when {
+            restart -> "Deletion completed. Restart LocalLore to refresh the library."
+            failure is WorkspaceFailure && failure.category == "Full" ->
+                "Deletion completed. Free storage space, then choose Recover saved progress to refresh the library."
+            else -> "Deletion completed. The library could not refresh. Choose Recover saved progress to try again."
+        }
         restart -> "The outcome could not be confirmed. Restart LocalLore completely, then open the same story and timeline and check saved history before sending again."
         failure is WorkspaceFailure && failure.category == "Full" ->
             "Local storage is full. Free space, then retry recovery. Saved progress is retained."

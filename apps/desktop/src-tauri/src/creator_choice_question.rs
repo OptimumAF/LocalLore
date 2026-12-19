@@ -553,6 +553,38 @@ fn timing_options(scene: &WayfindingScene, draft: &str) -> Option<[String; 2]> {
     ])
 }
 
+/// An invitation to talk here leaves the person's view up to them.
+/// It is not, by itself, a request to testify or speak to somebody else.
+fn open_floor(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let q = opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let terms = named_parties::tokens(&q);
+    if !terms.iter().any(|w| w == "you")
+        || !terms.iter().any(|w| matches!(w.as_str(), "like" | "want" | "feel" | "care"))
+        || terms.iter().any(|w| w == "or")
+        || scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+            .any(|name| named_parties::tokens(name).iter().any(|w| terms.contains(w)))
+    {
+        return None;
+    }
+    let raw = generate(Generation {
+        role: Role::Director, max_tokens: 16,
+        prompt: format!("A visitor asks {}. Classify the requested action. floor = offering the listener a chance to speak freely or stay quiet now. report = deliver a message or explain evidence. work = perform a task or choose a plan. other = anything else.", json!(q)),
+        schema: Some(json!({"type":"object","properties":{"intent":{"enum":["floor","report","work","other"]}},"required":["intent"],"additionalProperties":false})),
+    }).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["intent"] != "floor" { return None; }
+    let style = format!("You are at {}. {}", scene.here, scene.own_persona);
+    free_voice::draft(&scene.speaker, &style, draft,
+        "You can speak now or ask for time. Give your own opinion or say why you prefer to wait. Speak in the first person. No new deeds or promises.",
+        generate)
+        .filter(|line| !scene.assigns_self_as_other(line)
+            && !spoken_question::echoes_player(draft, line)
+            && scene.unsupported_object(draft, line).is_none())
+}
+
 pub(super) fn offered_preference(
     scene: &WayfindingScene,
     draft: &str,
@@ -570,6 +602,9 @@ pub(super) fn offered_preference(
             .iter()
             .find(|s| Some(s.as_str()) == result["reply"].as_str())?;
         return record_preference(draft, line, profile, checked);
+    }
+    if let Some(line) = open_floor(scene, draft, &mut generate) {
+        return record_preference(draft, &line, profile, checked);
     }
     let (first, second, leads) = alternatives(draft)?;
     let visitor_choices = leads.iter().all(|lead| lead.ends_with("i "));

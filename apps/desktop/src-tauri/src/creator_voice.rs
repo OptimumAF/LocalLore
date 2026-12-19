@@ -1219,6 +1219,25 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && !preview.witnessed_reply && preview.last_effect.is_none())
                 && speech_only;
             if speech_only && original.as_ref().is_none_or(|p| !p.practical && !p.witnessed_reply && !p.earns_ending && !p.runs_trial) {
+                // An explicit new subject and a request to improvise can follow an
+                // old preference. Don't let that memory answer a different question.
+                if locallore::engine::Engine::proposed_name(&draft).is_some()
+                    && scene.report_reply.is_none() && scene.inquiry.is_none() && scene.surface_contact.is_none()
+                {
+                    if let Some(text) = open_scene::improv::musical_request(&scene, &draft, &mut |r| attempt.generate(r)) {
+                        let label = "Improvise together";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(
+                            &session, &scope, revision, &speaker, &listeners, &text, Some(reading),
+                        ).as_deref() == Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                            };
+                        }
+                    }
+                }
                 if let Some((line,source)) = choice_question::earlier_preference(&scene, &draft, |r| attempt.generate(r)) {
                     let (label, expected) = if source.is_some() { ("Recall a preference", "Answered a witnessed choice") } else { ("Give them the choice", "In their own words") };
                     let wire = json!({"act":"respond","original":draft,"line":line,"personal_words":{"answering":source}});

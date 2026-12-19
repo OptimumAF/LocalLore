@@ -193,6 +193,21 @@ export function creatorWrittenDestination(
     return { ...destination, purpose, needsConsent, alone: parts[3] ? true : undefined };
 }
 
+/** Offer a separate turn here only when the next sentence starts an
+ * explicit personal departure. Recheck travel when that draft is sent. */
+export function creatorDepartureAfterLine(
+    draft: string,
+    readTravel: (text: string) => ReturnType<typeof creatorWrittenDestination>,
+) {
+    const match = /^([^.!?;\n]+)([.!?;\n])\s*(I\s+[\s\S]+)$/iu.exec(draft.trim());
+    if (!match) return;
+    const [, clause, separator, departure] = match;
+    const destination = readTravel(departure);
+    if (!destination) return;
+    const line = (clause + (separator === ";" ? "" : separator)).trim();
+    return { line, departure, place: destination.place };
+}
+
 /** A named trip can be checked now. The ownership clause can wait in the
  * arrival composer until the player decides who actually holds the item. */
 export function creatorTravelHandoff(

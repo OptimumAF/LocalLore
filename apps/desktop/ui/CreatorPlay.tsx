@@ -41,8 +41,9 @@ import type { CreatorEndingValue } from "./creator-play-effects";
 import {
     acceptCreatorExchange,
     closeCreator,
-    creatorCast,
     creatorActorHere,
+    creatorCast,
+    creatorDepartureAfterLine,
     creatorPlayError,
     creatorRequest,
     creatorTravelRequest,
@@ -1154,16 +1155,23 @@ function CreatorConversation({
     );
     const writtenDestination = readDestination(draft);
     const deferredHandoff = writtenDestination ? undefined : creatorTravelHandoff(draft, readDestination);
-    const firstPart = clarification?.candidates.find(option =>
+    const departure = !direct && !writtenDestination && !deferredHandoff && !readerDraft.confirmed
+        ? creatorDepartureAfterLine(draft, readDestination) : undefined;
+    const splitLabel = "Send the first part";
+    const beforeLeaving = departure && clarification?.candidates.find(option =>
+        option.label === splitLabel && option.text === departure.line);
+    const firstPart = beforeLeaving ?? clarification?.candidates.find(option =>
         option.label === "Send the cue first" && draft.trimStart().startsWith(option.text));
-    const remaining = firstPart
-        ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
-        : "";
+    const remaining = beforeLeaving && departure
+        ? departure.departure
+        : firstPart
+          ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
+          : "";
     const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
     const asideLabel = aside?.target ? `To ${aside.target.name} · private`
         : aside?.problem ? "Private · check the listener" : undefined;
-    const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
-        !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
+    const namedAudience = useNamedAudience(session, actor, present, listeners, departure?.line ?? draft,
+        !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && (!clarification || !!beforeLeaving),
         !pending && (!session || waitingForModel));
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
@@ -1826,6 +1834,10 @@ function CreatorConversation({
             return;
         }
         const splitting = remaining && selected === firstPart ? firstPart : undefined;
+        if (selected?.label === splitLabel && !splitting) {
+            setError("The route has changed. Edit your draft before leaving.");
+            return;
+        }
         const part = splitting?.text ?? draft;
         const sendingDraft: ReaderDraft = asWritten
             ? { text: draft, pending: null }
@@ -1840,13 +1852,16 @@ function CreatorConversation({
         onSending(true);
         setError("");
         try {
-            if (!work && !destination && !asWritten && !selected && deferredHandoff) {
+            const firstStep = deferredHandoff
+                ? { label: "Travel before the handoff", text: deferredHandoff.departure }
+                : departure && { label: splitLabel, text: departure.line };
+            if (!work && !destination && !asWritten && !selected && firstStep) {
                 focusInterpretation.current = true;
                 await saveDraft({
                     ...readerDraft,
                     clarification: {
                         kind: "clarification",
-                        candidates: [{ label: "Travel before the handoff", text: deferredHandoff.departure }],
+                        candidates: [firstStep],
                         original: draft,
                         revision: session.revision,
                     },
@@ -1865,14 +1880,14 @@ function CreatorConversation({
                 let accepted = sendingDraft.confirmed;
                 let addressed = aside?.target ?? actor;
                 let audience = aside ? [] : listeners;
-                if (!aside && !asWritten && !accepted && present.length > 1) {
+                if (!aside && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
                     const target = named && present.find(person => person.id === named.speaker);
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
                         addressed = target;
                         audience = named.listeners;
-                        if (named.accepted !== draft) {
-                            accepted = {original: draft, accepted: named.accepted, label: named.label,
+                        if (!asWritten && named.accepted !== part) {
+                            accepted = {original: part, accepted: named.accepted, label: named.label,
                                 model_profile: named.profile || undefined};
                         }
                     }
@@ -1892,7 +1907,9 @@ function CreatorConversation({
                         audience,
                     );
                     if (splitting && interpretation.kind !== "local_model" && interpretation.kind !== "checked") {
-                        setError("The cue is still unclear. Both parts are in your draft.");
+                        setError(beforeLeaving
+                            ? "I couldn’t tell what to do first. Say the first part as dialogue or edit the draft."
+                            : "The cue is still unclear. Both parts are in your draft.");
                         return;
                     }
                     if (interpretation.kind === "clarification") {
@@ -1926,7 +1943,7 @@ function CreatorConversation({
                     request: creatorRequest(
                         addressed,
                         session,
-                        accepted?.accepted ?? draft,
+                        accepted?.accepted ?? part,
                         accepted && {
                             original: accepted.original,
                             label: accepted.label ?? "Confirmed wording",
@@ -2087,7 +2104,9 @@ function CreatorConversation({
             {interpreting && clarification && (
                 <div className="reader-status authored-interpretation">
                     <p id={interpretationPrompt} role="status">
-                        {remaining
+                        {beforeLeaving && departure
+                            ? <>Send “{departure.line}” here first? “{remaining}” will stay in your draft. You decide when to leave for {departure.place}.</>
+                            : remaining
                             ? <>Send the cue to {actor.name} first? Keep “{remaining}” in your draft for the next turn.</>
                             : deferredHandoff
                             ? `Travel to ${deferredHandoff.destination.place} first and keep the handoff as a draft, or edit who holds the item before you go?`
@@ -2114,6 +2133,15 @@ function CreatorConversation({
                                     {candidate.label}
                                 </button>
                             ))}
+                        {beforeLeaving && (
+                            <button
+                                type="button"
+                                disabled={composerLocked || waitingForModel}
+                                onClick={() => void send(undefined, beforeLeaving, true)}
+                            >
+                                Say the first part
+                            </button>
+                        )}
                         <button
                             type="button"
                             disabled={composerLocked || waitingForModel}
@@ -2153,7 +2181,14 @@ function CreatorConversation({
             {pending && !busy && session && (
                 <div className="reader-status authored-turn-recovery">
                     {pending.committed && pending.expectVoice && (
-                        <span>Your turn is saved. The local reply hasn’t finished.</span>
+                        <span role="status">
+                            {pending.arrivalDraft && pending.request.intent.kind !== "actions"
+                                ? <>Your first part is saved. {pending.arrivalDraft === departure?.departure
+                                    ? `Travel to ${departure.place} is still a draft.`
+                                    : "The rest is still a draft."}</>
+                                : "Your turn is saved."}{" "}
+                            The local reply hasn’t finished.
+                        </span>
                     )}
                     <button type="button" disabled={opening || (pending.expectVoice && waitingForModel)}
                         onClick={() => void send()}>

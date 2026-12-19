@@ -62,7 +62,8 @@ impl Engine {
         let delivery = terms.len() <= 16
             && terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "this"))
             && terms.iter().any(|w| matches!(w.as_str(), "anybody" | "anyone" | "someone" | "somebody" | "yet"))
-            && matches!(terms.first().map(String::as_str), Some("did" | "have" | "has"))
+            && matches!(terms.first().map(String::as_str), Some("did" | "have"))
+            && terms.get(1).is_some_and(|subject| subject == "you")
             && terms.iter().any(|w| matches!(w.as_str(), "told" | "passed" | "shared" | "repeated" | "relayed" | "tell" | "share" | "pass"))
             && !terms.iter().any(|w| matches!(w.as_str(), "and" | "my" | "me" | "the" | "a" | "if"));
         let personal = terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "there"))

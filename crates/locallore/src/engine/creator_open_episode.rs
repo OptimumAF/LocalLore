@@ -929,6 +929,12 @@ pub(in crate::engine) fn shown_pose(
             }
         }
     }
+    // This opt-in reading is never inferred while replaying plain dialogue.
+    if recipe.qualified_gestures() && proposal.shown_pose.is_some()
+        && Engine::proposed_bounded_motion(original) == proposal.shown_pose
+    {
+        return proposal.shown_pose;
+    }
     // Preserve previously accepted pose and demonstration readings. Only
     // the exact new proposal can add a simple personal gesture.
     if recipe.positioned_motion() {
@@ -1585,6 +1591,7 @@ pub(in crate::engine) fn accept(
         return Err(Error::Rule);
     }
     if p.shown_pose.is_some()
+        && !(recipe.qualified_gestures() && Engine::proposed_bounded_motion(&p.original) == p.shown_pose)
         && !(recipe.positioned_motion() && Engine::proposed_body_gesture(&p.original).as_ref() == p.shown_pose.as_ref())
         && Engine::recorded_pose(&p.original, recipe).is_none()
         && Engine::recorded_player_motion(&p.original, recipe).is_none()

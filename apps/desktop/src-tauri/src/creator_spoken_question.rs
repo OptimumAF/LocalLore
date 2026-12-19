@@ -1608,8 +1608,12 @@ pub(super) fn first_person_observation(line: String, speaker: &str) -> String {
 }
 
 pub(super) fn spoken_reply(raw: &str, draft: &str, speaker: &str) -> Option<String> {
+    spoken_field(raw, draft, speaker, "text")
+}
+
+fn spoken_field(raw: &str, draft: &str, speaker: &str, field: &str) -> Option<String> {
     let value: Value = serde_json::from_str(raw).ok()?;
-    let line = value["text"]
+    let line = value[field]
         .as_str()?
         .trim()
         .trim_matches(['"', '“', '”'])
@@ -2476,7 +2480,9 @@ pub(super) fn respond_to_motion(
     }
     // A short quoted cue can ask for attention without creating a job.
     // Let the witness ask for direction, leaving the visitor's choice open.
-    if proposed_pose && speech != draft && !speech.contains('?') {
+    let follow_through = proposed_pose
+        && locallore::engine::Engine::proposed_bounded_motion(draft).as_deref() == Some(motion);
+    if proposed_pose && !follow_through && speech != draft && !speech.contains('?') {
         let prompt = format!("You are {}. A visitor speaks to you while making a gesture. Their words: {} Ask them a question using one of their words. Offer an action you might take to help. Leave the choice to them.", scene.speaker, json!(speech));
         let question = generate(request(
             Role::Narrator, prompt,
@@ -2491,7 +2497,24 @@ pub(super) fn respond_to_motion(
             }
         }
     }
-    let mut prompt = if speech.contains('?') {
+    let mut prompt = if follow_through {
+        // Keep the instruction and the visitor's movement in distinct roles.
+        // Only the immediately shared line can complete an elliptical answer.
+        let earlier = scene.shared_previous_reply.as_ref().map_or_else(String::new, |reply| {
+            format!("You said: {} ", json!(reply))
+        });
+        let mut exchange = String::new();
+        for part in draft.split_inclusive(['.', '!', '?', ';', '\n']).map(str::trim) {
+            if let Some(action) = part.strip_prefix("I ").filter(|_| {
+                locallore::engine::Engine::proposed_bounded_motion(part).as_deref() == Some(motion)
+            }) {
+                exchange.push_str(&format!("You watch them {} ", action.replace(" my ", " their ")));
+            } else if !part.is_empty() {
+                exchange.push_str(&format!("Your friend says: {} ", json!(part)));
+            }
+        }
+        format!("{earlier}{exchange}Write a single sentence telling your friend what you're willing to try next. Mention one relevant detail.")
+    } else if speech.contains('?') {
         format!(
             "You are {}, speaking to the visitor in {}. {}\nThe visitor just spoke to you: {}. Their gesture: {}.\nReply directly to them, in character. Make a choice about their proposal, or answer the question. Say what would help you, or what specific condition has to change. Speak only for yourself.",
             scene.speaker, scene.here, scene.disposition, json!(speech), json!(motion)
@@ -2504,14 +2527,28 @@ pub(super) fn respond_to_motion(
     };
     let mut line = None;
     for _ in 0..2 {
-        let generation = request(
-            Role::Narrator,
-            prompt.clone(),
-            json!({"decision":{"enum":["accept","object","counter","answer"]}, "text":{"type":"string","minLength":8,"maxLength":165}}),
-            &["decision", "text"],
-        );
+        let generation = if follow_through {
+            request(
+                Role::Narrator,
+                prompt.clone(),
+                json!({"reply":{"type":"string","maxLength":200}}),
+                &["reply"],
+            )
+        } else {
+            request(
+                Role::Narrator,
+                prompt.clone(),
+                json!({"decision":{"enum":["accept","object","counter","answer"]}, "text":{"type":"string","minLength":8,"maxLength":165}}),
+                &["decision", "text"],
+            )
+        };
         let Ok(raw) = generate(generation) else { break };
-        line = spoken_reply(&raw, draft, &scene.speaker);
+        line = if follow_through {
+            spoken_field(&raw, draft, &scene.speaker, "reply")
+                .filter(|s| scene.shared_previous_reply.as_ref() != Some(s))
+        } else {
+            spoken_reply(&raw, draft, &scene.speaker)
+        };
         if let Some(object) = line
             .as_deref()
             .and_then(|s| scene.unsupported_object(draft, s))

@@ -1823,31 +1823,31 @@ pub(super) fn perception(
     if text.contains(['!', ';', '"', '“', '”', '.'])
         || text.matches('?').count() > 1
         || !scene.perception_limits.is_empty()
+        || matches!(words.first().copied()?, "i" | "we" | "let")
     {
         return None;
     }
     let has = |term| words.contains(&term);
     let touch = has("touch") || has("feel") || has("fingertip");
-    let paired = text.contains('?') && (has("colour") || has("color")) && touch;
+    let paired = text.split_once('?').is_some_and(|(first, other)| {
+        tokens(first).any(|w| matches!(w, "colour" | "color"))
+            && tokens(other).any(|w| matches!(w, "feel" | "tell" | "texture"))
+            && !tokens(other).any(|w| matches!(w, "will" | "should" | "may" | "borrow"))
+    }) && touch;
     let about_hue = !text.contains('?') && has("feel") && words.iter().any(|word| colour_term(word));
     let test = !text.contains('?') && ((has("dark") || has("darkness")) && has("hand")
         || touch && has("apart")) && (has("how") || has("what") && has("do"));
     let (basis, prompt, label) = if paired || about_hue {
         let mut observed = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
             let mut terms = tokens(fact);
-            while let Some(word) = terms.next() {
-                if !colour_term(word) {
-                    continue;
-                }
-                let noun = terms.by_ref().take(3).find(|next| words.iter().any(|t| {
-                    t.len() > 2 && !connective(t) && next.trim_end_matches('s').eq_ignore_ascii_case(t.trim_end_matches('s'))
-                }));
-                if paired && noun.is_some() || about_hue && words.iter().any(|t| word.eq_ignore_ascii_case(t)) {
-                    return Some((fact, word));
-                }
-                return None;
-            }
-            None
+            let hue = terms.find(|word| colour_term(word))?;
+            let named = terms.take(3).any(|next| {
+                words.iter().any(|t| {
+                    t.len() > 2 && !connective(t)
+                        && next.trim_end_matches('s').eq_ignore_ascii_case(t.trim_end_matches('s'))
+                })
+            });
+            (paired && named || about_hue && words.iter().any(|w| hue.eq_ignore_ascii_case(w))).then_some((fact, hue))
         });
         let (fact, hue) = observed.next()?;
         if observed.next().is_some() || tokens(fact).any(texture_term) {
@@ -1865,7 +1865,7 @@ pub(super) fn perception(
         if fact.len() > 180 || fact.contains(['“', '”', '"']) {
             return None;
         }
-        let prompt = format!("My question: {draft} What I know: {fact} Use this as a reference. Give one simple suggestion for a test, nothing about the result. Start with Try.");
+        let prompt = format!("How to use touch alone? {fact} Give one short instruction to compare surfaces by feel. Begin with Try.");
         (fact, prompt, "Suggest a comparison")
     } else {
         return None;

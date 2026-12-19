@@ -987,7 +987,7 @@ pub fn colour_term(word: &str) -> bool {
     COLOUR_TERMS.split_whitespace().skip(3).any(|term| term.eq_ignore_ascii_case(word))
 }
 
-const TEXTURE_TERMS: &str = "grain texture rough smooth ridged polished pitted splintered worn coarse fine ridges grooves groove soft hard prickly slick sticky fuzzy";
+const TEXTURE_TERMS: &str = "grain texture ribbed rough smooth ridged polished pitted splintered worn coarse fine ridges grooves groove soft hard prickly slick sticky fuzzy";
 pub fn texture_term(word: &str) -> bool {
     TEXTURE_TERMS.split_whitespace().skip(2).any(|term| term.eq_ignore_ascii_case(word))
 }

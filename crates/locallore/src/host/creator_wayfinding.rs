@@ -156,7 +156,7 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub inquiry: Option<(String, Vec<String>)>,
     #[serde(skip)]
-    pub recent_advice: Vec<(u64, String, String)>,
+    pub recent_advice: Vec<(u64, String)>,
     #[serde(skip)]
     pub own_suggestion: Option<(u64, String, [String; 2])>,
     #[serde(skip)]

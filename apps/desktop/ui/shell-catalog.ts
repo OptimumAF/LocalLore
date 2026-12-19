@@ -503,5 +503,12 @@ export function nativeSessionIdentity(save: NativeSave) {
         fallback: defaultTimelineName(save),
     });
     const state = save.preview?.revision === save.revision && save.preview.playerState;
-    return state ? { ...identity, context: state } : identity;
+    if (!state) return identity;
+    const timeline = save.name || (save.alternate ? identity.fallback : undefined);
+    const location = save.preview?.place;
+    return {
+        ...identity,
+        heading: timeline && location ? `${timeline} · ${location}` : identity.heading,
+        context: state,
+    };
 }

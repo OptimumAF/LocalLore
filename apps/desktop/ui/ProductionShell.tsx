@@ -731,18 +731,19 @@ export function ProductionShell({
             !selected || selected.revision !== play.revision ||
             !sameScope(selected.scope, play.scope) || play.domain_version !== 2) return;
         const label = (value: string) => value.replace(/[-_]+/g, " ");
+        const name = (id: string) => label(id).replace(/^./u, first => first.toUpperCase());
         const { location, goals } = play.player.self_state;
         const loans = Object.entries(play.inventory).filter(([, item]) =>
             item.owner === play.player.observer && item.quantity > 0 && item.return_to);
         const first = loans[0];
         const task = first && first[1].return_to
-            ? `Return ${label(first[0])} to ${label(first[1].return_to)}` +
+            ? `Return ${label(first[0])} to ${name(first[1].return_to)}` +
                 (loans.length > 1 ? ` (+${loans.length - 1} more)` : "")
             : undefined;
         const goal = goals[0] ? `Goal · ${label(goals[0])}` : undefined;
         rememberSessionPreview(play.scope, {
             revision: play.revision,
-            place: label(location),
+            place: name(location),
             playerState: [goal, task].filter(Boolean).join(" · "),
         });
     }, [s.workspace, s.view, s.observer, s.play, s.playV2, selected]);

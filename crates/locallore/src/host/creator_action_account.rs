@@ -33,6 +33,7 @@ pub(super) struct ActionQuestion {
     anchors: Vec<String>,
     asks_means: bool,
     asks_material: bool,
+    asks_result: bool,
 }
 
 impl ActionQuestion {
@@ -61,6 +62,7 @@ impl ActionQuestion {
         let mut asks_means = false;
         let mut asks_material = false;
         let mut immediate = false;
+        let mut asks_result = false;
         let tail = match terms
             .iter()
             .map(String::as_str)
@@ -82,6 +84,20 @@ impl ActionQuestion {
             ["what", "did", "i", "use", "to", _, object @ ..] => {
                 asks_means = true;
                 object.to_vec()
+            }
+            // A question about means can name the effect rather than the
+            // player's gesture. Use its subject to locate their account.
+            // Neither the effect nor the suggested verb is evidence.
+            ["how", "did", "i", "make" | "get", "the" | "my" | "that", result @ .., _]
+                if !result.is_empty() => {
+                asks_result = true;
+                result.to_vec()
+            }
+            ["how", "did", "i", verb, tail @ ..]
+                if matches!(tail.first(), Some(&("the" | "my" | "that" | "this" | "a" | "an"))) =>
+            {
+                action = Some((*verb).to_owned());
+                tail.to_vec()
             }
             ["where", "did", "i", verb, tail @ ..]
             | ["what", "did", "i", verb, tail @ ..]
@@ -121,7 +137,7 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material })
+        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material, asks_result })
     }
 
     pub(super) fn immediate(&self) -> bool {
@@ -274,6 +290,11 @@ impl ActionQuestion {
                         })
                     })
                     && self.matches_subject(clause)
+                    && (!self.asks_result || terms.iter().enumerate().any(|(at, word)| {
+                        at >= 3 && matches!(word.as_str(), "until" | "so")
+                            && self.anchors.iter().all(|a| terms[at + 1..].iter()
+                                .any(|w| noun_key(w) == noun_key(a)))
+                    }))
                     && (!self.asks_material || self.material_relation(&terms))
                     && (!self.asks_means || clause.rsplit_once(" to ").is_some_and(|(act, purpose)| {
                         words(act).count() >= 4 && self.matches_subject(purpose)

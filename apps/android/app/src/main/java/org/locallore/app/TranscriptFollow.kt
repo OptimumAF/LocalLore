@@ -26,6 +26,7 @@ internal data class TranscriptFollowState(
 
 internal data class TranscriptReadPosition(val snapshot: TranscriptSnapshot, val atEnd: Boolean)
 internal data class TranscriptScrollRequest(val snapshot: TranscriptSnapshot, val targetMessageId: Long)
+internal enum class TranscriptJump { FOLLOW, REPLY_START, LATEST }
 internal data class TranscriptFollowUpdate(
     val state: TranscriptFollowState,
     val request: TranscriptScrollRequest? = null,
@@ -36,6 +37,9 @@ internal fun captureTranscript(scope: TranscriptScope?, messages: List<SceneMess
 
 internal fun latestTranscriptRequest(current: TranscriptSnapshot?): TranscriptScrollRequest? =
     current?.messages?.lastOrNull()?.let { TranscriptScrollRequest(current, it.id) }
+
+internal fun replyStartRequest(current: TranscriptSnapshot?): TranscriptScrollRequest? =
+    latestTranscriptRequest(current)?.takeUnless { it.snapshot.messages.last().isPlayer }
 
 internal fun transcriptRequestMatches(request: TranscriptScrollRequest, current: TranscriptSnapshot?): Boolean =
     current != null && request.snapshot == current && current.messages.lastOrNull()?.id == request.targetMessageId
@@ -97,6 +101,10 @@ internal fun transcriptTailOverflow(viewport: TranscriptViewport): Long? {
     if (size <= 0) return null
     return (offset.toLong() + size.toLong() - viewport.viewportEndOffset.toLong()).coerceAtLeast(0L)
 }
+
+/** After aligning the row's head, only an explicit jump to the end skips text. */
+internal fun TranscriptJump.additionalScroll(viewport: TranscriptViewport): Long =
+    if (this == TranscriptJump.LATEST) transcriptTailOverflow(viewport) ?: 0L else 0L
 
 internal fun transcriptEndReached(tailIndex: Int, viewport: TranscriptViewport): Boolean {
     if (tailIndex < 0 || tailIndex >= viewport.totalItemsCount ||

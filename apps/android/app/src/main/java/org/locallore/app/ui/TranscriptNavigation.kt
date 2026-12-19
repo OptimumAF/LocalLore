@@ -18,14 +18,16 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import org.locallore.app.TranscriptFollowState
+import org.locallore.app.TranscriptJump
 import org.locallore.app.TranscriptReadPosition
 import org.locallore.app.TranscriptScrollRequest
 import org.locallore.app.TranscriptSnapshot
 import org.locallore.app.TranscriptViewport
+import org.locallore.app.additionalScroll
 import org.locallore.app.latestTranscriptRequest
+import org.locallore.app.replyStartRequest
 import org.locallore.app.transcriptEndReached
 import org.locallore.app.transcriptRequestMatches
-import org.locallore.app.transcriptTailOverflow
 import org.locallore.app.updateTranscriptFollow
 
 // LocalLoreScreen emits brand, scene and state before an active transcript.
@@ -35,12 +37,13 @@ private const val TranscriptPrefixItems = 3
 private data class NavigationRequest(
     val request: TranscriptScrollRequest,
     val gesture: Long,
-    val automatic: Boolean,
+    val jump: TranscriptJump,
 )
 
 internal class TranscriptNavigation(
     val listState: LazyListState,
     val showLatest: Boolean,
+    val replyStart: (() -> Unit)?,
     val latest: () -> Unit,
 )
 
@@ -96,7 +99,7 @@ internal fun rememberTranscriptNavigation(
                     previous = update.state
                     unread = update.state.unread
                     pending = update.request?.takeUnless { scrolling }
-                        ?.let { NavigationRequest(it, gesture, automatic = true) }
+                        ?.let { NavigationRequest(it, gesture, TranscriptJump.FOLLOW) }
                     readPosition = null
                     layoutBeforeHistory = lastLayout
                 }
@@ -124,16 +127,14 @@ internal fun rememberTranscriptNavigation(
         snapshotFlow { listState.layoutInfo }.first {
             !current() || it.matches(request.snapshot, currentFollowingItems)
         }
-        if (!current() || (navigation.automatic && listState.isScrollInProgress)) return@LaunchedEffect
+        if (!current() || (navigation.jump == TranscriptJump.FOLLOW && listState.isScrollInProgress)) return@LaunchedEffect
         val tailIndex = TranscriptPrefixItems + request.snapshot.messages.lastIndex
         listState.scrollToItem(tailIndex)
-        // Explicit Latest reaches the bottom of a tall reply. Automatic follow
-        // leaves the start of a new reply visible for reading.
-        if (!navigation.automatic && current()) {
+        if (current()) {
             val layout = listState.layoutInfo
             if (layout.matches(request.snapshot, currentFollowingItems)) {
-                val overflow = transcriptTailOverflow(listState.transcriptViewport(tailIndex, layout))
-                if (overflow != null && overflow > 0) listState.scrollBy(overflow.toFloat())
+                val advance = navigation.jump.additionalScroll(listState.transcriptViewport(tailIndex, layout))
+                if (advance > 0) listState.scrollBy(advance.toFloat())
             }
         }
         // Scrolling is not a read acknowledgement: only measured current-tail geometry
@@ -141,13 +142,18 @@ internal fun rememberTranscriptNavigation(
         if (pending == navigation) pending = null
     }
 
-    val captured = snapshot
     val showLatest = snapshot != null && snapshot.messages.isNotEmpty() &&
         (unread || (readPosition?.snapshot == snapshot && readPosition?.atEnd == false))
-    return TranscriptNavigation(listState, showLatest) {
-        val request = latestTranscriptRequest(captured)
+    fun jump(request: TranscriptScrollRequest?, target: TranscriptJump) {
         if (request != null && transcriptRequestMatches(request, currentSnapshot)) {
-            pending = NavigationRequest(request, gesture, automatic = false)
+            pending = NavigationRequest(request, gesture, target)
         }
     }
+    return TranscriptNavigation(
+        listState, showLatest,
+        replyStart = replyStartRequest(snapshot)?.let { request ->
+            { jump(request, TranscriptJump.REPLY_START) }
+        },
+        latest = { jump(latestTranscriptRequest(snapshot), TranscriptJump.LATEST) },
+    )
 }

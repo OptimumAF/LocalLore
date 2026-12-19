@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontFamily
@@ -428,7 +429,9 @@ internal fun LocalLoreScreen(
                         ) {
                             Text(
                                 if (message.isPlayer) "You" else "Narrator",
-                                modifier = if (exposeTestTags) Modifier.testTag("message-role-${message.id}") else Modifier,
+                                modifier = Modifier.semantics { heading() }.then(
+                                    if (exposeTestTags) Modifier.testTag("message-role-${message.id}") else Modifier,
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -591,11 +594,22 @@ internal fun LocalLoreScreen(
                     }
                 }
                 if (transcriptNavigation.showLatest) {
-                    TextButton(
-                        onClick = transcriptNavigation.latest,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .testTag("transcript-latest"),
-                    ) { Text("Latest") }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        transcriptNavigation.replyStart?.let { goToStart ->
+                            TextButton(
+                                onClick = goToStart,
+                                modifier = Modifier.weight(1.4f).heightIn(min = 48.dp)
+                                    .testTag("transcript-reply-start")
+                                    .semantics { onClick(label = "Read the latest reply from the start", action = null) },
+                            ) { Text("Reply start") }
+                        }
+                        TextButton(
+                            onClick = transcriptNavigation.latest,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                .testTag("transcript-latest")
+                                .semantics { onClick(label = "Jump to the end of the latest message", action = null) },
+                        ) { Text("Latest") }
+                    }
                 }
                 }
             }

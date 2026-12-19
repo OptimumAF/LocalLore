@@ -291,6 +291,24 @@ class DurableSessionReplyBindingTest {
         assertReadOwner(port.readsInOrder(), target)
     }
 
+    @Test fun refreshingAfterImportReadsOnlyCatalogUntilExplicitResume() = runTest {
+        val corpus = PresentationCaptureCorpus()
+        val port = mainTransport(corpus)
+        port.workspaceReply = { it.apply { getJSONObject("data").put("stories", JSONArray()) } }
+        assertNull(port.gateway.initialize().selected)
+        port.commands.clear()
+        port.workspaceReply = { it }
+        val saved = port.gateway.unselectedCatalog()
+        assertTrue(saved.stories.isNotEmpty())
+        assertNull(saved.selected)
+        assertTrue(saved.messages.isEmpty())
+        assertEquals(listOf("workspace"), port.commands.map { it.getString("op") })
+        val target = corpus.case("main")
+        assertSavedCase(port.gateway.resumeSaved(target.saved()), target)
+        assertCategory("Stale", runCatching { port.gateway.unselectedCatalog() }.exceptionOrNull())
+        corpus.assertUnchanged()
+    }
+
     @Test fun recoveringClosedSavedSessionReopensValidatedEmptyLibrary() = runTest {
         val corpus = PresentationCaptureCorpus()
         val target = corpus.case("main")

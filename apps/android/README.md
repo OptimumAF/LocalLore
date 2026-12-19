@@ -606,6 +606,11 @@ preserve UTF-8/LF without BOM after intentional changes.
 
 ## Transfer a playable story
 
+With no story selected, choose **Import story archive**. You can restore a
+private archive even after deleting the last story. Validate the file and
+confirm import. Choose **Open imported story** to play now or close the dialog
+to leave it in **Saved stories**. Export requires a selected story.
+
 Open **Story archive** while the saved story is idle. **Capture export preview**
 captures accepted history for every timeline, including hidden facts, messages,
 and model/provenance/timing references. Review the full-private plaintext warning

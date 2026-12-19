@@ -344,9 +344,11 @@ internal fun LocalLoreScreen(
                             if (archiveAvailable && state.persistent) {
                                 key(renderedControlKey) {
                                     OutlinedButton(onClick = {
-                                        if (renderedControls.active && currentRenderedState.value === state) onArchive()
-                                    }, enabled = !actionBlocked,
-                                        modifier = Modifier.testTag("story-archive")) { Text("Story archive") }
+                                        if (state.canOpenArchive && renderedControls.active && currentRenderedState.value === state) onArchive()
+                                    }, enabled = state.canOpenArchive,
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("story-archive")) {
+                                        Text(if (state.selectedStory == null) "Import story archive" else "Story archive")
+                                    }
                                 }
                             }
                             if (deletionAvailable && state.persistent && state.selectedStory != null) {

@@ -186,6 +186,20 @@ internal class DurableGateway(
     } catch (_: Exception) {
         throw WorkspaceFailure("Malformed")
     }
+    /** Refresh an import-only Library without creating a story or attaching a play session. */
+    override suspend fun unselectedCatalog(): SavedSnapshot {
+        val attachment = synchronized(playerMetadataLock) {
+            if (session != null || closed.get()) throw WorkspaceFailure("Stale")
+            playerAttachment
+        }
+        val workspace = workspace()
+        val stories = workspaceStories(workspace)
+        synchronized(playerMetadataLock) {
+            if (session != null || closed.get() || playerAttachment !== attachment) throw WorkspaceFailure("Stale")
+        }
+        return SavedSnapshot(0, "", emptyList(), workspace.getString("location"), 1, stories, null,
+            databaseSchemaVersion = workspace.getInt("database_schema_version"))
+    }
     private suspend fun openLibrary(
         allowCreate: Boolean,
         attachment: Any = synchronized(playerMetadataLock) { playerAttachment },

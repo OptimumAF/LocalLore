@@ -853,7 +853,7 @@ export function ProductionShell({
             playerState: project && play.goal?.status === "active"
                 ? [
                       `Goal · ${play.goal.text}`,
-                      projectGoalWorld(play, project)?.lead,
+                      projectGoalWorld(play, project)?.lead?.split(/(?<=[.!?])\s+/u, 1)[0],
                   ].filter(Boolean).join(" · ")
                 : undefined,
         });

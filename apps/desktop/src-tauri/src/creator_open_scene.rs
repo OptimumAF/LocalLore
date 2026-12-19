@@ -1283,6 +1283,7 @@ pub(super) fn propose(
 ) -> Option<SceneReading> {
     let shared = basis(scene);
     let elapsed_interval = ends_with_elapsed_interval(draft);
+    let mut demonstration = None;
     let answer = scene.last_question.as_deref().filter(|question| {
         // Don't let a quoted aim or timing condition inside an answer
         // replace the player's goal. Let mixed turns take the full route.
@@ -1298,8 +1299,14 @@ pub(super) fn propose(
             schema: Some(json!({"type":"object","properties":{"kind":{"enum":["explanation","other"]}},"required":["kind"],"additionalProperties":false})),
             max_tokens: 16,
         });
-        raw.ok().and_then(|v| serde_json::from_str::<Value>(&v).ok())
-            .is_some_and(|v| v["kind"] == "explanation")
+        let explains = raw.ok().and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            .is_some_and(|v| v["kind"] == "explanation");
+        // Showing how it works is also an answer. Keep the demonstration
+        // available to the witnesses instead of reducing it to speech.
+        if explains {
+            demonstration = present_action(draft, &mut generate);
+        }
+        explains && demonstration.is_none()
     });
     let speech = answer.is_some() || asks_to_talk(draft) || hypothetical_question(draft) || awaits_reply(draft);
     let placement = placed_before_goal(draft);
@@ -1356,7 +1363,7 @@ pub(super) fn propose(
         Act::Respond
     } else if elapsed_interval {
         Act::Wait
-    } else if performs_display {
+    } else if performs_display || demonstration.is_some() && matches!(proposed.act, Act::Respond | Act::Observe) {
         Act::Observe
     } else {
         directed_act(proposed.act, draft, selected, explicit)
@@ -1395,7 +1402,7 @@ pub(super) fn propose(
                 || clause.split_once(char::is_whitespace).is_some_and(|(actor, rest)|
                     actor.eq_ignore_ascii_case("i") && rest.trim() == aim)
         }))
-        .then(|| present_action(draft, &mut generate)).flatten();
+        .then(|| demonstration.or_else(|| present_action(draft, &mut generate))).flatten();
     // A material being sought isn't an established object. An incidental
     // noun phrase can also include part of the action ("a hand along").
     let detail = if movement.is_some() && (!explicit_new_prop
@@ -1522,7 +1529,9 @@ pub(super) fn propose(
             .map(|(_, _, words)| words);
         prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
     }
-    if let Some(asked) = answer {
+    if movement.is_some() {
+        prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
+    } else if let Some(asked) = answer {
         prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
     }
     let mut line = None;

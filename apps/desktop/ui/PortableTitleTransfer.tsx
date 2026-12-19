@@ -373,7 +373,7 @@ function EditionDifferences({ incoming, existing }: { incoming: Definition; exis
             {listingChanges.length > 0 && <p>Listing differences from {editionLabel(basis)} include {listingChanges.join(", ")}.</p>}
             {!storyChanges.length && !listingChanges.length && <p>No differences were found in the compared title fields of {editionLabel(basis)}.</p>}
             <p>{storyChanges.length
-                ? `Keep playing on ${editionLabel(basis)} to preserve your history. A change to ${storyChanges[0]} makes an automatic switch unsafe.`
+                ? `Keep playing on ${editionLabel(basis)} to preserve your history. The changed story fields prevent a direct match.`
                 : "The compared story fields match. That alone cannot verify a saved campaign or permission to use this edition."} This file can start a new campaign only.</p>
             {incoming.opening !== existing.opening && (
                 <details>

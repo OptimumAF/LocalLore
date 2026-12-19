@@ -2655,6 +2655,8 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     } else if let Some(result) = context.witnessed_result() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "witnessed_result": result.detail});
         format!("Answer the question in character using this personally witnessed result: {data}. Explain in plain first-person speech what the evidence permits you to say. Give the concrete finding and keep its limit. Do not promise any new action or infer what happened elsewhere. {focus} Return one sentence as JSON with one field named text.")
+    } else if let Some(prompt) = context.method_followup() {
+        prompt
     } else if let Some(brief) = context.followup_brief() {
         format!("Speak as the named person in this exchange: {brief}. Answer the player's newest comment. Give your own preference starting with I'd rather, contrasting two real priorities when appropriate. The earlier question has already been asked. Do not repeat its proposed task or say anyone agreed to do it. Keep the player free to decide. Use one short line. {focus} Return JSON with one field named text.")
     } else {

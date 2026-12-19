@@ -20,6 +20,7 @@ export const archiveErrors = new Set([
     "ArchiveBudget",
     "ArchiveBusy",
     "ArchiveConsentRequired",
+    "IncompatibleEdition",
     "InvalidArchiveInput",
     "UnknownArchiveOperation",
     "UnknownArchivePreview",

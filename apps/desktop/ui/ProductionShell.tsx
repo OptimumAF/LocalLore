@@ -19,7 +19,9 @@ import { PlayerModelSettings } from "./PlayerModelSettings";
 import {
     PortableTitleExport,
     PortableTitleImport,
+    editionCopyDifferences,
 } from "./PortableTitleTransfer";
+import { editionLabel, titleCopyLabel, titleWithCopy } from "./ListingMetadata";
 import { PlayerTimelines } from "./PlayerTimelines";
 import {
     AuthoredDetails,
@@ -452,6 +454,22 @@ function AuthoredArchiveExport({
     const inFlight = useRef(false);
     const [preparing, setPreparing] = useState(false);
     const [error, setError] = useState("");
+    const [editionStory, setEditionStory] = useState("");
+    const [capturedEditionLabel, setCapturedEditionLabel] = useState<string>();
+    const archiveState = useSyncExternalStore(archive.subscribe, archive.get, archive.get);
+    const { titles } = useSyncExternalStore(creatorLibrary.subscribe, creatorLibrary.get, creatorLibrary.get);
+    const editions = title.publication ? titles.filter(candidate =>
+        !candidate.rehearsalFor && !candidate.id.startsWith("cast-") &&
+        candidate.scope.story !== title.scope.story &&
+        candidate.publication &&
+        candidate.publication.titleId === title.publication!.titleId &&
+        candidate.publication.edition > title.publication!.edition,
+    ).map(candidate => ({ candidate, differences: editionCopyDifferences(candidate, title) })) : [];
+    const edition = editions.find(({ candidate }) => candidate.scope.story === editionStory);
+    const editionCopyLabel = edition && titleWithCopy(edition.candidate, titles);
+    const optionName = (item: CreatorTitle) =>
+        [editionLabel(item.publication!.edition), titleCopyLabel(item, titles)].filter(Boolean).join(" · ");
+    const editionLocked = preparing || archiveState.busy || !!archiveState.preview;
     useEffect(() => {
         live.current = true;
         archive.show();
@@ -464,13 +482,19 @@ function AuthoredArchiveExport({
     async function capture() {
         if (
             inFlight.current ||
+            archive.get().busy ||
             controller.get().view !== "lab" ||
             !archive.matchesContext(context)
         )
             return;
+        if (editionStory && (!edition || edition.differences.length)) {
+            setError("Choose an available edition with matching story fields and creator identity.");
+            return;
+        }
         inFlight.current = true;
         setPreparing(true);
         setError("");
+        setCapturedEditionLabel(editionCopyLabel);
         try {
             const session = await resumeCreator(title, branch);
             try {
@@ -483,6 +507,7 @@ function AuthoredArchiveExport({
                         session.session,
                         session.scope,
                         session.revision,
+                        editionStory || undefined,
                     );
             } finally {
                 // Resume can return an already attached session owned by the workspace.
@@ -507,12 +532,46 @@ function AuthoredArchiveExport({
         <section className="shell-page">
             <h1>Export saved adventure</h1>
             {error && <p role="alert">{error}</p>}
+            {(editions.length > 0 || editionStory) && (
+                <section aria-label="Adventure edition">
+                    <label>
+                        Edition for the private archive
+                        <select
+                            value={editionStory}
+                            disabled={editionLocked}
+                            onChange={event => {
+                                setEditionStory(event.target.value);
+                                setError("");
+                            }}
+                        >
+                            <option value="">{optionName(title)} · Current</option>
+                            {editionStory && !edition && <option value={editionStory} disabled>Selected edition is unavailable</option>}
+                            {editions.map(({ candidate, differences }) => (
+                                <option key={candidate.id} value={candidate.scope.story} disabled={differences.length > 0}>
+                                    {optionName(candidate)}{differences.length ? " · Incompatible" : " · Updated copy"}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    {!archiveState.preview && <>
+                        <p>Choose a version for another Library. Your game here stays on {editionLabel(title.publication!.edition)}.</p>
+                        {editions.map(({ candidate, differences }) => differences.length > 0 && (
+                            <p key={candidate.id}>{optionName(candidate)} needs a new game because these fields changed: {differences.join(", ")}.</p>
+                        ))}
+                    </>}
+                    {!preparing && !archiveState.busy && archiveState.preview && (
+                        <button type="button" className="shell-secondary" onClick={() => archive.discardPreview()}>
+                            Discard preview to change edition
+                        </button>
+                    )}
+                </section>
+            )}
             <ArchivePanel
                 archive={archive}
                 controller={controller}
                 context={context}
                 allowed={controller.get().view === "lab"}
-                exportStory={{ title: title.title, capture, preparing }}
+                exportStory={{ title: title.title, editionCopyLabel: editionLocked ? capturedEditionLabel : editionCopyLabel, capture, preparing }}
             />
         </section>
     );
@@ -1787,6 +1846,7 @@ export function ProductionShell({
                         )}
                     {lab && exportTitle && archive ? (
                         <AuthoredArchiveExport
+                            key={JSON.stringify([exportTitle.title.id, exportTitle.branch])}
                             title={exportTitle.title}
                             branch={exportTitle.branch}
                             archive={archive}

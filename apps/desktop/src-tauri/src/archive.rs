@@ -479,7 +479,19 @@ impl ArchiveBroker {
             .retain(|_, p| p.epoch != epoch);
     }
 }
+#[cfg(test)]
 pub fn capture(w: &Work, path: &Path, story: &str, branch: &str, expected: u64) -> Result<Value> {
+    capture_edition(w, path, story, branch, expected, None)
+}
+
+pub fn capture_edition(
+    w: &Work,
+    path: &Path,
+    story: &str,
+    branch: &str,
+    expected: u64,
+    edition_story: Option<&str>,
+) -> Result<Value> {
     w.phase("capturing")?;
     let _pins = pin(path)?;
     let mut store = Store::open_read_only(path).map_err(error)?;
@@ -499,7 +511,31 @@ pub fn capture(w: &Work, path: &Path, story: &str, branch: &str, expected: u64) 
             branch: captured.preview().root_branch.clone(),
         };
         let seed = store.load_seed(&root).map_err(error)?;
-        crate::portable_title::archive_title(&prefs, &seed, &captured.preview().title)
+        let name = &captured.preview().title;
+        let original = crate::portable_title::archive_title(&prefs, &seed, name);
+        if let Some(target) = edition_story {
+            // Never load campaign history from the other title, only the
+            // accepted starting definition and its public presentation.
+            w.check()?;
+            let incompatible = "IncompatibleEdition";
+            let installed = store.stories().map_err(error)?.into_iter()
+                .find(|t| t.scope.story == target && target.starts_with("original-")
+                    && target != story && &t.title == name)
+                .ok_or(incompatible)?;
+            let next = store.load_seed(&installed.scope).map_err(error)?;
+            let revised = crate::portable_title::archive_title(&prefs, &next, name)
+                .ok_or(incompatible)?;
+            if !crate::portable_title::compatible_presentation(
+                original.as_deref().ok_or(incompatible)?, &revised, &seed, name,
+            ) {
+                return Err(incompatible.into());
+            }
+            Some(revised)
+        } else {
+            original
+        }
+    } else if edition_story.is_some() {
+        return Err("IncompatibleEdition".into());
     } else {
         None
     };

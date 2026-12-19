@@ -41,6 +41,7 @@ export type CastDirectoryEntry = {
     portrait?: string;
 };
 export const maxEndingLinks = 8;
+export const maxTitleEdition = 1_000_000;
 const titleIdPattern = /^[0-9a-f]{32}$/;
 const authoredIdPattern = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -320,8 +321,20 @@ function restoreCastArt(title: CreatorTitle): CreatorTitle {
                 definition.title === title.title &&
                 definition.characterName === title.characterName
             ) {
+                // A campaign seed pins the rules, not the public edition.
+                // Keep its validated listing when recovering a portable copy.
+                const listing = definition.publication;
+                const publication = listing && typeof listing.titleId === "string" &&
+                    titleIdPattern.test(listing.titleId) &&
+                    Number.isSafeInteger(listing.edition) && listing.edition >= 1 &&
+                    listing.edition <= maxTitleEdition &&
+                    Object.entries(listing).every(([key, value]) => key === "edition" ||
+                        (typeof value === "string" && value.length <= 480 &&
+                            ["titleId", "creator", "creatorId", "credits", "language", "genre", "advisories"].includes(key)))
+                    ? listing : undefined;
                 const restored = {
                     ...title,
+                    publication: title.publication ?? publication,
                     portrait: title.portrait ?? definition.portrait,
                     ensemble: title.ensemble?.map((actor, i) => ({
                         ...actor,
@@ -475,7 +488,7 @@ export const creatorLibrary = {
     },
 };
 
-export const maxTitleEdition = 1_000_000;
+
 export const editionLimitMessage =
     "This title has reached its edition limit. You can still play or export it, or continue as a separate title.";
 

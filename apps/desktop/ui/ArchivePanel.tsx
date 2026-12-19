@@ -7,6 +7,8 @@ function playerArchiveError(error: string) {
     switch (error) {
         case "Conflict":
             return "This campaign is already in your library. Your existing save was kept. Choose another file or open this one in a different library.";
+        case "IncompatibleEdition":
+            return "LocalLore could not verify this edition against your saved adventure. Choose its original edition to export the existing history.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";
@@ -41,6 +43,7 @@ export function ArchivePanel({
     controller: Controller;
     exportStory?: {
         title: string;
+        editionCopyLabel?: string;
         capture: () => Promise<void>;
         preparing: boolean;
     };
@@ -81,9 +84,7 @@ export function ArchivePanel({
                 <>
                     <h3 id="archive-title">{exportStory.title}</h3>
                     <p>
-                        Take your named episodes, conversations and private
-                        story facts to another local library. This is a snapshot.
-                        Later changes stay in the library where you play.
+                        This private copy includes every timeline and conversation. Changes after export stay in this Library.
                     </p>
                 </>
             ) : player ? (
@@ -167,7 +168,7 @@ export function ArchivePanel({
                     </>
                 )}
                 {exportStory ? (
-                    <button
+                    (exportStory.editionCopyLabel && s.preview) ? null : <button
                         type="button"
                         className="shell-primary"
                         disabled={s.busy || exportStory.preparing}
@@ -237,6 +238,9 @@ export function ArchivePanel({
                             ? p.title
                             : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
                     </h3>
+                    {exportStory?.editionCopyLabel && (
+                        <p>Edition in this private archive: {exportStory.editionCopyLabel}. Your original adventure stays on its current edition.</p>
+                    )}
                     {player ? (
                         <dl>
                             <dt>Timelines</dt>
@@ -324,7 +328,7 @@ export function ArchivePanel({
                     <p>{p.privacy_warning}</p>
                     <p>
                         {exportStory
-                            ? "Import into a library without this campaign. Other campaigns of the same title can coexist. Notes, drafts and custom artwork stay in Player Data."
+                            ? "Import into a library without this campaign. Other campaigns of the same title can coexist. The file can include story artwork. Personal notes and drafts stay in Player Data."
                             : player
                               ? "This private snapshot does not sync later changes. Existing saves stay as they are."
                               : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
@@ -349,7 +353,9 @@ export function ArchivePanel({
                                     }}
                                 />{" "}
                                 {exportStory
-                                    ? "I reviewed this private save and want to export all timelines."
+                                    ? exportStory.editionCopyLabel
+                                        ? `I reviewed this private save and want to export all timelines with ${exportStory.editionCopyLabel}.`
+                                        : "I reviewed this private save and want to export all timelines."
                                     : player
                                       ? "I reviewed this archive and want to import the full private story."
                                       : "I reviewed this full-private snapshot and understand its identity and exclusions."}

@@ -542,10 +542,10 @@ impl ModelManager {
                 let failed = Arc::downgrade(&owner);
                 let lease = lease.clone();
                 let path = self.target_path(target);
-                host.configure_local_provider_with_cpu_recovery(
+                host.configure_local_provider_with_listeners(
                     profile.clone(),
                     provider,
-                    Arc::new(move |turn_cancel| {
+                    Some(Arc::new(move |turn_cancel| {
                         let (cpu_profile, cpu) = manager.upgrade().ok_or("Closed")?.recover_cpu(
                             &failed,
                             &lease,
@@ -557,10 +557,10 @@ impl ModelManager {
                             cpu_profile.clone(),
                             configured_provider(cpu, cpu_profile.id),
                         ))
-                    }),
+                    })),
                 )?;
             } else {
-                host.configure_local_provider(profile.clone(), provider)?;
+                host.configure_local_provider_with_listeners(profile.clone(), provider, None)?;
             }
             let mut s = self.inner.lock().map_err(|_| "Internal")?;
             let settled = if s.job != job || !lease.valid(epoch) {

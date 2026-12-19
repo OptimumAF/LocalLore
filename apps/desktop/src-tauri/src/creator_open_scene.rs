@@ -1818,6 +1818,36 @@ fn paired_advice(
     Some(format!("A friend is asking for an idea. {} Possible materials: {old}, {new}. Suggest how they could use one WITH the other. Be specific. In one brief sentence tell them what to do, naming both things, no introduction.",json!(format!("{}?",question.trim()))))
 }
 
+// Asking a speaker who should decide gives them an opinion. It does
+// not delegate a job, accept the suggestion or speak for another actor.
+pub(super) fn recommend(
+    scene: &WayfindingScene,
+    draft: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = question.trim().trim_end_matches('?').trim_end();
+    let mut terms = question.split_whitespace();
+    if !terms.next()?.eq_ignore_ascii_case("who")
+        || !matches!(terms.next()?.to_ascii_lowercase().as_str(), "should" | "could" | "would")
+        || scene.own_persona.is_empty()
+    {
+        return None;
+    }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("{} I ask: {question}? Pick a person in this room. Give me a reason in ten words.", scene.own_persona),
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"reply":{"type":"string","pattern":r"^(I|We|You) (should|would|could|might) [a-zA-Z’, '-]{8,110}[.!]$"}},
+            "required":["reply"]})),
+        max_tokens: 70,
+    }).ok()?;
+    spoken_line(&raw, draft, scene).filter(|line|
+        !scene.assigns_self_as_other(line) && !line.to_lowercase().contains(&question.to_lowercase())
+            && !super::spoken_question::echoes_player(question, line)
+            && !line.ends_with(" and.") && !line.ends_with(" to."))
+}
+
 // A first-person move followed by a question may be asking the
 // listener to judge a physical attempt, not to invent a line of fiction.
 pub(super) fn assess_attempt(
@@ -1877,20 +1907,13 @@ pub(super) fn assess_attempt(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
             before.trim(), attempt.replacen("I ", "You ", 1), question.trim(),
         )));
-    // A question about responsibility can follow an action without
-    // asking for a physical assessment or actually assigning the role.
-    let asks_who = !tentative && concern.is_none() && advice.is_none()
-        && matches!(question.split_whitespace().take(2)
-            .map(str::to_ascii_lowercase).collect::<Vec<_>>().as_slice(),
-            [who, modal] if who == "who" && matches!(modal.as_str(), "should" | "could" | "would"));
-    let advice = if asks_who {
-        Some(format!("{} I ask: {}? Pick a person in this room. Give me a reason in ten words.", scene.own_persona, question.trim()))
-    } else {
-        advice
-    };
-    let schema = if asks_who {
-        json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^(I should|You should|We should|I would let|You could|We could|Let|I would ask|I think) [a-zA-Z’, '-]{8,110}[.!]$"}},"required":["reply"]})
-    } else if advice.is_some() {
+    if !tentative && advice.is_none() && concern.is_none() {
+        if let Some(line) = recommend(scene, draft, question, &mut generate) {
+            let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
+        }
+    }
+    let schema = if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
     } else {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":184}},"required":["reply"]})

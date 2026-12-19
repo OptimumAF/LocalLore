@@ -455,6 +455,36 @@ pub(super) fn follow_through(
     mut check: impl FnMut(&str, &str, &str, Option<u64>) -> bool,
 ) -> Option<(String, &'static str)> {
     let role = scene.division.as_ref()?;
+    // An alternative offered to the person who actually heard the invitation
+    // continues this exchange. Generic preference Q&A would lose its source.
+    if scene.carried_job && role.recipient_here
+        && role.recipient.as_deref() == Some(scene.speaker.as_str())
+        && draft.trim().ends_with('?')
+        && !draft.trim().trim_end_matches('?').contains(['?', '.', ';', '!', '\n'])
+    {
+        let relation = ask_model(
+            format!("You were asked {}. The visitor now says {}. Classify ONLY the new question. revision = proposes another way to do this job or offers options for your role. original = invites you to answer the same request without proposing changes. unrelated = new topic, a fact, or another job.", json!(role.answer), json!(draft)),
+            "intent", &["revision", "original", "unrelated"], 16, &mut generate,
+        );
+        if relation.as_deref() == Some("revision") {
+            for instruction in ["Give your preference and a reason.", "Name the option you like best in your own words."] {
+                let prompt = format!("You are {} at {}. Your concerns: {}. You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. {instruction} You can disagree. No promises, past actions or stage directions.", scene.speaker, scene.here, scene.disposition, json!(role.answer), json!(draft));
+                let Some(line) = utter(prompt, &mut generate) else { continue; };
+                if !shares_subject(&line, draft) || scene.assigns_self_as_other(&line)
+                    || !Engine::nonbinding_answer(&line, &role.answer)
+                {
+                    continue;
+                }
+                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                    "division":{"step":"choose","source":role.source}});
+                let text = format!("Open scene: {wire}");
+                let label = "Hear the recipient's choice";
+                if check(&text, label, "Recipient answered", Some(role.source)) {
+                    return Some((text, label));
+                }
+            }
+        }
+    }
     if role.step == "choose" && role.speaker != scene.speaker && !role.answer.is_empty()
         && draft.trim().ends_with('?') && !draft.trim_end_matches('?').contains(['?', '.', ';', '!'])
     {
@@ -2202,7 +2232,6 @@ fn answer_offer(
     retry: bool,
     speaker: &str,
     question: &str,
-    latest: &str,
     motive: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
@@ -2214,24 +2243,6 @@ fn answer_offer(
         })
         .map(|word| word.trim_end_matches('?').to_lowercase())
         .collect::<Vec<_>>();
-    // A carried invitation and the visitor's follow-up are different
-    // turns. Choosing between alternatives isn't assent to the original.
-    if latest.split(|c: char| !c.is_alphabetic()).any(|w| w.eq_ignore_ascii_case("or")) {
-        let focus = if retry { "Name your preferred option directly." } else { "" };
-        let raw = generate(Generation {
-            role: Role::Narrator,
-            prompt: format!("Someone asks you: {} You are {speaker}. The following is your own biography: {}. Speak directly to them. Pick an option that suits you or suggest another. Explain why in a short first-person reply. Give your preference only. {focus}", json!(latest), json!(motive)),
-            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","minLength":8,"maxLength":155}},"required":["reply"],"additionalProperties":false})),
-            max_tokens: 82,
-        }).ok()?;
-        let line = spoken(&raw)?;
-        let lower = line.to_lowercase().replace('’', "'");
-        return (shares_subject(&line, latest)
-            && !lower.contains("already")
-            && !lower.contains("i will") && !lower.contains("i'll")
-            && Engine::nonbinding_answer(&line, question))
-            .then_some(line);
-    }
     let focus = if retry {
         format!("Name the action and its object: {}.", subject.join(" "))
     } else {
@@ -2822,7 +2833,7 @@ fn interpret_plan(
             } else {
                 ""
             };
-            answer_offer(retry > 0, speaker, &record?.answer, draft, motive, &mut generate)
+            answer_offer(retry > 0, speaker, &record?.answer, motive, &mut generate)
         } else if next == "accept" && sequential && retry == 0 {
             let task = own_task?;
             utter(format!("You are {speaker}. {} Your new part is {}. Tell me in a single short sentence what you will do. Keep that exact action. Leave everyone else's decision open.", scene.disposition, json!(task)), &mut generate)

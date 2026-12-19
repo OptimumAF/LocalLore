@@ -2102,6 +2102,58 @@ pub(super) fn answer_demonstration(
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }
 
+/// Distinguish immediate sensory feedback from a request to take on
+/// work. The report is speech. Only the usual action validator can add
+/// a gesture, a job, or a finding to the receipt.
+pub(super) fn immediate_feedback(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (act, question) = draft.trim().split_once(". ")?;
+    let question = question.trim();
+    let lower = question.strip_suffix('?')?.to_lowercase();
+    let verb = lower.strip_prefix("can you ").or_else(|| lower.strip_prefix("could you "))?;
+    let actor = act.split_whitespace().take(2).any(|word| word.eq_ignore_ascii_case("i"));
+    if !actor || act.contains(['?', '!', ';', '"', '“', '”']) || lower.contains(['.', '?', '!', ';', '"'])
+        || lower.split_whitespace().any(|w| matches!(w, "while" | "and" | "when" | "if" | "tomorrow"))
+        || !scene.perception_limits.is_empty()
+        || scene.surface_contact.is_some()
+    {
+        return None;
+    }
+    let literal = locallore::engine::Engine::visible_player_action(draft).is_some();
+    if !literal && act.to_lowercase().split_whitespace().any(|w| matches!(w,
+        "if" | "could" | "might" | "would" | "will" | "promise" | "pretend" | "not" | "never" | "locked"))
+    {
+        return None;
+    }
+    let prompt = format!("Explain the meaning of the question \"{question}\" in a few words. Is it requesting an action (task) or asking what is detectable right now (observation)?");
+    let decision = generate(Generation {
+        role: Role::Director, prompt, max_tokens: 67,
+        schema: Some(json!({"type":"object","properties":{"meaning":{"type":"string","maxLength":123},"kind":{"enum":["task","observation"]}},"required":["meaning","kind"],"additionalProperties":false})),
+    }).ok()?;
+    let sense: Value = serde_json::from_str(&decision).ok()?;
+    if sense["kind"] != "observation" && !verb.starts_with("see where ") {
+        return None;
+    }
+    let prompt = format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence.");
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt, max_tokens: 94,
+        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":200}},"required":["text"],"additionalProperties":false})),
+    }).ok()?;
+    let line = spoken_reply(&raw, draft, &scene.speaker)?;
+    let wording = line.to_lowercase();
+    if !wording.starts_with("i ") || wording.contains(" my ") || wording.contains(" will ")
+        || !act.split(|c: char| !c.is_alphabetic()).any(|word| word.len() > 3 && wording.contains(&word.to_lowercase()))
+        || names_another_place(scene, draft, &line)
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some(format!("Open scene: {wire}"))
+}
+
 pub(super) fn respond_to_motion(
     scene: &WayfindingScene,
     draft: &str,

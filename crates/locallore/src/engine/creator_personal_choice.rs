@@ -402,9 +402,10 @@ impl Engine {
             })
             .chain(heard)
             .max_by_key(|(score, seq, ..)| (*score, *seq));
-        // When there is no matching choice, leave the ordinary question
-        // to the speaker. They may know something from a different source.
-        if needs_choice && received.is_none() {
+        // A bare request for someone's choice needs an honest account even
+        // if no one shared it. Leave questions with a separate subject to
+        // the regular conversation when no preference addresses that topic.
+        if needs_choice && received.is_none() && !sought.is_empty() {
             return None;
         }
         let Some((_, source, line, true, firsthand)) = received else {

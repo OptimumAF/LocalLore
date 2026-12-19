@@ -1802,29 +1802,7 @@ impl Engine {
                                     && verb.ends_with(tail)
                             })
                     })
-                || matches!(
-                    (completed.as_str(), verb.as_str()),
-                    ("held", "hold")
-                        | ("kept", "keep")
-                        | ("went", "go")
-                        | ("gone", "go")
-                        | ("made", "make")
-                        | ("took", "take")
-                        | ("taken", "take")
-                        | ("left", "leave")
-                        | ("wrote", "write")
-                        | ("written", "write")
-                        | ("spoke", "speak")
-                        | ("spoken", "speak")
-                        | ("brought", "bring")
-                        | ("said", "say")
-                        | ("told", "tell")
-                        | ("gave", "give")
-                        | ("given", "give")
-                        | ("chose", "choose")
-                        | ("chosen", "choose")
-                        | ("drew", "draw")
-                );
+                || crate::intent_guard::reported_past(completed, verb);
             same_verb && objects.iter().copied().take(parts.len()).eq(parts.iter())
         };
         if matches_part(&reply, &task) {

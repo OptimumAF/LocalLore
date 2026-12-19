@@ -4,6 +4,34 @@ use crate::{contracts::*, engine::Engine};
 
 pub const INPUT_GUARD_VERSION: &str = "supported-english-v1";
 
+/// Match a reported verb to its base form. Call only at a verb
+/// position. This comparison does not establish that anything happened.
+pub(crate) fn reported_past(report: &str, action: &str) -> bool {
+    matches!(
+        (report, action),
+        ("held", "hold")
+            | ("kept", "keep")
+            | ("went", "go")
+            | ("gone", "go")
+            | ("made", "make")
+            | ("took", "take")
+            | ("taken", "take")
+            | ("left", "leave")
+            | ("wrote", "write")
+            | ("written", "write")
+            | ("spoke", "speak")
+            | ("spoken", "speak")
+            | ("brought", "bring")
+            | ("said", "say")
+            | ("told", "tell")
+            | ("gave", "give")
+            | ("given", "give")
+            | ("chose", "choose")
+            | ("chosen", "choose")
+            | ("drew", "draw")
+    )
+}
+
 fn word(actual: &str, expected: &str) -> bool {
     actual.eq_ignore_ascii_case(expected)
 }

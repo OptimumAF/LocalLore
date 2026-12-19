@@ -517,11 +517,27 @@ fn surroundings(
     )?;
     if question != "view" { return None; }
     let place = scene.current_place.as_deref().unwrap_or(&scene.here);
-    let prompt = format!("Speak as {}. Place: {}. Your own role: {}. Your visitor asks {}. What is close enough to see? Mention a nearby detail from the place or your role. Only say what is visible to you now. No decisions or other people's actions. One short spoken sentence.", scene.speaker, place, scene.own_persona, json!(draft));
-    utter(prompt, generate).filter(|line| {
-        !scene.assigns_self_as_other(line)
-            && (shares_subject(line, place) || (!scene.own_persona.is_empty() && shares_subject(line, &scene.own_persona)))
-    })
+    let nearby: Vec<_> = scene.props.iter().map(|(name, _)| name.as_str()).collect();
+    let person = scene.present_helpers.iter().find(|name| {
+        named_parties::tokens(name).iter().any(|word| words.contains(word))
+    });
+    // Use physical presence, not the earlier conversation, to describe
+    // the view. Being here by itself doesn't establish anyone's actions.
+    let prompt = if let Some(person) = person {
+        format!("A visitor asks about {person}: {}. You are {}. You see {person} here at {place}, but you can't tell what they're doing. Give a brief, candid first-person answer. No guesses.", json!(draft), scene.speaker)
+    } else {
+        format!("Answer as {}. A visitor asks {}. You are looking around {place}. Also present: {}. Nearby objects: {}. Describe this view to the visitor. Mention a person or object by name. One short spoken sentence. No new actions.", scene.speaker, json!(draft), json!(scene.present_helpers), json!(nearby))
+    };
+    let line = utter(prompt, generate)?;
+    if scene.assigns_self_as_other(&line) || line.contains('?') { return None; }
+    let spoken = named_parties::tokens(&line);
+    let mentions = |s: &str| named_parties::tokens(s).iter()
+        .any(|word| word.chars().count() >= 3 && spoken.contains(word));
+    if let Some(name) = person {
+        return (mentions(name) && uncertain(&line)).then_some(line);
+    }
+    (mentions(place) || scene.present_helpers.iter().any(|name| mentions(name))
+        || nearby.iter().any(|name| mentions(name))).then_some(line)
 }
 
 /// Direct the next beat from receipts, keeping the player's half and
@@ -571,6 +587,23 @@ pub(super) fn follow_through(
         }
     }
     let role = scene.division.as_ref()?;
+    // A helper can look around during a job without taking the question
+    // as a cue. Keep the pending roles out of the observation prompt.
+    let observation = |generate: &mut _| {
+        if let Some(line) = surroundings(scene, draft, generate) {
+            let label = "Ask about the surroundings";
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
+            let text = format!("Open scene: {wire}");
+            return Some((text, label));
+        }
+        None
+    };
+    if role.helper == scene.speaker && role.step == "accept"
+        && draft.trim().ends_with('?')
+        && !draft.trim().trim_end_matches('?').contains(['?', '.', ';', '!', '\n'])
+    {
+        if let Some(answer) = observation(&mut generate).filter(|(text, label)| check(text, label, "Scene conversation", None)) { return Some(answer); }
+    }
     // An alternative offered to the person who actually heard the invitation
     // continues this exchange. Generic preference Q&A would lose its source.
     if scene.carried_job && role.recipient_here
@@ -585,14 +618,7 @@ pub(super) fn follow_through(
         if relation.as_deref() == Some("information") && !responding_to_offer(scene, draft) {
             // A broad question about this place can be answered without
             // exposing the private exchange that led to the invitation.
-            if let Some(line) = surroundings(scene, draft, &mut generate) {
-                let label = "Ask about the surroundings";
-                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft});
-                let text = format!("Open scene: {wire}");
-                if check(&text, label, "Scene conversation", None) {
-                    return Some((text, label));
-                }
-            }
+            if let Some(answer) = observation(&mut generate).filter(|(text, label)| check(text, label, "Scene conversation", None)) { return Some(answer); }
             // Scope only this prediction. A short invitation with no strong
             // subject words otherwise matches *every* later question. Leave
             // the witnessed request open in the campaign for a return to it.

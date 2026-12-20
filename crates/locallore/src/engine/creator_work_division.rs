@@ -309,6 +309,35 @@ impl Engine {
         Some((format!("{helper} {modifier}"), actor))
     }
 
+    /// For a directly addressed two-person request, the private address is
+    /// routing information. Preserve the entire original as evidence. Use the
+    /// very same span for model interpretation and validation on replay.
+    pub fn work_request<'a>(original: &'a str, speaker: &str) -> &'a str {
+        let Some((lead, question)) = original.trim().split_once([',', ':']) else {
+            return original;
+        };
+        if !question.ends_with('?') || lead.contains(['?', '.', '!', ';', '\n', '"', '“', '”']) {
+            return original;
+        }
+        let address = words(lead).collect::<Vec<_>>();
+        let address = match address.as_slice() {
+            [i, rest @ ..] if i == "i" => rest,
+            other => other,
+        };
+        let target = match address {
+            [verb, to, target @ ..] if verb == "whisper" && to == "to" => target,
+            [how, ask, target @ ..] if matches!(how.as_str(), "privately" | "confidentially")
+                && ask == "ask" => target,
+            _ => return original,
+        };
+        let name = words(speaker).collect::<Vec<_>>();
+        if !target.is_empty() && (target == name || name.get(..1) == Some(target)) {
+            question.trim_start()
+        } else {
+            original
+        }
+    }
+
     /// A short role can stand alone when its full boundaries and both
     /// participants are explicit. Don't accept fragments of a longer job.
     pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
@@ -355,7 +384,7 @@ impl Engine {
         let split = lower.find(" while i ")?;
         let helper = input.get(prefix.len()..split)?.trim();
         let player = input.get(split + " while i ".len()..)?.trim();
-        let short = |role: &str| role.chars().count() >= 3 && role.chars().all(char::is_alphabetic);
+        let short = |role: &str| role.chars().count() >= 2 && role.chars().all(char::is_alphabetic);
         if (!short(helper) && !short(player))
             || [helper, player].iter().any(|role| !short(role) && role.split_whitespace().count() < 2)
             || lower.matches(" while i ").count() != 1 || lower.contains("n't") || lower.contains("n’t") || lower.contains(['.', ';', '?', '!', '\n', '"', '“', '”'])
@@ -6894,7 +6923,22 @@ pub(super) fn accept(
         }
         let job = |proposed: Option<&str>, player| {
             if separate_roles {
-                task_span(original, proposed, player)
+                task_span(original, proposed, player).or_else(|e| {
+                    let request = Engine::work_request(original, &actor.name);
+                    // Audience holds listeners. The player's own witness row
+                    // is added separately by the dialogue event builder.
+                    if audience.len() != 1 || !audience.contains(speaker) || request == original {
+                        return Err(e);
+                    }
+                    let Some((helper, actor)) = Engine::short_work_roles(request) else {
+                        return Err(e);
+                    };
+                    let role = if player { actor } else { helper };
+                    if !proposed.is_some_and(|span| span.eq_ignore_ascii_case(role)) {
+                        return Err(e);
+                    }
+                    Ok(role.to_owned())
+                })
             } else {
                 quoted_part(original, proposed)
             }

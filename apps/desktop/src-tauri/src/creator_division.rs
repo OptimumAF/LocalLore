@@ -1741,6 +1741,102 @@ fn blocked_terms(
     agreement_reply(draft, profile, &line, preview)
 }
 
+/// A question about an act isn't evidence that it happened. In particular
+/// an old suggestion involving the same prop is not a performance receipt.
+pub(super) fn job_status(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    if role.helper != scene.speaker || role.speaker != scene.speaker
+        || !matches!(role.step.as_str(), "accept" | "perform")
+        || role.recipient.is_some() || role.relay.is_some() || role.cover_line.is_some()
+        || role.condition.is_some() || scene.inquiry.is_some()
+        || draft.trim_end().trim_end_matches('?').contains(['.', '!', '?', ';', '\n', '"', '“'])
+    {
+        return None;
+    }
+    let question = super::opening_question::question_for_speaker(
+        &scene.speaker, Engine::work_request(draft, &scene.speaker),
+    )?;
+    let words = named_parties::tokens(question);
+    let [aux, person, verb, rest @ ..] = words.as_slice() else { return None };
+    // Preserve more specific evidence paths for speech, perception and
+    // joint questions, as well as elliptical requests for the last account.
+    if aux != "did" || person != "you"
+        || matches!(verb.as_str(), "do" | "see" | "hear" | "say" | "ask" | "tell" | "agree")
+        || rest.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and"))
+    {
+        return None;
+    }
+    let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    let own = named_parties::tokens(task);
+    let performed = role.step == "perform";
+    let same = own.first() == Some(verb) && (own.len() == 1 || words[2..].starts_with(&own));
+    if same && performed {
+        // The original completion has its own exact, source-linked account.
+        return None;
+    }
+    if !same {
+        let intent = ask_model(format!(
+            "In the question {}, what type of verb is {}? Choose action for doing or handling something (including transfer of a physical object), other for conversations, ideas, perception or feelings.",
+            json!(question), json!(verb)
+        ), "topic", &["action", "other"], 14, &mut generate)?;
+        if intent != "action" { return None; }
+    }
+    // Keep the old words out of the voice prompt. A model presented with a
+    // quotation will often repeat it even when the question changes topic.
+    let quoted = json!(format!("{question}?"));
+    let mut indirect = format!("{question}?");
+    if let Some(first) = indirect.get_mut(..1) {
+        first.make_ascii_lowercase();
+    }
+    let indirect = json!(indirect);
+    let prompts = if same {
+        [
+            format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence."),
+            format!("Question: {quoted} You are waiting to {task}. Tell me the task isn't done yet. Use that verb in one short negative sentence. Answer me directly as yourself."),
+        ]
+    } else {
+        [
+            format!("Someone asks you {indirect}. Say in one short first person sentence that you can't confirm it. Refer to what they asked about. No other facts."),
+            format!("Friend: {quoted} Give a short honest reply. You have no memory of this. Mention the action, use I. No promises."),
+        ]
+    };
+    let mut prompts = prompts.into_iter().collect::<Vec<_>>();
+    if !same {
+        prompts.push(format!("Someone asks you about this action: {verb}. You have no memory of doing that. In first person say you cannot remember doing this action. Use the verb. Answer in one short sentence."));
+    }
+    for prompt in prompts {
+        let Some(line) = utter_with_minimum(prompt, 3, &mut generate) else { continue };
+        let normalized = line.to_lowercase().replace('’', "'");
+        let clause = normalized.trim_end_matches(['.', '!']).trim_start_matches("no, ");
+        if (!clause.starts_with("i ") && !clause.starts_with("i'"))
+            || clause.contains(['.', '?', '!', ',', ';']) || clause.contains("i will ") || clause.contains("i'll ")
+            || clause.split_whitespace().any(|w| matches!(w, "but" | "and" | "because" | "instead"))
+            || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some()
+        {
+            continue;
+        }
+        // A pending task has a known state. For any other question, an
+        // incomplete record warrants uncertainty, not a categorical denial.
+        let grounded = if same {
+            ["haven't", "didn't", "did not", "have not"].iter().any(|w| clause.starts_with(&format!("i {w} ")))
+        } else {
+            (uncertain(clause) || ["can't confirm", "cannot confirm", "cannot remember", "can't remember", "don't remember"]
+                .iter().any(|w| clause.contains(w)))
+                && !clause.contains(" you ") && !clause.contains("i was away")
+        };
+        if grounded {
+            return agreement_reply(draft, profile, &line, preview);
+        }
+    }
+    None
+}
+
 /// A promise that has no later performance is not an eyewitness report.
 /// Only answer for the task the current audience actually heard accepted.
 pub(super) fn pending_answer(

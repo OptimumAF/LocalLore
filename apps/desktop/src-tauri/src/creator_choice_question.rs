@@ -989,6 +989,68 @@ fn witness_suggestion(
 }
 
 
+/// Only the participants in the latest exchange can continue it this way.
+/// A reason is new speech about the preference, not a second vote on an
+/// older invitation, an acceptance, or evidence that anyone did the work.
+pub(super) fn preference_reason(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, u64)> {
+    let (source, owner, reply) = scene.personal_words.as_ref()?;
+    let question = draft.trim().strip_suffix('?')?;
+    if owner != &scene.speaker || reply.ends_with('?')
+        || scene.shared_previous_reply.as_ref() != Some(reply)
+        || question.contains(['?', '.', '!', ';', '\n'])
+    {
+        return None;
+    }
+    let offer = scene.shared_cue_context.first()?;
+    role_choice(offer)?;
+    let prior = named_parties::tokens(reply);
+    let words = named_parties::tokens(question);
+    let topic = |w: &String| w.len() >= 4 && w != "prefer" && prior.contains(w);
+    // A demonstrative can also introduce a completely new subject.
+    let related = |w: &String| topic(w)
+        || matches!(w.as_str(), "job" | "role" | "part" | "task" | "one" | "choice");
+    if !words.iter().any(related) && !question.eq_ignore_ascii_case("why")
+        && !words.last().is_some_and(|w| matches!(w.as_str(), "this" | "that" | "it"))
+    {
+        return None;
+    }
+    if words.len() > 1 {
+        let intent = division::ask_model(
+            format!("A visitor offered two jobs. You replied {}. They ask {}. Classify the question. reason = asks for your motivation for this preference. other = changes the subject, requests action, asks for recall, or makes another offer.", json!(reply), json!(draft)),
+            "intent", &["reason", "other"], 16, &mut generate,
+        )?;
+        if intent != "reason" { return None; }
+    }
+    let shared = format!("{offer} {reply} {draft}");
+    let aim = scene.speaker_aim.as_deref().unwrap_or_default();
+    let context = format!("You are {} at {}. {} {aim} A visitor offered you a choice of work. You answered {}. They ask {}.", scene.speaker, scene.here, scene.own_persona, json!(reply), json!(draft));
+    for prompt in [
+        format!("{context} Explain one practical reason that task suits you. Name the task in your answer. Give only a short spoken sentence in the first person. No promises or claims of action."),
+        format!("You are {} at {}. {} You just told a visitor {}. They ask {}. Explain one practical reason that task suits you. Name the task in your answer. Give only a short spoken sentence in the first person. No promises or claims of action.", scene.speaker, scene.here, scene.own_persona, json!(reply), json!(draft)),
+        format!("{context} How would your preferred task help with what you care about? Mention {}. Answer in character, beginning with Because.", prior.iter().rev().find(|w| topic(w))?),
+    ] {
+        let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else {continue};
+        let answer = named_parties::tokens(&line);
+        // The character may repeat their own choice within a longer
+        // explanation. Reject echoes of the player and bare restatements.
+        if answer.iter().any(topic)
+            && answer.iter().filter(|w| !prior.contains(w)).count() >= 3
+            && !line.contains('?')
+            && !spoken_question::echoes_player(draft, &line)
+            && !scene.assigns_self_as_other(&line)
+            && scene.unsupported_object(&shared, &line).is_none()
+            && locallore::engine::Engine::nonbinding_answer(&line, draft)
+        {
+            return Some((line, *source));
+        }
+    }
+    None
+}
+
 pub(super) fn earlier_preference(
     scene: &WayfindingScene,
     draft: &str,
@@ -1023,26 +1085,6 @@ pub(super) fn earlier_preference(
                 // The only event was stating a preference. Quote that
                 // speaker's words instead of inventing a performance.
                 return Some((reply.clone(), Some(*source)));
-            }
-            if matches!(short.as_slice(), ["why"] | ["why", "that" | "this", ..])
-                && short.len() <= 3
-            {
-                let previous = named_parties::tokens(reply);
-                let prompt = format!("You are {}. {}. You just said: {}. Your friend asks: {}. Give one personal reason for your preference. Name the task. No action has happened.",scene.speaker,scene.own_persona,json!(reply),json!(draft));
-                let retry = format!("Someone prefers this job: {}. Why would they choose that job? Speak as them. Name the work and explain the benefit in one sentence, beginning with Because.", json!(reply));
-                let topic = previous.iter().rev().find(|w| w.len() >= 4 && *w != "prefer")?;
-                let direct = format!("You say {}. Explain why in one sentence. Include the word {}. What matters to you: {}. Begin with Because.",json!(reply),topic,scene.own_persona);
-                for prompt in [direct, prompt, retry] {
-                    let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else {continue};
-                    if named_parties::tokens(&line).iter().any(|w| w.len() >= 4 && w != "prefer" && previous.contains(w))
-                        && !spoken_question::echoes_player(reply, &line)
-                        && !scene.assigns_self_as_other(&line)
-                        && scene.unsupported_object(draft, &line).is_none()
-                        && locallore::engine::Engine::nonbinding_answer(&line, draft)
-                    {
-                        return Some((line, Some(*source)));
-                    }
-                }
             }
         }
         if own_choice && matches!(short.as_slice(),

@@ -2451,6 +2451,14 @@ pub(crate) async fn creator_turn_interpret_for_player(
             };
             if current_record.as_ref().is_none_or(|effect| matches!(effect.title.as_str(),
                 "Goal set" | "Speaker's priority" | "Shared observation" | "Work still open" | "Action witnessed")) {
+                if let Some((text, effect)) = open_scene::answer_priority(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Answer the choice of job";
+                    if checked_work(&text,label).as_deref() == Some(effect) {
+                        return if current() { CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                        }} else {fallback(Fallback::Stale)};
+                    }
+                }
                 if let Some((text, effect)) = open_scene::take_up_job(&scene, &draft, |r| attempt.generate(r)) {
                     let label = if effect == "Time passed" { "Continue the agreed job" } else { "Discuss the change" };
                     if checked_work(&text,label).as_deref() == Some(effect) {

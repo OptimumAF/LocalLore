@@ -210,6 +210,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub just_agreed: bool,
     #[serde(skip)]
+    pub priority_answer: Option<(u64, String, bool)>,
+    #[serde(skip)]
     pub work_evidence: Option<(u64, String, bool)>,
     /// An earlier acknowledgment by this speaker, shared with this audience.
     #[serde(skip)]
@@ -696,6 +698,7 @@ impl Host {
         };
         let responsibility = engine.state().creator.as_ref()
             .and_then(|s| s.responsibilities.get(speaker))
+            .map(|job| job.active())
             .filter(|r| r.continued_at.is_none() && audience.is_subset(&r.audience));
         // Only the most recent turn can supply an implicit question. All
         // current listeners must also have witnessed that exact line.
@@ -1022,6 +1025,7 @@ impl Host {
             rehearsal,
             work_evidence: engine.state().creator.as_ref()
                 .and_then(|s| s.work_evidence(speaker, &audience, draft)),
+            priority_answer: engine.job_priority_answer(speaker, &audience, draft),
             just_agreed: responsibility.is_some_and(|job| {
                 engine.receipts().last().is_some_and(|turn| {
                     turn.events().iter().any(|e| e.sequence() == job.source && shared(e))

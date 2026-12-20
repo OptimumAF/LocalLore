@@ -862,6 +862,31 @@ impl Engine {
         None
     }
 
+    /// Keep the speaker and addressee separate when an offer supplies the
+    /// premise for a question. These slices are speech, never assignments.
+    pub fn divided_offer(text: &str) -> Option<(&str, &str)> {
+        let (setup, question) = text.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+        let setup = setup.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ';'));
+        if question.trim().is_empty() || setup.contains(['?', '"', '“', '.', '!', ';']) {
+            return None;
+        }
+        let lower = setup.to_ascii_lowercase();
+        let at = lower.find(" while ")?;
+        let mine = setup[..at].trim().trim_end_matches(',').trim_end();
+        let theirs = setup[at + " while ".len()..].trim();
+        let mut clause = mine.split_whitespace();
+        let first = clause.next()?.to_ascii_lowercase();
+        if !(matches!(first.as_str(), "i'll" | "i’ll") ||
+            first == "i" && matches!(clause.next()?, "can" | "could" | "will" | "might"))
+            || clause.next().is_none() || !theirs.to_ascii_lowercase().starts_with("you ")
+            || words(theirs).count() < 2
+            || words(setup).any(|w| matches!(w.as_str(), "never" | "not" | "unless" | "if" | "whether"))
+        {
+            return None;
+        }
+        Some((mine, theirs))
+    }
+
     /// A question about one's part asks for an earlier offer, not
     /// permission, an assignment or proof the work was performed.
     pub fn part_question(draft: &str) -> bool {
@@ -879,13 +904,13 @@ impl Engine {
                     || w == ["was", "mine"]
                     || w == ["did", "i"]
                         && q.iter()
-                            .any(|s| matches!(s.as_str(), "offer" | "propose" | "suggest"))
+                            .any(|s| matches!(s.as_str(), "offer" | "propose" | "suggest" | "volunteer"))
             })
             && (q
                 .iter()
                 .any(|w| matches!(w.as_str(), "part" | "role" | "share"))
                 || q.windows(2)
-                    .any(|w| w == ["going", "to"] || w == ["offer", "to"]))
+                    .any(|w| w == ["going", "to"] || w == ["offer", "to"] || w == ["volunteer", "to"]))
             && !q.iter().any(|w| {
                 matches!(
                     w.as_str(),
@@ -956,7 +981,7 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Option<(u64, String)> {
-        self.declaration_for(speaker, audience, draft, true)
+        self.declaration_for(speaker, audience, draft, true, true)
     }
 
     fn declaration_for(
@@ -965,6 +990,7 @@ impl Engine {
         audience: &BTreeSet<String>,
         draft: &str,
         include_name: bool,
+        include_offers: bool,
     ) -> Option<(u64, String)> {
         if !audience.contains(speaker) { return None; }
         let role = Self::part_question(draft);
@@ -979,6 +1005,15 @@ impl Engine {
                     continue;
                 }
                 if role {
+                    // A verbal division may have been discussed without
+                    // committing either party to work. Only quote the offer.
+                    if include_offers {
+                        if let Some((part, _)) = Self::divided_offer(&said.text) {
+                            if part.len() <= 155 {
+                                return Some((said.source, part.to_owned()));
+                            }
+                        }
+                    }
                     let Some((part, _)) = Self::proposed_parts(&said.text) else {continue};
                     if part.len() > 155 || part.contains(['“', '”', '"']) {continue;}
                     // A quoted offer must come from a verified proposal, not
@@ -1419,8 +1454,8 @@ pub(in crate::engine) fn accept(
             // Old archives may have quoted an earlier, first-clause declaration.
             // Verify either selection against the same observer and source.
             let prior = original_source;
-            if p.own_suggestion.is_some() || ![true, false].into_iter().any(|names| {
-                engine.declaration_for(speaker, audience, &p.original, names)
+            if p.own_suggestion.is_some() || ![(true, true), (true, false), (false, false)].into_iter().any(|(names, offers)| {
+                engine.declaration_for(speaker, audience, &p.original, names, offers)
                     .is_some_and(|(id, words)| id == prior && line == format!("“{words}”"))
             }) {
                 return Err(Error::Rule);

@@ -806,12 +806,42 @@ pub(in super::super) fn response_to_plan(
         schema:Some(json!({"type":"object","properties":{"intent":{"enum":["response","other"]}},"additionalProperties":false,"required":["intent"]})),
     }).ok()?;
     if serde_json::from_str::<Value>(&decision).ok()?["intent"]!="response" {return None}
+    // The topic of a question can be different from the visitor's offer.
+    // Ask for a suggestion about that topic from the other side of the plan.
+    let roles = locallore::engine::Engine::divided_offer(draft);
+    if let Some((visitor, speaker)) = roles {
+        let job = speaker.split_once(' ')?.1;
+        let offered = visitor.split_whitespace().nth(if visitor.starts_with("I ") || visitor.starts_with("i ") { 2 } else { 1 })?;
+        let anchors = ask.iter().filter(|w| w.len() > 3 && !matches!(w.as_str(),
+            "what" | "would" | "could" | "might" | "which" | "where" | "that" | "then" | "with" | "your" | "from" | "about")).collect::<Vec<_>>();
+        if !anchors.is_empty() {
+            for prompt in [
+                format!("You are {}. {} Your part is to {}. A friend has offered to help with a separate job. They ask: {}? Give just your answer. Suggest a specific way you would handle their question, in one sentence.",scene.speaker,scene.own_persona,job,question),
+                format!("Your role is to {job}. Your priority: {}. {question}? Answer directly with one idea of your own. Use a noun from the question. Start with I would.",scene.disposition),
+            ] {
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt, max_tokens: 80,
+                    schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+                }).ok()?;
+                let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+                let answer = named_parties::tokens(&line);
+                if anchors.iter().any(|w| answer.iter().any(|a| a.trim_end_matches('s') == w.trim_end_matches('s')))
+                    && !answer.iter().any(|w| w.eq_ignore_ascii_case(offered))
+                    && !scene.assigns_self_as_other(&line) && !spoken_question::echoes_player(draft, &line)
+                    && scene.unsupported_object(draft, &line).is_none()
+                {
+                    return wire(draft, &line);
+                }
+            }
+            return None;
+        }
+    }
     // When the player defines a relationship, focus the repair on the
     // consequence. An earlier signal is not necessarily the desired action.
     let meaning = setup.split_whitespace().position(|w| matches!(w.to_ascii_lowercase().as_str(), "means" | "mean"))
         .map(|at| setup.split_whitespace().skip(at+1).collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty());
-    let subject=meaning.as_deref().unwrap_or(setup);
+    let subject=meaning.as_deref().or(roles.map(|(_, job)| job)).unwrap_or(setup);
     let details=named_parties::tokens(subject);
     let cue=meaning.is_some();
     for prompt in [

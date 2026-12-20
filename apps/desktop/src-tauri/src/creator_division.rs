@@ -3536,6 +3536,11 @@ fn interpret_plan(
                 .or_else(|| confirm_own_task(speaker, &scene.disposition, task, &mut generate))
         } else if next == "accept" {
             confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
+        } else if next == "perform" && own_task?.split_whitespace().count() == 1 {
+            // A complete report of an intransitive action can be just
+            // pronoun and verb. It must still pass the agreed-work check.
+            utter_with_minimum(prompt, 2, &mut generate)
+                .filter(|line| line.split_whitespace().count() == 2)
         } else {
             utter(prompt, &mut generate)
         };

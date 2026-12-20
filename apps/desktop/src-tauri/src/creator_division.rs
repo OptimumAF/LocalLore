@@ -384,7 +384,7 @@ fn sequential_roles(draft: &str) -> Option<(&str, &str)> {
 pub(super) fn refers_to_offer(scene: &WayfindingScene, draft: &str) -> bool {
     scene.division.as_ref().is_some_and(|r| r.step == "accept"
         && r.helper == scene.speaker && r.recipient_here
-        && r.recipient.as_deref().is_some_and(|who| Engine::refers_to_delivery(draft, who)))
+        && r.recipient.as_deref().is_some_and(|who| scene.gives_visit_floor || Engine::refers_to_delivery(draft, who)))
 }
 
 pub(super) fn revises_offered_role(scene: &WayfindingScene, draft: &str) -> bool {
@@ -1367,7 +1367,6 @@ pub(super) fn recent_question(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, Option<u64>)> {
-    let prior = scene.last_question.as_deref()?;
     let body = draft.trim().strip_suffix('?')?;
     if body.contains(['?', '.', '!', ';', '\n', '"', '“']) { return None; }
     let words = named_parties::tokens(body);
@@ -1376,13 +1375,29 @@ pub(super) fn recent_question(
         query.first().is_some_and(|w| w.eq_ignore_ascii_case(s))) {
         query.remove(0);
     }
-    let [aux, "you", verb, target] = query.strip_prefix(&["what"]).unwrap_or(&query) else {
+    let query = query.strip_suffix(&["yet"]).unwrap_or(&query);
+    let [aux, "you", verb, target] = query.strip_prefix(&["what"]).unwrap_or(query) else {
         return None;
     };
     if !matches!((*aux, *verb), ("did", "ask") | ("have" | "had", "asked")) {
         return None;
     }
     let indirect = matches!(*target, "him" | "her" | "them");
+    // The helper may have promised to leave this question to the player.
+    // Never substitute an unrelated choice or supply a recipient's answer.
+    if let Some(role) = scene.division.as_ref().filter(|r|
+        r.step == "decline" && r.helper == scene.speaker && r.speaker == r.helper
+        && r.recipient.as_deref().and_then(|name| name.split_whitespace().next())
+            .is_some_and(|first| indirect || target.eq_ignore_ascii_case(first))
+        && r.helper_task.starts_with("ask ") && !r.answer.is_empty())
+    {
+        let prompt = format!("Rewrite this in the past tense. Keep it negative. Repeat the full task. Use I didn’t. Just one short sentence: {}", json!(role.answer));
+        let line = utter_with_minimum(prompt, 3, &mut generate)?;
+        let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+            "division":{"step":"recall","source":role.source}});
+        return Some((format!("Open scene: {wire}"), Some(role.source)));
+    }
+    let prior = scene.last_question.as_deref()?;
     if let Some((source, name, question)) = &scene.addressed_question {
         let named = name.split_whitespace().next().is_some_and(|first| target.eq_ignore_ascii_case(first));
         if (named || indirect) && question == prior {
@@ -2356,6 +2371,18 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if scene.takes_visit_floor {
+        let prompt = format!("Turn this statement into a negative promise. Preserve the verb. Use I won’t. No explanation. {}", json!(format!("I will {}.",role.helper_task)));
+        let line = utter_with_minimum(prompt, 3, &mut generate)?;
+        let label = "Take back the question";
+        let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"basis":draft,
+            "division":{"source":role.source,"step":"decline"}}));
+        return (preview(&text, label).as_deref()==Some("Task called off"))
+            .then(|| CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label:label.into() },
+                model_profile: profile.into(),
+            });
+    }
     if scene.check_paused_part {
         let prompt = format!("You are {}. {} You agreed to {}. I asked you to wait. Now I say {}. Ask me whether you should start your part now. One short question, first person, include your task.", scene.speaker, scene.disposition, json!(task), json!(draft));
         let repair = format!("Change this statement into a question by replacing will with should. Statement: I will {task} now. Reply with the question only.");
@@ -4234,17 +4261,32 @@ fn interpret_plan(
             && opening == "Would you";
         let destination = record.filter(|_| next == "carry" && plain)
             .and_then(|r| r.recipient_location.as_deref());
-        // Ask the recipient directly when the embedded subject refers to
-        // them. Leave questions about named third parties intact.
-        let indirect = next == "carry" && !plain
-            && subject.strip_prefix(opening).and_then(|s| s.split_whitespace().next())
-                .is_some_and(|p| matches!(p, "she" | "he" | "they"));
+        // Preserve the interrogative and any intervening noun phrase.
+        // Only shift an embedded subject, never another named person.
+        let addressed_subject = subject.strip_prefix(opening)
+            .filter(|_| next == "carry" && !plain)
+            .and_then(|body| {
+                let words: Vec<_> = body.split_whitespace().collect();
+                let at = words.iter().position(|p| matches!(*p, "she" | "he" | "they"))?;
+                let modifiers = &words[..at];
+                if at > 4 || words.get(at + 1).is_none() || modifiers.iter().any(|word|
+                    word.chars().next().is_some_and(char::is_uppercase)
+                        || matches!(*word, "you" | "and" | "if" | "when" | "because"))
+                {
+                    return None;
+                }
+                Some((words[at], std::iter::once(opening).chain(modifiers.iter().copied())
+                    .collect::<Vec<_>>().join(" ")))
+            });
+        let indirect = addressed_subject.is_some();
         let asks_preference = next == "choose" && record.is_some_and(|r| {
             let text = r.answer.to_lowercase();
             text.split_whitespace().any(|w| w == "you")
                 && text.split_whitespace().any(|w| matches!(w, "want" | "prefer" | "like"))
         });
-        let prompt = if indirect && (retry > 0 || subject.ends_with(" it")) {
+        let prompt = if let Some((pronoun, _)) = addressed_subject.as_ref().filter(|_| retry == 0 && !subject.ends_with(" it")) {
+            format!("Turn this indirect query into a question asked directly to the person involved. Use you instead of {pronoun}: {subject}. Only the question.")
+        } else if indirect && (retry > 1 || subject.ends_with(" it")) {
             format!(r#"Rewrite dialogue in second person. Example: "how she likes it" becomes "How do you like it?" Now: "{subject}". Write just the question."#)
         } else if indirect {
             format!("You are speaking to one person about their own preference. Ask them directly {subject}. Rewrite that indirect question in second person, using you. Only the question.")
@@ -4443,7 +4485,10 @@ fn interpret_plan(
                 continue;
             }
         }
-        if indirect && !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you")) {
+        if addressed_subject.as_ref().is_some_and(|(_, head)|
+            !line.to_lowercase().starts_with(&head.to_lowercase())
+                || !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you"))
+                || line.contains('*')) {
             continue;
         }
         if let Some(place) = destination {
@@ -4552,6 +4597,7 @@ fn interpret_plan(
         }
         if !plain {
             data["step"] = json!(stage);
+            if stage == "carry" { data["checked_floor"] = json!(true); }
             if stage == "accept" {
                 data["honor_visit_terms"] = json!(true);
             }

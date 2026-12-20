@@ -226,6 +226,10 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub needs_recipient_in_audience: bool,
     #[serde(skip)]
+    pub gives_visit_floor: bool,
+    #[serde(skip)]
+    pub takes_visit_floor: bool,
+    #[serde(skip)]
     pub recipient_cue: Option<String>,
     #[serde(skip)]
     pub player_pickup: Option<String>,
@@ -749,6 +753,8 @@ impl Host {
         let division = engine
             .relay_conversation(speaker, &audience, draft)
             .or_else(|| engine.work_conversation(speaker, &audience, draft));
+        let takes_visit_floor = division.as_ref()
+            .is_some_and(|r| engine.takes_visit_floor(speaker, r, draft));
         let needs_recipient_in_audience = division
             .as_ref()
             .filter(|d| d.recipient_here)
@@ -988,6 +994,8 @@ impl Host {
             division,
             mentioned_tasks,
             needs_recipient_in_audience,
+            takes_visit_floor,
+            gives_visit_floor: engine.gives_visit_floor(speaker, draft),
             suggested_performer: engine.suggested_performer(speaker, &audience, draft),
             open_offer: engine.current_role_offer(speaker, &audience),
             open_course_terms: if listeners.is_empty() {

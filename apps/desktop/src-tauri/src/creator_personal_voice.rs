@@ -1234,8 +1234,8 @@ pub(super) fn discuss_roles(
     }
     let (setup, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
     if setup.contains(['?', '.', '!', '"', '“', '”'])
-        || !setup.to_ascii_lowercase().replace('’', "'").split_whitespace()
-            .any(|word| word == "i'll")
+        || !named_parties::tokens(setup).windows(2).any(|pair|
+            pair[0] == "i" && matches!(pair[1].as_str(), "will" | "ll" | "could" | "can"))
         || !matches!(named_parties::tokens(question).iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
             ["can" | "could", "you", _, ..])
     {
@@ -1243,29 +1243,29 @@ pub(super) fn discuss_roles(
     }
     let details = named_parties::tokens(question);
     for prompt in [
-        format!("You are {who}. {}. You said {}. Your friend plans their own part: {}. Their question for YOU: {}. Answer what you could do, or give one obstacle. Use first person, one sentence, future possibilities only. Nothing has happened.", scene.own_persona, json!(earlier), json!(setup), json!(question.trim())),
-        format!("Your friend asks you: {}? In one sentence explain how you could do that. Say what you would need from them. This is a possible future plan.", question.trim()),
+        format!("You're still planning. Your friend wants to know: {}? Answer in one sentence. What would you try? {}", question.trim(), scene.own_persona),
+        format!("You are {who}. {}. Your friend intends to do this part: {}. Their question for YOU: {}? Describe one possibility or an obstacle in the first person. Nothing has happened yet.", scene.own_persona, json!(setup), question.trim()),
+        format!("A visitor asks {}? Tell them how you could do this. Mention their idea. One possible future step, first person.", question.trim()),
     ] {
         let Some(line) = free_voice::spoken_reply(who, draft, prompt, &mut generate) else {
             continue;
         };
-        let tokens = named_parties::tokens(&line);
-        if !tokens.iter().any(|w| matches!(w.as_str(), "could" | "would" | "might" | "can" | "need"))
+        let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
+        let tokens = named_parties::tokens(line);
+        // Only the speaker can describe their own ability. Do not
+        // accept a direction to the player or a report of completion.
+        if !tokens.windows(2).any(|w| w[0] == "i" &&
+            matches!(w[1].as_str(), "could" | "would" | "might" | "can" | "need" | "d"))
             || !details.iter().any(|w| w.len() >= 4 && w != "could" && tokens.contains(w))
-            || scene.assigns_self_as_other(&line)
-            || spoken_question::echoes_player(draft, &line)
-            || scene.unsupported_object(draft, &line).is_some()
-            || witness_voice::same_statement(earlier, &line)
+            || scene.assigns_self_as_other(line)
+            || spoken_question::echoes_player(draft, line)
+            || scene.unsupported_object(draft, line).is_some()
+            || witness_voice::same_statement(earlier, line)
+            || line.ends_with('?')
         {
             continue;
         }
-        let sense = division::ask_model(
-            format!("Is this a possible approach, or does the speaker claim the task has already happened? {}", json!(line)),
-            "time", &["possible", "already happened"], 16, &mut generate,
-        );
-        if sense.as_deref() == Some("possible") {
-            return accepted_words(draft, line, Some(*source), profile, checked);
-        }
+        return accepted_words(draft, line.to_owned(), Some(*source), profile, checked);
     }
     None
 }

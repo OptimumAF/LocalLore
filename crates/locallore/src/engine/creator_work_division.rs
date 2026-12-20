@@ -280,6 +280,35 @@ fn quoted_part(text: &str, span: Option<&str>) -> Result<String, Error> {
         .ok_or(Error::Rule)
 }
 impl Engine {
+    /// When a short action is qualified, a report about only imagining it
+    /// is not a performance. Apply this before accepting new generated text.
+    pub fn short_adverbial_task(task: &str) -> bool {
+        let mut parts = task.split_whitespace();
+        parts.next().is_some() && parts.next().is_some_and(|s| s.len() >= 5 && s.ends_with("ly"))
+            && parts.next().is_none()
+    }
+
+    pub fn complete_short_report(task: &str, line: &str) -> bool {
+        let spoken = work_terms(line);
+        spoken.len() == 3 && Self::completed_agreed_work(line, task)
+    }
+
+    /// A separate manner modifier can complete a bare verb. Preserve both
+    /// source spans. The speaker still decides whether to take this role.
+    pub fn qualified_short_work(original: &str) -> Option<(String, &str)> {
+        let (request, tail) = original.trim().split_once('?')?;
+        let tail = tail.trim().trim_end_matches(['.', '!']).to_lowercase();
+        let modifier = tail.strip_suffix("please").unwrap_or(&tail).trim_end_matches([' ', ',']);
+        if modifier.len() < 5 || !modifier.ends_with("ly") || !modifier.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        let (helper, actor) = Self::short_work_roles(original.trim().get(..=request.len())?)?;
+        if helper.contains(char::is_whitespace) {
+            return None;
+        }
+        Some((format!("{helper} {modifier}"), actor))
+    }
+
     /// A short role can stand alone when its full boundaries and both
     /// participants are explicit. Don't accept fragments of a longer job.
     pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
@@ -342,6 +371,12 @@ impl Engine {
 // A model may copy a sentence after the quoted responsibility. Retain the
 // contiguous job clause alone; an unrelated question remains in the player turn.
 fn task_span(original: &str, proposed: Option<&str>, player: bool) -> Result<String, Error> {
+    if let Some((helper, actor)) = Engine::qualified_short_work(original) {
+        let part = if player { actor } else { &helper };
+        if proposed.is_some_and(|s| s.eq_ignore_ascii_case(part)) {
+            return Ok(part.to_owned());
+        }
+    }
     if let Some((helper, actor)) = Engine::short_work_roles(original) {
         let role = if player { actor } else { helper };
         if !role.contains(char::is_whitespace) && proposed.is_some_and(|s| role.eq_ignore_ascii_case(s)) {

@@ -339,6 +339,50 @@ pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     false
 }
 
+/// A question followed by a change of mind is one turn. Only the
+/// uncommitted proposal may be withdrawn here. Existing jobs, conditions
+/// and fresh instructions go through the usual agreement checks.
+pub(super) fn reconsidered(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (ask, after) = draft.trim().split_once('?')?;
+    let after = after.trim().trim_end_matches(['.', '!']);
+    if Engine::qualified_short_work(draft).is_some() {
+        return None;
+    }
+    if after.is_empty() || after.contains(['?', '.', ';', '!', '\n'])
+        || ask.contains(['.', ';', '!', '\n'])
+        || addressed(ask).is_none() || sequential_roles(draft).is_some()
+        || Engine::short_work_roles(draft).is_some()
+    {
+        return None;
+    }
+    let prompt = format!("A visitor first makes a request. Their VERY LAST words are {}. Do these words retract the request outright? Choose withdraw to dismiss it. Choose continue if they add anything, suggest a change, or offer help.", json!(after));
+    if ask_model(prompt, "decision", &["continue", "withdraw"], 14, generate)? != "withdraw" {
+        return None;
+    }
+    let prompt = format!("You are {}. {} I changed my mind before anyone acted. I told you: {}. Respect that and ask me directly what I would prefer instead. Use you for me. Just one brief question, no action, no promise.", scene.speaker, scene.disposition, json!(draft));
+    let direct = |line: &str| !line.to_lowercase().contains("the visitor")
+        && !scene.assigns_self_as_other(line)
+        && !spoken_question::echoes_player(draft, line);
+    free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
+        .filter(|line| free_voice::question(line) && direct(line))
+        .or_else(|| {
+            // Repeating the first question here can make the model offer
+            // the cancelled task back, with both participants reversed.
+            let context = format!("The visitor has changed their mind. They finished with {}. No one acted.", json!(after));
+            [(scene.disposition.as_str(), context), ("", "The visitor decided against their plan.".to_owned())]
+                .into_iter().find_map(|(style, context)| {
+                    free_voice::follow(&scene.speaker, style, &context,
+                        "Ask me directly for my next idea. Use you for me. No mention of the cancelled activity or other people.",
+                        generate,
+                    ).filter(|line| direct(line))
+                })
+        })
+}
+
 fn terms(
     draft: &str,
     speaker: &str,
@@ -349,6 +393,13 @@ fn terms(
         || past_question(draft, speaker)
         || super::spoken_question::asks_player_step(draft, speaker)
     {
+        return None;
+    }
+    if let Some((helper, player)) = Engine::qualified_short_work(draft) {
+        let prompt = format!("A visitor says {}. Does the final word describe how they want you to do the task {}? Choose manner if they give you a way to do it, otherwise choose other.", json!(draft), json!(helper));
+        if ask_model(prompt, "kind", &["manner", "other"], 14, generate)? == "manner" {
+            return Some((helper, player.to_owned(), None));
+        }
         return None;
     }
     let action_first = action_and_request(draft);
@@ -3463,7 +3514,9 @@ fn interpret_plan(
             let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
             // A bare verb can also be the name of an object. Repair it as
             // an action without adding a tool the speaker never needed.
-            if retry > 0 && task.split_whitespace().count() == 1 {
+            if retry > 0 && Engine::short_adverbial_task(task) {
+                format!("Rewrite 'I will {task}.' as a completed action. Use just three words: I, a past-tense verb, and the same adverb. No more.")
+            } else if retry > 0 && task.split_whitespace().count() == 1 {
                 if retry == 1 {
                     format!("Rewrite 'I will {task}.' as a completed action in simple past tense. Answer with I and one verb. No object.")
                 } else {
@@ -3542,7 +3595,45 @@ fn interpret_plan(
                 .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
                 .or_else(|| confirm_own_task(speaker, &scene.disposition, task, &mut generate))
         } else if next == "accept" {
-            confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
+            let task = own_task?;
+            if retry < 2 && (task.split_whitespace().count() == 1 || Engine::short_adverbial_task(task)) {
+                let prompt = format!("You are {speaker}. {} Your decision is to {}. Say yes in your own voice in the first person. Include that exact task at the end. Nothing else. Use fewer than seven words.", scene.disposition, json!(task));
+                utter_with_minimum(prompt, 2, &mut generate)
+                    .filter(|line| {
+                        // A second sentence may add another commitment or
+                        // give the player an order instead of accepting.
+                        let lower = line.to_lowercase();
+                        let Some(lead) = lower.trim_end_matches(['.', '!']).strip_suffix(&task.to_lowercase()) else {
+                            return false;
+                        };
+                        lead.ends_with(' ') && !lead.contains(['.', '?', '!', ';', ':', '\n'])
+                            && lead.split_whitespace().count() <= 4
+                            && lead.split_whitespace().any(|s| s == "i" || s.starts_with("i'") || s.starts_with("i’"))
+                    })
+            } else {
+                confirm_own_task(speaker, &scene.disposition, task, &mut generate)
+            }
+        } else if next == "perform" && Engine::short_adverbial_task(own_task?) {
+            let task = own_task?;
+            let (verb, adverb) = task.split_once(char::is_whitespace)?;
+            let answer = if retry < 2 || !adverb.chars().all(|c| c.is_ascii_alphabetic()) {
+                utter_with_minimum(prompt, 3, &mut generate)
+            } else {
+                // The small model sometimes describes the speaker instead of
+                // the act. Preserve the modifier and let it inflect the verb.
+                // Constrain only the start of the word on the last repair.
+                let stem = verb.chars().take(2).filter(char::is_ascii_alphabetic)
+                    .collect::<String>().to_ascii_lowercase();
+                let pattern = format!("^I {stem}[a-z]{{1,24}} {adverb}[.!]$");
+                let schema = json!({"type":"object","additionalProperties":false,
+                    "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+                let raw = generate(Generation {
+                    role: Role::Narrator, schema: Some(schema), max_tokens: 36,
+                    prompt: format!("Yesterday, I had to {task}. I finished. Put '{task}' in the past tense after I."),
+                }).ok()?;
+                spoken_with_minimum(&raw, 3)
+            };
+            answer.filter(|line| Engine::complete_short_report(task, line))
         } else if next == "perform" && own_task?.split_whitespace().count() == 1 {
             // A complete report of an intransitive action can be just
             // pronoun and verb. It must still pass the agreed-work check.

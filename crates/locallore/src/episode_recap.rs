@@ -1018,6 +1018,12 @@ pub fn project_with_suggestion(
                     effect,
                 );
                 match effect.kind {
+                    CreatorGameplayKind::Returned
+                        if effect.title == "Custody returned"
+                            && observed.contains(&effect.source) =>
+                    {
+                        lead = Some((effect.source, effect.detail.clone()))
+                    }
                     // Keep the holder's latest decision on the card. A refusal
                     // leaves the item with them. Neither outcome is a new task
                     // to ask the holder what the player just witnessed.

@@ -158,29 +158,32 @@ pub(super) fn firsthand(
     let prompt = format!(
         "Your friend asks “{player}” Answer as witness. Your observation: {motion}. Give a concise answer in second person using the same words."
     );
-    let line = spoken_reply(speaker, player, prompt, generate)?;
-    let lower = line.strip_suffix(['.', '!'])?.to_lowercase();
-    let (prefix, action) = lower.split_once("you ")?;
-    if !prefix.split_whitespace().all(|w| {
-        matches!(w, "i" | "saw" | "noticed" | "remember" | "that" | "watched")
-    }) {
-        return None;
-    }
-    let observed = motion.strip_prefix("you ")?;
-    if action != observed {
-        let (_, rest) = observed.split_once(' ')?;
-        let (verb, reported) = action.split_once(' ')?;
-        if rest != reported || !verb.chars().all(char::is_alphabetic) {
+    let retry = format!("You were watching. Describe this exact movement to the person who made it: {motion}. Speak in the first person, starting with I saw you. Only the movement, one sentence.");
+    [prompt, retry].into_iter().find_map(|request| {
+        let line = spoken_reply(speaker, player, request, generate)?;
+        let lower = line.strip_suffix(['.', '!'])?.to_lowercase();
+        let (prefix, action) = lower.split_once("you ")?;
+        if !prefix.split_whitespace().all(|w| {
+            matches!(w, "i" | "saw" | "noticed" | "remember" | "that" | "watched")
+        }) {
             return None;
         }
-        let replay = format!("I {}", action.replace("your ", "my "));
-        let normalized = Engine::visible_player_action(&replay)
-            .or_else(|| Engine::proposed_player_pose(&replay))?;
-        if normalized != motion {
-            return None;
+        let observed = motion.strip_prefix("you ")?;
+        if action != observed {
+            let (_, rest) = observed.split_once(' ')?;
+            let (verb, reported) = action.split_once(' ')?;
+            if rest != reported || !verb.chars().all(char::is_alphabetic) {
+                return None;
+            }
+            let replay = format!("I {}", action.replace("your ", "my "));
+            let normalized = Engine::visible_player_action(&replay)
+                .or_else(|| Engine::proposed_player_pose(&replay))?;
+            if normalized != motion {
+                return None;
+            }
         }
-    }
-    Some(line)
+        Some(line)
+    })
 }
 
 /// The player has ruled out help while they do their part. They can

@@ -298,6 +298,24 @@ fn condition_only(
 // A question can contain both participants and a timing clause without
 // offering a job. Keep this in interpretation so older accepted divisions
 // still replay under their original recipe.
+/// An explicit question about someone's own task has a stronger
+/// source than a loosely related preference from an earlier exchange.
+pub(super) fn asks_helper(scene: &WayfindingScene, draft: &str) -> bool {
+    let Some(role) = scene.division.as_ref().filter(|r| r.helper == scene.speaker) else { return false; };
+    let lower = draft.trim().to_lowercase();
+    let Some(question) = lower.strip_suffix('?') else { return false; };
+    let Some((_, predicate)) = ["did you ", "have you ", "were you ", "had you "]
+        .into_iter().find_map(|w| question.split_once(w)) else { return false; };
+    if question.contains(['.', '?', '!', ';', '"', '“', '”']) { return false; }
+    let Some(action) = role.helper_task.split_whitespace().next() else { return false; };
+    let verb = action.to_lowercase();
+    let stem = verb.trim_end_matches('e');
+    stem.len() >= 3 && predicate.split(|c: char| !c.is_alphabetic()).any(|w|
+        w == verb || ["ing", "d", "ed"].iter().any(|suffix|
+            w.strip_suffix(suffix).is_some_and(|s| s == verb || s == stem)))
+        && shares_subject(predicate, &role.helper_task)
+}
+
 pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     let Some(question) = super::opening_question::question_for_speaker(speaker, draft) else {
         return false;

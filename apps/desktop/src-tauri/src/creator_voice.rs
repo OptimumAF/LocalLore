@@ -1127,6 +1127,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if requests_help || revised_job || duty_cue || division::refers_to_offer(&scene, &draft)
+                || (division::asks_helper(&scene, &draft)
+                    && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply))
                 || scene.suggested_performer.is_some() || revision_offer.is_some()
                 || division::responding_to_offer(&scene, &draft)
             {

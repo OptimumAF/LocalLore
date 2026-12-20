@@ -20,6 +20,7 @@ pub(super) fn speak(
     let prompts = [
         format!("You're {speaker}. {}. Your friend asks: {invitation}. {choice} Give your short answer in one first-person sentence. No travel yet and no other action.", brief["persona"]),
         format!("Answer as {speaker}. Your friend asks: {invitation}? {choice} Speak in the first person with an intention, using ten words or less. Mention the topic. No other action."),
+        format!("As {speaker}, answer in your own voice. The visitor asked: {invitation}. {choice} Reply using I as the subject and include who the visit concerns. No questions. Only your decision."),
     ];
     for prompt in prompts {
         let raw = generate(Generation {
@@ -30,7 +31,9 @@ pub(super) fn speak(
                 "required":["decision"],"properties":{"decision":{"type":"string","maxLength":125}}})),
         })?;
         let line: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
-        let Some(decision) = line["decision"].as_str().map(str::trim) else { continue };
+        let Some(decision) = line["decision"].as_str().map(str::trim) else {
+            continue;
+        };
         if !bounded_decision(decision, comes_along) {
             continue;
         }
@@ -55,19 +58,37 @@ pub(super) fn speak(
 }
 
 fn bounded_decision(text: &str, comes_along: bool) -> bool {
-    let Some(body) = text.strip_suffix(['.', '!']) else { return false };
-    if body.chars().count() > 124 || body.contains(['.', '!', '?', ';', ':', '*', '"', '[', ']', '<', '>'])
+    let Some(body) = text.strip_suffix(['.', '!']) else {
+        return false;
+    };
+    if body.chars().count() > 124
+        || body.contains(['.', '!', '?', ';', ':', '*', '"', '[', ']', '<', '>'])
         || body.chars().any(|c| c.is_control() || c.is_numeric())
     {
         return false;
     }
     let lower = body.to_lowercase().replace('’', "'");
-    let words = lower.split(|ch: char| !ch.is_alphabetic()).collect::<Vec<_>>();
+    let words = lower
+        .split(|ch: char| !ch.is_alphabetic())
+        .collect::<Vec<_>>();
     let has = |terms: &[&str]| words.iter().any(|w| terms.contains(w));
-    has(&["i", "me"]) && !has(&["if", "unless", "already", "arrived", "twice", "every", "always", "visits"])
+    has(&["i"])
+        && !has(&[
+            "if", "unless", "already", "arrived", "twice", "every", "always", "visits",
+        ])
         && if comes_along {
             !has(&["not", "stay", "never", "won", "t", "went", "came", "was"])
-                && has(&["come", "go", "join", "walk", "accompany", "follow", "visit", "along", "there"])
+                && has(&[
+                    "come",
+                    "go",
+                    "join",
+                    "walk",
+                    "accompany",
+                    "follow",
+                    "visit",
+                    "along",
+                    "there",
+                ])
         } else {
             has(&["stay", "staying", "remain", "here"]) && !has(&["go", "come", "join", "not"])
         }

@@ -13,6 +13,7 @@ pub struct Keeping {
     pub position: String,
     pub limit: Option<String>,
     pub recall: Option<String>,
+    pub refused: bool,
     pub basis: u64,
 }
 
@@ -23,6 +24,7 @@ struct RequestBody {
     original: String,
     keeping: String,
     holding_source: u64,
+    holding_position: String,
     line: String,
 }
 
@@ -85,38 +87,42 @@ impl Engine {
         if inquiry && !any(&input, &["if", "could", "would", "should", "might", "can"]) {
             // A private revision cannot turn into public knowledge. Neither
             // should it expose a previous position as the current one.
-            for event in self
+            for receipt in self
                 .records
                 .iter()
                 .rev()
                 .filter_map(CanonicalRecord::receipt)
-                .flat_map(|r| r.events().iter().rev())
             {
+                let Some(event) = receipt
+                    .events()
+                    .iter()
+                    .find(|e| matches!(e.outcome(), Effect::CreatorDialogue(_)))
+                else {
+                    continue;
+                };
                 if event.sequence() <= item.source {
                     break;
                 }
                 let Effect::CreatorDialogue(d) = event.outcome() else {
                     continue;
                 };
-                let Some(result) = d
-                    .gameplay
-                    .iter()
-                    .find(|g| g.title == PLACED && g.agreement == Some(item.source))
-                else {
+                let Some(result) = d.gameplay.iter().find(|g| {
+                    matches!(g.title.as_str(), PLACED | DECLINED)
+                        && g.agreement == Some(item.source)
+                }) else {
                     continue;
                 };
                 if !audience.is_subset(event.witnesses()) {
                     return None;
                 }
-                let position = result
-                    .detail
-                    .strip_prefix(&format!("{} held the {} ", actor.name, item_name))?
-                    .trim_end_matches('.');
+                let (wire, _, _) = receipt.request().intent.addressed_dialogue()?;
+                let prior: RequestBody = serde_json::from_str(wire.strip_prefix(PREFIX)?).ok()?;
                 return Some(Keeping {
                     item: item_name,
-                    anchor: tokens(position).pop()?,
-                    position: position.into(),
-                    recall: Some(result.detail.clone()),
+                    anchor: tokens(&prior.holding_position).pop()?,
+                    position: prior.holding_position,
+                    refused: result.title == DECLINED,
+                    recall: Some(prior.line),
                     limit: None,
                     basis: event.sequence(),
                 });
@@ -241,6 +247,7 @@ impl Engine {
             position,
             limit,
             recall: None,
+            refused: false,
             basis: item.source,
         })
     }
@@ -264,17 +271,26 @@ pub(super) fn accept(
     let spoken = tokens(line);
     if req.act != Act::Respond
         || req.holding_source != plan.basis
+        || req.holding_position != plan.position
         || line.is_empty()
         || line.len() > 360
         || line.chars().any(char::is_control)
-        || !spoken.contains(&plan.anchor)
+        || (!spoken.contains(&plan.anchor)
+            && !(plan.refused && spoken.contains(&plan.item.to_lowercase())))
     {
         return Err(Error::Rule);
     }
     let name = &engine.state.actors[speaker].name;
     let (kind, title, detail) = match req.keeping.as_str() {
-        "recall" if plan.recall.is_some() && line.to_lowercase().contains(&plan.position) => {
-            (CreatorGameplayKind::Lead, ACCOUNT, plan.recall.unwrap())
+        "recall"
+            if plan.recall.is_some()
+                && (plan.refused || line.to_lowercase().contains(&plan.position)) =>
+        {
+            (
+                CreatorGameplayKind::Lead,
+                ACCOUNT,
+                format!("{name} previously said: {}", plan.recall.unwrap()),
+            )
         }
         "place"
             if plan.limit.is_none()

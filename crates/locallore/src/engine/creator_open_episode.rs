@@ -59,6 +59,8 @@ struct Proposed {
     keeping: Option<String>,
     #[serde(rename = "holding_source")]
     _holding_source: Option<u64>,
+    #[serde(rename = "holding_position")]
+    _holding_position: Option<String>,
     act: Act,
     expressive_cue: Option<String>,
     #[serde(default, rename = "rehearsal")]

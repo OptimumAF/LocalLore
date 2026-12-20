@@ -13,31 +13,42 @@ pub(super) fn keeping(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str, u64)> {
     let plan = scene.keeping.as_ref()?;
-    let actor = format!("You are {}. {} You hold the {}. The visitor says: {}",
-        scene.speaker, scene.disposition, plan.item, json!(draft));
+    let actor = format!("You are {}. {}", scene.speaker, scene.disposition);
     let (mode, title, aim) = if let Some(record) = &plan.recall {
-        ("recall", "Position recalled", format!("Answer from your own memory: {record} Use the exact position {}.", json!(plan.position)))
-    } else if let Some(limit) = &plan.limit {
-        ("decline", "Placement declined", format!("Explain why this isn't possible: {limit}. No action has happened. Say what must stay as it is."))
+        let aim = if plan.refused {
+            format!("You declined. You still hold the {}. Explain your earlier answer in your own words: {}", plan.item,json!(record))
+        } else {
+            format!("Answer in first person from this earlier remark: {}. You kept the {} {}.",json!(record),plan.item,plan.position)
+        };
+        ("recall", "Position recalled", aim)
     } else {
-        match ask_model(format!("{actor} Decide whether you want to hold the {} {} now. Choose place to do this, decline if you object, or talk if they aren't requesting placement.", plan.item,plan.position),
-            "choice", &["place","decline","talk"], 24, generate)?.as_str() {
-            "place" => ("place","Item positioned",format!("You have just positioned the {}. Report where you now hold it. Include the exact words {}. This is done, not a promise.",plan.item,json!(plan.position))),
-            "decline" => ("decline","Placement declined",format!("You prefer to keep hold of the {}. Give a reason for declining this arrangement involving the {}.",plan.item,plan.anchor)),
-            _ => return None,
+        if ask_model(format!("Does the visitor ask the listener to put the {} {}? Use yes for orders and placement requests, no for hypothetical discussion. Visitor: {}",plan.item,plan.position,json!(draft)),
+            "decision", &["yes","no"], 24, generate)?.as_str()!="yes" { return None; }
+        if let Some(limit) = &plan.limit {
+            ("decline", "Placement declined", format!("Tell the visitor why you cannot do this. Explain this limit: {limit}. No further promises."))
+        } else {
+            let willing=ask_model(format!("{actor} The visitor asks you to put the {} {}. Decide whether to do it now. You can decline for your own reasons.",plan.item,plan.position),
+                "decision", &["do","decline"], 24, generate)?;
+            if willing == "do" {
+                ("place","Item positioned",format!("You just moved the {}. Where is it now? New position: {}.",plan.item,plan.position))
+            } else {
+                ("decline","Placement declined",format!("Explain why you'd rather not hold the {} {}.",plan.item,plan.position))
+            }
         }
     };
     for retry in 0..2 {
-        let prompt = if retry == 0 {
-            format!("{actor} {aim} Speak as yourself. One short, concrete sentence, no stage directions or other actions. Return JSON with reply.")
+        let prompt = if mode == "decline" || plan.refused {
+            format!("{actor} Visitor: {} {aim} Mention the {}. Give one short spoken sentence, no actions.", json!(draft),plan.anchor)
+        } else if retry==0 {
+            format!("You are {}. {aim} Reply to me in one full sentence starting with I. Name the {} and the place. Use your own voice.",scene.speaker,plan.item)
         } else {
-            format!("Reply in first person as {} about the {} and the {}. {aim} One sentence, in JSON as reply.",scene.speaker,plan.item,plan.anchor)
+            format!("You are {}. You just moved the {}. Where is it now? New position: {}. Reply to me in one full sentence starting with I. Name the {} and the place. Use your own voice.",scene.speaker,plan.item,plan.position,plan.item)
         };
         let Some(line) = utter_with_minimum(prompt, 3, generate) else {continue};
         let lower = line.to_lowercase();
-        if !lower.contains(&plan.anchor) || line.ends_with('?') ||
-            mode != "decline" && !lower.contains(&plan.position) {continue;}
-        let wire = json!({"act":"respond","original":draft,"keeping":mode,"holding_source":plan.basis,"line":line});
+        if (!lower.contains(&plan.anchor) && !plan.refused) || line.ends_with('?') ||
+            mode != "decline" && !plan.refused && (!lower.contains(&plan.position) || !lower.contains(&plan.item.to_lowercase())) {continue;}
+        let wire = json!({"act":"respond","original":draft,"keeping":mode,"holding_source":plan.basis,"holding_position":plan.position,"line":line});
         return Some((format!("Open scene: {wire}"),title,plan.basis));
     }
     None

@@ -1161,6 +1161,12 @@ pub(super) fn follow_through(
             return check(&text, label, "Scene conversation", None).then_some((text, label));
         }
     }
+    // Stored helper tasks are in the player's voice. Shift the perspective
+    // once for every generation attempt, never in the agreement itself.
+    let own = (coordinated || scene.confirmed_restart)
+        .then(|| Engine::reciprocal_task(Engine::work_action_for_helper(&role.helper_task, &role.helper)))
+        .flatten();
+    let spoken_task = own.as_deref().unwrap_or(&role.helper_task);
     let label = "Follow through";
     let (step, effect, prompts) = if let Some(motion) = &scene.player_pickup {
         // Don't feed the previous reply back as a sample for the next one.
@@ -1192,7 +1198,7 @@ pub(super) fn follow_through(
             if decision != "fulfill" {
                 return None;
             }
-            &role.helper_task
+            spoken_task
         } else {
             scene.recipient_cue.as_ref()?
         };
@@ -1216,12 +1222,15 @@ pub(super) fn follow_through(
             None if Engine::short_adverbial_task(&role.helper_task) =>
                 repair_modifier(&role.helper_task, &mut generate)
                     .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
-            None => repair_report(&role.helper_task, &mut generate),
+            None => repair_report(spoken_task, &mut generate),
         };
         let Some(line) = candidate else {
             continue;
         };
-        if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {
+        if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft)
+            || (repair && own.is_some()
+                && Engine::reciprocal_report(&line, Engine::work_action_for_helper(&role.helper_task, &role.helper)) != Some(true))
+        {
             continue;
         }
         let text = format!(
@@ -2535,18 +2544,32 @@ pub(super) fn pending_answer(
     if Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
-        let prompt = format!("I need more time. You are {}. Tell me you will wait for my signal. One short sentence in first person.", scene.speaker);
-        let line = utter(prompt, &mut generate)?;
         let label = "Pause the agreed work";
-        let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
-            "division":{"source":role.source,"step":"pause"}});
-        let text = format!("Open scene: {wire}");
-        if preview(&text, label).as_deref() == Some("Duty on hold") {
-            return Some(CreatorInterpretation::LocalModel {
-                candidate: CreatorActionCandidate { text, label: label.into() },
-                model_profile: profile.into(),
-            });
+        let prompt = format!("Your partner needs time to finish and says {}. Agree to wait. One short sentence in first person.", json!(draft));
+        for retry in [false, true] {
+            let line = if retry {
+                let schema = json!({"type":"object","properties":{"reply":{"type":"string",
+                    "pattern":r"^I['’ a-zA-Z]{1,21}wait[a-zA-Z '’]{0,42}[.!]$"}},
+                    "required":["reply"],"additionalProperties":false});
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt: prompt.clone(), schema: Some(schema), max_tokens: 94,
+                }).ok()?;
+                spoken_with_minimum(&raw, 2)
+            } else {
+                utter_with_minimum(prompt.clone(), 2, &mut generate)
+            };
+            let Some(line) = line else { continue; };
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"source":role.source,"step":"pause"}});
+            let text = format!("Open scene: {wire}");
+            if preview(&text, label).as_deref() == Some("Duty on hold") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
         }
+        return None;
     }
     if Engine::named_work_activity(role, draft) {
         // A reason may use the opposite verb ("keep the room quiet").

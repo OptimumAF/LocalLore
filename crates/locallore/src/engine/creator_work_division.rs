@@ -701,6 +701,15 @@ impl Engine {
         let raw = normalized(draft);
         let words = raw.trim().trim_end_matches(['.', '!']);
         let words = words.strip_prefix("please ").unwrap_or(words);
+        // Let the model voice the same direct delay that raw recall
+        // already records. A named veto still needs an exact task match.
+        let first = words.split(['.', '!', ',', '\n']).next().unwrap_or("").trim();
+        if !draft.contains(['?', '"', '“', '”'])
+            && Self::asks_to_delay_duty(first, true)
+            && matches!(first, "not yet" | "hold off")
+        {
+            return true;
+        }
         let Some(negative) = words.strip_prefix("don't ").or_else(|| words.strip_prefix("do not ")) else {
             return false;
         };
@@ -7615,7 +7624,10 @@ pub(super) fn accept(
             let expected = work_terms(Engine::agreed_work_action(task));
             let spoken = terms.iter().skip(1)
                 .skip_while(|w| matches!(w.as_str(), "have" | "just" | "already"));
-            spoken.count() == expected.len() && Engine::completed_agreed_work(line, task)
+            // Accept the speaker's perspective on the exact same task.
+            // Preserve replay of earlier receipts in the original wording.
+            spoken.count() == expected.len() && (Engine::completed_agreed_work(line, task)
+                || Engine::reciprocal_report(line, task) == Some(true))
         } else if r.helper_observation {
             engine
                 .checked_helper_observation(speaker, audience, original, recipe)

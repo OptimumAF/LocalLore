@@ -1153,7 +1153,22 @@ impl Engine {
             return Some(cue);
         }
         let has = |terms: &[&str]| tokens(&lower).any(|w| terms.contains(&w));
-        let asks_for_words = lower.trim_end().ends_with('?')
+        // An unqualified question about the speaker's last act also
+        // covers their performed contribution. Keep named tasks on the
+        // ordinary path. The beat, speaker and audience are checked below.
+        let asks_last_action = rehearsal && lower.strip_suffix('?').is_some_and(|body| {
+            if body.contains(['?', '!', '.', ';', '\n']) {
+                return false;
+            }
+            let mut words = tokens(body)
+                .filter(|w| !matches!(*w, "just" | "actually" | "really"));
+            matches!(
+                (words.next(), words.next(), words.next(), words.next(), words.next()),
+                (Some("what"), Some("did"), Some("you"), Some("do"), None)
+                    | (Some("what"), Some("have"), Some("you"), Some("done"), None)
+            )
+        });
+        let asks_for_words = asks_last_action || lower.trim_end().ends_with('?')
             && has(&["what", "how", "recall", "repeat", "remember"])
             && has(&["you", "your"])
             && has(&[

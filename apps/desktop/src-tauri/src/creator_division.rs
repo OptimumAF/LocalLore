@@ -3995,6 +3995,36 @@ fn interpret_plan(
         }
         return None;
     }
+    // A checked paired performance has already had its chance. If the
+    // helper, action or timing no longer matches, never perform the old duty
+    // merely because one clause, considered in isolation, sounds like a cue.
+    if let Some(role) = record.filter(|role| role.helper == scene.speaker
+        && Engine::multipart_handoff(role, draft))
+    {
+        let prompt = format!(
+            "You are {}. You agreed to {} while the visitor would {}. They now say {}. You have not done your part. Check what they want you to do now. Ask one brief practical question about the mismatch in first person, no claims or promises. JSON reply.",
+            scene.speaker, json!(role.helper_task), json!(role.player_task), json!(draft)
+        );
+        if let Some(line) = utter(prompt, &mut generate)
+            .filter(|s| super::free_voice::question(s)
+                && !scene.assigns_self_as_other(s)
+                && scene.unsupported_object(draft, s).is_none())
+        {
+            let label = "Check the revised handoff";
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            let text = format!("Open scene: {wire}");
+            if preview(&text, label).as_deref() == Some("Scene conversation") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
+        }
+        return Some(CreatorInterpretation::Clarification {
+            candidates: vec![],
+            model_profile: Some(profile.into()),
+        });
+    }
     let checked_execution = record.filter(|role| {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
         role.helper == scene.speaker

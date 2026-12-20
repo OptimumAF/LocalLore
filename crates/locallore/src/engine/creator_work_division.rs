@@ -3266,6 +3266,24 @@ impl Engine {
         })
     }
 
+    // A loose single-task reading can otherwise take "your turn" out of a
+    // revision or condition later in the same message. Use this only during
+    // interpretation; archived turns keep their original validation policy.
+    pub fn multipart_handoff(role: &WorkDivisionView, draft: &str) -> bool {
+        let Some((action, rest)) = draft.split_once(['.', '!', ';', '\n']) else {
+            return false;
+        };
+        if !Self::simple_pair(role, action) || words(action).next().as_deref() != Some("i") {
+            return false;
+        }
+        rest.split([',', '.', '!', ';', '\n']).any(|part| {
+            let part = normalized(part.trim());
+            let part = part.strip_prefix("please ").unwrap_or(&part);
+            Self::handoff_tail(part).is_some()
+                || part == "go on" || part.starts_with("go on ")
+        })
+    }
+
     // The player's completed share selects the job. A separate imperative
     // can pass the turn to its helper, but cannot add a third task, change
     // the audience or turn an unaccepted proposal into a performance.
@@ -3290,7 +3308,9 @@ impl Engine {
         let cue = normalized(cue);
         let cue = cue.strip_prefix("please ").unwrap_or(&cue);
         let cue = cue.strip_suffix(" now").unwrap_or(cue);
-        let tail = Self::handoff_tail(cue).or_else(|| cue.strip_prefix("go on"))?;
+        let tail = Self::handoff_tail(cue).or_else(|| {
+            cue.strip_prefix("go on").filter(|rest| rest.is_empty() || rest.starts_with(' '))
+        })?;
         matches!(tail.trim(), "" | "with your part" | "with the agreed task").then_some(motion)
     }
 

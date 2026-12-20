@@ -34,9 +34,8 @@ export function TitleReport(current: ReportTarget) {
         packageTitleId !== current.packageTitleId || publicEdition !== current.publicEdition;
 
     function edit(category: string, description: string) {
-        setDraft(description || category !== defaultReason
-            ? { target, category, description }
-            : undefined);
+        // Clearing text while rewriting a report does not release its target.
+        setDraft({ target, category, description });
     }
 
     return (

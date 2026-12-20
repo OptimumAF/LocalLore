@@ -1952,12 +1952,7 @@ pub(super) fn assess_attempt(
     });
     if !tentative {
         if let Some((action, body, count)) = locallore::engine::Engine::direct_touch(lead) {
-            let past = match action.as_str() {
-                "tap" => "tapped",
-                "pat" => "patted",
-                "touch" => "touched",
-                _ => "squeezed",
-            };
+            let past = locallore::engine::Engine::touch_past(&action)?;
             let prompt = format!(
                 "You felt a cue. You {past} my {body} {count}. {}? What would you take it to mean? Give a short personal interpretation in first person, one sentence.",
                 question.trim(),

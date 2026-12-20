@@ -965,14 +965,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 source, target, verb, body, count, recipient,
             }) = &scene.witnessed_contact {
                 let verb = verb.as_str();
-                let past = match verb {
-                    "tap" => "tapped",
-                    "pat" => "patted",
-                    "touch" => "touched",
-                    _ => "squeezed",
-                };
+                let past = locallore::engine::Engine::touch_past(verb).unwrap_or(verb);
                 let poses = if *recipient {
-                    let amount = if count == "twice" { format!("two {verb}s") } else { format!("one {verb}") };
+                    let amount = match (count.as_str(), verb) {
+                        ("twice", "touch") => "two touches".into(),
+                        ("twice", _) => format!("two {verb}s"),
+                        _ => format!("one {verb}"),
+                    };
                     [
                         format!("Describe what you felt on your {body} using the phrase {amount}. Only one short sentence, first person."),
                         format!("Someone just asked what you felt. They {past} your {body} {count}. Tell them in first person exactly what contact you felt. State the number and where. One sentence."),

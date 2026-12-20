@@ -766,12 +766,23 @@ impl Engine {
         })
     }
 
+    pub fn touch_past(verb: &str) -> Option<&'static str> {
+        match verb {
+            "tap" => Some("tapped"),
+            "pat" => Some("patted"),
+            "touch" => Some("touched"),
+            "squeeze" => Some("squeezed"),
+            _ => None,
+        }
+    }
+
     /// Literal, bounded contact with the addressee. No condition, barrier,
     /// third party or additional action is implied by this reading.
     pub fn direct_touch(clause: &str) -> Option<(String, String, String)> {
         let literal = clause.trim().to_lowercase();
         let terms = literal.split_whitespace().collect::<Vec<_>>();
-        let ["i", verb @ ("tap" | "pat" | "touch" | "squeeze"), "your", rest @ ..] = terms.as_slice() else { return None; };
+        let ["i", verb, "your", rest @ ..] = terms.as_slice() else { return None; };
+        Self::touch_past(verb)?;
         let (body, count) = match rest {
             [body, count] | ["free" | "left" | "right" | "open", body, count] => (*body, *count),
             _ => return None,
@@ -823,7 +834,8 @@ impl Engine {
         for receipt in self.receipts().iter().rev() {
             let Some((wire, target, _)) = receipt.request().intent.addressed_dialogue() else { continue; };
             let Ok(record) = parse(wire) else { continue; };
-            if record.act != Act::Observe || record.basis != record.original {
+            if record.act != Act::Observe || record.basis != record.original
+                || receipt.request().intent.original_input() != Some(record.original.as_str()) {
                 continue;
             }
             let Some((start, _)) = record.original.split_once(['.', '!', ';', '\n']) else { continue; };
@@ -1341,6 +1353,8 @@ pub(in crate::engine) fn accept(
         let ContactWitness { source: prior, target, verb, body, count, recipient: mine } = engine
             .witnessed_contact(speaker, audience, &p.original).ok_or(Error::Rule)?;
         let (verb, body) = (verb.as_str(), body.as_str());
+        let past = Engine::touch_past(verb).ok_or(Error::Rule)?;
+        let gerund = format!("{}ing", past.trim_end_matches("ed"));
         let tokens = crate::story_authoring::words(line).collect::<Vec<_>>();
         let first = target.split_whitespace().next().ok_or(Error::Rule)?.to_lowercase();
         let count_pair = if count == "twice" { ["twice", "two"] } else { ["once", "one"] };
@@ -1348,7 +1362,8 @@ pub(in crate::engine) fn accept(
             || args.as_object().is_none_or(|map| map.len() != 4)
             || !audience.contains(speaker) || line.len() > 200 || line.contains(['?', '\n'])
             || !tokens.iter().any(|w| w == body)
-            || tokens.iter().any(|w| w == &format!("{verb}ping") || w == &format!("{verb}ped")) && !tokens.iter().any(|w| w == "you" || w == "was" || w == "visitor")
+            || tokens.iter().any(|w| w == past || w == &gerund)
+                && !tokens.iter().any(|w| matches!(w.as_str(), "you" | "was" | "visitor"))
             || tokens.windows(2).any(|p| p[0] == "your" && p[1] == body)
             || tokens.iter().any(|w| w.chars().any(|c| c.is_numeric()))
             || !tokens.iter().any(|w| w.starts_with(verb.trim_end_matches('e')))

@@ -25,7 +25,11 @@ pub(super) fn perspective(
     let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
     let normalized = question.to_lowercase();
     let words: Vec<_> = normalized.split_whitespace().collect();
-    let advice = match words.as_slice() {
+    let main = match words.as_slice() {
+        ["then" | "so" | "and" | "but", rest @ ..] => rest,
+        _ => words.as_slice(),
+    };
+    let advice = match main {
         ["why", "does" | "do" | "is" | "are" | "should", ..] => false,
         ["what" | "how" | "which", "would" | "might", "you", ..] => true,
         _ => return None,

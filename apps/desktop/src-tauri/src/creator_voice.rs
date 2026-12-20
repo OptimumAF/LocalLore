@@ -1540,6 +1540,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 opening_question::method_followup(&scene, &draft, |r| attempt.generate(r))
                     .or_else(|| open_scene::improv::discuss_terms(&scene, &draft, |r| attempt.generate(r)))
             });
+            let discussion = discussion.or_else(|| {
+                if !speech_only || recruit || scene.position_question.is_some() || scene.inquiry.is_some()
+                    || scene.surface_contact.is_some() || scene.report_reply.is_some()
+                    || original.as_ref().is_some_and(|p| p.practical || p.witnessed_reply
+                        || p.earns_ending || p.runs_trial || p.last_effect.is_some())
+                {
+                    return None;
+                }
+                spoken_question::perspective(&scene, &draft, |r| attempt.generate(r))
+            });
             if let Some((text,label)) = discussion {
                 let interpretation = locallore::contracts::DialogueInterpretation {
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
@@ -2667,12 +2677,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         return if current() { answer } else { fallback(Fallback::Stale) };
                     }
                 }
-                let discussion = (conversational && scene.inquiry.is_none() && !recruit
-                    && scene.position_question.is_none() && scene.surface_contact.is_none())
-                    .then(|| spoken_question::perspective(&scene, &draft, |r| attempt.generate(r)))
-                    .flatten()
-                    .or_else(|| spoken_question::own_statement(&scene, &draft, |r| attempt.generate(r)));
-                if let Some((text,label)) = discussion {
+                if let Some((text,label)) = spoken_question::own_statement(&scene, &draft, |r| attempt.generate(r)) {
                     if checked_work(&text,label).as_deref() == Some("Scene conversation") {
                         return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{label:label.into(), text}, model_profile:profile };
                     }

@@ -2380,7 +2380,17 @@ pub(super) fn immediate_feedback(
     // A declined demonstration supplies neither a gesture nor an observation.
     let cue = scene.expressive_cue.as_ref().filter(|cue| !withheld &&
         cue.reply == locallore::engine::CueReply::React && cue.recalled.is_none() && cue.stage.is_none());
-    let prompts = if witness_query && !withheld && (literal || cue.is_some()) {
+    // The performed part gives us a sighting. It doesn't establish that
+    // sound or touch reached this observer. Leave that test open, even
+    // when the model has a plausible explanation for the gesture.
+    let indirect = !withheld && !witness_query
+        && matches!(lower.split_whitespace().nth(2), Some("feel" | "hear" | "smell" | "taste" | "tell"));
+    let prompts = if indirect {
+        [
+            format!("Someone asks: {question} You have only seen a gesture. Tell them you can't tell just by looking, in under twelve words."),
+            format!("You are {}. You only watched a demonstration. They ask: {question} Explain what remains uncertain, using the words of their question. One short spoken sentence.", scene.speaker),
+        ]
+    } else if witness_query && !withheld && (literal || cue.is_some()) {
         let prompt = format!("My movement: {act}. Tell me what you saw me do in one brief sentence. Use I saw you.");
         let limit = act.split_whitespace().count() + 4;
         [prompt.clone(), format!("{prompt} Keep it under {limit} words.")]
@@ -2393,16 +2403,28 @@ pub(super) fn immediate_feedback(
         format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence."),
         format!("You are {}. Your friend says {}. They are doing the action, you are only watching. Tell them what you can notice about their movement, in one short sentence. Begin with I.", scene.speaker, json!(draft))
     ] };
-    for prompt in prompts {
+    for (pass, prompt) in prompts.into_iter().enumerate() {
+        let text = if indirect && pass == 1 {
+            json!({"type":"string","pattern":r"^I (can't tell|cannot tell|can’t tell|couldn't tell|am not sure|don't know|don’t know) [^.!?*:\n]{6,116}[.]$"})
+        } else {
+            json!({"type":"string","maxLength":200})
+        };
         let raw = generate(Generation {
             role: Role::Narrator, prompt, max_tokens: 94,
-            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":200}},"required":["text"],"additionalProperties":false})),
+            schema: Some(json!({"type":"object","properties":{"text":text},"required":["text"],"additionalProperties":false})),
         }).ok()?;
         // An answer can share the subject of the demonstration and the
         // question without copying the visitor's side of the dialogue.
         let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
         let wording = line.to_lowercase();
-        let subject = if withheld { question } else { act };
+        let subject = if withheld || indirect { question } else { act };
+        let normalized = wording.replace('’', "'");
+        if indirect && (!normalized.split_whitespace().any(|w| w.ends_with("n't") || matches!(w,"cannot" | "not" | "unsure"))
+            || wording.contains(" i ") || wording.contains(" but ") || wording.contains(" yet,")
+            || scene.speaker.split_whitespace().next().is_some_and(|name|
+                wording.split(|c: char| !c.is_alphabetic()).any(|word| word.eq_ignore_ascii_case(name)))) {
+            continue;
+        }
         // A witness may describe the movement, but a second invented
         // action is not part of the observation. Retry a shorter reading.
         if witness_query && !withheld && wording.contains(" and ") && !action.contains(" and ") {

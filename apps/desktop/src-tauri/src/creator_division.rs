@@ -865,16 +865,26 @@ fn surroundings(
     } else {
         format!("Answer as {}. A visitor asks {}. You are looking around {place}. Also present: {}. Nearby objects: {}. Describe this view to the visitor. Mention a person or object by name. One short spoken sentence. No new actions.", scene.speaker, json!(draft), json!(scene.present_helpers), json!(nearby))
     };
-    let line = utter(prompt, generate)?;
-    if scene.assigns_self_as_other(&line) || line.contains('?') { return None; }
-    let spoken = named_parties::tokens(&line);
-    let mentions = |s: &str| named_parties::tokens(s).iter()
-        .any(|word| word.chars().count() >= 3 && spoken.contains(word));
-    if let Some(name) = person {
-        return (mentions(name) && uncertain(&line)).then_some(line);
+    let reminder = format!("You are {} at {}. Visible details: {}. People present: {}. A visitor asks {}. Use I see and name one thing or person there. Stick to what is present.", scene.speaker, scene.here, place, json!(scene.present_helpers), json!(draft));
+    for request in [prompt, reminder] {
+        let Some(line) = utter(request, generate) else {continue};
+        if scene.assigns_self_as_other(&line) || line.contains('?') { continue; }
+        let spoken = named_parties::tokens(&line);
+        // Articles and pronouns from opening prose are not visual evidence.
+        let mentions = |s: &str| named_parties::tokens(s).iter()
+            .any(|w| w.chars().count() >= 3 && !matches!(w.as_str(),
+                "the" | "she" | "his" | "her" | "and" | "one" | "you")
+                && !words.contains(w) && spoken.contains(w));
+        if let Some(name) = person {
+            if uncertain(&line) && named_parties::tokens(name).iter().any(|w| spoken.contains(w)) {
+                return Some(line);
+            }
+        } else if mentions(place) || scene.present_helpers.iter().any(|name| mentions(name))
+            || nearby.iter().any(|name| mentions(name)) {
+            return Some(line);
+        }
     }
-    (mentions(place) || scene.present_helpers.iter().any(|name| mentions(name))
-        || nearby.iter().any(|name| mentions(name))).then_some(line)
+    None
 }
 
 /// Direct the next beat from receipts, keeping the player's half and
@@ -955,8 +965,8 @@ pub(super) fn follow_through(
         }
         let continuing = !responding_to_offer(scene, draft);
         let implicit = continuing && role.answer.ends_with('?') && ask_model(
-            format!("You just heard {}. A friend now asks {}. What do they want? new = change the subject, ask for information or suggest a different method. same = hear your own choice, opinion or preference on the previous question.", json!(role.answer), json!(draft)),
-            "intent", &["new", "same"], 12, &mut generate,
+            format!("You just heard {}. Now someone asks {}. Classify the second question. same = asks you to give your own answer to that same choice without adding details. new = proposes new options, asks for facts, changes subject or asks about another person.", json!(role.answer), json!(draft)),
+            "intent", &["same", "new"], 12, &mut generate,
         ).as_deref() == Some("same");
         let relation = if implicit {
             Some("floor".to_owned())
@@ -978,7 +988,7 @@ pub(super) fn follow_through(
         let (subject, prompts) = match relation.as_deref() {
             Some("floor") if continuing && prior.ends_with('?') => (prior, [
                 format!("You are {}. {} A friend asks {} about this choice: {} Reply to the choice in your own words. Name what you prefer or what makes you hesitate. No actions, promises or other people's decisions.", scene.speaker, scene.own_persona, json!(draft), json!(prior)),
-                format!("You are {}. Reply to {} in one short first person sentence. State your own preference or a reason to wait. Mention the specific object or choice. No stage directions.", scene.speaker, json!(prior)),
+                format!("You are {}. A friend asks {} Reply in one short first person sentence. Mention the thing they asked about. You can choose or disagree. Speak only for yourself.", scene.speaker, json!(prior)),
             ]),
             Some("options") if scene.carried_job => (draft, [
                 format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),

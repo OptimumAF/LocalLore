@@ -366,6 +366,14 @@ pub(super) fn reconsidered(
             && !scene.assigns_self_as_other(line)
             && scene.unsupported_object(draft, line).is_none()
             && !spoken_question::echoes_player(draft, line))
+        .or_else(|| free_voice::follow(
+            &scene.speaker, &scene.disposition,
+            &format!("A visitor has just decided against this idea: {ask}? Nobody acted."),
+            "Ask what they would like to try instead. Address them as you. Do not ask them to continue the old proposal.",
+            generate,
+        ).filter(|line| !spoken_question::echoes_player(draft, line)
+            && !scene.assigns_self_as_other(line)
+            && scene.unsupported_object(draft, line).is_none()))
 }
 
 fn terms(

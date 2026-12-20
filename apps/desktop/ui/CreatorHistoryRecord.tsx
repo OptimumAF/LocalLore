@@ -28,6 +28,7 @@ function records(page: RecordPage, offset: number): IndexedRow[] {
 function RecordRows({ entries, session, playerId, title, onContinue }: Context & { entries: IndexedRow[] }) {
     const [selected, setSelected] = useState<string>();
     const [fork, setFork] = useState<string>();
+    const branchTrigger = useRef<HTMLButtonElement>(null);
     function committedBoundary(row: RecordRow) {
         if (row.message_kind !== "narration" || row.original_scope.story !== session.scope.story
             || !row.event_ids.length || !row.event_ids.every((id, index, ids) =>
@@ -57,13 +58,19 @@ function RecordRows({ entries, session, playerId, title, onContinue }: Context &
                                 {open ? "Hide turn comparison" : "Compare this recorded turn"}
                             </button>
                             {onContinue && <button type="button" aria-expanded={fork === row.key}
-                                onClick={() => setFork(fork === row.key ? undefined : row.key)}>
+                                onClick={event => {
+                                    branchTrigger.current = event.currentTarget;
+                                    setFork(fork === row.key ? undefined : row.key);
+                                }}>
                                 Branch after event #{revision}
                             </button>}
                             {onContinue && fork === row.key && <div className="sheet-card">
                                 <p>Keep this turn and everything before it. Later choices and your draft stay in the current session.</p>
                                 <button type="button" onClick={() => onContinue(revision)}>Start a new session here</button>
-                                <button type="button" onClick={() => setFork(undefined)}>Stay in this session</button>
+                                <button type="button" onClick={() => {
+                                    setFork(undefined);
+                                    branchTrigger.current?.focus();
+                                }}>Stay in this session</button>
                             </div>}
                             {open && <CreatorTurnComparison key={row.key} session={session} playerId={playerId}
                                 title={title} revision={revision} turn={row} />}

@@ -338,6 +338,16 @@ export function ReaderTimeline({
     const [listener, setListener] = useState("");
     const [addressed, setAddressed] = useState("");
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const participants = history?.participants ?? [];
+    const personLabels = new Map(participants.map((person) => {
+        const namesakes = participants.filter(other => other.name === person.name);
+        if (namesakes.length === 1) return [person.id, person.name] as const;
+        const sameHome = namesakes.filter(other => other.home === person.home);
+        const home = person.home ? ` · ${person.home}` : "";
+        const suffix = sameHome.length > 1 ? ` (${sameHome.indexOf(person) + 1})` : "";
+        return [person.id, person.name + home + suffix] as const;
+    }));
+    const actorLabel = (actor: CreatorActor) => personLabels.get(actor.id) ?? actor.name;
     const player = history?.playerId ?? "";
     const entries = (history?.exchanges ?? [])
         .slice()
@@ -349,18 +359,18 @@ export function ReaderTimeline({
             // Only the voices shown at arrival identify who actually spoke.
             if (turn.arrival) {
                 const lines = (turn.earlierArrivalVoices ?? []).map(
-                    ({ actor, text }) => ({ label: actor.name, text }),
+                    ({ actor, text }) => ({ label: actorLabel(actor), text }),
                 );
                 if (turn.arrivalVoice) {
                     const { actor, text } = turn.arrivalVoice;
-                    lines.push({ label: actor.name, text });
+                    lines.push({ label: actorLabel(actor), text });
                 } else if (turn.firstMeeting && turn.actor.opening) {
                     lines.push({
-                        label: turn.actor.name + " · Opening",
+                        label: actorLabel(turn.actor) + " · Opening",
                         text: turn.actor.opening,
                     });
                 }
-                return { turn, words: "Arrived at " + turn.actor.place, lines };
+                return { turn, words: "Arrived at " + turn.actor.place, lines, witnesses: undefined };
             }
             const words = historyWords(scope, player, turn);
             // Search the original reply. Regeneration does not create a witnessed
@@ -374,7 +384,11 @@ export function ReaderTimeline({
                 : undefined;
             const reply = voicesDecision(voice, turn) ? voice?.text : turn.witnessedAnswer ?? voice?.text;
             const lines = reply ? [{ label: "Saved reply", text: reply }] : [];
-            return { turn, words, lines };
+            const witnesses = turn.listenerIds && participants.length
+                ? participants.filter(person => person.id !== turn.actor.id && turn.listenerIds?.includes(person.id))
+                    .map(person => personLabels.get(person.id) ?? person.name)
+                : turn.witnesses;
+            return { turn, words, lines, witnesses };
         })
         .map((entry) => {
             // Match the player's receipt. A practical check displays its
@@ -390,14 +404,14 @@ export function ReaderTimeline({
             );
             return { ...entry, effects };
         })
-        .filter(({ turn, words, lines, effects }) => {
+        .filter(({ turn, words, lines, effects, witnesses }) => {
             if (!terms.length) return true;
             const text = [
-                turn.arrival ? turn.input : turn.actor.name,
+                turn.arrival ? turn.input : actorLabel(turn.actor),
                 turn.exchangePlace,
                 words,
                 turn.interpretation?.label,
-                ...(turn.witnesses ?? []),
+                ...(witnesses ?? []),
                 ...lines.map(({ label, text }) => turn.arrival ? label + " " + text : text),
                 turn.response,
                 ...(effects ?? []).map(
@@ -439,7 +453,7 @@ export function ReaderTimeline({
                                 <option value="">Anyone</option>
                                 {history?.participants?.map(person => (
                                     <option key={person.id} value={person.id}>
-                                        {person.name}
+                                        {personLabels.get(person.id)}
                                     </option>
                                 ))}
                             </select>
@@ -455,7 +469,7 @@ export function ReaderTimeline({
             )}
             {entries.length ? (
                 <ol className="sheet-records reader-timeline-list">
-                    {entries.map(({ turn, words, lines, effects }) => (
+                    {entries.map(({ turn, words, lines, effects, witnesses }) => (
                         <li key={turn.id}>
                             <button
                                 className="timeline-exchange"
@@ -466,17 +480,17 @@ export function ReaderTimeline({
                                 onClick={() => onOpen(turn.after)}
                             >
                                 <strong>
-                                    {turn.arrival ? "Travel" : turn.actor.name}{" "}
-                                    {!turn.arrival && turn.exchangePlace && <span>· {turn.exchangePlace}</span>}
+                                    {turn.arrival ? "Travel" : actorLabel(turn.actor)}{" "}
+                                    {!turn.arrival && turn.exchangePlace && <span>· {actorLabel(turn.actor) !== turn.actor.name && "at "}{turn.exchangePlace}</span>}
                                 </strong>
                                 <span>{words}</span>
                                 <small>
                                     {turn.eventIds
                                         .map((id) => "#" + id)
                                         .join(" · ")}
-                                    {turn.witnesses?.length
+                                    {witnesses?.length
                                         ? " · Also heard by " +
-                                          turn.witnesses.join(", ")
+                                          witnesses.join(", ")
                                         : null}
                                 </small>
                                 {effects?.map(({ title, source, detail }, i) => (

@@ -1280,7 +1280,7 @@ pub(super) fn trip_account(
             }
         } else if !has("i")
             || !(has("already") || has("stayed") || has("been") || has("was"))
-            || !(has("here") || line.to_lowercase().contains(&here))
+            || !(has("here") || line.to_lowercase().contains(&scene.here.to_lowercase()))
             || has("we")
             || has("together")
             || has("came")

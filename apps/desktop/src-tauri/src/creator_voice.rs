@@ -844,7 +844,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            if listeners.is_empty() {
+            if listeners.is_empty() && original.as_ref().is_none_or(|p|
+                !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply)
+            {
                 if let Some(answer) = division::explore_question(&scene, &draft, &profile,
                     |r| attempt.generate(r), |text, label| {
                         let reading = locallore::contracts::DialogueInterpretation {

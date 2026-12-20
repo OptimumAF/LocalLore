@@ -1041,12 +1041,12 @@ pub(super) fn follow_through(
 /// A just-addressed question is evidence that the companion spoke, not
 /// that the listener answered. This expires at the very next event, and
 /// last_addressed_question checks the full audience before supplying a name.
-pub(super) fn awaiting_reply(
+pub(super) fn check_reply(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
-    let (_, listener, _) = scene.addressed_question.as_ref()?;
+) -> Option<(String, Option<u64>)> {
+    let (_, listener, _) = scene.addressed_question.as_ref().or(scene.heard_after_question.as_ref())?;
     let first = listener.split_whitespace().next()?;
     let body = draft.trim().strip_suffix('?')?;
     if body.contains(['?', '.', '!', ';', '\n', '"', '“'])
@@ -1069,6 +1069,20 @@ pub(super) fn awaiting_reply(
     {
         return None;
     }
+    if let Some((at, name, reply)) = &scene.heard_after_question {
+        let perspective = ask_model(
+            format!("{} asks {}. You heard {name} say {}. Stress that you heard it yourself (witness) or simply quote them (quote)?", scene.speaker, json!(draft), json!(reply)),
+            "voice", &["witness", "quote"], 14, &mut generate,
+        )?;
+        let line = match perspective.as_str() {
+            "witness" => format!("I heard {name} say, “{reply}”"),
+            "quote" => format!("{name} said, “{reply}”"),
+            _ => return None,
+        };
+        let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+            "division":{"step":"recall","source":at}});
+        return Some((format!("Open scene: {wire}"), Some(*at)));
+    }
     for prompt in [
         format!("I asked {listener} a question just now. There is no response yet. I'm waiting patiently. Rephrase this in one short first-person sentence of dialogue. Include the name and the word waiting."),
         format!("You're {}. I ask {}. You are still waiting for {first} to reply. Explain why you can't speak for {first}. One spoken sentence in first person. Use the word waiting.", scene.speaker, json!(draft)),
@@ -1082,7 +1096,7 @@ pub(super) fn awaiting_reply(
             && !line[..line.len() - 1].contains(['.', '?', '!', '"', '“'])
             && !scene.assigns_self_as_other(&line)
         {
-            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+            return Some((format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})), None));
         }
     }
     None

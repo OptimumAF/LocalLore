@@ -2578,6 +2578,46 @@ impl Engine {
             .collect()
     }
 
+    /// Quote only the listener's own most recent words. A question is
+    /// never proof of a choice. Both lines must be known to all present.
+    pub(crate) fn heard_after_question(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+    ) -> Option<(u64, String, String)> {
+        let mut turns = self.receipts().iter().rev();
+        let speech = turns.next()?.events().last()?;
+        let Effect::Said(reply) = speech.outcome() else { return None };
+        let shared = |event: &crate::contracts::AcceptedEvent| {
+            event.witnesses().contains(speaker) && event.witnesses().contains(&self.seed.player)
+                && audience.is_subset(event.witnesses())
+        };
+        if reply.speaker == speaker || reply.speaker == self.seed.player || !shared(speech)
+            || reply.text.chars().count() > 170
+        {
+            return None;
+        }
+        let person = &self.state.actors.get(&reply.speaker)?.name;
+        // A short aside to the asker may intervene. Stop at another
+        // participant, a scene change, or a different addressed question.
+        for turn in turns.take(4) {
+            let event = turn.events().last()?;
+            let Effect::Said(line) = event.outcome() else { return None };
+            if !shared(event) || line.speaker != speaker { return None; }
+            if !line.text.ends_with('?') { continue; }
+            let address = line.text.split_once(',')?.0.trim();
+            let mut targets = line.audience.iter()
+                .filter(|id| *id != &self.seed.player && event.witnesses().contains(*id))
+                .filter(|id| self.state.actors.get(*id).is_some_and(|a| {
+                    address.eq_ignore_ascii_case(&a.name) ||
+                        a.name.split_whitespace().next().is_some_and(|first| address.eq_ignore_ascii_case(first))
+                }));
+            if targets.next()? != &reply.speaker || targets.next().is_some() { return None; }
+            return Some((speech.sequence(), person.clone(), reply.text.clone()));
+        }
+        None
+    }
+
     /// A short follow-up about asking someone needs evidence of speech,
     /// not an invitation or a promise. Require the named person among the
     /// actual listeners, and every current listener among the witnesses.
@@ -5904,6 +5944,11 @@ fn recall(
     let visible = engine.witnessed_division(speaker, audience);
     let l = normalized(line);
     let valid = match (&visible, r.source) {
+        (_, Some(id)) if engine.heard_after_question(speaker, audience)
+            .is_some_and(|(at, name, reply)| at == id && (
+                line == format!("I heard {name} say, “{reply}”")
+                    || line == format!("{name} said, “{reply}”")
+            )) => true,
         (_, Some(id)) if engine.last_addressed_question(speaker, audience)
             .is_some_and(|(at, _, question)| at == id && line == format!("I asked, “{question}”")) => true,
         (None, Some(id)) => engine.direct_questions(speaker, audience).iter()

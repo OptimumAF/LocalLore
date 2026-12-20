@@ -1254,7 +1254,7 @@ pub(super) fn answer(
                     relevant.trim()
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
-                    shared_setting = Some(context);
+                    shared_setting = Some(context.to_owned());
                     format!("{} My question: {} We have the {name} right here. Suggest how to position the {name} so they can make a comparison and decide for themselves. One short spoken suggestion.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
@@ -1303,7 +1303,13 @@ pub(super) fn answer(
                         uses_instrument(name, line) && spoken_question::displayable_speech(line, &scene.own_persona)))
             };
             let first = propose(prompt);
-            let Some((name, setting)) = instrument.zip(shared_setting) else {
+            let Some(name) = instrument else { return first; };
+            if first.is_none() {
+                return propose(format!(
+                    "I ask {}. The {name} is already here. Mention it in one brief suggestion. Describe a concrete move that would help with the choice.", json!(draft)
+                ));
+            }
+            let Some(setting) = shared_setting.as_deref() else {
                 return first;
             };
             // Mentioning the prop may still just paraphrase the question.
@@ -1321,12 +1327,7 @@ pub(super) fn answer(
                 "You are {}. {} {} My question: {} We have the {name}. How might someone use it with something else they can see here? Suggest one specific physical gesture. Mention the {name} and keep it short.",
                 scene.speaker, scene.own_persona, json!(setting), json!(draft)
             );
-            let second = propose(retry);
-            if second.as_deref().is_some_and(adds_detail) {
-                second
-            } else {
-                first.or(second)
-            }
+            propose(retry).filter(|line| adds_detail(line)).or(first)
         })
             .filter(|line| spoken_question::displayable_speech(line, &scene.own_persona))
             .filter(|line| {

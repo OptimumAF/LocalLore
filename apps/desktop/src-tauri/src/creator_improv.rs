@@ -768,7 +768,7 @@ fn explained_cue(
             prompt:format!("You heard your friend say {}. Later they ask {}. Answer using their explanation, in one plain sentence. No questions or extra instructions.",json!(setup),json!(draft)),
             schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
         }).ok()?;
-        let line=spoken_line(&raw,draft,scene)?;
+        let line=spoken_line_in_context(&raw,draft,scene,setup)?;
         let answer=named_parties::tokens(&line);
         if !line.ends_with('?') && name.iter().all(|word|answer.contains(word))
             && definition.iter().skip(1).filter(|word|word.len()>3 && !matches!(word.as_str(),"some"|"need"|"needs"|"that")).all(|word|answer.contains(word))

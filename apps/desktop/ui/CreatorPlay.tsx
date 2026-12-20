@@ -1798,11 +1798,29 @@ function CreatorConversation({
         composer.current?.focus({ preventScroll: true });
     }
 
+    // An unnamed recipient is not consent to expand a private audience.
+    // Offer a one-turn choice, leaving the text and saved audience intact.
+    const possibleRecipients = !pending && !direct && !aside && !clarification &&
+        !listeners.length && !readerDraft.confirmed &&
+        history?.creator?.direction?.partners[actor.id]?.role === "visiting" &&
+        /^(?:(?:can|will|would|could)\s+you\s+)?(?:please\s+)?ask\s+(?:him|her|them)\s+[^.!?;\n]+[.!?]?$/iu.test(draft.trim()) &&
+        !/\b(?:private(?:ly)?|quietly|later|alone|confidential(?:ly)?|without|unless|after|tomorrow|secret|before|instead|between)\b/iu.test(draft)
+        ? present.filter(person => person.id !== actor.id)
+        : [];
+    const [choosingFor, setChoosingFor] = useState<string>();
+    const visitKey = JSON.stringify([session?.session, session?.revision, actor.id, draft]);
+    const choosingRecipient = possibleRecipients.length > 0 && choosingFor === visitKey;
+    const choiceButton = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (choosingRecipient) choiceButton.current?.focus({ preventScroll: true });
+    }, [choosingRecipient]);
+
     async function send(
         destination?: string,
         selected?: CreatorCandidate,
         asWritten = false,
         acceptStoryReply = false,
+        recipient?: string,
     ) {
         const typedMove =
             !pending &&
@@ -1869,6 +1887,13 @@ function CreatorConversation({
             editWordingButton.current?.focus();
             return;
         }
+        if (recipient && !possibleRecipients.some(person => person.id === recipient)) return;
+        if (!destination && !selected && !asWritten && !recipient && possibleRecipients.length) {
+            setChoosingFor(visitKey);
+            choiceButton.current?.focus();
+            return;
+        }
+        setChoosingFor(undefined);
         const splitting = remaining && selected === firstPart ? firstPart : undefined;
         if (selected?.label === splitLabel && !splitting) {
             setError("The route has changed. Edit your draft before leaving.");
@@ -1915,8 +1940,8 @@ function CreatorConversation({
             if (!work) {
                 let accepted = sendingDraft.confirmed;
                 let addressed = aside?.target ?? actor;
-                let audience = aside ? [] : listeners;
-                if (!aside && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
+                let audience = recipient ? [recipient] : aside ? [] : listeners;
+                if (!recipient && !aside && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
                     const target = named && present.find(person => person.id === named.speaker);
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
@@ -2135,6 +2160,29 @@ function CreatorConversation({
                             ? `${actor.name} is replying…`
                             : "Sending your turn."}
                     </span>
+                </div>
+            )}
+            {choosingRecipient && (
+                <div className="reader-status authored-interpretation">
+                    <p role="status">Who should hear this question with {actor.name}? They'll hear your whole line.</p>
+                    <div className="button-row">
+                        {possibleRecipients.map((person, i) => (
+                            <button key={person.id} type="button"
+                                ref={i === 0 ? choiceButton : undefined}
+                                disabled={composerLocked || waitingForModel}
+                                onClick={() => void send(undefined, undefined, false, false, person.id)}>
+                                Send with {person.name} listening
+                            </button>
+                        ))}
+                        <button type="button" disabled={composerLocked || waitingForModel}
+                            onClick={() => void send(undefined, undefined, true)}>
+                            Say it privately as written
+                        </button>
+                        <button type="button" onClick={() => {
+                            setChoosingFor(undefined);
+                            composer.current?.focus();
+                        }}>Keep editing</button>
+                    </div>
                 </div>
             )}
             {interpreting && clarification && (

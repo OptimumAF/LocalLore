@@ -218,7 +218,13 @@ pub(super) fn speak(
         &scene.speaker,
         scene.present_helpers.iter().map(String::as_str),
         draft,
-    )?;
+    ).or_else(|| {
+        // Reuse the direct-request grammar. No guessed person, implicit
+        // audience expansion or private instructions go to this listener.
+        let [chosen] = scene.visit_listeners.as_slice() else { return None };
+        let (_, topic) = target(&scene.speaker, ["him", "her", "them"].into_iter(), draft)?;
+        Some((chosen.as_str(), topic))
+    })?;
     if !scene.visit_listeners.iter().any(|n| n == listener) {
         return None;
     }

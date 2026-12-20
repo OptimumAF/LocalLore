@@ -234,15 +234,43 @@ const objects = [
     },
 ] as const;
 
+// A path over a surface can be an inspection in its own right. Only bind
+// the object of the motion, never an object in another clause or a question.
+function tactileTarget(phrase: string): string | undefined {
+    if (
+        /[!?.,;:]|\b(?:if|not|unless|and|then|instead|or|before|after|without|while|would|could|might)\b|n't\b/.test(
+            phrase,
+        )
+    )
+        return;
+    const instrument = String.raw`(?:(?:one|a|my|the) )?(?:index )?(?:finger(?:tip)?s?|thumb|hand)`;
+    const motion = new RegExp(
+        `^(?:run|draw|slide|move|pass|drag) ${instrument} (?:along|over|across|around|down) (.+)$`,
+    );
+    return (
+        motion.exec(phrase)?.[1] ??
+        /^(?:trace|feel|follow(?= .* with (?:a|my|one) (?:finger|hand|thumb))) (?!like\b|as\b|for\b)(.+)$/.exec(
+            phrase,
+        )?.[1]
+    );
+}
+
 export function investigation(phrase: string) {
     const match =
         /^(?:inspect|examine|investigate|check(?: out)?|read|study|survey|search|look (?:at|for|inside|around|closer at|over)|(?:take|have) a (?:closer )?look(?: at| around)?|see (?:what|if))\s+(.+)$/.exec(
             phrase,
         );
-    if (!match) return undefined;
-    const objectsNamed = objects.filter(({ words }) => words.test(match[1]));
+    const target = match?.[1] ?? tactileTarget(phrase);
+    if (!target) return undefined;
+    const objectsNamed = objects.filter(({ words }) => words.test(target));
     return objectsNamed.length === 1 ? objectsNamed[0] : undefined;
 }
+
+const discoveredBy = new Map([
+    ["inspect-mark", "beacon-mark"],
+    ["inspect-lens", "tower-lens"],
+    ["inspect-signals", "shore-signals"],
+]);
 
 export function investigationRefusal(
     target: (typeof objects)[number],
@@ -251,6 +279,24 @@ export function investigationRefusal(
     if (target.place !== play.player.self_state.location)
         return `You’ll need to reach ${places[target.place].label} to examine that.`;
     if (
+        play.receipts.some(({ events }) =>
+            events.some(({ outcome }) => {
+                if (
+                    !outcome ||
+                    typeof outcome !== "object" ||
+                    Array.isArray(outcome) ||
+                    outcome.effect !== "discovered" ||
+                    outcome.actor !== play.player.observer
+                )
+                    return false;
+                return (
+                    typeof outcome.fact === "string" &&
+                    target.ids.some(
+                        (id) => discoveredBy.get(id) === outcome.fact,
+                    )
+                );
+            }),
+        ) ||
         target.ids.some(
             (id) =>
                 play.goal_evidence?.[id] ||

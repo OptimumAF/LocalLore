@@ -319,6 +319,8 @@ export function resolveGoalTurn(
         kind === "action" ? travelDestination(phrase) : undefined;
     const examine = kind === "action" ? investigation(phrase) : undefined;
     const matches = matchingChoices(phrase, eligible, kind);
+    if (examine && text.includes("?"))
+        return { message: "Are you ready to examine it, or just asking?" };
     if (matches.length > 1) {
         return { message: "Which of these did you mean?", choices: matches };
     }
@@ -347,6 +349,17 @@ export function resolveGoalTurn(
                     },
                 ],
             };
+        if (
+            examine &&
+            grounded.kind === "actions" &&
+            grounded.value.length === 1 &&
+            matches[0] &&
+            examine.ids.some((id) => id === matches[0].id)
+        ) {
+            const written = writtenPhysicalAction(grounded.value[0], original);
+            if (written)
+                return { intent: { kind: "actions", value: [written] } };
+        }
         return { intent: grounded };
     }
     if (destination) {

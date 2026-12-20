@@ -472,6 +472,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
             })
             .flat_map(|turn| &turn.gameplay)
             .filter_map(|effect| match effect.title.as_str() {
+                "Known custody" => effect.custody_source,
                 "Handoff scope confirmed" | "Witness signs the handoff" => effect
                     .conduct
                     .as_ref()

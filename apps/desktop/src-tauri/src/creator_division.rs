@@ -1912,17 +1912,20 @@ pub(super) fn another_route(
     // If the full opening pulls the response back to another speaker's
     // agenda, retry from the visible room before the opening dialogue.
     let room = setting.split(['“', '"']).next()?.trim();
+    let props = room.strip_prefix(&scene.here).unwrap_or(room)
+        .trim_start_matches(['.', ' ']).split(". ").take(2)
+        .collect::<Vec<_>>().join(". ");
     let anchor = format!("{} {} {room}", role.helper_task, role.player_task);
     for prompt in [
         format!("You are {}. {} Place: {setting}. {roles} I ask you: {} Suggest a new way we could use something already here. Speak directly, in a single short sentence. An idea only, no results.", scene.speaker,scene.own_persona,json!(draft)),
-        format!("{room} {draft} Suggest one practical thing we could do with these objects. Say it simply."),
+        format!("{}. {draft} Suggest one practical thing we could do with these objects. Say it simply.", props.trim_end_matches('.')),
         format!("You and a friend are here: {setting}. {roles} Your friend asks: {} Offer one different practical idea we could try with the same materials. One sentence.",json!(draft)),
-        format!("Scene: {setting}. {roles} I ask: {} Suggest something we could try with an object in this scene. Keep it under eighteen words.",json!(draft)),
+        format!("{room} {draft} Suggest a new way to use a detail you can see. Ask a short question."),
     ] {
         let Some(line) = utter(prompt, &mut generate) else { continue };
         if spoken_question::echoes_player(draft, &line)
             || spoken_question::narrates_own_mind(&line, &scene.speaker)
-            || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some()
+            || scene.assigns_self_as_other(&line)
             || !shares_subject(&line, &anchor)
         {
             continue;
@@ -1934,6 +1937,14 @@ pub(super) fn another_route(
             || line.trim_end_matches(['.', '!', '?']).ends_with(' ')
         {
             continue;
+        }
+        if let Some(object) = scene.unsupported_object(draft, &line) {
+            // A proposed prop need not exist yet. Treat it only as an
+            // idea, never as available equipment or as a result.
+            let availability = format!("Does {} introduce {:?} as a possible new prop (idea), or rely on it already being here (present)?", json!(line), object);
+            if ask_model(availability, "object", &["idea", "present"], 14, &mut generate)? != "idea" {
+                continue;
+            }
         }
         let verify = format!(
             "Does this reply offer a method to consider? {} Choose suggestion for an idea or instruction we could try, report for a result, a promise, a perception or an opinion.",

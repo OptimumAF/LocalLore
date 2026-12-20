@@ -513,8 +513,9 @@ export function AuthoredStoryRecord({
 }) {
     if (!history) return <p className="sheet-dim">Opening the story record.</p>;
 
-    const { goal, agreements, custody, ending, scenes, work } =
+    const { goal, agreements, custody, ending, scenes, work, direction } =
         history.creator ?? {};
+    const directionBeforeGoal = direction && goal && direction.source < goal.source;
     const partners = (history.participants ?? []).flatMap((actor) => {
         const partner = activePartnerCommitment(history, actor.id);
         return partner ? [{ actor, partner }] : [];
@@ -556,6 +557,26 @@ export function AuthoredStoryRecord({
                     <p className="sheet-dim">No goal has been set.</p>
                 )}
             </section>
+            {direction && direction.source > 0 && (direction.decision || direction.next) && (
+                <section className="sheet-section">
+                    <h3>{directionBeforeGoal ? "Earlier scene direction" : "Latest scene direction"}</h3>
+                    {directionBeforeGoal && <p className="sheet-dim">This record precedes the latest goal.</p>}
+                    {direction.decision && <p>{direction.decision}</p>}
+                    {direction.next && direction.next !== direction.decision && (
+                        <p>
+                            <strong>Recorded next step</strong><br />
+                            {direction.next}
+                        </p>
+                    )}
+                    <CreatorSource
+                        history={history}
+                        source={direction.source}
+                        label="Latest direction record"
+                        context={direction.decision || direction.next}
+                        onOpen={onOpenExchange}
+                    />
+                </section>
+            )}
             <section className="sheet-section">
                 <h3>Agreements and obligations</h3>
                 {agreements?.length ? (
@@ -576,7 +597,7 @@ export function AuthoredStoryRecord({
                     </ul>
                 ) : (
                     <p className="sheet-dim">
-                        No agreements have been recorded.
+                        No formal agreements have been recorded.
                     </p>
                 )}
             </section>

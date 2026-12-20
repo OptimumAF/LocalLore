@@ -520,6 +520,9 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
             .chain(current_agreement_sources.into_iter().rev())
             .chain(open_origins.into_iter().rev())
             .chain(recently_changed_origins.into_iter().rev())
+            // The last decision can be a direction without a formal promise.
+            // Keep its visible source behind all earlier citation priorities.
+            .chain(creator.direction.iter().map(|d| d.source))
         {
             if selected.len() >= MAX_CITED_TURNS {
                 break;

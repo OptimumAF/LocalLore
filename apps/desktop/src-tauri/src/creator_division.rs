@@ -852,7 +852,8 @@ fn surroundings(
         "subject", &["view", "specific"], 14, generate,
     )?;
     if question != "view" { return None; }
-    let place = scene.current_place.as_deref().unwrap_or(&scene.here);
+    let place = scene.current_place.as_deref().unwrap_or(&scene.here)
+        .split(['“', '"']).next().unwrap_or(&scene.here);
     let nearby: Vec<_> = scene.props.iter().map(|(name, _)| name.as_str()).collect();
     let person = scene.present_helpers.iter().find(|name| {
         named_parties::tokens(name).iter().any(|word| words.contains(word))
@@ -952,11 +953,21 @@ pub(super) fn follow_through(
         {
             return Some(answer);
         }
-        let relation = ask_model(
-            format!("Listen to the follow-up: {}. A previous question to you was {}. Classify the FOLLOW-UP. floor = asks for your pick or preference without giving options; options = offers new alternatives; information = asks about facts, sights or another subject.", json!(draft), json!(role.answer)),
-            "intent", &["floor", "options", "information"], 16, &mut generate,
-        );
         let continuing = !responding_to_offer(scene, draft);
+        let implicit = continuing && role.answer.ends_with('?') && ask_model(
+            format!("You just heard {}. A friend now asks {}. What do they want? new = change the subject, ask for information or suggest a different method. same = hear your own choice, opinion or preference on the previous question.", json!(role.answer), json!(draft)),
+            "intent", &["new", "same"], 12, &mut generate,
+        ).as_deref() == Some("same");
+        let relation = if implicit {
+            Some("floor".to_owned())
+        } else if scene.carried_job {
+            ask_model(
+                format!("Which question does this resemble? {} options = offers a method or asks for a preference between options; floor = asks you for your opinion of a previous proposal; information = asks what you know or see.", json!(draft)),
+                "intent", &["options", "floor", "information"], 16, &mut generate,
+            )
+        } else {
+            return None;
+        };
         if relation.as_deref() == Some("information") && continuing {
             scene.division = None;
             scene.carried_job = false;
@@ -966,7 +977,7 @@ pub(super) fn follow_through(
         let prior = role.answer.as_str();
         let (subject, prompts) = match relation.as_deref() {
             Some("floor") if continuing && prior.ends_with('?') => (prior, [
-                format!("{context} A friend asks {} about this choice: {}. Tell them which you prefer and why in one sentence. Name what you are choosing. No promises or past actions.", json!(draft), json!(prior)),
+                format!("You are {}. {} A friend asks {} about this choice: {} Reply to the choice in your own words. Name what you prefer or what makes you hesitate. No actions, promises or other people's decisions.", scene.speaker, scene.own_persona, json!(draft), json!(prior)),
                 format!("You are {}. Reply to {} in one short first person sentence. State your own preference or a reason to wait. Mention the specific object or choice. No stage directions.", scene.speaker, json!(prior)),
             ]),
             Some("options") if scene.carried_job => (draft, [

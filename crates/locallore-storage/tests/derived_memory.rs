@@ -593,7 +593,8 @@ fn bounded_callbacks_cancel_and_panic_without_partial_replacement_or_temp_retent
 }
 #[test]
 fn escaped_fts_literals_bounds_and_no_results_never_execute_search_grammar_or_sql() {
-    let engine = sample();
+    let mut engine = sample();
+    say(&mut engine, "observed-word", "Visibility matters.");
     let mut connection = Connection::open_in_memory().unwrap();
     fixture(&connection, &engine);
     publish(
@@ -610,6 +611,10 @@ fn escaped_fts_literals_bounds_and_no_results_never_execute_search_grammar_or_sq
         "NEAR(amber,1)",
         "",
         "missing_word",
+        "provenance",
+        "source_revision",
+        "actor_observations",
+        "deterministic-event-extractive-v1",
         "***",
     ] {
         assert!(
@@ -635,6 +640,20 @@ fn escaped_fts_literals_bounds_and_no_results_never_execute_search_grammar_or_sq
         .len(),
         1
     );
+    for text in ["visibility", "given", "potion", "mira", "statement", "1"] {
+        assert_eq!(
+            search(
+                &connection,
+                &engine,
+                &search_request(&engine, "player", text),
+                &|| false
+            )
+            .unwrap()
+            .len(),
+            1,
+            "{text}"
+        );
+    }
     for text in [
         "x".repeat(MAX_QUERY_BYTES + 1),
         "a ".repeat(MAX_SEARCH_TERMS + 1),

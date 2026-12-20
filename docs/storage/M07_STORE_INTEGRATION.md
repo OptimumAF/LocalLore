@@ -30,6 +30,11 @@ owner's actual validated replay. Its opaque non-Deserialize token contains exact
 accepted source envelopes; publish rechecks those and the head transactionally.
 Read reconstructs exact bytes from the owner's history. Search materializes only
 the verified actor/scope/current-revision partition into a temporary FTS5 corpus.
+The searchable text consists of scalar values in the verified target and entries:
+observed content, entry classes, effect tags, entity identifiers and source event
+IDs. Structural JSON keys and packet-level scope, revision, visibility and
+extraction provenance do not contribute search terms. Search still returns the
+complete verified packet with its original metadata and source evidence.
 Stored packets never widen knowledge or become canon; no global rank/count or
 hidden exclusion metadata is returned.
 

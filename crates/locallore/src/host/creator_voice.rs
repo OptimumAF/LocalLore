@@ -959,7 +959,7 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
-                        || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened")
+                        || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened" | "action" | "actions")
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")
                             || words(&self.player_words).any(|asked| asked == w)))

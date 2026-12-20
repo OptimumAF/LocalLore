@@ -6,7 +6,17 @@ use super::*;
 pub(crate) const VERSION: &str = "locallore-returning-lead-v1";
 const POLICY_ID: &str = "returning-lead-question-v1";
 
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Report,
+    Sketch,
+    NewSketch,
+    Comparison,
+    RecallSketch,
+}
+
 struct Lead<'a> {
+    view: View,
     speaker: &'a str,
     topic: String,
     #[cfg(feature = "host")]
@@ -17,11 +27,150 @@ struct Lead<'a> {
     words: &'a str,
 }
 
+// A drawing is a representation of the visitor's account, not evidence
+// that the listener was present at the original discovery. Reconstruct the
+// topic only from this listener's adjacent, witnessed dialogue.
+fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, String)> {
+    let query = prose_words(draft);
+    let recall = draft.ends_with('?')
+        && query.windows(2).any(|w| w == ["did", "i"])
+        && query.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "show" | "draw" | "sketch" | "trace" | "illustrate"
+            )
+        });
+    let comparison = !recall
+        && !draft.contains(['?', ';', '!', '"', '“', '\n'])
+        && query.len() >= 3
+        && matches!(query.first()?.as_str(), "the" | "that" | "it" | "this");
+    let mut picture = None;
+    let mut report = None;
+    for turn in engine.receipts().iter().rev().take(4) {
+        let play = turn.play()?;
+        let [event] = turn.events() else {
+            return None;
+        };
+        let Effect::Said(claim) = event.outcome() else {
+            return None;
+        };
+        if claim.speaker != engine.seed().player
+            || claim.audience.len() != 1
+            || !claim.audience.contains(speaker)
+            || !event.witnesses().contains(speaker)
+            || play.narration.speaker != speaker
+        {
+            return None;
+        }
+        if play.policy == REPORTED_ACCOUNT_POLICY {
+            continue;
+        }
+        if play.policy != POLICY_ID {
+            return None;
+        }
+        let text = addressed_body(&claim.text, speaker).unwrap_or(&claim.text);
+        let words = prose_words(text);
+        if words.first().is_none_or(|w| w != "i") {
+            if recall && !text.contains('?') && picture.is_none() {
+                continue;
+            }
+            return None;
+        }
+        if words.get(1).is_some_and(|w| observation_word(w)) {
+            report = Some(words);
+            break;
+        }
+        if (!recall && !comparison) || picture.is_some() {
+            return None;
+        }
+        picture = Some(text);
+    }
+    let report = report?;
+    let action = if recall || comparison {
+        picture?
+    } else {
+        draft
+    };
+    if action.len() > 190
+        || action
+            .trim_end_matches('.')
+            .contains(['?', ';', '.', '!', '"', '“', '\n'])
+    {
+        return None;
+    }
+    let parts = prose_words(action);
+    if parts.first()?.as_str() != "i"
+        || !matches!(
+            parts.get(1)?.as_str(),
+            "draw" | "sketch" | "trace" | "illustrate"
+        )
+        || parts.iter().skip(2).any(|w| {
+            matches!(
+                w.as_str(),
+                "and" | "then" | "if" | "unless" | "while" | "not" | "never"
+            )
+        })
+    {
+        return None;
+    }
+    let subject = parts
+        .iter()
+        .skip(2)
+        .take_while(|w| {
+            !matches!(
+                w.as_str(),
+                "on" | "in" | "for" | "with" | "at" | "to" | "onto"
+            )
+        })
+        .filter(|w| w.len() >= 3 && !matches!(w.as_str(), "the" | "this" | "that" | "your" | "our"))
+        .last()?;
+    if parts.windows(2).any(|w| w[0] == "for" && w[1] != speaker) {
+        return None;
+    }
+    let familiar = report
+        .iter()
+        .skip(2)
+        .any(|v| v.trim_end_matches('s') == subject.trim_end_matches('s'));
+    if comparison {
+        let at = query.iter().rposition(|w| w == "the").unwrap_or(0);
+        let detail = query
+            .get(at + 1)
+            .filter(|w| w.len() >= 3 && w.chars().all(char::is_alphabetic))?;
+        return Some((View::Comparison, detail.clone()));
+    }
+    if recall && (query.first()?.as_str() != "what" || query.len() > 6) {
+        return None;
+    }
+    Some((
+        if recall {
+            View::RecallSketch
+        } else if familiar {
+            View::Sketch
+        } else {
+            View::NewSketch
+        },
+        subject.clone(),
+    ))
+}
+
 fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
     let (text, speaker, ReplyKind::Dialogue) = addressed_speech(&request.intent)? else {
         return None;
     };
     let player_text = addressed_body(text, speaker).unwrap_or(text);
+    if let Some((view, topic)) = sketch_topic(engine, speaker, player_text) {
+        return Some(Lead {
+            speaker,
+            topic,
+            view,
+            #[cfg(feature = "host")]
+            described: true,
+            #[cfg(feature = "host")]
+            prior: engine.receipts().last()?.narration().to_owned(),
+            #[cfg(feature = "host")]
+            words: text,
+        });
+    }
     if let Some(previous) = engine.receipts().last() {
         if let Some(reply) = previous
             .play()
@@ -46,6 +195,7 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
                         .any(|event| event.witnesses().contains(speaker))
                 {
                     return Some(Lead {
+                        view: View::Report,
                         speaker,
                         topic,
                         #[cfg(feature = "host")]
@@ -104,6 +254,7 @@ fn find_lead<'a>(
             && claim.audience.contains(speaker)
             && event.witnesses().contains(speaker))
         .then(|| Lead {
+            view: View::Report,
             speaker,
             topic: noun.clone(),
             #[cfg(feature = "host")]
@@ -124,6 +275,30 @@ pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
 // A question can request more evidence. It cannot establish a measurement,
 // grant permission, claim a transfer, or put a decision in the player's mouth.
 fn grounded(text: &str, lead: &Lead<'_>) -> bool {
+    if lead.view == View::RecallSketch {
+        let words = prose_words(text);
+        return words.len() <= 16
+            && text.ends_with('.')
+            && words.starts_with(&["you".to_owned(), "showed".to_owned(), "me".to_owned()])
+            && words.contains(&lead.topic)
+            && words.iter().any(|w| w == "sketch")
+            && words.iter().all(|w| {
+                w == &lead.topic
+                    || matches!(
+                        w.as_str(),
+                        "you" | "showed" | "me" | "a" | "your" | "the" | "sketch" | "of" | "only"
+                    )
+            });
+    }
+    if lead.view == View::NewSketch {
+        let terms = prose_words(text);
+        if !terms.iter().any(|w| w == "sketch") || terms.iter().any(|w| w == "original") {
+            return false;
+        }
+    }
+    if lead.view == View::Sketch && !prose_words(text).iter().any(|w| w == "sketch") {
+        return false;
+    }
     let Some(body) = text.strip_suffix('?') else {
         return false;
     };
@@ -206,7 +381,19 @@ pub(crate) fn execute(
     let answer = loop {
         let overhead = trace.overhead;
         let (bytes,_)=trace.generate(if repairs==0 {Stage::Director} else {Stage::Repair},provider,cancel,|| {
-            let prompt=if repairs!=0 && lead.described {
+            let prompt=if lead.view == View::RecallSketch {
+                format!("Respond to your friend. They showed you their sketch of the {}. What did they show you? Use the word sketch and the word {}. Start with You showed me. Keep it short.",lead.topic,lead.topic)
+            } else if lead.view == View::Comparison && repairs==0 {
+                format!("You have seen a drawing. You cannot see the original. A friend says: {} Ask how to verify the {}. Use a short question and the word {}.",lead.words,lead.topic,lead.topic)
+            } else if lead.view == View::Comparison {
+                format!("Ask your friend how they could check the {}. Use the word {}. One short question beginning How.",lead.topic,lead.topic)
+            } else if lead.view == View::NewSketch {
+                format!("A visitor shows you a sketch of {}. Ask about the sketch and the {} in one short question. Use both words. Start with {}.",lead.topic,lead.topic,if repairs==0 {"What"} else {"How"})
+            } else if lead.view == View::Sketch && repairs==0 {
+                format!("A visitor says {}. You can only see their sketch. Ask how it compares with the original {}. Use sketch and {}. One short question.",json!(lead.words),lead.topic,lead.topic)
+            } else if lead.view == View::Sketch {
+                format!("You only see the visitor's sketch of the {}. Suggest how to compare it with the original {}. One short question mentioning the sketch and the {}. Start with How.",lead.topic,lead.topic,lead.topic)
+            } else if repairs!=0 && lead.described {
                 format!("You need help seeing a reported {}. Ask the visitor if they could show you the {}. Use Could. Stop after the first question mark.",lead.topic,lead.topic)
             } else if lead.described {
                 format!("You asked {}. Visitor's report: {}. You haven't seen the {}. Ask them to demonstrate it to you or suggest how you might compare it together. Mention the {}. Ask only one brief question. JSON reply.",json!(lead.prior),json!(lead.words),lead.topic,lead.topic)

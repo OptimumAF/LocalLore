@@ -222,6 +222,48 @@ export function resolveGoalTurn(
     if (mixed) return mixed;
     const last = play.receipts.at(-1);
     const asked = last?.play?.narration?.speaker;
+    const previous = last?.request.intent;
+    if (
+        modelLoaded &&
+        asked &&
+        last?.play?.policy === "returning-lead-question-v1" &&
+        previous?.kind === "dialogue" &&
+        last.events.at(-1)?.sequence === play.revision &&
+        world.people.length === 1 &&
+        world.people[0].toLowerCase() === asked &&
+        /^i (?:draw|sketch|trace|illustrate) /i.test(previous.value.text) &&
+        /^(?:the|that|it|this) [^?!;."“\n]+\.?$/i.test(text) &&
+        !/\b(?:and|then|now) (?:i|we)\b/i.test(text)
+    ) {
+        return {
+            intent: { kind: "dialogue", value: { text, audience: [asked] } },
+        };
+    }
+    // A single sketch offered in response to a request to show an
+    // observation goes to that witness alone. The host checks the source.
+    if (
+        modelLoaded &&
+        asked &&
+        world.people.length === 1 &&
+        world.people[0].toLowerCase() === asked &&
+        last?.events.at(-1)?.sequence === play.revision &&
+        ["returning-lead-question-v1", "scoped-reported-account-v1"].includes(
+            last.play?.policy ?? "",
+        ) &&
+        ((/^i (?:draw|sketch|trace|illustrate) [^?!;."“\n]+\.?$/i.test(text) &&
+            !/\b(?:and|then|while|unless|if|not|never)\b/i.test(text) &&
+            Array.from(text.matchAll(/\bfor (\w+)/gi)).every(
+                (match) => match[1].toLowerCase() === asked,
+            )) ||
+            (/^(?:\w+, )?what did i (?:show|draw|sketch|trace|illustrate)\b[^?;]*\?$/i.test(
+                text,
+            ) &&
+                (!text.includes(",") ||
+                    text.split(",")[0].toLowerCase() === asked)))
+    )
+        return {
+            intent: { kind: "dialogue", value: { text, audience: [asked] } },
+        };
     if (
         last?.play?.policy === "returning-lead-question-v1" &&
         asked &&

@@ -180,9 +180,25 @@ impl Engine {
     /// Only the immediately preceding direct exchange can open an answer.
     /// Do not skip corrections, walk ancestors or chain generated follow-ups.
     pub(crate) fn previous_listener_question(&self, listener: &str) -> Option<&str> {
+        let (speaker, line) = self.last_direct_reply()?;
+        (speaker == listener && crate::play::listener_reply::is_question(line)).then_some(line)
+    }
+
+    // This is a routing hint only. Derive the speaker from the last proven
+    // exchange, never a scan for someone who could have overheard it.
+    pub(crate) fn continuing_listener(&self) -> Option<&str> {
+        let (speaker, _) = self.last_direct_reply()?;
+        let actor = self.state.actors.get(speaker)?;
+        let player = self.state.actors.get(&self.seed.player)?;
+        (actor.alive && actor.location == player.location && speaker != self.seed.player)
+            .then_some(speaker)
+    }
+
+    fn last_direct_reply(&self) -> Option<(&str, &str)> {
         use crate::play::listener_reply::{is_question, PROMPT_VERSION};
         let previous = self.records.last()?.receipt()?;
         let play = previous.play()?;
+        let listener = play.narration.speaker.as_str();
         let [event] = previous.events() else {
             return None;
         };
@@ -211,12 +227,10 @@ impl Engine {
         (direct
             && event.scope() == self.scope()
             && event.sequence() == self.revision()
-            && play.narration.speaker == listener
             && !play.fallback
             && heard(listener)
-            && heard(player)
-            && is_question(previous.narration()))
-        .then_some(previous.narration())
+            && heard(player))
+        .then_some((listener, previous.narration()))
     }
 
     /// A trusted native caller may request the staged addressee's view of a

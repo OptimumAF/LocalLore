@@ -746,8 +746,41 @@ fn asks_for_feedback(scene: &WayfindingScene, draft: &str) -> bool {
             }))
 }
 
-// A change of plans can end in a real question even during a
-// performance. A reply must not recruit, move or complete a duty.
+// Only the player's own words on the common thread are available here.
+// A private change of audience breaks that thread on the host.
+fn explained_cue(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question=named_parties::tokens(draft.trim().strip_suffix('?')?);
+    if !question.iter().any(|w| matches!(w.as_str(),"mean"|"meant"|"means"|"meaning"|"stand")) ||
+        draft.contains(['.',';','!']) {return None;}
+    for shared in &scene.shared_cue_context {
+        let Some((setup,_))=shared.split_once(['.', '!', ';','\n']) else {continue};
+        let parts=named_parties::tokens(setup);
+        let Some(at)=parts.iter().position(|w|matches!(w.as_str(),"mean"|"means")) else {continue;};
+        let (name, definition)=parts.split_at(at);
+        if name.is_empty() || name.len()>6 || !name.iter().all(|w|question.contains(w)) {continue}
+        if parts.iter().any(|w|matches!(w.as_str(),"not"|"never"|"doesn"|"don"|"if")) {return None;}
+        let raw=generate(Generation{
+            role:Role::Narrator,max_tokens:72,
+            prompt:format!("You heard your friend say {}. Later they ask {}. Answer using their explanation, in one plain sentence. No questions or extra instructions.",json!(setup),json!(draft)),
+            schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let line=spoken_line(&raw,draft,scene)?;
+        let answer=named_parties::tokens(&line);
+        if !line.ends_with('?') && name.iter().all(|word|answer.contains(word))
+            && definition.iter().skip(1).filter(|word|word.len()>3 && !matches!(word.as_str(),"some"|"need"|"needs"|"that")).all(|word|answer.contains(word))
+            && !answer.iter().any(|w|matches!(w.as_str(),"promised"|"agreed"|"will"|"already"|"never"|"not"))
+            && !scene.assigns_self_as_other(&line) && scene.unsupported_object(setup,&line).is_none() {
+            return wire(draft,&line);
+        }
+        return None;
+    }
+    None
+}
+
 // Resolve a hypothetical against its setup before consulting an older
 // preference. Only the speaker's idea is proposed, never the action.
 pub(in super::super) fn response_to_plan(
@@ -755,6 +788,7 @@ pub(in super::super) fn response_to_plan(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    if let Some(answer) = explained_cue(scene,draft,&mut generate) {return Some(answer)}
     let (setup, tail) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
     let setup = setup.trim();
     let question = tail.trim();
@@ -776,11 +810,12 @@ pub(in super::super) fn response_to_plan(
         .filter(|s| !s.is_empty());
     let subject=meaning.as_deref().unwrap_or(setup);
     let details=named_parties::tokens(subject);
+    let cue=meaning.is_some();
     for prompt in [
         format!("As {}, {} A friend explains: {}. They ask: {}? Give one concrete action you might take in that situation. Refer to the person or object they named. One short sentence in your own voice.",scene.speaker,scene.own_persona,setup,question),
-        format!("A friend gives you a signal. What it means: {subject}. How would you respond? Say one practical thing you could do. Mention whom you're helping. Start with I would."),
+        if !cue {format!("Your friend asks: {draft} Suggest your own answer, respecting the restriction. Say only what you could do personally.")} else {format!("A friend gives you a signal. What it means: {subject}. How would you respond? Say one practical thing you could do. Mention whom you're helping. Start with I would.")},
         format!("If {subject}, how can you help? Suggest one thing you would do or say. Use their words. Start with I could. One sentence only."),
-        format!("My idea: {setup}. {question}? Reply to me with one physical action you could take in response to my signal. Use one of my nouns. No new items. Start with I could."),
+        format!("My idea: {setup}. {question}? Reply to me with one physical action you could take in response to my suggestion. Use one of my nouns. No new items. Start with I could."),
     ]{
         let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:80,schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false}))}).ok()?;
         let payload: Value=serde_json::from_str(&raw).ok()?;
@@ -788,7 +823,7 @@ pub(in super::super) fn response_to_plan(
         let first=reply.split_inclusive(['.', '!', '?']).next()?.trim();
         let Some(line)=spoken_line(&json!({"reply":first}).to_string(),draft,scene) else {continue};
         let words=named_parties::tokens(&line);
-        if !words.windows(2).any(|w| w[0]=="i" && matches!(w[1].as_str(),"would"|"could"|"might"|"d")) ||
+        if words.len()>19 || !words.windows(2).any(|w| w[0]=="i" && matches!(w[1].as_str(),"would"|"could"|"might"|"d")) ||
             !details.iter().any(|d|d.len()>3 && !matches!(d.as_str(),"that"|"this"|"would"|"could"|"mean"|"means"|"need"|"needs"|"want"|"have"|"with"|"some") && words.contains(d)) ||
             scene.assigns_self_as_other(&line) || scene.unsupported_object(draft,&line).is_some() ||
             spoken_question::echoes_player(draft,&line) || line.ends_with('?')
@@ -798,6 +833,8 @@ pub(in super::super) fn response_to_plan(
     None
 }
 
+// A change of plans can end in a real question even during a
+// performance. A reply must not recruit, move or complete a duty.
 fn changed_plan(
     scene: &WayfindingScene,
     draft: &str,

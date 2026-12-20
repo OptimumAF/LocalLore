@@ -16,7 +16,9 @@ pub(super) fn keeping(
     let plan = scene.keeping.as_ref()?;
     let item = &plan.item;
     let position = &plan.position;
-    let (mode, title) = if plan.recall.is_some() {
+    let (mode, title) = if let Some(kind) = plan.question {
+        (kind, if kind=="origin" { "Transfer recalled" } else { "Holder’s opinion" })
+    } else if plan.recall.is_some() {
         (
             "recall",
             if plan.refused {
@@ -42,7 +44,19 @@ pub(super) fn keeping(
         }
     };
     for retry in 0..2 {
-        let prompt = if plan.refused {
+        let prompt = if mode == "origin" {
+            if retry == 0 {
+                format!("Visitor asks: {}. Speak directly to them. They gave you the {item} for safekeeping. You only witnessed that handoff. Explain in one sentence what you know about how it reached you, using you for the visitor.",json!(draft))
+            } else {
+                format!("Speak directly to me. I gave you the {item}. Who gave you the {item}? Answer with just one short sentence starting with You, include the object.")
+            }
+        } else if mode == "view" {
+            if retry == 0 {
+                format!("You are {}. {} You are looking after the {item} for the visitor. They ask: {}. Give your personal view of the {item} in one short sentence. Speak only for yourself. Avoid guessing its history or contents.",scene.speaker,scene.disposition,json!(draft))
+            } else {
+                format!("You have been trusted to look after a {item}. Someone asks: {} How does this responsibility feel to you personally? Give a first person opinion about the {item} in one short sentence. Avoid guessing facts or claiming to have used it.",json!(draft))
+            }
+        } else if plan.refused {
             format!("A visitor asks what you did with the {item}. You could not move it. Your reason: {}. Explain why it is still in your hands. One short sentence.",json!(plan.recall))
         } else if let Some(limit) = &plan.limit {
             let request = if retry == 0 {

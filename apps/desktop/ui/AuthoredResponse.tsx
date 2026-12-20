@@ -64,6 +64,8 @@ const accountSourceLabel: Record<string, string> = {
     recall_place_relay: "Read the exchange",
     "Refusal recalled": "Read why they declined",
     "Position recalled": "See where they put it",
+    "Transfer recalled": "See who took the item",
+    "Holder’s opinion": "See who took the item",
     "Item positioned": "See who took the item",
     "Placement declined": "See who took the item",
     "Work account": "Read the exchange they heard",

@@ -806,12 +806,54 @@ pub(in super::super) fn response_to_plan(
         schema:Some(json!({"type":"object","properties":{"intent":{"enum":["response","other"]}},"additionalProperties":false,"required":["intent"]})),
     }).ok()?;
     if serde_json::from_str::<Value>(&decision).ok()?["intent"]!="response" {return None}
+    // The topic of a question can be different from the visitor's offer.
+    // Ask for a suggestion about that topic from the other side of the plan.
+    let roles = locallore::engine::Engine::divided_offer(draft);
+    if let Some((visitor, speaker)) = roles {
+        let job = speaker.split_once(' ')?.1;
+        let offered = visitor.split_whitespace().nth(if visitor.starts_with("I ") || visitor.starts_with("i ") { 2 } else { 1 })?;
+        let context = named_parties::tokens(job);
+        let anchors = ask.iter().chain(&context).filter(|w| w.len() > 3 && !matches!(w.as_str(),
+            "what" | "would" | "could" | "might" | "which" | "where" | "that" | "then" | "with" | "your" | "from" | "about")).collect::<Vec<_>>();
+        if !anchors.is_empty() {
+            let method = ask[0] == "how";
+            let perspective = match job.split_once(' ') {
+                Some((_, object)) => format!("{question}? Suggest a gesture with {object}. Start with I could. Keep it short."),
+                None => format!("{question}? How could you help as you {job}? Give one example."),
+            };
+            for prompt in [
+                if method { perspective } else { format!("You are {}. {} Your part is to {}. A friend has offered to help with a separate job. They ask: {}? Give just your answer. Suggest a specific way you would handle their question, in one sentence.",scene.speaker,scene.own_persona,job,question) },
+                format!("Your only job is to {job}. {question}? Give one example in your own words, in a single sentence using I could."),
+                format!("Your role is to {job}. Your priority: {}. {question}? Answer directly with one idea of your own. Use a noun from the question. Start with I would.",scene.disposition),
+            ] {
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt, max_tokens: 80,
+                    schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+                }).ok()?;
+                let parsed: Value = serde_json::from_str(&raw).ok()?;
+                let Some(first) = parsed["reply"].as_str()?.split_inclusive(['.', '!', '?']).next() else {continue;};
+                let Some(line) = spoken_line(&json!({"reply":first}).to_string(), draft, scene) else {continue;};
+                let answer = named_parties::tokens(&line);
+                if method && !answer.iter().any(|w| w == "i") {
+                    continue;
+                }
+                if anchors.iter().any(|w| answer.iter().any(|a| a.trim_end_matches('s') == w.trim_end_matches('s')))
+                    && !answer.iter().any(|w| w.eq_ignore_ascii_case(offered))
+                    && !scene.assigns_self_as_other(&line) && !spoken_question::echoes_player(draft, &line)
+                    && scene.unsupported_object(draft, &line).is_none()
+                {
+                    return wire(draft, &line);
+                }
+            }
+            return None;
+        }
+    }
     // When the player defines a relationship, focus the repair on the
     // consequence. An earlier signal is not necessarily the desired action.
     let meaning = setup.split_whitespace().position(|w| matches!(w.to_ascii_lowercase().as_str(), "means" | "mean"))
         .map(|at| setup.split_whitespace().skip(at+1).collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty());
-    let subject=meaning.as_deref().unwrap_or(setup);
+    let subject=meaning.as_deref().or(roles.map(|(_, job)| job)).unwrap_or(setup);
     let details=named_parties::tokens(subject);
     let cue=meaning.is_some();
     for prompt in [

@@ -737,7 +737,9 @@ export function PortableTitleExport({
                 return;
             }
             await saveCreatorDraft({ ...definition, id: fresh.id, publication });
-            onOpenStudio();
+            // The requested draft is saved even if the author has left this title.
+            // Only the originating title view may open Studio automatically.
+            if (trigger.isConnected) onOpenStudio();
         } catch {
             setFailure("The editable copy could not be saved. Try again.");
         } finally {

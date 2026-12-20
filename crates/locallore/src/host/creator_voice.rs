@@ -948,7 +948,7 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
-                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
+                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did" | "see" | "actually")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")
                             || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))
@@ -2825,14 +2825,20 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     CreatorGameplayKind::GoalStarted | CreatorGameplayKind::GoalAbandoned
                 )
             });
-            protected |= scene_answer || directed_work;
+            // With no previous account this lead only describes an evidence
+            // gap. The actor should voice the gap itself, rather than add a
+            // reaction to a sentence already attributed to them.
+            let missing_account = matches!(effects.gameplay.as_slice(), [g]
+                if g.title == "Asked for an account" && g.agreement.is_none()
+                    && g.kind == CreatorGameplayKind::Lead);
+            protected |= scene_answer || (directed_work && !missing_account);
             if let Some(effect) = effects
                 .gameplay
                 .iter()
                 .find(|g| g.title == "Observation still needed"
                     // A direction can also ask for a firsthand account.
                     // No source means this actor has no evidence to report.
-                    || (g.title == "Asked for an account" && g.agreement.is_none()))
+                    || missing_account)
             {
                 observation_gap = Some(effect.detail.clone());
             }
@@ -3011,7 +3017,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         && accepted_outcomes.is_empty() {
         observation_gap = Some("I can’t tell what you did from what I heard.".into());
     }
-    let use_original = observation_gap.is_some() || learned_skill.is_some() || trial_setup.is_some() || indirect_observer.is_some()
+    let use_original = (directed_work && observation_gap.is_some()) || learned_skill.is_some() || trial_setup.is_some() || indirect_observer.is_some()
         || matches!(accepted_outcomes.as_slice(), [goal] if goal.kind == CreatorGameplayKind::GoalStarted);
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),

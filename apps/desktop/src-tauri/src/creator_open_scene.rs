@@ -1987,7 +1987,7 @@ pub(super) fn assess_attempt(
             && !lower.contains("the friend ")
             && !lower.contains("the friend’s ")
             && !lower.contains("the friend's ")
-            && !lower.starts_with("your friend ")
+            && !lower.contains("your friend ")
     };
     let line = spoken_line(&raw, draft, scene).filter(responds).or_else(|| {
         // When an assessment abstains, don't invent advice over a
@@ -2006,7 +2006,7 @@ pub(super) fn assess_attempt(
             .collect::<Vec<_>>().join(" ");
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("Your friend is trying to {action}. {}? Suggest one test for finding out. Use your own voice. One brief spoken sentence.", question.trim()),
+            prompt: format!("I {action}. {}? Help me test this without assuming the result. Suggest one practical change in a brief spoken sentence.", question.trim()),
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

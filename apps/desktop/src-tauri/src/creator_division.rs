@@ -2593,23 +2593,29 @@ pub(super) fn coordinated_comparison(
     })
 }
 
-fn aside_subject(scene: &WayfindingScene, draft: &str) -> Option<String> {
-    let words = named_parties::tokens(draft);
-    let words = match words.as_slice() {
+fn aside_body<'a>(scene: &WayfindingScene, words: &'a [String], question: bool) -> Option<&'a [String]> {
+    let words = match words {
         [first, rest @ ..] if first == "i" => rest,
         words => words,
     };
     let rest = match words {
         [verb, to, rest @ ..] if verb == "whisper" && to == "to" => rest,
         [how, verb, rest @ ..] if matches!(how.as_str(), "privately" | "confidentially")
-            && verb == "tell" => rest,
+            && (verb == "tell" || question && verb == "ask") => rest,
+        [how, verb, to, rest @ ..] if question && matches!(how.as_str(), "privately" | "confidentially")
+            && verb == "speak" && to == "to" => rest,
         _ => return None,
     };
     let name = named_parties::tokens(&scene.speaker);
-    let body = match rest {
+    Some(match rest {
         [first, body @ ..] if first == "you" => body,
         _ => rest.strip_prefix(name.as_slice()).or_else(|| rest.strip_prefix(name.get(..1)?))?,
-    };
+    })
+}
+
+fn aside_subject(scene: &WayfindingScene, draft: &str) -> Option<String> {
+    let words = named_parties::tokens(draft);
+    let body = aside_body(scene, &words, false)?;
     if body.first()?.as_str() != "that" || body.len() < 3
         || draft.trim_end_matches(['.', '!']).contains(['?', ';', '.', '!'])
     {
@@ -2686,6 +2692,47 @@ pub(super) fn consider_aside(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    // The address is routing, not the subject of a private question.
+    // Don't turn advice into a promise, a disclosure or a second job.
+    if draft.trim_end().ends_with('?') {
+        if draft.trim_end().trim_end_matches('?').contains(['.', ';', '!', '?']) {
+            return None;
+        }
+        let words = named_parties::tokens(draft);
+        let body = aside_body(scene, &words, true)?;
+        if !matches!(body, [modal, person, ..] if matches!(modal.as_str(), "should" | "could" | "would")
+            && matches!(person.as_str(), "i" | "we")) {
+            return None;
+        }
+        // Keep case, contractions and punctuation in the visitor's own words.
+        let mut previous = false;
+        let (start, _) = draft.char_indices().filter(|(_, c)| {
+            let word = c.is_alphanumeric();
+            let begins = word && !previous;
+            previous = word;
+            begins
+        }).nth(words.len() - body.len())?;
+        let question = &draft[start..];
+        let shared = scene.division.as_ref().filter(|r| r.helper == scene.speaker)
+            .map(|r| format!("Our plan: your part is to {}. My part is to {}.", r.helper_task, r.player_task));
+        let prompts = [
+            format!("You are {}. {} {} I ask you in confidence: {} Give me your advice and one reason. One short sentence. No promises.", scene.speaker, scene.own_persona, shared.unwrap_or_default(), question),
+            format!("In private I ask: {} Offer one specific suggestion about my question, in under fifteen words. Speak to me directly.", question),
+        ];
+        return prompts.into_iter().find_map(|prompt| {
+            let line = utter(prompt, &mut generate)?;
+            let lower = line.to_lowercase().replace('’', "'");
+            if !line.ends_with(['.', '?', '!']) || !shares_subject(&line, question)
+                || spoken_question::echoes_player(question, &line)
+                || scene.assigns_self_as_other(&line)
+                || scene.unsupported_object(draft, &line).is_some()
+                || lower.contains("i'll ") || lower.contains("i will ") || lower.contains("promise")
+            {
+                return None;
+            }
+            Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})))
+        });
+    }
     let subject = aside_subject(scene, draft)?;
     let prompt = format!(
         "You are {}. {} A friend takes you aside to suggest: {}. Reply privately, in your own voice. Say what you think of this particular idea and why, or ask a specific question about it. No promises or completed actions. One sentence.",

@@ -1034,6 +1034,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if let Some(text) = division::listen_to_motion(&scene, &draft, &mut |r| attempt.generate(r)) {
+                let label = "Listen to the agreed movement";
+                let reading = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                if current() && host.creator_checked_dialogue_effect(
+                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                ).as_deref() == Some("Role carried out") {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                    };
+                }
+            }
             if let Some(split) = division::separate_cue(&scene, &draft) {
                 return if current() { split } else { fallback(Fallback::Stale) };
             }

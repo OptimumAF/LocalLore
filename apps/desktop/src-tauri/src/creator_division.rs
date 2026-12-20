@@ -2556,6 +2556,33 @@ pub(super) fn unverified_attempt(
     })
 }
 
+/// Treat a question about a just-performed cue as feedback on the
+/// accepted task, before it can be mistaken for a second assignment.
+pub(super) fn listen_to_motion(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let role = scene.division.as_ref()?;
+    if role.helper != scene.speaker || scene.listening_attempt.is_some() {
+        return None;
+    }
+    let motion = Engine::listening_motion(role, draft, scene.expressive_cue.as_ref())?;
+    let prompt = format!(
+        "You are {}. A friend asks {}. You agreed to listen. You watched this movement: {}. Report that you listened but the sound was unclear. Speak directly to them in one sentence beginning I listened. No numbers or invented sounds.",
+        scene.speaker, json!(draft), json!(motion)
+    );
+    for request in [prompt, format!("You were listening while {motion}. Start with I listened. Briefly explain you cannot confirm what you heard. One sentence.")] {
+        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, request, generate)
+            .filter(|line| Engine::uncertain_listening_report(line)
+                && scene.unsupported_object(draft, line).is_none()) else { continue; };
+        let wire = json!({"act":"respond","original":draft,"line":line,
+            "division":{"step":"perform","source":role.source,"observation":"attend_motion","records_player_motion":true}});
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
+}
+
 pub(super) fn report_observation(
     scene: &WayfindingScene,
     draft: &str,

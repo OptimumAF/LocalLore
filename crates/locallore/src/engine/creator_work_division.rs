@@ -4980,6 +4980,56 @@ impl Engine {
         Some(format!("{completion} {next}"))
     }
 
+    /// A listener can attend an agreed beat without certifying a sound.
+    /// Require the same physical action and the same participants. A stated
+    /// number of repetitions belongs to the movement, never the hearing.
+    pub fn listening_motion(
+        role: &WorkDivisionView,
+        draft: &str,
+        cue: Option<&crate::engine::ExpressiveCue>,
+    ) -> Option<String> {
+        let (action, query) = draft.trim().strip_suffix('?')?.split_once(['.', '!', '\n'])?;
+        if !Self::simple_pair(role, action) || !role.helper_task.eq_ignore_ascii_case("listen")
+            || query.contains(['?', '.', '!', ';', '"', '“', '”'])
+        {
+            return None;
+        }
+        let ask = work_terms(query);
+        if !ask.iter().any(|w| w == "you")
+            || !ask.iter().any(|w| matches!(w.as_str(), "hear" | "heard" | "apart" | "distinguish"))
+            || ask.iter().any(|w| matches!(w.as_str(), "if" | "would" | "instead" | "while" | "about" | "from" | "before"))
+        {
+            return None;
+        }
+        let act = work_terms(action);
+        let (who, motion) = act.split_first()?;
+        let task = work_terms(&role.player_task);
+        let extra = motion.strip_prefix(task.as_slice())?;
+        if who != "i" || task.len() < 2 || (!extra.is_empty()
+            && !matches!(extra, [n] if n == "once" || n == "twice"))
+        {
+            return None;
+        }
+        Self::proposed_bounded_motion(action).or_else(|| {
+            let cue = cue?;
+            (cue.reply == crate::engine::CueReply::React && cue.recalled.is_none()
+                && cue.stage.is_none() && cue.image.is_empty() && !cue.motion.is_empty())
+                .then(|| cue.motion.clone())
+        })
+    }
+
+    /// A generated report may describe the listener's uncertainty, never
+    /// turn an unseen outcome or a player-supplied count into a finding.
+    pub fn uncertain_listening_report(line: &str) -> bool {
+        let lower = normalized(line);
+        let terms = work_terms(line);
+        lower.starts_with("i listened")
+            && line.ends_with('.') && line.matches(['.', '!', '?', ';']).count() == 1
+            && terms.iter().any(|w| matches!(w.as_str(), "cannot" | "can't" | "couldn't" | "unsure" | "uncertain"))
+            && !lower.contains("i heard") && !lower.contains("i could hear")
+            && !line.chars().any(char::is_numeric)
+    }
+
     /// Continue a listening agreement when the player explicitly touches its
     /// agreed fixture. The contact is authoritative. The sound is uncertain.
     pub fn agreed_listening_attempt(
@@ -6811,7 +6861,16 @@ pub(super) fn accept(
         rec.trial_reference = Some(reference.clone());
     }
     let observation_motion = if let Some(choice) = r.observation.as_deref() {
-        let (basis, motion) = if choice.starts_with("coord_") {
+        let (basis, motion) = if choice == "attend_motion" {
+            if r.step != "perform" || r.source != Some(rec.source)
+                || !r.records_player_motion || !Engine::uncertain_listening_report(line)
+            {
+                return Err(Error::Rule);
+            }
+            let cue = engine.expressive_cue(speaker, audience, original);
+            let motion = Engine::listening_motion(&rec, original, cue.as_ref()).ok_or(Error::Rule)?;
+            (rec.source, motion)
+        } else if choice.starts_with("coord_") {
             let (basis, action, completion, reference) = engine
                 .coordinated_comparison(speaker, audience, original)
                 .ok_or(Error::Rule)?;
@@ -6832,7 +6891,7 @@ pub(super) fn accept(
                 .agreed_observation_attempt(speaker, audience, original)
                 .ok_or(Error::Rule)?
         };
-        if !choice.starts_with("coord_")
+        if choice != "attend_motion" && !choice.starts_with("coord_")
             && (Some(basis) != r.source
                 || Engine::agreed_observation_reply(&motion, choice).as_deref() != Some(line))
         {

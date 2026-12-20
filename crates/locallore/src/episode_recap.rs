@@ -4,7 +4,7 @@ use crate::{
     contracts::{AcceptedEvent, Effect, Error, Scope},
     engine::{
         creator_timed_arrival::is_witnessed_arrival, CreatorAgreementStatus, CreatorGameplayEffect,
-        CreatorGameplayKind, CreatorGoalStatus, CreatorInputKind, Engine,
+        CreatorGameplayKind, CreatorGoalStatus, CreatorInputKind, Engine, WorkDivisionView,
     },
     player_presentation_v2::player_visible_receipts,
 };
@@ -64,6 +64,74 @@ impl OpenThread {
             next: effect.detail.clone(),
             source: effect.source,
         }
+    }
+}
+
+// A short agreed action with a demonstrative object can lose its referent
+// when displayed alone. Quote the player's original proposal rather than
+// resolving that reference into a new assignment.
+struct OriginalWorkProposal<'a> {
+    player_task: &'a str,
+    helper_task: &'a str,
+    recipient: Option<&'a str>,
+    input: &'a str,
+}
+
+impl<'a> OriginalWorkProposal<'a> {
+    fn from_origin(work: &'a WorkDivisionView, input: &'a str) -> Option<Self> {
+        let task: Vec<_> = crate::story_authoring::words(&work.player_task).collect();
+        let [_, reference] = task.as_slice() else {
+            return None;
+        };
+        if !matches!(reference.as_str(), "it" | "this" | "that" | "these" | "those") {
+            return None;
+        }
+        let input = input.trim();
+        if input.is_empty()
+            || input.chars().count() > 200
+            || input.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            return None;
+        }
+        let words: Vec<_> = crate::story_authoring::words(input).collect();
+        if words.len() <= task.len()
+            || !words.windows(task.len()).any(|span| span == task.as_slice())
+        {
+            return None;
+        }
+        Some(Self {
+            player_task: &work.player_task,
+            helper_task: &work.helper_task,
+            recipient: work.recipient.as_deref(),
+            input,
+        })
+    }
+
+    fn still_matches(&self, work: &WorkDivisionView) -> bool {
+        if work.relay.is_some()
+            || work.shift.is_some()
+            || work.recipient.as_deref() != self.recipient
+        {
+            return false;
+        }
+        if !work.player_task.is_empty() && work.player_task != self.player_task {
+            return false;
+        }
+        match work.step.as_str() {
+            "accept" => {
+                work.player_task == self.player_task && work.helper_task == self.helper_task
+            }
+            // The outward question is allowed to replace the helper's private
+            // task and omit the player's part. The recipient never gains that
+            // private input; only this player's recap can cite its origin.
+            "carry" | "choose" => true,
+            "cover" | "reported" => work.helper_task == self.helper_task,
+            _ => false,
+        }
+    }
+
+    fn label(&self, origin: u64) -> String {
+        format!("At event {origin} you proposed “{}”", self.input)
     }
 }
 
@@ -589,6 +657,7 @@ pub fn project_with_suggestion(
     let mut withdrawn_goal = false;
     let mut latest_division = None;
     let mut player_parts = BTreeMap::new();
+    let mut original_work_proposals: BTreeMap<u64, OriginalWorkProposal<'_>> = BTreeMap::new();
     let mut messengers = BTreeMap::new();
     let mut lead = None;
     let mut stated_aim = None;
@@ -714,6 +783,29 @@ pub fn project_with_suggestion(
                 }) {
                     if !work.player_task.is_empty() {
                         player_parts.insert(work.origin, work.player_task.as_str());
+                    }
+                    // This is a player-only display of their own original input.
+                    // Use the whole visible originating receipt, never a later
+                    // readback, another observer's proposal, or a current prompt.
+                    if original_work_proposals.get(&work.origin)
+                        .is_some_and(|proposal| !proposal.still_matches(work))
+                    {
+                        original_work_proposals.remove(&work.origin);
+                    }
+                    if work.source == work.origin
+                        && work.origin == event.sequence()
+                        && effect.source == work.origin
+                        && work.step == "accept"
+                        && effect.kind == CreatorGameplayKind::Agreed
+                        && work.relay.is_none()
+                        && work.shift.is_none()
+                        && address.is_some()
+                    {
+                        if let Some(proposal) = receipt.request().intent.original_input()
+                            .and_then(|input| OriginalWorkProposal::from_origin(work, input))
+                        {
+                            original_work_proposals.insert(work.origin, proposal);
+                        }
                     }
                     if work.step == "accept" && work.recipient.is_some() {
                         messengers.insert(work.origin, work.helper.as_str());
@@ -1413,6 +1505,12 @@ pub fn project_with_suggestion(
     }
     let latest_division = latest_division
         .filter(|(work, _)| !engine.assessment_fulfills_practical_role(work, &observed));
+    let original_proposal = latest_division.and_then(|(work, _)| {
+        let proposal = original_work_proposals.get(&work.origin)?;
+        (proposal.still_matches(work)
+            && player_parts.get(&work.origin).copied() == Some(proposal.player_task))
+            .then(|| proposal.label(work.origin))
+    });
     // A new firsthand account can become the last change while an earlier
     // counteroffer or delivered question is still unanswered.
     if let Some((work, kind)) = latest_division {
@@ -1442,14 +1540,18 @@ pub fn project_with_suggestion(
             last_change = Some(format!("{} {action}. “{}”", work.speaker, work.answer));
             let next = player_parts.get(&work.origin).map_or_else(
                 || format!("Decide what to do with {}’s account.", work.speaker),
-                |part| format!("Your agreed part: {part}."),
+                |part| {
+                    original_proposal.clone().unwrap_or_else(|| format!("Your agreed part: {part}."))
+                },
             );
             lead = Some((work.source, next));
             lead_speaker = None;
         }
         let part = player_parts
             .get(&work.origin)
-            .map(|task| format!("Your part is “{task}”."));
+            .map(|task| {
+                original_proposal.clone().unwrap_or_else(|| format!("Your part is “{task}”."))
+            });
         if (matches!(
             work.step.as_str(),
             "inspect_relay" | "decide_relay" | "reinspect_relay"
@@ -1514,16 +1616,17 @@ pub fn project_with_suggestion(
             })
         });
         let open = match (work.step.as_str(), work.recipient.as_ref()) {
-            ("accept", _) => Some(format!(
-                "{} agreed to “{}”. Your part is “{}”.",
-                work.helper, work.helper_task, work.player_task
-            )),
+            ("accept", _) => {
+                let terms = original_proposal.clone()
+                    .unwrap_or_else(|| format!("Your part is “{}”.", work.player_task));
+                Some(format!("{} agreed to “{}”. {terms}", work.helper, work.helper_task))
+            }
             ("counter", _) => Some(format!(
                 "{} is waiting to hear whether their terms work for you.",
                 work.helper
             )),
             ("carry", Some(recipient)) => Some(format!(
-                "{recipient} has heard {}’s question and has yet to answer.",
+                "{recipient} heard {}’s question. Their decision is still open.",
                 work.helper
             )),
             ("choose", Some(recipient)) if Engine::open_preference(work, recipient) =>
@@ -1537,12 +1640,12 @@ pub fn project_with_suggestion(
         };
         if work.step == "accept" && work.helper_task.ends_with(" for yourself") {
             if let Some((_, summary)) = lead.as_mut().filter(|(source, _)| *source == work.source) {
-                *summary = format!(
-                    "{} agreed to {}. Your part: {}.",
-                    work.helper,
-                    work.helper_task.trim_end_matches(" for yourself"),
-                    work.player_task
-                );
+                let helper = work.helper_task.trim_end_matches(" for yourself");
+                *summary = if original_proposal.is_some() {
+                    format!("{} agreed to {helper}.", work.helper)
+                } else {
+                    format!("{} agreed to {helper}. Your part: {}.", work.helper, work.player_task)
+                };
             }
         }
         let lead_covers_stage = lead
@@ -1581,6 +1684,10 @@ pub fn project_with_suggestion(
                 (false, Some(part), Some(pending)) => Some(format!("{pending} {part}")),
                 (_, _, open) => open,
             }
+        } else if work.step == "accept" && lead_covers_stage && original_proposal.is_some() {
+            // A same-turn helper reply still leaves the player's referenced
+            // proposal useful. Keep it in its labelled, separate thread.
+            original_proposal.clone()
         } else {
             open.filter(|_| !lead_covers_stage)
         };
@@ -2067,7 +2174,8 @@ pub fn project_with_suggestion(
                     .is_some_and(|current| current.source == work.source && current.recipient_here)
         }) {
             if let Some(part) = player_parts.get(&work.origin) {
-                return Some(format!("Your part is to {part}"));
+                return Some(original_proposal.clone()
+                    .unwrap_or_else(|| format!("Your part is to {part}")));
             }
         }
         // An invitation can be a means to an earlier joint plan. Once
@@ -2082,7 +2190,7 @@ pub fn project_with_suggestion(
                 return Some(if work.step == "player_part" {
                     format!("You played your part with {}", work.speaker)
                 } else {
-                    part.to_string()
+                    original_proposal.clone().unwrap_or_else(|| part.to_string())
                 });
             }
         }
@@ -2107,7 +2215,9 @@ pub fn project_with_suggestion(
                         .witnessed_division(id, &BTreeSet::from([id.clone()]))
                         .is_some_and(|current| current.source == work.source)
             }) {
-                return Some(format!("{visit} · Your part is “{}”", work.player_task));
+                let terms = original_proposal.clone()
+                    .unwrap_or_else(|| format!("Your part is “{}”", work.player_task));
+                return Some(format!("{visit} · {terms}"));
             }
         }
         Some(visit)

@@ -2384,7 +2384,12 @@ pub(super) fn immediate_feedback(
     // sound or touch reached this observer. Leave that test open, even
     // when the model has a plausible explanation for the gesture.
     let indirect = !withheld && !witness_query
-        && matches!(lower.split_whitespace().nth(2), Some("feel" | "hear" | "smell" | "taste" | "tell"));
+        && match lower.split_whitespace().nth(2) {
+            Some("feel" | "hear" | "smell" | "taste") => true,
+            Some("tell") => matches!(lower.split_whitespace().nth(3),
+                Some("where" | "which" | "what" | "whether" | "how")),
+            _ => false,
+        };
     let prompts = if indirect {
         [
             format!("Someone asks: {question} You have only seen a gesture. Tell them you can't tell just by looking, in under twelve words."),
@@ -2420,7 +2425,11 @@ pub(super) fn immediate_feedback(
         let subject = if withheld || indirect { question } else { act };
         let normalized = wording.replace('’', "'");
         if indirect && (!normalized.split_whitespace().any(|w| w.ends_with("n't") || matches!(w,"cannot" | "not" | "unsure"))
-            || wording.contains(" i ") || wording.contains(" but ") || wording.contains(" yet,")
+            || normalized.split(" i ").skip(1).any(|clause| {
+                let verb = clause.trim_start_matches("have ").trim_start_matches("only ");
+                !verb.starts_with("watched ") && !verb.starts_with("saw ")
+            })
+            || wording.contains(" but ") || wording.contains(" yet,")
             || scene.speaker.split_whitespace().next().is_some_and(|name|
                 wording.split(|c: char| !c.is_alphabetic()).any(|word| word.eq_ignore_ascii_case(name)))) {
             continue;

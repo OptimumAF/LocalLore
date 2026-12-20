@@ -1889,22 +1889,29 @@ pub(super) fn private_choice_account(
         return None;
     }
     let label = "Recall the private audience";
-    let line = utter(format!(
-        "You are {}. You just answered one visitor privately. {} did not hear this reply. The visitor asks: {}. Clarify in one short sentence who you were speaking to. Use I and you. Do not repeat what you said or claim any other act.",
-        scene.speaker, name, json!(draft)), &mut generate)?;
-    let words = named_parties::tokens(&line);
-    if !words.iter().any(|s| s == "you") || !words.iter().any(|s| s == "i")
-        || !words.iter().any(|s| matches!(s.as_str(), "privately" | "alone" | "only" | "just"))
-        || words.iter().any(|s| s.eq_ignore_ascii_case(name))
-    {
-        return Some(CreatorInterpretation::Clarification { candidates: vec![], model_profile: Some(profile.into()) });
+    // A different addressee is not permission to forward the answer.
+    // Give the voice only the audience fact, never the private quotation.
+    for prompt in [
+        format!("You are {}. Someone assumes a third party heard your reply. Correct that impression. Tell the visitor that you spoke only to them, in a short sentence with I and you. No names or other details.", scene.speaker),
+        "Describe a private conversation in first person. Who heard you? Only the person you are addressing. Write one short line with I, only and you.".to_owned(),
+    ] {
+        let Some(line) = utter(prompt, &mut generate) else { continue };
+        let words = named_parties::tokens(&line);
+        if !words.iter().any(|s| s == "you") || !words.iter().any(|s| s == "i")
+            || !words.iter().any(|s| matches!(s.as_str(), "privately" | "alone" | "only"))
+            || words.iter().any(|s| s.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+        if matches!(preview(&text, label).as_deref(), Some("Scene conversation" | "In their own words")) {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            });
+        }
     }
-    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
-    matches!(preview(&text, label).as_deref(), Some("Scene conversation" | "In their own words"))
-        .then(|| CreatorInterpretation::LocalModel {
-            candidate: CreatorActionCandidate { text, label: label.into() },
-            model_profile: profile.into(),
-        })
+    Some(CreatorInterpretation::Clarification { candidates: vec![], model_profile: Some(profile.into()) })
 }
 
 pub(super) fn work_question(draft: &str) -> bool {

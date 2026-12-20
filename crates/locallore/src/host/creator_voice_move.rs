@@ -300,6 +300,9 @@ impl CreatorVoiceContext {
     }
 
     pub fn remembered_event(&self) -> Option<u64> {
+        if self.spoken_scene.is_some() && self.observer_account_source.is_some() {
+            return self.observer_account_source.flatten();
+        }
         if let Some(result) = self.witnessed_result().filter(|result| result.player_account) {
             return Some(result.source);
         }

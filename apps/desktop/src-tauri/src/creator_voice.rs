@@ -204,9 +204,10 @@ pub(crate) async fn creator_turn_voice_for_player(
         };
         // The submitted scene already contains the locally generated spoken line.
         // Generating it again can contradict the accepted account or its attribution.
+        let remembered = context.remembered_event();
         if let Some((model_profile, text)) = context.spoken_scene.take() {
             return CreatorVoice::LocalModel { text, model_profile, presentation:None,
-                suggested_lead:None, witnessed_event:context.remembered_event() };
+                suggested_lead:None, witnessed_event:remembered };
         }
         if let Some((source, statement)) = &context.view_report {
             // If the follow-up question fails, the verified quote still

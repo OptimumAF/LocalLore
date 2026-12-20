@@ -821,6 +821,8 @@ pub(in super::super) fn response_to_plan(
         let payload: Value=serde_json::from_str(&raw).ok()?;
         let reply=payload["reply"].as_str()?.replace("**","");
         let first=reply.split_inclusive(['.', '!', '?']).next()?.trim();
+        // Optional examples can assume an unestablished room or another helper.
+        let first=first.split_once(", such as ").map_or_else(||first.to_owned(),|(clause,_)|format!("{clause}."));
         let Some(line)=spoken_line(&json!({"reply":first}).to_string(),draft,scene) else {continue};
         let words=named_parties::tokens(&line);
         if words.len()>19 || !words.windows(2).any(|w| w[0]=="i" && matches!(w[1].as_str(),"would"|"could"|"might"|"d")) ||

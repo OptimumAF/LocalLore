@@ -1915,6 +1915,44 @@ pub(super) fn recommend(
     })
 }
 
+// A player making room for an agreed job is different from asking a
+// question about waiting. Continue only that speaker's witnessed duty.
+// This never establishes a result, a third party's choice or a transfer.
+pub(super) fn take_up_job(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let accepted = scene.open_responsibility.as_deref()?;
+    let draft_words = draft.to_lowercase().replace('’', "'");
+    if draft.contains(['?', '"', '“', '”']) || !commitment(accepted, "accept") {return None;}
+    let (wait, task) = draft_words.split_once(" while you ")?;
+    if !chooses_time_passage(wait) && !ends_with_elapsed_interval(wait) {return None;}
+    let job = named_parties::tokens(accepted);
+    let requested = named_parties::tokens(task);
+    if job.get(2) != requested.first() || job.len() < 4
+        || requested.iter().any(|w| w.len() > 2 && !job.contains(w))
+        || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
+    {return None;}
+    let raw = generate(Generation {
+        role: Role::Narrator, max_tokens: 75,
+        prompt: format!("You agreed: {} Your friend gives you time. What do you start doing? Say it to your friend in one sentence beginning I'm, using the same verb in the present continuous. Do not claim a result or give anyone else's answer.", json!(accepted)),
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let line = spoken_line_in_context(&raw, draft, scene, accepted)?;
+    let spoken = named_parties::tokens(&line);
+    let stem = job[2].trim_end_matches('e');
+    if !commitment(&line,"continue") || stem.len() < 3 ||
+        !spoken.iter().any(|w| w.starts_with(stem) && w.ends_with("ing")) ||
+        !job.iter().skip(3).any(|w| w.len()>3 && spoken.contains(w)) ||
+        spoken.iter().any(|w| w.len()>2 && !job.contains(w) && !w.ends_with("ing")) ||
+        scene.assigns_self_as_other(&line)
+    {return None;}
+    let wire = json!({"act":Act::Wait,"original":draft,"line":line,
+        "undertaking":"continue","undertaking_basis":line});
+    Some(format!("Open scene: {wire}"))
+}
+
 // A visible move followed by an appeal to the listener has two different
 // owners. Keep the first clause as the player's contribution. A decision
 // belongs to the addressee only when their own words support it.
@@ -1935,9 +1973,11 @@ fn answer_after_motion(
         || matches!(terms[2].as_str(), "see" | "hear" | "notice" | "feel" | "tell" | "sense" | "have" | "know" | "remember")
     { return None; }
     let task = &terms[2..];
+    let limit = task.iter().position(|w| matches!(w.as_str(),"until"|"unless"|"before"|"after"|"if"|"while"));
     for prompt in [
         format!("You are {}. {} Your friend just did this: {}. Now they ask you: {}? Respond to the request. Say briefly what you personally will or won't do and why. Leave other decisions to them.",scene.speaker, scene.own_persona,json!(attempt),request),
         format!("Your friend asks: {request}? Give your decision in first person, using 'I will' or 'I cannot' with the verb {}. One plain sentence only.",task[0]),
+        format!("Your friend asks: {request}? Give a direct first-person decision. Repeat the task including its time limit. Begin with I will or I cannot. Keep it short."),
         format!("\"{request}?\" Reply to this request as yourself. Accept using I will, decline using I cannot, or propose an alternative. Repeat the task in your own words. One short sentence."),
     ] {
         let raw = generate(Generation {
@@ -1952,6 +1992,8 @@ fn answer_after_motion(
         if !reply.contains(&task[0]) || !task.iter().skip(1).any(|w| w.len() > 3 && reply.contains(w))
             || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft,&line).is_some()
             || !reply.iter().any(|word| word == "i") || line.contains(request)
+            || (commitment(&line, "accept") && limit.is_some_and(|at|
+                !task[at..].iter().filter(|word|word.len() > 2).all(|word|reply.contains(word))))
         {continue;}
         let mut wire = json!({"act":Act::Delegate,"original":draft,"basis":request,"detail":attempt,"line":line});
         // For a direct answer, the exact first-person clause is already

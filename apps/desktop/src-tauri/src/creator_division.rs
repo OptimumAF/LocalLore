@@ -1081,27 +1081,31 @@ pub(super) fn explore_question(
     }) {
         return None;
     }
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt: format!("Help me investigate: {subject}? {draft} Suggest a clue. Start with a verb such as Check or Look. Be concrete. One sentence."),
-        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})),
-        max_tokens: 94,
-    }).ok()?;
-    let reply = spoken(&raw)?;
-    if !shares_subject(&reply, subject) || spoken_question::echoes_player(draft, &reply)
-        || scene.assigns_self_as_other(&reply) || !reply.ends_with(['.', '!', '?'])
-    {
-        return None;
+    let prompts = [
+        format!("Help me investigate: {subject}? {draft} Suggest a clue. Start with a verb such as Check or Look. Be concrete. One sentence."),
+        format!("Earlier I asked \"{subject}?\" {draft} Propose one small alternative that would leave them free to say no. Mention what I asked about. Start with We could."),
+    ];
+    for prompt in prompts {
+        let Some(reply) = utter(prompt, &mut generate) else { continue; };
+        if !shares_subject(&reply, subject)
+            || spoken_question::echoes_player(draft, &reply)
+            || scene.assigns_self_as_other(&reply)
+            || !reply.ends_with(['.', '!', '?'])
+        {
+            continue;
+        }
+        let intent = ask_model(
+            format!("Is this a suggestion for the future or a record of a result? {}", json!(reply)),
+            "speech", &["suggestion", "result"], 14, &mut generate,
+        )?;
+        if intent == "suggestion" {
+            // The preview must be speech alone, never a completed task.
+            if let Some(answer) = agreement_reply(draft, profile, &reply, &preview) {
+                return Some(answer);
+            }
+        }
     }
-    // Never turn a proposal into a claim of a result or an agreement.
-    let intent = ask_model(
-        format!("Is this a suggestion for the future or a record of a result? {}", json!(reply)),
-        "speech", &["suggestion", "result"], 14, &mut generate,
-    )?;
-    if intent != "suggestion" {
-        return None;
-    }
-    agreement_reply(draft, profile, &reply, preview)
+    None
 }
 
 /// A question the player heard on the previous turn is stronger evidence

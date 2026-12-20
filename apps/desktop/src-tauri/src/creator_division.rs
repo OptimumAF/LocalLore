@@ -363,11 +363,12 @@ pub(super) fn reconsidered(
     if ask_model(prompt, "decision", &["continue", "withdraw"], 14, generate)? != "withdraw" {
         return None;
     }
-    let prompt = format!("You are {}. {} The visitor changed their mind before anyone acted. Their words: {}. Respect their decision. Ask what they would prefer instead in your own voice. Just one brief question, no action, no promise.", scene.speaker, scene.disposition, json!(draft));
+    let prompt = format!("You are {}. {} I changed my mind before anyone acted. I told you: {}. Respect that and ask me directly what I would prefer instead. Use you for me. Just one brief question, no action, no promise.", scene.speaker, scene.disposition, json!(draft));
+    let direct = |line: &str| !line.to_lowercase().contains("the visitor")
+        && !scene.assigns_self_as_other(line)
+        && !spoken_question::echoes_player(draft, line);
     free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
-        .filter(|line| free_voice::question(line)
-            && !scene.assigns_self_as_other(line)
-            && !spoken_question::echoes_player(draft, line))
+        .filter(|line| free_voice::question(line) && direct(line))
         .or_else(|| {
             // Repeating the first question here can make the model offer
             // the cancelled task back, with both participants reversed.
@@ -377,8 +378,7 @@ pub(super) fn reconsidered(
                     free_voice::follow(&scene.speaker, style, &context,
                         "Ask me directly for my next idea. Use you for me. No mention of the cancelled activity or other people.",
                         generate,
-                    ).filter(|line| !spoken_question::echoes_player(draft, line)
-                        && !scene.assigns_self_as_other(line))
+                    ).filter(|line| direct(line))
                 })
         })
 }

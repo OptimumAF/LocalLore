@@ -402,7 +402,14 @@ pub(super) fn respond(
                 .then_some(rest.trim())
         })
         .unwrap_or(prompt);
-    let terms = named_parties::tokens(body);
+    // A vocative can also close a short follow-up. The player has
+    // already selected this speaker, and the host checked that everyone
+    // in the current audience heard the visitor's preceding question.
+    let terms = named_parties::tokens(body.strip_suffix('?')
+        .and_then(|body| body.rsplit_once(','))
+        .filter(|(_, name)| scene.speaker.eq_ignore_ascii_case(name.trim())
+            || scene.speaker.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+        .map_or(body, |(question, _)| question));
     let subject = named_parties::tokens(question);
     // This is the first turn since the visitor's question. The listener
     // can say what they need now, but has not yet answered the visitor.
@@ -544,10 +551,10 @@ pub(super) fn respond(
     };
     let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
         "reply":{"type":"string","pattern":wording}}});
-    for guide in [
+    for (index, guide) in [
         "Give your opinion or suggest a next step.",
         "Explain what you would need before choosing.",
-    ] {
+    ].iter().enumerate() {
         let prompt = format!(
             "You play {}. Your outlook: {}. Here is what is in front of you: {}. {context} {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
             scene.speaker,
@@ -557,7 +564,10 @@ pub(super) fn respond(
             json!(anchors),
             json!(question)
         );
-        let prompt = if pending {
+        let first_reply = !pending && index == 0;
+        let prompt = if first_reply {
+            format!("Someone beside you asks {}. Speak for yourself as {}. {} Give your own decision or say what you need in order to answer. Mention the subject {}. Hearing a question is not evidence that you witnessed an event. No narration. One short sentence.", json!(question), scene.speaker, scene.own_persona, json!(anchors))
+        } else if pending {
             format!(
                 "You are {}. A visitor just asked you {}. Someone asks whether you answered. You haven't. Begin with Not yet. Continue with I need or I want. Say what you need to check first. Use the topic word {} in your reply. Give only your spoken words.",
                 scene.speaker, json!(question), json!(anchors)
@@ -568,7 +578,10 @@ pub(super) fn respond(
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt,
-            schema: Some(schema.clone()),
+            schema: Some(if first_reply {
+                json!({"type":"object","additionalProperties":false,"required":["reply"],
+                    "properties":{"reply":{"type":"string","maxLength":136}}})
+            } else {schema.clone()}),
             max_tokens: 80,
         })
         .ok()?;
@@ -576,6 +589,7 @@ pub(super) fn respond(
         let line = parsed["reply"].as_str()?.trim();
         let words = named_parties::tokens(line);
         if !spoken_question::displayable_speech(line, &scene.own_persona)
+            || first_reply && (!line.ends_with(['.', '!', '?']) || !words.iter().any(|s| matches!(s.as_str(), "i" | "my" | "me")))
             || line.contains(['*', '"', ':', '\n', '“', '”'])
             || !(4..=35).contains(&words.len())
             || !words.iter().any(|s| anchor(s) && subject.contains(s))

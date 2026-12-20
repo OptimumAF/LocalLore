@@ -6560,8 +6560,8 @@ impl Engine {
         let Some(actor) = self.state.actors.get(speaker) else { return false };
         let Some(receipt) = self.receipts().last() else { return false };
         let Some((last, arrival)) = receipt.events().split_last() else { return false };
-        if !matches!(last.outcome(), Effect::Said(s) if s.speaker == speaker
-            && s.text.ends_with("Shall I speak first, or do you want to ask?"))
+        if !self.visiting_companion(speaker)
+            || !matches!(last.outcome(), Effect::Said(s) if s.speaker == speaker && s.text.ends_with('?'))
             || !last.witnesses().contains(&self.seed.player)
             || !arrival.iter().any(|e| matches!(e.outcome(), Effect::Moved { actor: id, to, .. }
                 if id == speaker && to == &actor.location))

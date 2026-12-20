@@ -790,9 +790,6 @@ pub(super) fn surface_answer(
     })
 }
 
-/// A suggestion about evidence needs the clue as well as the object's
-/// name. Keep a shared adjacent observation, not later
-/// instructions or unshared facts. Ask for a check, never a result.
 fn uses_instrument(name: &str, line: &str) -> bool {
     let Some(noun) = name.split_whitespace().last() else { return false; };
     // Permit ordinary singular/plural shifts and omitted adjectives.
@@ -802,6 +799,9 @@ fn uses_instrument(name: &str, line: &str) -> bool {
     })
 }
 
+/// A suggestion about evidence needs the clue as well as the object's
+/// name. Keep a shared adjacent observation, not later
+/// instructions or unshared facts. Ask for a check, never a result.
 fn witness_suggestion(
     scene: &WayfindingScene,
     question: &str,
@@ -1163,7 +1163,7 @@ pub(super) fn answer(
                     relevant.trim()
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
-                    format!("{} My question: {} We have the {name} right here. Suggest how to position the {name} so they can make a comparison and decide for themselves. One short spoken suggestion.", json!(context), json!(draft))
+                    format!("{} My question: {} We have the {name} right here. Offer to show one specific detail of the {name}. Suggest how someone can compare it with what they see and choose for themselves. One short spoken suggestion.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
                     if !recent.is_empty() {
@@ -1190,36 +1190,29 @@ pub(super) fn answer(
         // what to do with it. A generic request to question a witness can
         // answer an entirely different problem in the same opening.
         let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
-        let suggestion = if let Some(name) = instrument {
-            let retry = format!("I ask {}. You have the {name} right here. Mention it in one brief instruction to me. Describe a concrete move that would help with the choice.", json!(draft));
-            [prompt.clone(), retry].into_iter().find_map(|prompt| {
-                let raw = generate(Generation {
-                    role: Role::Narrator,
-                    prompt,
-                    max_tokens: 90,
-                    schema: Some(json!({"type":"object","additionalProperties":false,
-                        "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
-                }).ok()?;
-                spoken_question::spoken_reply(&raw, draft, &scene.speaker)
-                    .filter(|line| uses_instrument(name, line)
-                        && spoken_question::displayable_speech(line, &scene.own_persona))
-            })
-        } else if grounded && advice && alternatives.is_none() && applied
-            && (has("choose") || has("decide")) {
+        let suggestion = if grounded && advice && alternatives.is_none()
+            && instrument.is_none() && applied && (has("choose") || has("decide"))
+        {
             witness_suggestion(scene, draft, &mut generate)
         } else {
             None
         };
         let line = suggestion.or_else(|| {
-            if instrument.is_some() { return None; }
-            let raw = generate(Generation {
-                role: Role::Narrator,
-                prompt,
-                max_tokens: 82,
-                schema: Some(json!({"type":"object","additionalProperties":false,
-                    "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
-            }).ok()?;
-            spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+            let retry = instrument.map(|name| format!(
+                "I ask {}. The {name} is already here. Mention it in one brief suggestion. Describe a concrete move that would help with the choice.", json!(draft)
+            ));
+            std::iter::once(prompt).chain(retry).find_map(|prompt| {
+                let raw = generate(Generation {
+                    role: Role::Narrator,
+                    prompt,
+                    max_tokens: if instrument.is_some() { 90 } else { 82 },
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+                }).ok()?;
+                spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+                    .filter(|line| instrument.is_none_or(|name|
+                        uses_instrument(name, line) && spoken_question::displayable_speech(line, &scene.own_persona)))
+            })
         })
             .filter(|line| spoken_question::displayable_speech(line, &scene.own_persona))
             .filter(|line| {

@@ -274,9 +274,9 @@ fn reported_account<'a>(
         .receipts()
         .iter()
         .rev()
-        .flat_map(|turn| turn.events().iter().rev())
-        .filter(|event| event.witnesses().contains(speaker))
-        .find_map(|event| {
+        .flat_map(|turn| turn.events().iter().rev().map(move |event| (turn, event)))
+        .filter(|(_,event)| event.witnesses().contains(speaker))
+        .find_map(|(turn,event)| {
             let Effect::Said(claim) = event.outcome() else {
                 return None;
             };
@@ -288,7 +288,7 @@ fn reported_account<'a>(
                 .trim();
             let statement = quote.strip_suffix('.').unwrap_or(quote);
             if quote.len() > 200
-                || statement.contains('.')
+                || (statement.contains('.') && !turn.play().is_some_and(|p| p.prompt_version == lead::VERSION))
                 || quote.contains(['?', '!', ';', '\n', '"', '“', '”'])
             {
                 return None;

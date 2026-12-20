@@ -220,6 +220,23 @@ export function resolveGoalTurn(
         resolveMixedLanternTurn(original, play, world.people) ??
         resolveActionAndSpeech(original, world, play);
     if (mixed) return mixed;
+    const last = play.receipts.at(-1);
+    const asked = last?.play?.narration?.speaker;
+    if (
+        last?.play?.policy === "returning-lead-question-v1" &&
+        asked &&
+        last.events.at(-1)?.sequence === play.revision &&
+        world.people.length === 1 &&
+        world.people[0].toLowerCase() === asked &&
+        /^i (?:saw|found|counted|noticed|heard|read|felt|checked)\b/i.test(
+            text,
+        ) &&
+        !/[?;]|\b(?:then i|and i|but i|while i|now i)\b/i.test(text) &&
+        !/[.]\s+(?:i|we|you|[a-z]+,? (?:i|please))\b/i.test(text)
+    )
+        return {
+            intent: { kind: "dialogue", value: { text, audience: [asked] } },
+        };
     const phrase = turnPhrase(text);
     const kind =
         selectedKind === "dialogue" || spokenTurn(text, phrase)

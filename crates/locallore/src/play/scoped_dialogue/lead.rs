@@ -10,6 +10,8 @@ struct Lead<'a> {
     speaker: &'a str,
     topic: String,
     #[cfg(feature = "host")]
+    described: bool,
+    #[cfg(feature = "host")]
     prior: String,
     #[cfg(feature = "host")]
     words: &'a str,
@@ -19,6 +21,49 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
     let (text, speaker, ReplyKind::Dialogue) = addressed_speech(&request.intent)? else {
         return None;
     };
+    let player_text = addressed_body(text, speaker).unwrap_or(text);
+    if let Some(previous) = engine.receipts().last() {
+        if let Some(reply) = previous
+            .play()
+            .filter(|p| p.prompt_version == VERSION && p.narration.speaker == speaker)
+        {
+            let words = prose_words(player_text);
+            if !text.contains('?')
+                && words.first().is_some_and(|w| w == "i")
+                && words.get(1).is_some_and(|word| observation_word(word))
+                && reply.policy == POLICY_ID
+            {
+                let (invitation, same, ReplyKind::Dialogue) =
+                    addressed_speech(&previous.request().intent)?
+                else {
+                    return None;
+                };
+                let topic = report_topic(invitation)?;
+                if same == speaker
+                    && previous
+                        .events()
+                        .iter()
+                        .any(|event| event.witnesses().contains(speaker))
+                {
+                    return Some(Lead {
+                        speaker,
+                        topic,
+                        #[cfg(feature = "host")]
+                        described: true,
+                        #[cfg(feature = "host")]
+                        prior: previous.narration().to_owned(),
+                        #[cfg(feature = "host")]
+                        words: text,
+                    });
+                }
+            }
+        }
+    }
+    let noun = report_topic(text)?;
+    find_lead(engine, speaker, text, noun)
+}
+
+fn report_topic(text: &str) -> Option<String> {
     let words = prose_words(text.trim().strip_suffix('?')?);
     let end = words
         .windows(2)
@@ -31,11 +76,20 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
     {
         return None;
     }
+    Some(noun.clone())
+}
+
+fn find_lead<'a>(
+    engine: &Engine,
+    speaker: &'a str,
+    _text: &'a str,
+    noun: String,
+) -> Option<Lead<'a>> {
     engine.receipts().iter().rev().find_map(|turn| {
         let record = turn.play()?;
         if record.policy != POLICY
             || record.narration.speaker != speaker
-            || !prose_words(turn.narration()).contains(noun)
+            || !prose_words(turn.narration()).contains(&noun)
         {
             return None;
         }
@@ -53,9 +107,11 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
             speaker,
             topic: noun.clone(),
             #[cfg(feature = "host")]
+            described: false,
+            #[cfg(feature = "host")]
             prior: turn.narration().to_owned(),
             #[cfg(feature = "host")]
-            words: text,
+            words: _text,
         })
     })
 }
@@ -152,10 +208,12 @@ pub(crate) fn execute(
     let answer = loop {
         let overhead = trace.overhead;
         let (bytes,_)=trace.generate(if repairs==0 {Stage::Director} else {Stage::Repair},provider,cancel,|| {
-            let prompt=if repairs==0 {
+            let prompt=if lead.described {
+                format!("You asked {}. Visitor's report: {}. You haven't seen the {}. Ask them to demonstrate it to you or suggest how you might compare it together. Mention the {}. Ask only one brief question. JSON reply.",json!(lead.prior),json!(lead.words),lead.topic,lead.topic)
+            } else if repairs==0 {
                 format!("You are {}. You told the visitor {}. They came back and asked {}. You did not go with them. Ask them to describe the {} so you can help. Use that noun. Write one short question only in JSON reply.",lead.speaker,json!(lead.prior),json!(lead.words),lead.topic)
             } else {
-                format!("Ask a visitor about the appearance of the {}. Use the noun {}. Start with What. One short question ending in ? Return JSON reply.",lead.topic,lead.topic)
+                format!("Ask what the {} looked like. Mention {} and address the finder as you. One short question ending in ? Return JSON reply.",lead.topic,lead.topic)
             };
             let schema=json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false});
             let mut call=role_request(request,profile,"director",prompt,schema,remaining(started,overhead,profile.deadline_ms)?);

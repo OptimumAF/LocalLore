@@ -31,6 +31,7 @@ export function CapturePanel({
     const identity = s.reply?.details.identity;
     const receipt =
         identity &&
+        s.replyOutcome === "committed" &&
         receipts.find(
             (r) =>
                 r.request.turn === identity.turn &&
@@ -244,6 +245,12 @@ export function CapturePanel({
                                 Open accepted field diff & provenance
                             </button>
                         </div>
+                    ) : identity && s.replyOutcome !== "committed" ? (
+                        <p>
+                            Selected attempt has no confirmed commit. A later retry can
+                            use the same turn ID. Select its committed attempt to
+                            compare durable accepted evidence.
+                        </p>
                     ) : (
                         <p>
                             No matching durable accepted receipt in the current

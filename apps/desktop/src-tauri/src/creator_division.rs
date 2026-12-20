@@ -3461,7 +3461,7 @@ fn interpret_plan(
         } else if let Some(plan) = &scene.suggested_performer {
             Some((plan.request()?, plan.player.clone(), Some(plan.performer.clone())))
         } else {
-            terms(draft, &scene.speaker, &mut generate)
+            terms(Engine::work_request(draft, &scene.speaker), &scene.speaker, &mut generate)
         };
     if let Some((helper, _, _)) = proposal.as_ref() {
         if !sequential && condition_only(plan, helper, &mut generate) {

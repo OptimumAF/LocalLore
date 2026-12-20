@@ -1114,8 +1114,9 @@ pub(super) fn explore_question(
     // For direct questions use the witness-checked speech event. A later
     // readback is itself a shared line, not another delivery to that person.
     let line = scene.shared_previous_reply.as_deref()?;
-    let question = match &scene.addressed_question {
-        Some((_, _, q)) if line == q => q.as_str(),
+    let question = match (&scene.visit_topic, &scene.addressed_question) {
+        (Some(q), _) => q.as_str(),
+        (_, Some((_, _, q))) if line == q => q.as_str(),
         _ => line.split_once('“')?.1.strip_suffix('”')?,
     };
     let (_, subject) = question.split_once(',')?;
@@ -1144,6 +1145,33 @@ pub(super) fn explore_question(
         words.contains(w) && !topic.contains(w) && w != "same"
     }) {
         return None;
+    }
+    if scene.visit_topic.is_some() {
+        // Advice must remain a proposal. A readback gives us the subject
+        // of a conversation, not authority to act or to speak for someone.
+        let prompts = [
+            format!("Give a practical suggestion about {question} Context: {line}. The player asks: {draft} Begin with We could. Mention the object. Describe where to put it to let them choose. One short sentence."),
+            format!("Earlier I asked: {question} {draft} Offer one practical option. Mention the object of the question. Begin with We could. Keep it short and leave them free to decline."),
+        ];
+        for prompt in prompts {
+            let Some(reply) = utter(prompt, &mut generate) else { continue; };
+            if !(shares_subject(&reply, subject) || shares_subject(&reply, line))
+                || spoken_question::echoes_player(draft, &reply)
+                || scene.assigns_self_as_other(&reply)
+                || !reply.ends_with('.') || reply[..reply.len()-1].contains(['.', '!', '?'])
+                || !reply.to_lowercase().starts_with("we could ")
+            {
+                continue;
+            }
+            let label = "Discuss options after a question";
+            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":reply}));
+            if preview(&text, label).as_deref() == Some("Scene conversation") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
+        }
     }
     let prompts = [
         format!("Help me investigate: {subject}? {draft} Suggest a clue. Start with a verb such as Check or Look. Be concrete. One sentence."),

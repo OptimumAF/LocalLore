@@ -130,6 +130,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub heard_after_question: Option<(u64, String, String)>,
     #[serde(skip)]
+    pub visit_topic: Option<String>,
+    #[serde(skip)]
     pub visit_listeners: Vec<String>,
     /// Names of the other current listeners. Presence alone does not grant a hearing.
     #[serde(skip)]
@@ -1075,6 +1077,27 @@ impl Host {
                         ))).map(|tool| (owner.name.clone(), tool.name.clone()))
                     })
                 })
+            }),
+            visit_topic: engine.receipts().last().and_then(|r| {
+                if !matches!(&r.request().intent,
+                    Intent::Dialogue { interpretation: Some(i), .. }
+                    | Intent::GroupDialogue { interpretation: Some(i), .. }
+                        if i.label == "Check for a reply") {
+                    return None;
+                }
+                // The answer can contain a pronoun or just a pause. Supply
+                // the earlier subject, never the contents of a private aside.
+                let event = r.events().last()?;
+                if !shared(event) || !matches!(event.outcome(), Effect::Said(line) if line.speaker == speaker) {
+                    return None;
+                }
+                engine.receipts().iter().rev().skip(1).take(5)
+                    .map_while(|turn| turn.events().last())
+                    .take_while(|event| matches!(event.outcome(), Effect::Said(_)))
+                    .find_map(|event| {
+                        let (_, topic) = engine.question_target(event, speaker, &audience)?;
+                        Some(topic.clone())
+                    })
             }),
             previous_consultation: engine.receipts().last().is_some_and(|r| {
                 r.events().iter().any(|event| shared(event)

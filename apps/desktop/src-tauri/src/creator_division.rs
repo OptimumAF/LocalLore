@@ -2105,12 +2105,26 @@ fn shared_reminder(
     prompts.into_iter().find_map(|prompt| {
         let line = utter(prompt, generate)?;
         let answer = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
-        let (start, rest) = answer.split_once(&own.to_lowercase())?;
-        let join = rest.strip_suffix(&theirs.to_lowercase())?.trim_matches([',', '.', ' ']);
-        let other = join.strip_prefix("and ").or_else(|| join.strip_prefix("while ")).unwrap_or(join);
-        (matches!(start, "i agreed to " | "i will " | "i'll " | "my part is to ")
-            && matches!(other, "you would" | "you'd" | "you will" | "you'll" | "your part is to"))
-            .then_some(line)
+        // Either person may be mentioned first. Validate both subjects
+        // against their own action, not against the order of the clauses.
+        let assigned = |subject: &str, helper: bool| {
+            if helper {
+                matches!(subject, "i agreed to" | "i will" | "i'll" | "my part is to")
+            } else {
+                matches!(subject, "you would" | "you'd" | "you will" | "you'll" | "your part is to")
+            }
+        };
+        let paired = |first: &str, last: &str, helper_first: bool| {
+            let body = answer.strip_suffix(&format!(" {last}"))?;
+            let (subject, rest) = body.split_once(&format!(" {first}"))?;
+            if !rest.starts_with([',', '.', ' ']) { return None; }
+            let join = rest.trim_start_matches([',', '.', ' ']);
+            let second = join.strip_prefix("and ").or_else(|| join.strip_prefix("while ")).unwrap_or(join);
+            (assigned(subject, helper_first) && assigned(second, !helper_first)).then_some(())
+        };
+        let (a, b) = (own.to_lowercase(), theirs.to_lowercase());
+        paired(&a, &b, true).or_else(|| paired(&b, &a, false))?;
+        Some(line)
     }).or_else(|| {
         if !mine { return None; }
         let prompt = format!("A visitor asks you {}. Remind them of their part of the agreement in second person. Use the exact action {}. Mention only their role.", json!(question), json!(theirs));

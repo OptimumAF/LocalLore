@@ -450,4 +450,33 @@ fn unseen_arrival_has_its_own_witnesses_but_a_visible_clock_and_cold_discovery()
     let sibling = fork(&host, &reopened, "stay-before-clock", head, 1);
     assert!(view(&host, &sibling, 1)["player"]["timed_visitor"].is_null());
     assert_eq!(view(&host, &sibling, 1)["window"]["total"], 1);
+
+    // This time we get back to the hall before Tess arrives. We see her
+    // arrive, rather than discovering her there on our own return.
+    commit(
+        &host,
+        &sibling,
+        "back-early",
+        1,
+        actions(json!([{"op":"move","to":hall}])),
+    );
+    let bystander = commit(
+        &host,
+        &sibling,
+        "wait-in-hall",
+        2,
+        actions(json!([{"op":"wait","ticks":3}])),
+    );
+    let witnessed = &bystander["events"][1];
+    assert_eq!(witnessed["outcome"]["actor"], tess["id"]);
+    let source = witnessed["sequence"].as_u64().unwrap();
+    let after = view(&host, &sibling, source);
+    assert_eq!(
+        after["player"]["timed_visitor"],
+        json!({"id":tess["id"], "place":hall, "source":source})
+    );
+    drop(host);
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let reopened = call(&host, json!({"op":"resume","scope":sibling["scope"]}));
+    assert_eq!(view(&host, &reopened, source), after);
 }

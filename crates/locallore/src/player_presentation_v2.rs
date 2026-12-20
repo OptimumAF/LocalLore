@@ -338,6 +338,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         .as_ref()
         .and_then(|origin| origin.creator_rules.as_ref())
         .and_then(|rules| rules.timed_arrival());
+    let mut witnessed_visit = None;
     if let Some((id, _, _)) = arrival_rule.and_then(|_| {
         visible
             .iter()
@@ -355,6 +356,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                 _ => None,
             })
         {
+            witnessed_visit = Some(source);
             view["player"]["timed_visitor"] = json!({"id": id, "place": place, "source": source});
         }
     }
@@ -377,6 +379,8 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                     } if visitor == player && to == &self_state.location => Some(event.sequence()),
                     _ => None,
                 })
+                // An earlier return cannot explain seeing a later arrival.
+                .filter(|&discovery| witnessed_visit.is_none_or(|seen| discovery > seen))
             {
                 view["player"]["timed_visitor"] =
                     json!({"id": actor, "place": self_state.location, "source": source});

@@ -1210,6 +1210,14 @@ pub(super) fn check_addressee(
     Some(format!("Open scene: {}", json!({"act":"respond", "original":draft, "line":line})))
 }
 
+/// Locate the predicate addressed to the helper. A trailing infinitive
+/// about someone else's role cannot make this a question about our job.
+fn past_predicate(words: &[String]) -> Option<&str> {
+    let pair = words.windows(2).position(|p| matches!(p[0].as_str(), "did" | "have") && p[1] == "you")?;
+    words[pair + 2..].iter().find(|w| !matches!(w.as_str(), "just" | "actually" | "really"))
+        .map(String::as_str)
+}
+
 /// A visitor's question and its recipient's reply are separate receipts.
 /// Use the audience-filtered view, then ask the engine to check the exact source.
 pub(super) fn answer_record(
@@ -1229,15 +1237,15 @@ pub(super) fn answer_record(
         // itself in the prompt. Both biased short follow-ups toward echoing
         // an unrelated exchange. The only new option here is to speak the
         // helper's own witnessed performance, without a stock quotation frame.
-        let retrospective = words.iter().any(|s| s == "you")
-            && words.iter().any(|s| s == "did" || s == "have")
-            && !question.contains(['?', '!', ';', '.', '\n', '"', '“']);
-        if retrospective && role.helper == scene.speaker && role.recipient.is_none() {
+        let predicate = past_predicate(&words);
+        if predicate.is_some() && role.helper == scene.speaker && role.recipient.is_none()
+            && !question.contains(['?', '!', ';', '.', '\n', '"', '“'])
+        {
             let task = named_parties::tokens(&role.helper_task);
             // An open predicate leaves the act implicit. A concrete one
             // needs a match to the duty, not just the same physical prop.
-            let related = words.iter().any(|w| matches!(w.as_str(), "do" | "done")
-                || task.first() == Some(w));
+            let related = matches!(predicate, Some("do" | "done"))
+                || task.first().map(String::as_str) == predicate;
             let question = json!(format!("{question}?"));
             // A verbal paraphrase needs a second, independent check with no
             // record in view. In particular "what did you want?" asks for a
@@ -1789,19 +1797,22 @@ pub(super) fn job_status(
         &scene.speaker, Engine::work_request(draft, &scene.speaker),
     )?;
     let words = named_parties::tokens(question);
+    let implicit = matches!(past_predicate(&words), Some("do" | "done"))
+        && words.first().is_some_and(|w| w == "what")
+        && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "before" | "after"));
     let [aux, person, verb, rest @ ..] = words.as_slice() else { return None };
     // Preserve more specific evidence paths for speech, perception and
     // joint questions, as well as elliptical requests for the last account.
-    if aux != "did" || person != "you"
+    if !implicit && (aux != "did" || person != "you"
         || matches!(verb.as_str(), "do" | "see" | "hear" | "say" | "ask" | "tell" | "agree")
-        || rest.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and"))
+        || rest.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and")))
     {
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
     let own = named_parties::tokens(task);
     let performed = role.step == "perform";
-    let same = own.first() == Some(verb) && (own.len() == 1 || words[2..].starts_with(&own));
+    let same = implicit || own.first() == Some(verb) && (own.len() == 1 || words[2..].starts_with(&own));
     if same && performed {
         // The original completion has its own exact, source-linked account.
         return None;

@@ -3602,7 +3602,7 @@ impl Engine {
                     None,
                 );
                 turn.reply = Some(
-                    if recipe.spoken_custody() && item.allocation == "Available" {
+                    if (recipe.witnessed_custody() || recipe.spoken_custody()) && item.allocation == "Available" {
                         if item.holder_id == speaker {
                             format!(
                                 "I have the {}. You can ask me for it back.",

@@ -1769,25 +1769,35 @@ pub(super) fn pending_answer(
         }
     }
     if Engine::named_work_activity(role, draft) {
+        // A reason may use the opposite verb ("keep the room quiet").
+        // Isolate the direction to the helper, then give the actor the
+        // full turn when composing the reply.
+        let order = draft.split(['.', '!']).next()?.trim();
         let intent = ask_model(
-            format!("Your friend tells you {}. After that, does your friend still want you to {}? Answer yes or no, or unclear for changing the timing or terms.", json!(draft), task),
-            "answer", &["no", "yes", "unclear"], 16, &mut generate,
+            format!("Someone asks to alter a performance. The action must be either 'remove' or 'retain'. Which action did they request? {}", json!(order)),
+            "decision", &["retain", "remove"], 16, &mut generate,
         )?;
-        if intent == "yes" {
+        let terms = order.to_lowercase();
+        let verb = terms.rsplit_once(" the ")?.0.split_whitespace().last()?;
+        let action = ask_model(
+            format!("Give the nearest synonym for the verb {}. Choose from retain, remove or other.", json!(verb)),
+            "decision", &["retain", "remove", "other"], 16, &mut generate,
+        )?;
+        if intent == "retain" && action != "remove" {
             let context = format!("Your friend still likes your agreement to {task}, but no one has acted. They said {}", json!(draft));
             let line = free_voice::follow(&scene.speaker, &scene.disposition, &context,
                 "Ask your friend when to start your part. Use the verb of your part.", &mut generate)
                 .filter(|line| !scene.assigns_self_as_other(line))?;
             return agreement_reply(draft, profile, &line, preview);
         }
-        if intent != "no" {
+        if intent != "remove" && action != "remove" {
             return None;
         }
         for instruction in [
             "Agree to leave out your part. Tell me what you won't do, one short sentence.",
             "Cancel just your job. Start with I won't and end with your exact action. Nothing else.",
         ] {
-            let prompt = format!("You are {}. {} Your part is to {}. I say {}. {instruction}", scene.speaker, scene.disposition, json!(task), json!(draft));
+            let prompt = format!("You are {}. {} The plan to {} is cancelled. I say {}. {instruction}", scene.speaker, scene.disposition, json!(task), json!(draft));
             let Some(line) = utter_with_minimum(prompt, 3, &mut generate)
                 .filter(|line| Engine::stands_down_from_activity(role, draft, line)) else { continue };
             let label = "Call off the agreed task";

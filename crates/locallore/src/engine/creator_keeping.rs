@@ -6,7 +6,7 @@ const PLACED: &str = "Item positioned";
 const DECLINED: &str = "Placement declined";
 const ACCOUNT: &str = "Position recalled";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keeping {
     pub item: String,
     pub anchor: String,
@@ -22,7 +22,7 @@ struct RequestBody {
     act: Act,
     original: String,
     keeping: String,
-    basis: u64,
+    holding_source: u64,
     line: String,
 }
 
@@ -263,7 +263,7 @@ pub(super) fn accept(
     let line = req.line.trim();
     let spoken = tokens(line);
     if req.act != Act::Respond
-        || req.basis != plan.basis
+        || req.holding_source != plan.basis
         || line.is_empty()
         || line.len() > 360
         || line.chars().any(char::is_control)

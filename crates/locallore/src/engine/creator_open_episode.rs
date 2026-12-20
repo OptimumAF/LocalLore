@@ -57,6 +57,8 @@ struct PersonalWords {
 #[serde(deny_unknown_fields)]
 struct Proposed {
     keeping: Option<String>,
+    #[serde(rename = "holding_source")]
+    _holding_source: Option<u64>,
     act: Act,
     expressive_cue: Option<String>,
     #[serde(default, rename = "rehearsal")]

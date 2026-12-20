@@ -37,7 +37,7 @@ pub(super) fn keeping(
         let lower = line.to_lowercase();
         if !lower.contains(&plan.anchor) || line.ends_with('?') ||
             mode != "decline" && !lower.contains(&plan.position) {continue;}
-        let wire = json!({"act":"respond","original":draft,"keeping":mode,"basis":plan.basis,"line":line});
+        let wire = json!({"act":"respond","original":draft,"keeping":mode,"holding_source":plan.basis,"line":line});
         return Some((format!("Open scene: {wire}"),title,plan.basis));
     }
     None

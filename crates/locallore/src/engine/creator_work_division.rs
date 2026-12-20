@@ -67,6 +67,8 @@ pub(super) struct Reading {
     #[serde(default)]
     checked_floor: bool,
     #[serde(default)]
+    checked_addressee: bool,
+    #[serde(default)]
     confirm_mutual_condition: bool,
     #[serde(default)]
     observation_prompt: bool,
@@ -6452,6 +6454,7 @@ pub(in crate::engine) fn raw_recall(
     );
     let r = Reading {
         checked_floor: false,
+        checked_addressee: false,
         honor_visit_terms: false,
         confirm_mutual_condition: false,
         observation_prompt: false,
@@ -6715,6 +6718,35 @@ impl Engine {
             body.to_ascii_lowercase().as_str(),
             "you first" | "you go first" | "speak first" | "you speak first"
         )
+    }
+
+    /// An explicitly addressed question has a narrower audience than
+    /// a general floor cue. A mismatched destination or a qualifier after
+    /// it cannot authorize sharing the old question with the old listener.
+    pub fn directed_delivery(original: &str, recipient: &str) -> Option<bool> {
+        let tokens = words(original).collect::<Vec<_>>();
+        let words = tokens.iter().map(String::as_str).collect::<Vec<_>>();
+        let at = words.iter().position(|w| matches!(*w, "question" | "request" | "invitation"))?;
+        let (reference, rest) = words.split_at(at);
+        let tail = rest[1..].strip_prefix(&["on"]).unwrap_or(&rest[1..]);
+        let [to @ ("to" | "with"), name @ ..] = tail else { return None };
+        let name = name.strip_suffix(&["now"]).unwrap_or(name);
+        let target = recipient.split_whitespace().collect::<Vec<_>>();
+        if name.is_empty() || !(name.len() == 1 || name.len() == target.len())
+            || !name.iter().zip(&target).all(|(a, b)| a.eq_ignore_ascii_case(b))
+            || original.contains(['"', '“', '”', ';', '\n'])
+            || original.trim_end_matches(['?', '!', '.', ' ']).contains(['.', '?', '!'])
+        {
+            return Some(false);
+        }
+        let request = match reference {
+            ["would" | "can" | "could" | "will", "you", rest @ ..] => rest,
+            other => other,
+        };
+        let request = request.strip_prefix(&["please"]).unwrap_or(request);
+        Some(matches!((request, *to),
+            (["put" | "pass" | "relay" | "repeat", "the" | "this" | "that"], "to")
+                | (["share", "the" | "this" | "that"], "with")))
     }
 
     /// A deictic delivery request can refer to just the pending question.
@@ -7590,13 +7622,15 @@ pub(super) fn accept(
             let recipient = engine
                 .division_recipient(rec.recipient.as_deref().ok_or(Error::Rule)?, audience)
                 .ok_or(Error::Rule)?;
-            if recipient.place != actor.location {
+            let directed = (r.checked_addressee && r.step == "carry")
+                .then(|| Engine::directed_delivery(original, &recipient.name)).flatten();
+            if recipient.place != actor.location || directed == Some(false) {
                 return Err(Error::Rule);
             }
             if let Some(id) = recipient.id.as_ref().filter(|id| !audience.contains(*id)) {
                 if r.step != "carry"
                     || !recipe.spoken_delivery()
-                    || !(outward_cue(original)
+                    || !(directed == Some(true) || outward_cue(original)
                         || Engine::refers_to_delivery(original, &recipient.name)
                         || engine.gives_visit_floor(speaker, original))
                     || !public_question(line, &rec.helper_task, &recipient.name)

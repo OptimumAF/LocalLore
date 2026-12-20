@@ -338,6 +338,23 @@ impl Engine {
         }
     }
 
+    /// Split two explicit subjects in a request before considering the
+    /// lengths of their jobs. Return verbatim spans, never another person's
+    /// first-person clause as part of the helper's instructions.
+    pub fn simultaneous_work(request: &str) -> Option<(&str, &str)> {
+        let lower = request.to_ascii_lowercase();
+        let mut splits = [" while i ", " as i "].into_iter().flat_map(|marker| {
+            lower.match_indices(marker).map(move |(at, _)| (at, marker.len()))
+        });
+        let (at, len) = splits.next()?;
+        if splits.next().is_some() {
+            return None;
+        }
+        let helper = request.get(..at)?.trim();
+        let player = request.get(at + len..)?.trim();
+        (!helper.is_empty() && !player.is_empty()).then_some((helper, player))
+    }
+
     /// A short role can stand alone when its full boundaries and both
     /// participants are explicit. Don't accept fragments of a longer job.
     pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
@@ -381,13 +398,11 @@ impl Engine {
         let lower = input.to_ascii_lowercase();
         let prefix = ["how about you ", "can you ", "could you ", "would you ", "will you "]
             .into_iter().find(|p| lower.starts_with(p))?;
-        let split = lower.find(" while i ")?;
-        let helper = input.get(prefix.len()..split)?.trim();
-        let player = input.get(split + " while i ".len()..)?.trim();
+        let (helper, player) = Self::simultaneous_work(input.get(prefix.len()..)?)?;
         let short = |role: &str| role.chars().count() >= 2 && role.chars().all(char::is_alphabetic);
         if (!short(helper) && !short(player))
             || [helper, player].iter().any(|role| !short(role) && role.split_whitespace().count() < 2)
-            || lower.matches(" while i ").count() != 1 || lower.contains("n't") || lower.contains("n’t") || lower.contains(['.', ';', '?', '!', '\n', '"', '“', '”'])
+            || lower.contains("n't") || lower.contains("n’t") || lower.contains(['.', ';', '?', '!', '\n', '"', '“', '”'])
             || words(input).any(|word| matches!(word.as_str(),
                 "not" | "never" | "unless" | "if" | "was" | "did" | "were" | "had" | "instead" | "without"))
         {

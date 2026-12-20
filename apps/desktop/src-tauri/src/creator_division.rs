@@ -211,11 +211,7 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
     // When the question supplies both roles, the preceding action
     // is a demonstration, not the player's part of the proposed work.
     // Preserve that evidence separately on the original turn.
-    let (request, player) = if let Some(at) = request.to_ascii_lowercase().find(" while i ") {
-        (&request[..at], &request[at + " while i ".len()..])
-    } else {
-        (request, player)
-    };
+    let (request, player) = Engine::simultaneous_work(request).unwrap_or((request, player));
     Some((exact(draft, request.trim())?, exact(draft, player.trim())?))
 }
 

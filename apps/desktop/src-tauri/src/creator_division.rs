@@ -940,89 +940,64 @@ pub(super) fn follow_through(
     {
         if let Some(answer) = observation(&mut generate).filter(|(text, label)| check(text, label, "Scene conversation", None)) { return Some(answer); }
     }
-    // The recipient can be given the floor without repeating the subject.
-    // Resolve only against the delivered question they actually heard.
-    // Never feed the private planning exchange to the recipient.
+    // Resolve an unstated subject against the question the addressee
+    // actually heard. Keep the helper's private instructions out of both
+    // classification and generation. A new subject leaves the offer open.
     if role.step == "carry" && role.recipient_here
         && role.recipient.as_deref() == Some(scene.speaker.as_str())
-        && !responding_to_offer(scene, draft) && role.answer.ends_with('?')
         && free_voice::question(draft.trim()) && !draft.contains([';', '\n', '"', '“'])
     {
-        let relation = ask_model(
-            format!("You just heard {}. Now someone asks {}. Classify the second question. same = asks you to give your own answer to that same choice without adding details. new = proposes new options, asks for facts, changes subject or asks about another person.", json!(role.answer), json!(draft)),
-            "intent", &["same", "new"], 12, &mut generate,
-        );
-        if relation.as_deref() == Some("same") {
-            for prompt in [
-                format!("You are {}. {} A friend asks {} about this choice: {} Reply to the choice in your own words. Name what you prefer or what makes you hesitate. No actions, promises or other people's decisions.", scene.speaker, scene.own_persona, json!(draft), json!(role.answer)),
-                format!("You are {}. A friend asks {} Reply in one short first person sentence, mentioning the thing they asked about. You can choose or disagree. Speak only for yourself.", scene.speaker, json!(role.answer)),
-            ] {
-                let Some(line) = utter(prompt, &mut generate) else {continue};
-                if !shares_subject(&line, &role.answer)
-                    || scene.assigns_self_as_other(&line)
-                    || scene.unsupported_object(&role.answer, &line).is_some()
-                    || !Engine::nonbinding_answer(&line, &role.answer)
-                {
-                    continue;
-                }
-                let text = format!("Open scene: {}", json!({"act":"respond","original":draft,
-                    "line":line,"basis":draft,"division":{"step":"choose","source":role.source}}));
-                let label = "Hear the recipient's choice";
-                if check(&text, label, "Recipient answered", Some(role.source)) {
-                    return Some((text, label));
-                }
-            }
+        if let Some(answer) = observation(&mut generate)
+            .filter(|(text, label)| check(text, label, "Scene conversation", None))
+        {
+            return Some(answer);
         }
-    }
-    // An alternative offered to the person who actually heard the invitation
-    // continues this exchange. Generic preference Q&A would lose its source.
-    if scene.carried_job && role.recipient_here
-        && role.recipient.as_deref() == Some(scene.speaker.as_str())
-        && draft.trim().ends_with('?')
-        && !draft.trim().trim_end_matches('?').contains(['?', '.', ';', '!', '\n'])
-    {
         let relation = ask_model(
-            format!("Which question does this resemble? {} options = offers a method or asks for a preference between options; floor = asks you for your opinion of a previous proposal; information = asks what you know or see.", json!(draft)),
-            "intent", &["options", "floor", "information"], 16, &mut generate,
+            format!("Listen to the follow-up: {}. A previous question to you was {}. Classify the FOLLOW-UP. floor = asks for your pick or preference without giving options; options = offers new alternatives; information = asks about facts, sights or another subject.", json!(draft), json!(role.answer)),
+            "intent", &["floor", "options", "information"], 16, &mut generate,
         );
-        if relation.as_deref() == Some("information") && !responding_to_offer(scene, draft) {
-            // A broad question about this place can be answered without
-            // exposing the private exchange that led to the invitation.
-            if let Some(answer) = observation(&mut generate).filter(|(text, label)| check(text, label, "Scene conversation", None)) { return Some(answer); }
-            // Scope only this prediction. A short invitation with no strong
-            // subject words otherwise matches *every* later question. Leave
-            // the witnessed request open in the campaign for a return to it.
+        let continuing = !responding_to_offer(scene, draft);
+        if relation.as_deref() == Some("information") && continuing {
             scene.division = None;
             scene.carried_job = false;
             return None;
         }
-        if relation.as_deref() == Some("options") {
-            // Lead with the new question. Repeating it as the last cue
-            // often produces an echo that sounds like a second invitation.
-            let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
-            for prompt in [
+        let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
+        let prior = role.answer.as_str();
+        let (subject, prompts) = match relation.as_deref() {
+            Some("floor") if continuing && prior.ends_with('?') => (prior, [
+                format!("{context} A friend asks {} about this choice: {}. Tell them which you prefer and why in one sentence. Name what you are choosing. No promises or past actions.", json!(draft), json!(prior)),
+                format!("You are {}. Reply to {} in one short first person sentence. State your own preference or a reason to wait. Mention the specific object or choice. No stage directions.", scene.speaker, json!(prior)),
+            ]),
+            Some("options") if scene.carried_job => (draft, [
                 format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
-                format!("{context} You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. Pick one option and say why. You can disagree. No promises, past actions or stage directions.", json!(role.answer), json!(draft)),
-            ] {
-                let Some(line) = utter(prompt, &mut generate) else { continue; };
-                if line.contains('?') || !shares_subject(&line, draft) || scene.assigns_self_as_other(&line)
-                    || !Engine::nonbinding_answer(&line, &role.answer)
-                {
-                    continue;
-                }
-                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
-                    "division":{"step":"choose","source":role.source}});
-                let text = format!("Open scene: {wire}");
-                let label = "Hear the recipient's choice";
-                if check(&text, label, "Recipient answered", Some(role.source)) {
-                    return Some((text, label));
-                }
+                format!("{context} You have been asked {}. Someone now suggests {}. Reply to this NEW suggestion as yourself in one short sentence. Pick one option and say why. You can disagree. No promises, past actions or stage directions.", json!(prior), json!(draft)),
+            ]),
+            _ => return None,
+        };
+        for prompt in prompts {
+            let Some(line) = utter(prompt, &mut generate) else { continue; };
+            if line.contains('?') || !shares_subject(&line, subject)
+                || scene.assigns_self_as_other(&line)
+                || scene.unsupported_object(subject, &line).is_some()
+                || !Engine::nonbinding_answer(&line, prior)
+            {
+                continue;
             }
-            // Never turn rejected wording for a revision into consent to the old terms.
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"step":"choose","source":role.source}});
+            let text = format!("Open scene: {wire}");
+            let label = "Hear the recipient's choice";
+            if check(&text, label, "Recipient answered", Some(role.source)) {
+                return Some((text, label));
+            }
+        }
+        // Never convert a rejected revision into consent to older terms.
+        if subject == draft {
             scene.division = None;
             scene.carried_job = false;
-            return None;
         }
+        return None;
     }
     if role.step == "choose" && role.speaker != scene.speaker && !role.answer.is_empty()
         && draft.trim().ends_with('?') && !draft.trim_end_matches('?').contains(['?', '.', ';', '!'])

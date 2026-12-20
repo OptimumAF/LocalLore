@@ -2544,18 +2544,32 @@ pub(super) fn pending_answer(
     if Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
-        let prompt = format!("I need more time. You are {}. Tell me you will wait for my signal. One short sentence in first person.", scene.speaker);
-        let line = utter(prompt, &mut generate)?;
         let label = "Pause the agreed work";
-        let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
-            "division":{"source":role.source,"step":"pause"}});
-        let text = format!("Open scene: {wire}");
-        if preview(&text, label).as_deref() == Some("Duty on hold") {
-            return Some(CreatorInterpretation::LocalModel {
-                candidate: CreatorActionCandidate { text, label: label.into() },
-                model_profile: profile.into(),
-            });
+        let prompt = format!("Your partner needs time to finish and says {}. Agree to wait. One short sentence in first person.", json!(draft));
+        for retry in [false, true] {
+            let line = if retry {
+                let schema = json!({"type":"object","properties":{"reply":{"type":"string",
+                    "pattern":r"^I['’ a-zA-Z]{1,21}wait[a-zA-Z '’]{0,42}[.!]$"}},
+                    "required":["reply"],"additionalProperties":false});
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt: prompt.clone(), schema: Some(schema), max_tokens: 94,
+                }).ok()?;
+                spoken_with_minimum(&raw, 2)
+            } else {
+                utter_with_minimum(prompt.clone(), 2, &mut generate)
+            };
+            let Some(line) = line else { continue; };
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"source":role.source,"step":"pause"}});
+            let text = format!("Open scene: {wire}");
+            if preview(&text, label).as_deref() == Some("Duty on hold") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
         }
+        return None;
     }
     if Engine::named_work_activity(role, draft) {
         // A reason may use the opposite verb ("keep the room quiet").

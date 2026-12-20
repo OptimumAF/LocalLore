@@ -703,9 +703,10 @@ impl Engine {
         let words = words.strip_prefix("please ").unwrap_or(words);
         // Let the model voice the same direct delay that raw recall
         // already records. A named veto still needs an exact task match.
-        if !words.starts_with("don't ") && !words.starts_with("do not ")
-            && !draft.contains('?')
-            && Self::asks_to_delay_duty(draft, true)
+        let first = words.split(['.', '!', ',', '\n']).next().unwrap_or("").trim();
+        if !draft.contains(['?', '"', '“', '”'])
+            && Self::asks_to_delay_duty(first, true)
+            && matches!(first, "not yet" | "hold off")
         {
             return true;
         }

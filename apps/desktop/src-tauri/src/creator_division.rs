@@ -321,7 +321,11 @@ fn offered_part(clause: &str) -> Option<&str> {
 /// verbatim. This proposes no physical effect: the engine independently
 /// checks the demonstration on the full, original input.
 pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
-    let (action, question) = draft.trim().strip_suffix('?')?.split_once(['.', '!', ';', '\n'])?;
+    let (before, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    // A preface such as an acknowledgment isn't the player's job. Keep
+    // the actual adjacent action verbatim, plus the full text on the turn.
+    if before.contains(['?', '"', '“', '”']) { return None; }
+    let action = before.rsplit(['.', '!', ';', '\n']).next()?.trim();
     let question = question.trim();
     if question.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) {
         return None;
@@ -512,9 +516,10 @@ pub(super) fn reconsidered(
 
 fn terms(
     draft: &str,
-    speaker: &str,
+    scene: &WayfindingScene,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, String, Option<String>)> {
+    let speaker = scene.speaker.as_str();
     if super::spoken_question::checks_shown_motion(draft)
         || Engine::asks_about_past_work(draft, speaker)
         || past_question(draft, speaker)
@@ -609,7 +614,14 @@ fn terms(
                 return None;
             }
             let prompt = format!(r#"In "Could you {helper}?", what response does the speaker want? Choose action for asking a person to take on a task, answer for information or an opinion."#);
-            if ask_model(prompt, "intent", &["action", "answer"], 14, generate)? != "action" {
+            // A request for an answer from a third party is still a job
+            // for the person addressed. The named recipient must be real
+            // and cannot speak or learn anything at negotiation time.
+            let intent = ask_model(prompt, "intent", &["action", "answer"], 14, generate)?;
+            let mut targets = scene.present_helpers.iter()
+                .chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+                .filter(|name| Engine::named_work_recipient(helper, name));
+            if intent != "action" && (targets.next().is_none() || targets.next().is_some()) {
                 return None;
             }
         } else {
@@ -4051,13 +4063,13 @@ fn interpret_plan(
     let sequential = sequential_roles(plan).is_some() || action_and_request(plan).is_some();
     let proposal =
         if sequential {
-            Some(terms(plan, &scene.speaker, &mut generate)?)
+            Some(terms(plan, scene, &mut generate)?)
         } else if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
             None
         } else if let Some(plan) = &scene.suggested_performer {
             Some((plan.request()?, plan.player.clone(), Some(plan.performer.clone())))
         } else {
-            terms(Engine::work_request(draft, &scene.speaker), &scene.speaker, &mut generate)
+            terms(Engine::work_request(draft, &scene.speaker), scene, &mut generate)
         };
     if let Some((helper, _, _)) = proposal.as_ref() {
         if !sequential && condition_only(plan, helper, &mut generate) {

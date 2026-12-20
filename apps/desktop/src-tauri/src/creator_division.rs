@@ -3597,9 +3597,19 @@ fn interpret_plan(
         } else if next == "accept" {
             let task = own_task?;
             if retry < 2 && (task.split_whitespace().count() == 1 || Engine::short_adverbial_task(task)) {
-                let prompt = format!("You are {speaker}. {} Your decision is to {}. Say yes in your own voice in the first person. Include that exact task at the end. Just your part, one short sentence.", scene.disposition, json!(task));
+                let prompt = format!("You are {speaker}. {} Your decision is to {}. Say yes in your own voice in the first person. Include that exact task at the end. Nothing else. Use fewer than seven words.", scene.disposition, json!(task));
                 utter_with_minimum(prompt, 2, &mut generate)
-                    .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
+                    .filter(|line| {
+                        // A second sentence may add another commitment or
+                        // give the player an order instead of accepting.
+                        let lower = line.to_lowercase();
+                        let Some(lead) = lower.trim_end_matches(['.', '!']).strip_suffix(&task.to_lowercase()) else {
+                            return false;
+                        };
+                        lead.ends_with(' ') && !lead.contains(['.', '?', '!', ';', ':', '\n'])
+                            && lead.split_whitespace().count() <= 4
+                            && lead.split_whitespace().any(|s| s == "i" || s.starts_with("i'") || s.starts_with("i’"))
+                    })
             } else {
                 confirm_own_task(speaker, &scene.disposition, task, &mut generate)
             }

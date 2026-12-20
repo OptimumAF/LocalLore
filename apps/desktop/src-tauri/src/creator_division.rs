@@ -964,10 +964,18 @@ pub(super) fn follow_through(
             return Some(answer);
         }
         let continuing = !responding_to_offer(scene, draft);
-        let implicit = continuing && role.answer.ends_with('?') && ask_model(
+        let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
+        let words = named_parties::tokens(question);
+        // An interrogative pronoun alone supplies no new options. Preserve
+        // the antecedent even if the director reads a name as a new topic.
+        let elided = matches!(words.iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+            ["which" | "what", "do" | "would", "you", "prefer" | "choose" | "pick" | "like"]);
+        let implicit = continuing && role.answer.ends_with('?')
+            && !words.iter().any(|word| word == "or")
+            && (elided || ask_model(
             format!("You just heard {}. Now someone asks {}. Classify the second question. same = asks you to give your own answer to that same choice without adding details. new = proposes new options, asks for facts, changes subject or asks about another person.", json!(role.answer), json!(draft)),
             "intent", &["same", "new"], 12, &mut generate,
-        ).as_deref() == Some("same");
+        ).as_deref() == Some("same"));
         let relation = if implicit {
             Some("floor".to_owned())
         } else if scene.carried_job {

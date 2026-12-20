@@ -34,7 +34,7 @@ pub(super) fn target<'a>(
         // With no vocative, parse the entire request against the same
         // modal and imperative grammar used after a name. Only a direct
         // request for a unique, present listener can pass below.
-        None => draft,
+        None if !draft.trim().trim_end_matches(['.', '!', '?']).contains(['.', ';', '!', '?', '\n']) => draft,
         _ => return None,
     };
     let mut request = body.trim().trim_end_matches(['.', '!', '?']);
@@ -83,6 +83,8 @@ pub(super) fn target<'a>(
                     | "privately"
                     | "private"
                     | "alone"
+                    | "confidentially" | "confidential" | "confidence"
+                    | "once" | "apart" | "separately" | "between" | "quietly"
                     | "afterward"
                     | "first"
                     | "eventually"
@@ -276,21 +278,20 @@ pub(super) fn speak(
     };
     let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});
-    for instruction in [
-        "Ask them in your own words.",
-        "Use the topic words, changing he or she to you.",
-    ] {
+    let solo = !collective && offered.is_none() && modal.is_none();
+    for attempt in 0..2 {
         // A first-person joint decision in the instructions can leak
         // into a question about one witness's sightline. Keep that
         // instruction for collective decisions only.
-        let solo = !collective && offered.is_none() && modal.is_none();
-        let prompt = if solo && instruction.starts_with("Ask") {
+        let prompt = if solo && attempt == 0 {
             format!("Ask a person {topic}. Address them as you. Write just the question, without their name.")
+        } else if solo {
+            format!("Your visitor wants to know {subject}. Ask the person directly, in the second person. Use the same subject and ask just one question.")
         } else { format!(
             "You are {}. You offered to speak first on a visit. Ask the person beside you one short, natural question. The player wants you to find out {}. {} Keep the same words including we should or should we for a joint decision. Otherwise address the listener as you. No names, answers or stage directions.",
             scene.speaker,
             json!(subject),
-            instruction
+            if attempt == 0 { "Ask them in your own words." } else { "Use the topic words, changing he or she to you." }
         ) };
         let raw = generate(Generation {
             role: Role::Narrator,

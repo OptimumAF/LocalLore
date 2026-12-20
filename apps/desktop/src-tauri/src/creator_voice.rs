@@ -1921,6 +1921,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
+            if speech_only && !recruit && scene.inquiry.is_none() && scene.position_question.is_none()
+                && scene.report_reply.is_none() && scene.surface_contact.is_none()
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
+            {
+                if let Some(answer) = personal_voice::discuss_roles(
+                    &scene, &draft, &profile, |r| attempt.generate(r),
+                    |text, label| host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, text,
+                        Some(locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        }),
+                    ).map(|e| e.title),
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // Give fiction a speech-only preview, but let the companion
             // answer an actual invitation even during a rehearsal.
             if !recruit && scene.suggested_performer.is_none() && scene.inquiry.is_none() && scene.position_question.is_none()

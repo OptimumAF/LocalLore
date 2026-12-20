@@ -1077,7 +1077,16 @@ pub(super) fn interpret(
                 "You are {who}. {} You said {} in response to {}. Now the visitor asks {}. Answer this NEW question directly as yourself. Use a concrete detail. What can you do or why can't you?",
                 scene.own_persona, json!(words), json!(initial), json!(draft),
             );
-            let directions = if direct_meaning || draft.contains(['!', ';'])
+            let handoff = has(&["need", "help"]) && has(&["me", "my"])
+                && !draft.trim().trim_end_matches('?').contains(['.', '!', ';'])
+                && scene.division.is_none();
+            let suggestion = format!(
+                "Your part: {}. Your partner asks {}. Give them one specific small movement to help you. Refer to a concrete detail of your part. Keep it short. Your situation: {}",
+                json!(words), json!(draft), scene.own_persona,
+            );
+            let directions = if handoff {
+                [suggestion, specific]
+            } else if direct_meaning || draft.contains(['!', ';'])
                 || !has(&["tell", "say", "share"]) || has(&["could", "would", "will", "can"])
             {
                 [specific, retry]
@@ -1216,6 +1225,76 @@ pub(super) fn scheduled_arrival_answer(
         &mut generate,
     )?;
     accepted_words(draft, selected.clone(), None, profile, checked)
+}
+
+/// After a shared preference, the visitor can offer their own part
+/// and check whether the speaker's part would be possible. Keep the
+/// two roles separate and don't narrate the proposed work as completed.
+pub(super) fn discuss_roles(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, who, earlier) = scene.personal_words.as_ref()?;
+    if who != &scene.speaker || scene.division.is_some() || earlier.ends_with('?') {
+        return None;
+    }
+    let (setup, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    if setup.contains(['?', '.', '!', '"', '“', '”'])
+        || !named_parties::tokens(setup).windows(2).any(|pair|
+            pair[0] == "i" && matches!(pair[1].as_str(), "will" | "ll" | "could" | "can"))
+        || !matches!(named_parties::tokens(question).iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+            ["can" | "could", "you", _, ..])
+    {
+        return None;
+    }
+    let details = named_parties::tokens(question);
+    let role = named_parties::tokens(setup);
+    let context = format!("{earlier} {draft}");
+    let request = format!("{}?", question.trim());
+    for prompt in [
+        format!("Your earlier preference: {}. A partner will do this part: {}. They ask about YOUR part: {}. What could you do? Answer in one short sentence with a concrete possibility, not a completed action.", json!(earlier), json!(setup), json!(request)),
+        format!("Someone asks: {}. In one sentence say how you could help with their new plan. Your previous idea was {}. Build on it. No one has acted yet.", json!(request), json!(earlier)),
+        format!("Earlier: {}. Your friend asks: {} In a few words say how you might help. Begin with I could.", json!(earlier), request),
+        format!("You're still planning. Your friend wants to know: {} Answer in one sentence. What would you try? {}", request, scene.own_persona),
+    ] {
+        let Some(line) = free_voice::spoken_reply(who, draft, prompt, &mut generate) else {
+            continue;
+        };
+        let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
+        let tokens = named_parties::tokens(line);
+
+        // Do not let the answer appropriate the player's proposed role.
+        if role.windows(2).any(|pair| pair[0] != "i" && pair[1].len() >= 3 &&
+            !details.contains(&pair[1]) && tokens.windows(2).any(|p| p == pair)) {
+            continue;
+        }
+        // A speaker cannot infer they moved to the player's position.
+        if role.iter().any(|w| w.len() >= 4 && !details.contains(w)
+            && !matches!(w.as_str(), "will" | "then" | "could" | "instead")
+            && !named_parties::tokens(earlier).contains(w)
+            && tokens.contains(w) && !tokens.iter().any(|w| w == "you"))
+        {
+            continue;
+        }
+        // Only the speaker can describe their own ability. Do not
+        // accept a direction to the player or a report of completion.
+        if !tokens.windows(2).any(|w| w[0] == "i" &&
+            matches!(w[1].as_str(), "could" | "would" | "might" | "can" | "need" | "d"))
+            || !details.iter().any(|w| w.len() >= 4 && w != "could" && tokens.contains(w))
+            || scene.assigns_self_as_other(line)
+            || spoken_question::echoes_player(draft, line)
+            || scene.unsupported_object(&context, line).is_some()
+            || witness_voice::same_statement(earlier, line)
+            || line.ends_with('?')
+        {
+            continue;
+        }
+        return accepted_words(draft, line.to_owned(), Some(*source), profile, checked);
+    }
+    None
 }
 
 fn accepted_words(

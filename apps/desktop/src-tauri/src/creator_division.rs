@@ -1064,14 +1064,14 @@ pub(super) fn recent_question(
     if let Some((source, name, question)) = &scene.addressed_question {
         let named = name.split_whitespace().next().is_some_and(|first| target.eq_ignore_ascii_case(first));
         if (named || indirect) && question == prior {
-            let quote = format!("I asked, “{question}”");
-            let choice = ask_model(
-                format!("As {} you just asked {name} {}. Does this direct quotation answer {}? Choose the quotation for a request about that question. Choose other if the person or the topic has changed.", scene.speaker, json!(question), json!(draft)),
-                "reply", &[&quote, "other"], 124, &mut generate,
+            let intent = ask_model(
+                format!("You just asked {name} {}. The player says {}. Are they asking whether or what you already asked that person (quote), or requesting a new action or a different topic (other)?", json!(question), json!(draft)),
+                "intent", &["quote", "other"], 12, &mut generate,
             )?;
-            if choice == quote {
+            if intent == "quote" {
                 let wire = json!({"act":"respond","original":draft,"basis":draft,
-                    "line":choice,"division":{"step":"recall","source":source}});
+                    "line":format!("I asked, “{question}”"),
+                    "division":{"step":"recall","source":source}});
                 return Some((format!("Open scene: {wire}"), Some(*source)));
             }
         }

@@ -1,0 +1,323 @@
+//! A holder can change how they keep an entrusted object without giving it
+//! away. Only the original holder and witnesses can act on that handoff.
+use super::*;
+
+const PLACED: &str = "Item positioned";
+const DECLINED: &str = "Placement declined";
+const ACCOUNT: &str = "Position recalled";
+
+#[derive(Clone, Debug)]
+pub struct Keeping {
+    pub item: String,
+    pub anchor: String,
+    pub position: String,
+    pub limit: Option<String>,
+    pub recall: Option<String>,
+    pub basis: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestBody {
+    act: Act,
+    original: String,
+    keeping: String,
+    basis: u64,
+    line: String,
+}
+
+fn tokens(s: &str) -> Vec<String> {
+    words(s).collect()
+}
+
+fn any(t: &[String], alternatives: &[&str]) -> bool {
+    t.iter().any(|word| alternatives.contains(&word.as_str()))
+}
+
+impl Engine {
+    pub fn keeping_request(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<Keeping> {
+        let state = self.state.creator.as_ref()?;
+        let actor = self.state.actors.get(speaker)?;
+        let here = &actor.location;
+        if !actor.alive
+            || !audience.contains(speaker)
+            || &self.state.actors.get(&self.seed.player)?.location != here
+            || state.custody.is_empty()
+        {
+            return None;
+        }
+        let input = tokens(draft);
+        let mut held =
+            state.custody.iter().filter(|item| {
+                item.holder_id == speaker && item.quantity > 0 &&
+            self.records.iter().rev().filter_map(CanonicalRecord::receipt)
+                .flat_map(|r| r.events()).find(|e| e.sequence() == item.source)
+                .is_some_and(|e| audience.is_subset(e.witnesses()) &&
+                    matches!(e.outcome(), Effect::CreatorDialogue(d) if d.gameplay.iter()
+                        .any(|g| g.kind == CreatorGameplayKind::Entrusted)))
+            });
+        let first = held.next()?;
+        let item = if let Some(second) = held.next() {
+            let mut named = [first, second]
+                .into_iter()
+                .chain(held)
+                .filter(|item| input.iter().any(|w| noun_key(w) == item.subject));
+            let selected = named.next()?;
+            if named.next().is_some() {
+                return None;
+            }
+            selected
+        } else {
+            first
+        };
+        let item_name = item.display_name.clone();
+        let explicit = input.iter().any(|w| noun_key(w) == item.subject);
+        let pronoun = any(&input, &["it", "them"]);
+        let original = draft.trim();
+        let inquiry = any(&input, &["where", "what"])
+            && (explicit || pronoun)
+            && any(&input, &["where", "put", "placed", "kept", "do", "done"]);
+        if inquiry && !any(&input, &["if", "could", "would", "should", "might", "can"]) {
+            // A private revision cannot turn into public knowledge. Neither
+            // should it expose a previous position as the current one.
+            for event in self
+                .records
+                .iter()
+                .rev()
+                .filter_map(CanonicalRecord::receipt)
+                .flat_map(|r| r.events().iter().rev())
+            {
+                if event.sequence() <= item.source {
+                    break;
+                }
+                let Effect::CreatorDialogue(d) = event.outcome() else {
+                    continue;
+                };
+                let Some(result) = d
+                    .gameplay
+                    .iter()
+                    .find(|g| g.title == PLACED && g.agreement == Some(item.source))
+                else {
+                    continue;
+                };
+                if !audience.is_subset(event.witnesses()) {
+                    return None;
+                }
+                let position = result
+                    .detail
+                    .strip_prefix(&format!("{} held the {} ", actor.name, item_name))?
+                    .trim_end_matches('.');
+                return Some(Keeping {
+                    item: item_name,
+                    anchor: tokens(position).pop()?,
+                    position: position.into(),
+                    recall: Some(result.detail.clone()),
+                    limit: None,
+                    basis: event.sequence(),
+                });
+            }
+            return None;
+        }
+        if original.starts_with(['"', '“', '\''])
+            || input.is_empty()
+            || any(
+                &input,
+                &["if", "unless", "pretend", "imagine", "hypothetically"],
+            )
+            || matches!(
+                input[0].as_str(),
+                "i" | "we" | "he" | "she" | "they" | "why" | "who" | "where" | "what"
+            )
+            || original.ends_with('?') && !any(&input, &["you"])
+        {
+            return None;
+        }
+        let origin = self.seed.initial_world.as_ref()?;
+        let slot = here.rsplit('-').next()?.parse::<usize>().ok()?;
+        let place = origin.accepted.locations.get(slot)?;
+        let room = self
+            .creator_opening(origin)
+            .filter(|_| slot == usize::from(origin.accepted.player_location))
+            .map_or(place.description.as_str(), |alt| alt.opening.as_str());
+        let scene = tokens(room);
+        let at = input.iter().position(|s| {
+            matches!(
+                s.as_str(),
+                "inside"
+                    | "in"
+                    | "into"
+                    | "under"
+                    | "beneath"
+                    | "underneath"
+                    | "behind"
+                    | "against"
+                    | "beside"
+                    | "on"
+                    | "atop"
+                    | "above"
+                    | "alongside"
+            )
+        })?;
+        let lead = &input[..at];
+        if any(
+            lead,
+            &["not", "never", "don", "avoid", "until", "no", "later"],
+        ) || !(lead.is_empty()
+            || lead
+                .iter()
+                .any(|w| noun_key(w) == item.subject || w == "it" || w == "them"))
+        {
+            return None;
+        }
+        let distance = input[at + 1..]
+            .iter()
+            .take(6)
+            .take_while(|w| {
+                !matches!(
+                    w.as_str(),
+                    "but"
+                        | "and"
+                        | "then"
+                        | "so"
+                        | "leave"
+                        | "keep"
+                        | "with"
+                        | "please"
+                        | "instead"
+                        | "without"
+                )
+            })
+            .count();
+        if distance == 0 {
+            return None;
+        }
+        let anchor = input[at + distance].clone();
+        if anchor.len() < 3
+            || !scene.contains(&anchor)
+            || noun_key(&anchor) == item.subject
+            || origin.creator_rules.as_ref().is_some_and(|rules| {
+                rules.practical_objects.iter().any(|obj| {
+                    tokens(&obj.name).contains(&anchor) || tokens(&obj.name).contains(&item.subject)
+                })
+            })
+        {
+            return None;
+        }
+        let position = input[at..=at + distance].join(" ");
+        let facts = self
+            .observed_facts(speaker, &self.scope, self.revision())
+            .ok()?;
+        let prefix = format!("Character {}: ", actor.name);
+        let character = facts
+            .values()
+            .find_map(|fact| fact.proposition.strip_prefix(&prefix))
+            .unwrap_or("");
+        let interior = matches!(input[at].as_str(), "inside" | "in" | "into")
+            || any(&input, &["open", "unlock", "unseal"]);
+        let limit = interior
+            .then(|| {
+                [room, character]
+                    .into_iter()
+                    .flat_map(|s| s.split(['.', '!', '?', ';', '\n']))
+                    .find_map(|s| {
+                        let clause = tokens(s);
+                        (clause.contains(&anchor)
+                            && any(
+                                &clause,
+                                &["sealed", "locked", "closed", "shut", "inaccessible"],
+                            ))
+                        .then(|| s.trim().to_owned())
+                    })
+            })
+            .flatten();
+        Some(Keeping {
+            item: item_name,
+            anchor,
+            position,
+            limit,
+            recall: None,
+            basis: item.source,
+        })
+    }
+}
+
+pub(super) fn accept(
+    engine: &Engine,
+    state: &mut CreatorState,
+    speaker: &str,
+    audience: &BTreeSet<String>,
+    wire: &str,
+    source: u64,
+    recipe: CreatorRecipe,
+) -> Result<GameplayTurn, Error> {
+    let req: RequestBody = serde_json::from_str(wire.strip_prefix(PREFIX).ok_or(Error::Rule)?)
+        .map_err(|_| Error::Rule)?;
+    let plan = engine
+        .keeping_request(speaker, audience, &req.original)
+        .ok_or(Error::Rule)?;
+    let line = req.line.trim();
+    let spoken = tokens(line);
+    if req.act != Act::Respond
+        || req.basis != plan.basis
+        || line.is_empty()
+        || line.len() > 360
+        || line.chars().any(char::is_control)
+        || !spoken.contains(&plan.anchor)
+    {
+        return Err(Error::Rule);
+    }
+    let name = &engine.state.actors[speaker].name;
+    let (kind, title, detail) = match req.keeping.as_str() {
+        "recall" if plan.recall.is_some() && line.to_lowercase().contains(&plan.position) => {
+            (CreatorGameplayKind::Lead, ACCOUNT, plan.recall.unwrap())
+        }
+        "place"
+            if plan.limit.is_none()
+                && plan.recall.is_none()
+                && line.to_lowercase().contains(&plan.position)
+                && !line.ends_with('?')
+                && !any(
+                    &spoken,
+                    &[
+                        "will", "would", "could", "if", "not", "never", "can", "cannot", "should",
+                        "maybe", "might", "ll",
+                    ],
+                ) =>
+        {
+            (
+                CreatorGameplayKind::Performed,
+                PLACED,
+                format!("{name} held the {} {}.", plan.item, plan.position),
+            )
+        }
+        "decline" if plan.recall.is_none() && !line.ends_with('?') => (
+            CreatorGameplayKind::Declined,
+            DECLINED,
+            format!("{name} kept the {} in hand. {line}", plan.item),
+        ),
+        _ => return Err(Error::Rule),
+    };
+    let mut turn = GameplayTurn::recall(&req.original, recipe);
+    turn.social_reply = true;
+    turn.record(kind, title, &detail, source, Some(plan.basis));
+    turn.reply = Some(line.into());
+    if state.open_scenes.len() >= 32 {
+        state.open_scenes.remove(0);
+    }
+    state.open_scenes.push(SceneBeat {
+        source,
+        act: Act::Respond,
+        speaker: speaker.into(),
+        audience: audience.clone(),
+        location: engine.state.actors[speaker].location.clone(),
+        line: line.into(),
+        detail: None,
+        purpose: None,
+    });
+    Ok(turn)
+}

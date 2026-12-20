@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "creator_audience_play.rs"]
 mod participation;
+#[path = "creator_keeping.rs"]
+pub(in crate::engine) mod keeping;
 #[path = "creator_expressive_cue.rs"]
 pub(in crate::engine) mod expression;
 
@@ -54,6 +56,7 @@ struct PersonalWords {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Proposed {
+    keeping: Option<String>,
     act: Act,
     expressive_cue: Option<String>,
     #[serde(default, rename = "rehearsal")]
@@ -1231,6 +1234,9 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
+    if p.keeping.is_some() {
+        return keeping::accept(engine, state, speaker, audience, text, source, recipe);
+    }
     if p.expressive_cue.is_some() || p.duet {
         return expression::accept(engine, state, speaker, audience, text, source, recipe);
     }

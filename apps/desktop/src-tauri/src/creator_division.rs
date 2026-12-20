@@ -6,6 +6,43 @@ mod inspection_voice;
 mod return_place_voice;
 use locallore::{engine::Engine, host::creator_voice::WayfindingScene};
 
+// A holder may refuse an arrangement even when the room allows it. The
+// engine rechecks the offer, audience, setting and any physical constraints.
+pub(super) fn keeping(
+    scene: &WayfindingScene, draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str, u64)> {
+    let plan = scene.keeping.as_ref()?;
+    let actor = format!("You are {}. {} You hold the {}. The visitor says: {}",
+        scene.speaker, scene.disposition, plan.item, json!(draft));
+    let (mode, title, aim) = if let Some(record) = &plan.recall {
+        ("recall", "Position recalled", format!("Answer from your own memory: {record} Use the exact position {}.", json!(plan.position)))
+    } else if let Some(limit) = &plan.limit {
+        ("decline", "Placement declined", format!("Explain why this isn't possible: {limit}. No action has happened. Say what must stay as it is."))
+    } else {
+        match ask_model(format!("{actor} Decide whether you want to hold the {} {} now. Choose place to do this, decline if you object, or talk if they aren't requesting placement.", plan.item,plan.position),
+            "choice", &["place","decline","talk"], 24, generate)?.as_str() {
+            "place" => ("place","Item positioned",format!("You have just positioned the {}. Report where you now hold it. Include the exact words {}. This is done, not a promise.",plan.item,json!(plan.position))),
+            "decline" => ("decline","Placement declined",format!("You prefer to keep hold of the {}. Give a reason for declining this arrangement involving the {}.",plan.item,plan.anchor)),
+            _ => return None,
+        }
+    };
+    for retry in 0..2 {
+        let prompt = if retry == 0 {
+            format!("{actor} {aim} Speak as yourself. One short, concrete sentence, no stage directions or other actions. Return JSON with reply.")
+        } else {
+            format!("Reply in first person as {} about the {} and the {}. {aim} One sentence, in JSON as reply.",scene.speaker,plan.item,plan.anchor)
+        };
+        let Some(line) = utter_with_minimum(prompt, 3, generate) else {continue};
+        let lower = line.to_lowercase();
+        if !lower.contains(&plan.anchor) || line.ends_with('?') ||
+            mode != "decline" && !lower.contains(&plan.position) {continue;}
+        let wire = json!({"act":"respond","original":draft,"keeping":mode,"basis":plan.basis,"line":line});
+        return Some((format!("Open scene: {wire}"),title,plan.basis));
+    }
+    None
+}
+
 fn spoken_with_minimum(raw: &str, words: usize) -> Option<String> {
     let parsed: Value = serde_json::from_str(raw).ok()?;
     let line = parsed["reply"]

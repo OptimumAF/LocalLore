@@ -17,6 +17,8 @@ pub struct CreatorDialoguePreview {
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct WayfindingScene {
     #[serde(skip)]
+    pub keeping: Option<crate::engine::Keeping>,
+    #[serde(skip)]
     pub(super) known_terms: BTreeSet<String>,
     pub speaker: String,
     pub disposition: String,
@@ -915,6 +917,7 @@ impl Host {
             }
         }
         Ok(WayfindingScene {
+            keeping: engine.keeping_request(speaker, &audience, draft),
             received_motion_source: engine.received_motion_source(speaker, &audience, draft),
             audience_options: engine.audience_options(speaker, &audience, draft),
             expressive_cue: engine.expressive_cue(speaker, &audience, draft),

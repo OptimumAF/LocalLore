@@ -1034,6 +1034,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if let Some(text) = division::listen_to_motion(&scene, &draft, &mut |r| attempt.generate(r)) {
+                let label = "Listen to the agreed movement";
+                let reading = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                if current() && host.creator_checked_dialogue_effect(
+                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                ).as_deref() == Some("Role carried out") {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                    };
+                }
+            }
             if let Some(split) = division::separate_cue(&scene, &draft) {
                 return if current() { split } else { fallback(Fallback::Stale) };
             }
@@ -1083,7 +1096,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         || locallore::engine::Engine::explicit_work_cue(&draft, &role.helper_task, true)));
             // Give the listener the opportunity to accept, counter or decline
             // before a gesture-only reaction consumes the entire message.
-            let requests_help = division::action_and_request(&draft).is_some()
+            let requests_help = (division::action_and_request(&draft).is_some()
+                || locallore::engine::Engine::short_work_roles(&draft).is_some())
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial)
                 && scene.division.as_ref().is_none_or(|r| r.relay_intent.is_none());
             // A keeper can still refuse the named prop, but the player
@@ -1113,6 +1127,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if requests_help || revised_job || duty_cue || division::refers_to_offer(&scene, &draft)
+                || (division::asks_helper(&scene, &draft)
+                    && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply))
                 || scene.suggested_performer.is_some() || revision_offer.is_some()
                 || division::responding_to_offer(&scene, &draft)
             {

@@ -657,13 +657,17 @@ fn relative_pose(sentence: &str) -> Option<String> {
 // reference. Seeing a tap says nothing about ownership, contact, sound,
 // or who might have heard it. This path requires an explicit model
 // proposal. Never infer a new observation when replaying old speech.
-fn personal_beat(tokens: &[String]) -> Option<String> {
+fn personal_beat(tokens: &[String], allow_count: bool) -> Option<String> {
     let [subject, verb, target @ ..] = tokens else { return None };
     if subject != "i" { return None; }
     if !matches!(verb.as_str(), "tap" | "knock") { return None; }
     let target = match target {
         [prep, rest @ ..] if matches!(prep.as_str(), "against" | "on") => rest,
         _ => target,
+    };
+    let (target, count) = match target {
+        [rest @ .., count] if allow_count && matches!(count.as_str(), "once" | "twice") => (rest, Some(count)),
+        _ => (target, None),
     };
     let noun = match target {
         [my, noun] if my == "my" => noun,
@@ -674,7 +678,10 @@ fn personal_beat(tokens: &[String]) -> Option<String> {
     if !noun.chars().all(char::is_alphabetic) || personal_surface(noun) {
         return None;
     }
-    Some(format!("you {verb}"))
+    Some(match count {
+        Some(count) => format!("you {verb} {count}"),
+        None => format!("you {verb}"),
+    })
 }
 
 fn surface_part(word: &str) -> bool {
@@ -683,7 +690,7 @@ fn surface_part(word: &str) -> bool {
 
 fn bounded_motion(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
-    if let Some(motion) = personal_beat(&tokens) { return Some(motion); }
+    if let Some(motion) = personal_beat(&tokens, false) { return Some(motion); }
     let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
     if let Some(past) = contact_verb(verb) {
         let at = rest.iter().position(|s| matches!(s.as_str(), "once" | "twice"))?;
@@ -1523,7 +1530,13 @@ impl Engine {
     }
 
     pub fn proposed_bounded_motion(text: &str) -> Option<String> {
+        Self::bounded_motion_for(text, true)
+    }
+
+    pub(in crate::engine) fn bounded_motion_for(text: &str, allow_count: bool) -> Option<String> {
         physical_clauses(text, bounded_motion).or_else(|| physical_clauses(text, relative_pose))
+            // Preserve the original source if an older turn had another pose.
+            .or_else(|| allow_count.then(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?, true))).flatten())
     }
 
     pub fn proposed_body_gesture(text: &str) -> Option<String> {
@@ -1924,38 +1937,7 @@ pub(super) fn located_question(
                     .and_then(|w| subject.strip_prefix(std::slice::from_ref(w)))
             })
             .unwrap_or(&subject);
-        let plain = q
-            .iter()
-            .filter(|w| {
-                !matches!(
-                    w.as_str(),
-                    "personally"
-                        | "actually"
-                        | "really"
-                        | "exactly"
-                        | "firsthand"
-                        | "yourself"
-                        | "back"
-                        | "just"
-                        | "there"
-                )
-            })
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let broad = matches!(
-            plain.as_str(),
-            "what did you see me do"
-                | "what did you see"
-                | "what did you observe"
-                | "what did you observe me do"
-                | "what did you notice"
-                | "what did i do"
-                | "what did you see me doing"
-                | "do you remember what i did"
-                | "tell me what you saw me do"
-                | "what do you remember seeing me do"
-        );
+        let broad = broad_motion_question(q);
         return Some(LocatedQuestion {
             place: place.clone(),
             broad,
@@ -1963,6 +1945,41 @@ pub(super) fn located_question(
         });
     }
     None
+}
+
+fn broad_motion_question(q: &[String]) -> bool {
+    let plain = q
+        .iter()
+        .filter(|w| {
+            !matches!(
+                w.as_str(),
+                "personally"
+                    | "actually"
+                    | "really"
+                    | "exactly"
+                    | "firsthand"
+                    | "yourself"
+                    | "back"
+                    | "just"
+                    | "there"
+            )
+        })
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        plain.as_str(),
+        "what did you see me do"
+            | "what did you see"
+            | "what did you observe"
+            | "what did you observe me do"
+            | "what did you notice"
+            | "what did i do"
+            | "what did you see me doing"
+            | "do you remember what i did"
+            | "tell me what you saw me do"
+            | "what do you remember seeing me do"
+    )
 }
 
 /// Only a bare retrospective reference can stand in for a witnessed act.
@@ -2040,6 +2057,13 @@ pub(super) fn find(
         },
         |q| q.broad,
     );
+    // The same first-person question can be asked without naming a place.
+    // Require a whole question about the player's own action, never an
+    // object, another person's gesture, or an unqualified "what did you see?".
+    let generic = generic || recipe.qualified_motion_recall() && located.is_none() && query.split_once('?').is_some_and(|(q, _)| {
+        let tokens = words(q).collect::<Vec<_>>();
+        tokens.iter().any(|w| w == "me" || w == "i") && broad_motion_question(&tokens)
+    });
     let generic = generic || (recipe.indirect_motion_recall() && asks_what_was_shown(query));
     let identified = terms
         .iter()

@@ -743,12 +743,12 @@ pub(super) fn personal_options(
     if !words.iter().any(|w| w == "or")
         || !words.iter().any(|w| matches!(w.as_str(), "you" | "your"))
         || !words.first().is_some_and(|w| matches!(w.as_str(), "which" | "what" | "where" | "how"))
-        || words.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "i" | "we"))
+        || words.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "i" | "we" | "can" | "saw" | "know" | "heard"))
     {
         return None;
     }
     let intent = division::ask_model(
-        format!("Read the whole question {}. Is this a matter of personal taste, comfort or style (preference), of what can be proven (fact), or a request to perform an action (task)?", json!(question)),
+        format!("What does the visitor want from the person addressed? {} preference = their own personal taste or choice between options. fact = knowledge, observation, ability, evidence or someone else's choice. task = a request for help or action.", json!(question)),
         "intent", &["preference", "fact", "task"], 16, &mut generate,
     )?;
     if intent != "preference" {
@@ -763,6 +763,7 @@ pub(super) fn personal_options(
     let anchors = named_parties::tokens(topics);
     let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
     for prompt in [
+        format!("Please answer in the first person in about ten words. Choose your favourite and mention it by name. Visitor: {}. {context}", json!(draft)),
         format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
         format!("{context} Answer {} in your own voice. Mention one option by name. You may have doubts. Only a preference, no promises or completed actions.", json!(question)),
     ] {

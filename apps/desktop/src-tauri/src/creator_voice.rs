@@ -1411,22 +1411,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         }
                     }
                 }
-                if scene.position_question.is_none() && scene.inquiry.is_none() &&
-                    scene.surface_comparison.is_none()
-                {
-                    if let Some(answer) = choice_question::personal_options(
-                        &scene, &draft, &profile, |r| attempt.generate(r), |text, label| {
-                            host.creator_checked_dialogue_effect(
-                                &session, &scope, revision, &speaker, &listeners, text,
-                                Some(locallore::contracts::DialogueInterpretation {
-                                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
-                                }),
-                            )
-                        },
-                    ) {
-                        return if current() { answer } else { fallback(Fallback::Stale) };
-                    }
-                }
                 if let Some((line,source)) = choice_question::earlier_preference(&scene, &draft, |r| attempt.generate(r)) {
                     let (label, expected) = if source.is_some() { ("Recall a preference", "Answered a witnessed choice") } else { ("Give them the choice", "In their own words") };
                     let wire = json!({"act":"respond","original":draft,"line":line,"personal_words":{"answering":source}});
@@ -2000,6 +1984,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() {
                         answer.unwrap_or(CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None })
                     } else { fallback(Fallback::Stale) };
+                }
+                if inspection.is_none() {
+                    if let Some(answer) = choice_question::personal_options(
+                        &scene, &draft, &profile, |r| attempt.generate(r), &checked,
+                    ) {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
                 }
                 if let Some(answer) = scoped_question::decision_answer(
                     &scene, &draft, inspection, &profile, |request| attempt.generate(request), checked,

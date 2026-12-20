@@ -400,7 +400,8 @@ fn sequential_roles(draft: &str) -> Option<(&str, &str)> {
 pub(super) fn refers_to_offer(scene: &WayfindingScene, draft: &str) -> bool {
     scene.division.as_ref().is_some_and(|r| r.step == "accept"
         && r.helper == scene.speaker && r.recipient_here
-        && r.recipient.as_deref().is_some_and(|who| scene.gives_visit_floor || Engine::refers_to_delivery(draft, who)))
+        && r.recipient.as_deref().is_some_and(|who| scene.gives_visit_floor || Engine::refers_to_delivery(draft, who)
+            || Engine::directed_delivery(draft, who) == Some(true)))
 }
 
 pub(super) fn revises_offered_role(scene: &WayfindingScene, draft: &str) -> bool {
@@ -4698,7 +4699,10 @@ fn interpret_plan(
         }
         if !plain {
             data["step"] = json!(stage);
-            if stage == "carry" { data["checked_floor"] = json!(true); }
+            if stage == "carry" {
+                data["checked_floor"] = json!(true);
+                data["checked_addressee"] = json!(true);
+            }
             if stage == "accept" {
                 data["honor_visit_terms"] = json!(true);
             }

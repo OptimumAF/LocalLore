@@ -1540,6 +1540,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 opening_question::method_followup(&scene, &draft, |r| attempt.generate(r))
                     .or_else(|| open_scene::improv::discuss_terms(&scene, &draft, |r| attempt.generate(r)))
             });
+            let discussion = discussion.or_else(|| {
+                if !speech_only || recruit || scene.position_question.is_some() || scene.inquiry.is_some()
+                    || scene.surface_contact.is_some() || scene.report_reply.is_some()
+                    || original.as_ref().is_some_and(|p| p.practical || p.witnessed_reply
+                        || p.earns_ending || p.runs_trial || p.last_effect.is_some())
+                {
+                    return None;
+                }
+                spoken_question::perspective(&scene, &draft, |r| attempt.generate(r))
+            });
             if let Some((text,label)) = discussion {
                 let interpretation = locallore::contracts::DialogueInterpretation {
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),

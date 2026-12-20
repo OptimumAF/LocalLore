@@ -14,6 +14,110 @@ fn request(role: Role, prompt: String, properties: Value, fields: &[&str]) -> Ge
     }
 }
 
+/// Asking about a subject doesn't establish that a prop exists. Keep the
+/// regular physical checks for the rest of the answer and for any topic
+/// with a predicate, location or further instruction attached.
+fn physical_claims(line: &str) -> &str {
+    let Some((before, topic)) = line.rsplit_once(" about ") else { return line };
+    let mut words = topic.trim_end_matches(['.', '!']).split_whitespace();
+    let mut next = words.next();
+    while next == Some("the") {
+        if !words.next().is_some_and(|n| n.chars().all(char::is_alphabetic)) {
+            return line;
+        }
+        match words.next() {
+            None => return before,
+            Some("of" | "and" | "or") => next = words.next(),
+            _ => break,
+        }
+    }
+    line
+}
+
+/// A question about the stakes or a possible next step asks this speaker
+/// for judgment. A relative clause can name a choice without asking the
+/// speaker to repeat an old line about who or which one it was.
+pub(super) fn perspective(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let normalized = question.to_lowercase();
+    let words: Vec<_> = normalized.split_whitespace().collect();
+    let main = match words.as_slice() {
+        ["then" | "so" | "and" | "but", rest @ ..] => rest,
+        _ => words.as_slice(),
+    };
+    let advice = match main {
+        ["why", "does" | "do" | "is" | "are" | "should", ..] => false,
+        ["what" | "how" | "which", "would" | "might", "you", ..] => true,
+        _ => return None,
+    };
+    let place = scene.current_place.as_ref().unwrap_or(&scene.here);
+    // Keep the visible setup apart from quoted opening dialogue and
+    // private background. Short references can borrow the previous subject.
+    let setting = place.split(['“', '"']).next()?.trim();
+    let linked = main.len() != words.len()
+        || words.iter().any(|w| matches!(*w, "it" | "this" | "that" | "them" | "her" | "him"));
+    let earlier = scene.recent.iter().rev()
+        .find(|s| linked && s.starts_with("player: "))
+        .map_or("", String::as_str);
+    let name = scene.speaker.split_whitespace().next()?;
+    let prompt_question = if advice {
+        "Which thing here would you show or use to help them?"
+    } else {
+        "Why does their choice matter for your goal?"
+    };
+    for attempt in 0..2 {
+        let prompt = if let Some(aim) = scene.speaker_aim.as_ref().filter(|_| attempt == 0) {
+            // A reason can concern an open choice or simply why a fact
+            // matters. Avoid presupposing a decision in the latter case.
+            let task = if advice && main.len() != words.len() {
+                format!("{prompt_question} Suggest one thing you would do and why. No promises.")
+            } else if advice {
+                "Offer to help with one specific thing they asked about. Make a suggestion, no promises.".into()
+            } else if words.iter().any(|w| matches!(*w, "which" | "whether" | "who")) {
+                format!("{prompt_question} Explain what could happen, using a detail from this scene.")
+            } else {
+                "Give a concrete reason in your own words. Explain why it matters to someone here.".into()
+            };
+            format!("You are talking to a visitor. Goal: {aim}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{task} Give a direct spoken answer. One short sentence in the first person.")
+        } else {
+            let task = if advice {
+                "Answer the new question, giving your own practical suggestion. Say how it helps."
+            } else {
+                "From your perspective, explain what could go wrong here and why."
+            };
+            let persona = &scene.own_persona;
+            format!("You are {name}. {persona}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{task} Use one sentence of dialogue, first person. No names, no narration.")
+        };
+        let raw = generate(request(
+            Role::Narrator,
+            prompt,
+            json!({"text":{"type":"string","maxLength":200}}),
+            &["text"],
+        )).ok()?;
+        let Some(answer) = spoken_reply(&raw, draft, &scene.speaker) else { continue };
+        // A model can preface an otherwise complete answer with the
+        // directing question. Never place the instruction in the story.
+        let line = answer.strip_prefix(prompt_question).unwrap_or(&answer).trim();
+        if line.len() < 8 || line.contains('?') || names_another_place(scene, draft, line)
+            || echoes_player(draft, line) || narrates_own_mind(line, &scene.speaker)
+            || !displayable_speech(line, &scene.disposition)
+            || scene.unsupported_object(draft, physical_claims(line)).is_some()
+            || scene.shared_previous_reply.as_ref().is_some_and(|prior| echoes_player(prior, line))
+            || scene.recent.iter().any(|s| s.ends_with(line))
+            || place.contains(line)
+        {
+            continue;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), "Ask for their perspective"));
+    }
+    None
+}
+
 /// Answer a factual identity question from this resident's own visible speech.
 pub(super) fn own_statement(
     scene: &WayfindingScene,
@@ -31,7 +135,10 @@ pub(super) fn own_statement(
     {
         return None;
     }
-    let question = draft.to_lowercase();
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if question.starts_with("why ") {
+        return None;
+    }
     let words: Vec<_> = question.split(|c: char| !c.is_alphanumeric()).collect();
     if !words
         .iter()

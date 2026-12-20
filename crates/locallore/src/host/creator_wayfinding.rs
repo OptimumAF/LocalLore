@@ -22,6 +22,10 @@ pub struct WayfindingScene {
     pub(super) known_terms: BTreeSet<String>,
     pub speaker: String,
     pub disposition: String,
+    /// Own authored aim for perspective questions. Never serialize this
+    /// into the general route planner or substitute the player's private goal.
+    #[serde(skip)]
+    pub speaker_aim: Option<String>,
     pub here: String,
     /// Advice may refer to this place and to a demonstration shared by the
     /// people in this exchange. Other model tasks keep their existing inputs.
@@ -950,6 +954,11 @@ impl Host {
             known_terms: character.shared_vocabulary,
             speaker: character.speaker,
             disposition: character.persona.unwrap_or_default(),
+            speaker_aim: origin.creator_rules.as_ref()
+                .and_then(|rules| rules.speaker_agendas.as_ref())
+                .and_then(|agendas| agendas.get(character_slot(engine, speaker)?.checked_sub(1)?))
+                .and_then(|agenda| agenda.want.as_ref())
+                .map(|want| bounded(want, 180)),
             reported_preference: engine
                 .reported_preference(speaker, &audience, draft)
                 .or_else(|| engine.current_trial_report(speaker, draft)),

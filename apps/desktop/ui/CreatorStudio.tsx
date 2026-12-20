@@ -1711,6 +1711,9 @@ export function CreatorStudio({
         setError("");
         try {
             const title = await rehearseCreatorDraft(preview.draft, preview.review);
+            // A prepared rehearsal belongs to its draft, but only the active
+            // Studio view can start playing it automatically.
+            if (!form.current?.isConnected) return;
             await onRehearse(
                 title,
                 { draftId: preview.draft.id, editStep },

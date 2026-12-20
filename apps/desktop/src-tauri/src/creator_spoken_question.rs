@@ -38,7 +38,11 @@ pub(super) fn perspective(
     // Keep the visible setup apart from quoted opening dialogue and
     // private background. Short references can borrow the previous subject.
     let setting = place.split(['“', '"']).next()?.trim();
-    let earlier = scene.recent.iter().rev().find(|s| s.starts_with("player: ")).map_or("", String::as_str);
+    let linked = main.len() != words.len()
+        || words.iter().any(|w| matches!(*w, "it" | "this" | "that" | "them" | "her" | "him"));
+    let earlier = scene.recent.iter().rev()
+        .find(|s| linked && s.starts_with("player: "))
+        .map_or("", String::as_str);
     let name = scene.speaker.split_whitespace().next()?;
     let prompt_question = if advice {
         "Which thing here would you show or use to help them?"
@@ -47,21 +51,26 @@ pub(super) fn perspective(
     };
     for attempt in 0..2 {
         let prompt = if let Some(aim) = scene.speaker_aim.as_ref().filter(|_| attempt == 0) {
-            let task = if advice {
-                "Suggest one thing you would do and why. No promises."
+            // A reason can concern an open choice or simply why a fact
+            // matters. Avoid presupposing a decision in the latter case.
+            let task = if advice && main.len() != words.len() {
+                format!("{prompt_question} Suggest one thing you would do and why. No promises.")
+            } else if advice {
+                "Offer to help with one specific thing they asked about. Make a suggestion, no promises.".into()
+            } else if words.iter().any(|w| matches!(*w, "which" | "whether" | "who")) {
+                format!("{prompt_question} Explain what could happen, using a detail from this scene.")
             } else {
-                "Explain what could happen, using a detail from this scene."
+                "Give a concrete reason in your own words. Explain why it matters to someone here.".into()
             };
-            format!("You are talking to a visitor. Goal: {aim}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{prompt_question} {task} Give a direct spoken answer. One short sentence in the first person.")
+            format!("You are talking to a visitor. Goal: {aim}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{task} Give a direct spoken answer. One short sentence in the first person.")
         } else {
             let task = if advice {
                 "Answer the new question, giving your own practical suggestion. Say how it helps."
             } else {
                 "From your perspective, explain what could go wrong here and why."
             };
-            let context = if attempt == 0 && words.len() > 8 { "" } else { earlier };
             let persona = &scene.own_persona;
-            format!("You are {name}. {persona}\nScene: {setting}\n{context}\nVisitor: {question}?\n{task} Use one sentence of dialogue, first person. No names, no narration.")
+            format!("You are {name}. {persona}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{task} Use one sentence of dialogue, first person. No names, no narration.")
         };
         let raw = generate(request(
             Role::Narrator,
@@ -74,6 +83,7 @@ pub(super) fn perspective(
         // directing question. Never place the instruction in the story.
         let line = answer.strip_prefix(prompt_question).unwrap_or(&answer).trim();
         if line.len() < 8 || line.contains('?') || names_another_place(scene, draft, line)
+            || echoes_player(draft, line) || narrates_own_mind(line, &scene.speaker)
             || !displayable_speech(line, &scene.disposition)
             || scene.unsupported_object(draft, line).is_some()
             || scene.shared_previous_reply.as_ref().is_some_and(|prior| echoes_player(prior, line))

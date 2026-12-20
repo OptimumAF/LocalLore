@@ -118,19 +118,18 @@ pub(crate) fn player_visible_receipts(engine: &Engine) -> Result<Vec<&Receipt>, 
 // As in creator voice retrieval, the player and that actor must both have
 // witnessed the response and its basis. Selection of a source is independent
 // of the display window; only whole player-visible receipts can be cited.
-fn personal_history_sources(engine: &Engine) -> BTreeSet<u64> {
+fn personal_history_sources(engine: &Engine, visible: &[DisplayReceipt<'_>]) -> BTreeSet<u64> {
     let player = &engine.seed().player;
-    let witnessed = engine
-        .canonical_records()
-        .iter()
-        .filter_map(|record| record.receipt())
-        .flat_map(|receipt| receipt.events())
-        .filter(|event| event.witnesses().contains(player))
-        .map(|event| (event.sequence(), event))
-        .collect::<BTreeMap<_, _>>();
+    // Reuse the reader's lineage and visibility projection. A gap in
+    // event numbers is not permission to fall back to a raw receipt.
+    let evidence = |at| {
+        let index = visible.partition_point(|r| r.events.last().is_some_and(|e| e.sequence() < at));
+        let turn = visible.get(index).filter(|r| r.complete())?;
+        turn.events.iter().find(|e| e.sequence() == at)
+    };
     let mut observers = BTreeSet::new();
     let mut sources = BTreeSet::new();
-    for event in witnessed.values().rev() {
+    for event in visible.iter().rev().filter(|r| r.complete()).flat_map(|r| r.events.iter().rev()) {
         let Effect::CreatorDialogue(turn) = event.outcome() else {
             continue;
         };
@@ -143,7 +142,7 @@ fn personal_history_sources(engine: &Engine) -> BTreeSet<u64> {
                 || !event.witnesses().contains(&trust.observer)
                 || trust.voice_stance().is_none()
                 || trust.basis.is_some_and(|basis| {
-                    !witnessed.get(&basis)
+                    !evidence(basis)
                         .is_some_and(|prior| prior.witnesses().contains(&trust.observer))
                 })
                 || !observers.insert(trust.observer.as_str())
@@ -607,7 +606,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
         // after its exchange leaves the transcript. Use only spare citation
         // slots, and never substitute an older stance for the latest one.
         if !earlier.is_empty() && selected.len() < MAX_CITED_TURNS {
-            let personal_sources = personal_history_sources(engine);
+            let personal_sources = personal_history_sources(engine, &visible);
             for (index, receipt) in earlier.iter().enumerate().rev() {
                 if selected.len() >= MAX_CITED_TURNS {
                     break;

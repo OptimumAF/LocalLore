@@ -915,6 +915,34 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            // Answer a personal question before a previous choice or a route
+            // suggestion can silently turn it into a request for a helper.
+            if original.as_ref().is_some_and(|p| !p.earns_ending && p.last_effect.is_none()
+                && !p.practical && !p.runs_trial && !p.witnessed_reply)
+                && free_voice::personal_opinion(&scene.speaker, &draft)
+            {
+                if !scene.personal_checkin {
+                    if let Some(line) = free_voice::impression(&scene.speaker, &scene.disposition, &draft,
+                        &mut |r| attempt.generate(r))
+                        .filter(|s| scene.unsupported_object(&draft, s).is_none()
+                            && !scene.assigns_self_as_other(s))
+                    {
+                        let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                        let label = "Ask for a personal impression";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(
+                            &session, &scope, revision, &speaker, &listeners, &text, Some(reading),
+                        ).as_deref() == Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                            };
+                        }
+                    }
+                }
+                return fallback(Fallback::Grounded);
+            }
             let preference = |line: String, source: Option<u64>| {
                 let (label, expected) = if source.is_some() {
                     ("Recall a preference", "Answered a witnessed choice")

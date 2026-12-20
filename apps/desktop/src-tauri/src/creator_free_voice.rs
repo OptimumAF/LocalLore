@@ -420,3 +420,49 @@ pub(super) fn meaning(
     );
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }
+
+/// An opinion of the visitor isn't evidence of a past deed. Keep the
+/// question separate from asking to do a job or take an object.
+pub(super) fn personal_opinion(speaker: &str, draft: &str) -> bool {
+    if !question(draft) || draft.contains([';', '\n', '"', '“']) {
+        return false;
+    }
+    let normalize = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let name = normalize(speaker);
+    let input = normalize(draft);
+    let addressed = input.strip_prefix(name.as_slice()).or_else(|| {
+        name.first().and_then(|first| input.strip_prefix(std::slice::from_ref(first)))
+    }).unwrap_or(&input);
+    let words = addressed.iter().map(String::as_str).collect::<Vec<_>>();
+    let Some((start, rest)) = words.split_first_chunk::<2>() else { return false };
+    let rest = rest.strip_prefix(&["still"]).unwrap_or(rest);
+    match start {
+        ["do" | "can", "you"] => matches!(rest,
+            ["trust" | "believe", "me"] | ["trust", "me", "with", "that" | "this" | "it"]),
+        ["are", "we"] => matches!(rest, ["okay"] | ["okay", "now"]),
+        _ => false,
+    }
+}
+
+pub(super) fn impression(
+    speaker: &str,
+    style: &str,
+    words: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt = format!(
+        "You are {speaker}. {style}\nSomeone asks you {}. Give your own present impression of them. You can be unsure or ask what would help you judge. No shared history is established. Do not recount past events, promise anything or grant permission. Answer directly, one or two short spoken sentences in JSON with text.",
+        json!(words)
+    );
+    let line = spoken_reply(speaker, words, prompt, generate)?;
+    let lower = line.to_lowercase().replace('’', "'");
+    (!["you can ", "you may ", "you kept", "you shared", "you told", "we've ", "i'll ", "i will "]
+        .iter()
+        .any(|claim| lower.contains(claim)))
+    .then_some(line)
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { creatorHost, type CreatorTitle } from "./creator-library";
-import { creatorCast, type CreatorSession } from "./creator-play";
+import { creatorCast, creatorParticipantLabels, type CreatorSession } from "./creator-play";
 import { checkedPageV2, type InspectionPageV2, type InspectionQueryV2, type RowV2, type SourceV2 } from "./v2-view-model";
 
 type Change = Extract<RowV2, { kind: "change" }>;
@@ -63,7 +63,8 @@ function RecordedSpeech({ session, playerId, title, revision, turn }: {
     turn: RecordedTurn;
 }) {
     const cast = creatorCast(title);
-    const name = (id: string) => id === playerId ? "You" : cast.find(person => person.id === id)?.name ?? "Another character";
+    const labels = creatorParticipantLabels(cast.map(({ id, name, place }) => ({ id, name, home: place })));
+    const name = (id: string) => id === playerId ? "You" : labels.get(id) ?? "Another character";
     const [offset, setOffset] = useState(0);
     const [result, setResult] = useState<{ offset: number; lines: Speech[]; unavailable: boolean }>();
     const page = result?.offset === offset ? result : undefined;
@@ -166,8 +167,9 @@ export function CreatorTurnComparison({ session, playerId, title, revision, turn
     turn: RecordedTurn;
 }) {
     const cast = creatorCast(title);
+    const labels = creatorParticipantLabels(cast.map(({ id, name, place }) => ({ id, name, home: place })));
     const names: Labels = {
-        actor: id => id === playerId ? "You" : cast.find(person => person.id === id)?.name ?? id,
+        actor: id => id === playerId ? "You" : labels.get(id) ?? id,
         place: id => cast.find(person => person.placeId === id)?.place ?? id,
     };
     const [positions, setPositions] = useState<{ cursor: string | null; offset: number }[]>([{ cursor: null, offset: 0 }]);

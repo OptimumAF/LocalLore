@@ -700,7 +700,11 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let opening_prompt = opening_narration
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
-                if let Some(history) = context.personal_checkin().filter(|_| use_dialogue_retry) {
+                if use_dialogue_retry && context.missing_account() {
+                    // Never repair a missing observation with a recap of the
+                    // world. A nearby actor may have missed the entire turn.
+                    request.prompt = "Someone asks what they did. You did not see what happened. Tell them directly why you cannot say. Use I for yourself and you for them. One brief sentence.".into();
+                } else if let Some(history) = context.personal_checkin().filter(|_| use_dialogue_retry) {
                     // The original audience check still applies. A scene recap
                     // on retry can put a different event in the actor's mouth.
                     request.prompt = format!(

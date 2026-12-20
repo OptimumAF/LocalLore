@@ -910,6 +910,10 @@ impl CreatorVoiceContext {
         (!question.immediate()).then(|| question.subject())
     }
 
+    pub fn missing_account(&self) -> bool {
+        self.directed_work && self.observation_gap.is_some() && !self.protected
+    }
+
     pub fn observation_gap(&self) -> Option<&str> {
         self.observation_gap.as_deref()
     }
@@ -917,6 +921,12 @@ impl CreatorVoiceContext {
     pub fn supports_reply(&self, reply: &str) -> bool {
         if let Some(limit) = self.observation_gap() {
             let line = reply.to_lowercase().replace('’', "'");
+            let missing = self.missing_account();
+            // The speaker lacks a view of the visitor, not vice versa.
+            if missing && (line.contains("you saw") || line.contains("you see me")
+                || line.contains("you heard") || line.contains("i saw ")) {
+                return false;
+            }
             let uncertain = [
                 "i don't know",
                 "i do not know",
@@ -933,6 +943,7 @@ impl CreatorVoiceContext {
             ]
             .iter()
             .any(|start| line.starts_with(start))
+                || missing && (line.starts_with("i didn't see ") || line.starts_with("i did not see "))
                 || self.character.action_question && self.shared_audience()
                     && line.strip_prefix("i ").and_then(|s| s.split_once(' '))
                         .is_some_and(|(modal, rest)| matches!(modal, "can't" | "cannot" | "couldn't")
@@ -948,7 +959,8 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
-                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did" | "see" | "actually")
+                        || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened")
+                        || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")
                             || words(&self.player_words).any(|asked| asked == w)))
                         || words(limit).any(|known| known == w))

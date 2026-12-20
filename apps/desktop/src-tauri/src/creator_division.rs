@@ -1789,24 +1789,33 @@ pub(super) fn job_status(
     }
     // Keep the old words out of the voice prompt. A model presented with a
     // quotation will often repeat it even when the question changes topic.
-    let question = json!(format!("{question}?"));
+    let quoted = json!(format!("{question}?"));
+    let mut indirect = format!("{question}?");
+    if let Some(first) = indirect.get_mut(..1) {
+        first.make_ascii_lowercase();
+    }
+    let indirect = json!(indirect);
     let prompts = if same {
         [
             format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence."),
-            format!("Question: {question} You are waiting to {task}. Tell me the task isn't done yet. Use that verb in one short negative sentence. Answer me directly as yourself."),
+            format!("Question: {quoted} You are waiting to {task}. Tell me the task isn't done yet. Use that verb in one short negative sentence. Answer me directly as yourself."),
         ]
     } else {
         [
-            format!("Someone asks you {question}. Say in one short first person sentence that you can't confirm it. Refer to what they asked about. No other facts."),
-            format!("Someone asks you about this action: {verb}. You have no memory of doing that. In first person say you cannot remember doing this action. Use the verb. Answer in one short sentence."),
+            format!("Someone asks you {indirect}. Say in one short first person sentence that you can't confirm it. Refer to what they asked about. No other facts."),
+            format!("Friend: {quoted} Give a short honest reply. You have no memory of this. Mention the action, use I. No promises."),
         ]
     };
+    let mut prompts = prompts.into_iter().collect::<Vec<_>>();
+    if !same {
+        prompts.push(format!("Someone asks you about this action: {verb}. You have no memory of doing that. In first person say you cannot remember doing this action. Use the verb. Answer in one short sentence."));
+    }
     for prompt in prompts {
         let Some(line) = utter_with_minimum(prompt, 3, &mut generate) else { continue };
         let normalized = line.to_lowercase().replace('’', "'");
         let clause = normalized.trim_end_matches(['.', '!']).trim_start_matches("no, ");
         if (!clause.starts_with("i ") && !clause.starts_with("i'"))
-            || clause.contains(['.', '?', '!', ',', ';'])
+            || clause.contains(['.', '?', '!', ',', ';']) || clause.contains("i will ") || clause.contains("i'll ")
             || clause.split_whitespace().any(|w| matches!(w, "but" | "and" | "because" | "instead"))
             || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some()
         {
@@ -1817,7 +1826,7 @@ pub(super) fn job_status(
         let grounded = if same {
             ["haven't", "didn't", "did not", "have not"].iter().any(|w| clause.starts_with(&format!("i {w} ")))
         } else {
-            (uncertain(clause) || ["can't confirm", "cannot confirm", "cannot remember", "can't remember"]
+            (uncertain(clause) || ["can't confirm", "cannot confirm", "cannot remember", "can't remember", "don't remember"]
                 .iter().any(|w| clause.contains(w)))
                 && !clause.contains(" you ") && !clause.contains("i was away")
         };

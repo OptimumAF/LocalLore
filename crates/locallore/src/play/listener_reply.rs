@@ -27,7 +27,8 @@ pub fn addressed_listener(engine: &Engine, request: &Request) -> Result<Option<S
     if engine.domain_version() != 2 {
         return Ok(None);
     }
-    let listener = director_budget::named_dialogue_listener(engine, text)?;
+    let listener = director_budget::named_dialogue_listener(engine, text)?
+        .or_else(|| conversational_listener(engine, text));
     Ok(listener.filter(|id| {
         is_question(text)
             || engine
@@ -40,7 +41,34 @@ pub fn addressed_listener(engine: &Engine, request: &Request) -> Result<Option<S
     }))
 }
 
-/// Opt-in routing for natural vocatives. Leave unaddressed questions to
+// A second-person question may continue the private exchange. Other
+// addressees, group requests and indirect quotations need their own plan.
+fn conversational_listener(engine: &Engine, text: &str) -> Option<String> {
+    let question = text.trim().strip_suffix('?')?;
+    if engine.seed().presentation.is_some()
+        || question.contains(['?', '.', ';', '!', ',', ':', '\n', '"', '“', '”'])
+    {
+        return None;
+    }
+    let words = words_in(question);
+    let index = words.iter().position(|word| word == "you")?;
+    if !(1..=3).contains(&index)
+        || words.iter().any(|word| matches!(word.as_str(), "both" | "everyone" | "all" | "anyone"))
+    {
+        return None;
+    }
+    let speaker = engine.continuing_listener()?;
+    // A reference to another named actor may be a new addressee.
+    if engine.state().actors.iter().any(|(id, actor)| {
+        id != speaker && id != &engine.seed().player
+            && words_in(&actor.name).iter().any(|part| words.contains(part))
+    }) {
+        return None;
+    }
+    Some(speaker.to_owned())
+}
+
+/// Opt-in routing for direct questions. Leave unaddressed questions to
 /// normal Play rather than selecting a listener by proximity. A saved reply
 /// wins before checking current location or invoking the provider.
 pub fn prepare_addressed(

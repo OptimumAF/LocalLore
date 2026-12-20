@@ -999,8 +999,16 @@ pub(super) fn opening_advice(
         return None;
     }
     let at = question_words.iter().position(|word| word == "use")?;
-    let name = question_words[at+1..].iter().find(|word|
+    let object = question_words[at + 1..].iter().find(|word|
         word.len() > 3 && opening_words.contains(word))?;
+    // Keep the object's own description. The detail can refer to the
+    // object indirectly while the reader still needs the named topic.
+    let start = opening_words.iter().position(|word| word == object)?;
+    let name = match opening_words.get(..start)? {
+        [.., article, adjective] if matches!(article.as_str(), "a" | "an" | "the")
+            && adjective.len() > 2 => format!("{adjective} {object}"),
+        _ => object.clone(),
+    };
     let intent = division::ask_model(
         format!("Question: {}. What does the visitor want? advice = an idea for how to use a visible object to help someone choose. permission = authority to take or spend something. other = anything else.", json!(draft)),
         "intent", &["advice", "permission", "other"], 16, &mut generate,
@@ -1008,7 +1016,7 @@ pub(super) fn opening_advice(
     if intent != "advice" {
         return None;
     }
-    visible_feature(setting, name, speaker, persona, draft, &mut generate)
+    visible_feature(setting, &name, speaker, persona, draft, &mut generate)
 }
 
 /// A suggestion about evidence needs the clue as well as the object's

@@ -999,7 +999,7 @@ pub(super) fn follow_through(
             format!("You just watched someone {action}. In a brief line of dialogue as {}, offer one surprising change to their movement or say which detail you liked. JSON reply.",scene.speaker),
         ])
     } else {
-        let task = if coordinated {
+        let task = if coordinated || scene.confirmed_restart {
             let decision = ask_model(
                 format!("You are {}. {} You agreed to {} while the player would {}. The player now says {}. The other person has finished their share. It's your turn. Will you fulfill the agreement, or is there a specific obstacle?",scene.speaker,scene.own_persona,json!(role.helper_task),json!(role.player_task),json!(draft)),
                 "action", &["fulfill", "obstacle"], 16, &mut generate,
@@ -1021,7 +1021,7 @@ pub(super) fn follow_through(
             scene.recipient_cue.as_ref()?
         };
         ("perform", "Role carried out", [
-            if coordinated {
+            if coordinated || scene.confirmed_restart {
                 format!("You took your turn. You promised: {}. Say exactly what you did in first person past tense. Only your own action: {}. One short sentence. JSON reply.", json!(role.answer), json!(task))
             } else {
                 format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker)
@@ -1032,7 +1032,7 @@ pub(super) fn follow_through(
     let mut alternative = None;
     // Reuse the same voice repair as an explicit cue only when both
     // unrestricted replies lost an agreed modifier or failed validation.
-    let repair = coordinated && step == "perform" && Engine::short_adverbial_task(&role.helper_task);
+    let repair = (coordinated || scene.confirmed_restart) && step == "perform" && Engine::short_adverbial_task(&role.helper_task);
     for prompt in prompts.into_iter().map(Some).chain(repair.then_some(None)) {
         let candidate = match prompt {
             Some(prompt) => utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate),
@@ -2232,6 +2232,20 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if scene.check_paused_part {
+        let prompt = format!("You are {}. {} You agreed to {}. I asked you to wait. Now I say {}. Ask me whether you should start your part now. One short question, first person, include your task.", scene.speaker, scene.disposition, json!(task), json!(draft));
+        let repair = format!("Change this statement into a question by replacing will with should. Statement: I will {task} now. Reply with the question only.");
+        for prompt in [prompt, repair] {
+            let Some(line) = utter(prompt, &mut generate) else { continue };
+            if Engine::checks_task_timing(task, &line) && !scene.assigns_self_as_other(&line)
+            {
+                if let Some(answer) = agreement_reply(draft, profile, &line, &preview) {
+                    return Some(answer);
+                }
+            }
+        }
+        return None;
+    }
     if Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.

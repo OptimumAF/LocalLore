@@ -3189,6 +3189,75 @@ impl Engine {
         (on_topic && !changed_pose && !changed_fixture).then_some((role.source, motion))
     }
 
+    /// A timing question has one subject. Do not use a question about the
+    /// purpose of a job, an offer of another job, or a negative question.
+    pub fn checks_task_timing(task: &str, line: &str) -> bool {
+        let Some(q) = line.trim().strip_suffix('?') else { return false; };
+        if q.contains(['?', '.', '!', ';', '"', '“', '”', '\n']) {
+            return false;
+        }
+        let words = work_terms(q);
+        let [modal, who, rest @ ..] = words.as_slice() else { return false; };
+        if who != "i" || !matches!(modal.as_str(), "shall" | "should" | "can" | "may" | "could") {
+            return false;
+        }
+        let end = rest.len() - usize::from(rest.last().is_some_and(|w| w == "now"));
+        end > 0 && rest[..end] == work_terms(task)
+    }
+
+    /// Accept elliptical assent only immediately after this helper asked
+    /// to rejoin a witnessed, paused pair. The original task still owns
+    /// every condition, permission, and the completed-work check.
+    pub(crate) fn confirms_paused_part(
+        &self,
+        role: &WorkDivisionView,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> bool {
+        if audience.len() != 1 || !audience.contains(speaker)
+            || draft.contains(['?', '"', '“', '”', ';', '\n'])
+            || !matches!(normalized(draft).trim().trim_end_matches(['.', '!']).replace(',', "").as_str(),
+                "yes" | "yes please" | "please do" | "yes now")
+        {
+            return false;
+        }
+        let Some(last) = self.receipts().last() else { return false; };
+        let Some(question) = last.events().last() else { return false; };
+        let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        question.sequence() > role.source && audience.is_subset(question.witnesses())
+            && matches!(question.outcome(), Effect::Said(q)
+                if q.speaker == speaker && Self::checks_task_timing(task, &q.text))
+            && last.events().iter().any(|e| e.sequence() > role.source
+                && audience.is_subset(e.witnesses())
+                && matches!(e.outcome(), Effect::Said(s) if s.speaker == self.seed.player
+                    && self.check_paused_part(role, &s.text, audience)))
+    }
+
+    /// Doing your own part after a pause is a reason to check timing,
+    /// never permission to finish the other person's job.
+    pub(crate) fn check_paused_part(
+        &self,
+        role: &WorkDivisionView,
+        draft: &str,
+        audience: &BTreeSet<String>,
+    ) -> bool {
+        if !Self::simple_pair(role, draft)
+            || draft.trim().trim_end_matches(['.', '!']).contains(['.', '!'])
+            || Self::directed_work_gesture(role, draft).is_some()
+            || Self::paired_motion(role, draft, true).is_none()
+        {
+            return false;
+        }
+        self.receipts().iter().rev()
+            .flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|event| event.sequence() > role.source)
+            .any(|event| audience.is_subset(event.witnesses())
+                && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.gameplay.iter().any(|effect|
+                        effect.title == "Duty on hold" && effect.agreement == Some(role.source))))
+    }
+
     /// The pair agreed on simultaneous timing. Only an immediate performance
     /// of the very action in that agreement can supply its own start signal.
     /// A pause, revision, separate job or intervening instruction still needs
@@ -7306,6 +7375,7 @@ pub(super) fn accept(
                 || !r.observation_prompt
                     && !r.helper_observation
                     && paired_motion.is_none()
+                    && !engine.confirms_paused_part(&rec, speaker, audience, original)
                     && !engine.matches_work_cue(
                         original,
                         speaker,

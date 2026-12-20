@@ -206,6 +206,9 @@ pub struct WayfindingScene {
     /// language summary, which may be truncated or supplied by the player.
     #[serde(skip)]
     pub open_responsibility: Option<String>,
+    /// Only an immediate witnessed agreement can resolve a bare object pronoun.
+    #[serde(skip)]
+    pub just_agreed: bool,
     #[serde(skip)]
     pub work_evidence: Option<(u64, String, bool)>,
     /// An earlier acknowledgment by this speaker, shared with this audience.
@@ -691,6 +694,9 @@ impl Host {
         let shared = |e: &crate::contracts::AcceptedEvent| {
             e.witnesses().contains(&seed.player) && audience.is_subset(e.witnesses())
         };
+        let responsibility = engine.state().creator.as_ref()
+            .and_then(|s| s.responsibilities.get(speaker))
+            .filter(|r| r.continued_at.is_none() && audience.is_subset(&r.audience));
         // Only the most recent turn can supply an implicit question. All
         // current listeners must also have witnessed that exact line.
         let question_for_me = engine.receipts().last().and_then(|receipt| {
@@ -1016,10 +1022,12 @@ impl Host {
             rehearsal,
             work_evidence: engine.state().creator.as_ref()
                 .and_then(|s| s.work_evidence(speaker, &audience, draft)),
-            open_responsibility: engine.state().creator.as_ref()
-                .and_then(|s| s.responsibilities.get(speaker))
-                .filter(|r| r.continued_at.is_none() && audience.is_subset(&r.audience))
-                .map(|r| r.answer.clone()),
+            just_agreed: responsibility.is_some_and(|job| {
+                engine.receipts().last().is_some_and(|turn| {
+                    turn.events().iter().any(|e| e.sequence() == job.source && shared(e))
+                })
+            }),
+            open_responsibility: responsibility.map(|r| r.answer.clone()),
             open_threads: engine
                 .state()
                 .creator

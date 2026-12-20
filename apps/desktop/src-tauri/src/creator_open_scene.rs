@@ -1985,7 +1985,15 @@ pub(super) fn take_up_job(
     let job = named_parties::tokens(accepted);
     let requested = named_parties::tokens(task);
     if job.get(2) != requested.first() || job.len() < 4 || !matches!(job[1].as_str(), "will" | "ll")
-        || requested.iter().any(|w| w.len() > 2 && !job.contains(w))
+        || requested.iter().enumerate().any(|(i, w)| {
+            // "Ask them" can point back to the just-accepted request.
+            // Never substitute a new name, task, condition or audience.
+            if i == 1 && requested.len() == 2 && matches!(w.as_str(), "them" | "it") {
+                !scene.just_agreed
+            } else {
+                w.len() > 2 && !job.contains(w)
+            }
+        })
         || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
     {return None;}
     let raw = generate(Generation {

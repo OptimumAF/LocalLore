@@ -3550,7 +3550,18 @@ impl Engine {
         }
         if text.trim_end().ends_with('?') {
             let holding = state.custody.iter().find(|item| {
-                let witnessed = if recipe.first() {
+                let witnessed = if recipe.witnessed_custody() {
+                    // A keeper's name alone omits actual bystanders. Do not
+                    // expose a later private transfer to earlier witnesses, or
+                    // include new listeners in a private readback.
+                    self.records.iter().rev().filter_map(CanonicalRecord::receipt)
+                        .flat_map(|receipt| receipt.events())
+                        .find(|event| event.sequence() == item.source)
+                        .is_some_and(|event| {
+                            event.witnesses().contains(speaker)
+                                && audience.is_subset(event.witnesses())
+                        })
+                } else if recipe.first() {
                     (item.supplier_id == player.as_str() || item.holder_id == player.as_str())
                         && (item.supplier_id == speaker || item.holder_id == speaker)
                 } else {

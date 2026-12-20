@@ -4025,6 +4025,7 @@ impl Engine {
                 let shared_transfer = recipe.witnessed_custody()
                     && turn.effects.iter().any(|effect| {
                         effect.kind == CreatorGameplayKind::Entrusted
+                            || effect.title == "Known custody"
                     });
                 let shared_method = shared_transfer
                     || shared_account

@@ -1047,11 +1047,13 @@ pub(super) fn explore_question(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     preview: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    let (_, _, question) = scene.addressed_question.as_ref()?;
+    // For direct questions use the witness-checked speech event. A later
+    // readback is itself a shared line, not another delivery to that person.
     let line = scene.shared_previous_reply.as_deref()?;
-    if !line.contains(question.as_str()) {
-        return None;
-    }
+    let question = match &scene.addressed_question {
+        Some((_, _, q)) if line == q => q.as_str(),
+        _ => line.split_once('“')?.1.strip_suffix('”')?,
+    };
     let (_, subject) = question.split_once(',')?;
     let subject = subject.trim().strip_suffix('?')?;
     let body = draft.trim().strip_suffix('?')?;

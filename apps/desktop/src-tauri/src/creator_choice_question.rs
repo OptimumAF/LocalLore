@@ -748,7 +748,7 @@ pub(super) fn personal_options(
         return None;
     }
     let intent = division::ask_model(
-        format!("What does the visitor want from the person addressed? {} preference = their own personal taste or choice between options. fact = knowledge, observation, ability, evidence or someone else's choice. task = a request for help or action.", json!(question)),
+        format!("Read the whole question {}. Is this a matter of personal taste, comfort or style (preference), of what can be proven (fact), or a request to perform an action (task)?", json!(question)),
         "intent", &["preference", "fact", "task"], 16, &mut generate,
     )?;
     if intent != "preference" {
@@ -763,7 +763,7 @@ pub(super) fn personal_options(
     let anchors = named_parties::tokens(topics);
     let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
     for prompt in [
-        format!("Answer in fewer than 16 words: {}. Pick one option for yourself and give one reason. Nothing has happened yet. {context}", json!(draft)),
+        format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
         format!("{context} Answer {} in your own voice. Mention one option by name. You may have doubts. Only a preference, no promises or completed actions.", json!(question)),
     ] {
         let Some(line) = division::utter_with_minimum(prompt, 2, &mut generate) else {
@@ -771,7 +771,7 @@ pub(super) fn personal_options(
         };
         let line = line.split_inclusive(['.', '!', '?']).next()?.trim();
         let spoken = named_parties::tokens(line);
-        if !line.ends_with(['.', '!']) || line.contains('?') || scene.assigns_self_as_other(line)
+        if line.ends_with([',', ':', ';']) || line.contains('?') || scene.assigns_self_as_other(line)
             || !locallore::engine::Engine::nonbinding_answer(line, question)
             || !spoken.iter().any(|word| word.len() >= 3 && !matches!(
                 word.as_str(), "the" | "your" | "you" | "and" | "would" | "which" | "what"

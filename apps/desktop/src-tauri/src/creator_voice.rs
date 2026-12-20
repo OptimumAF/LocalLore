@@ -1412,7 +1412,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
                 if scene.position_question.is_none() && scene.inquiry.is_none() &&
-                    scene.surface_comparison.is_none() && scene.division.is_none()
+                    scene.surface_comparison.is_none()
                 {
                     if let Some(answer) = choice_question::personal_options(
                         &scene, &draft, &profile, |r| attempt.generate(r), |text, label| {

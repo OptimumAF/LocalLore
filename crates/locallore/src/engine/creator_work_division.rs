@@ -97,6 +97,21 @@ pub(super) struct Reading {
 }
 
 impl Reading {
+    // A permission question can also be a paired proposal. Admit only
+    // the original two clauses, never speech on the recipient's behalf.
+    pub(super) fn paired_delegation(&self, original: &str) -> bool {
+        let (Some(helper), Some(player), Some(name)) = (
+            &self.helper_task, &self.player_task, &self.recipient,
+        ) else {
+            return false;
+        };
+        self.source.is_none()
+            && Engine::delegated_role(helper, name).is_some()
+            && Engine::simultaneous_work(original.trim_end_matches('?')).is_some_and(|(request, act)| {
+                request.ends_with(helper) && act == player
+            })
+    }
+
     pub(super) fn records_player_motion(&self) -> bool {
         self.paired_gesture || self.coordinated_cue
             || self.records_player_motion && self.observation.is_some()
@@ -1085,7 +1100,33 @@ impl Engine {
     }
     /// A second worker mentioned in a condition is not the recipient of a
     /// relay. A relay needs language directing this helper to address them.
+    /// In a causative task the helper can offer the opportunity, but
+    /// the named person still has to hear it and make their own decision.
+    /// Match a whole actor span, never a possessive or a prop.
+    pub fn delegated_role<'a>(task: &'a str, name: &str) -> Option<&'a str> {
+        let (verb, rest) = task.trim().split_once(char::is_whitespace)?;
+        let verb = verb.to_ascii_lowercase();
+        if !matches!(verb.as_str(), "let" | "allow" | "have") {
+            return None;
+        }
+        let rest = rest.trim_start();
+        let first = name.split_whitespace().next()?;
+        let after = [name, first].into_iter().find_map(|who| {
+            let prefix = rest.get(..who.len())?;
+            let tail = rest.get(who.len()..)?;
+            (prefix.eq_ignore_ascii_case(who) && tail.starts_with(char::is_whitespace))
+                .then(|| tail.trim_start())
+        })?;
+        let role = if verb == "allow" { after.strip_prefix("to ")? } else { after };
+        let action = role.split_whitespace().next()?;
+        (!matches!(action.to_ascii_lowercase().as_str(), "and" | "or" | "for" | "at" | "by" | "the" | "a" | "an" | "in" | "on")
+            && action.chars().all(char::is_alphabetic)).then_some(role)
+    }
+
     pub fn named_work_recipient(task: &str, name: &str) -> bool {
+        if Self::delegated_role(task, name).is_some() {
+            return true;
+        }
         let task = words(task).collect::<Vec<_>>();
         let name = words(name).collect::<Vec<_>>();
         let Some(first) = name.first() else {

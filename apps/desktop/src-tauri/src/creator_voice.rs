@@ -2360,6 +2360,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if scene.inquiry.is_some() || scene.position_question.as_ref().is_some_and(|(title, _)|
                 original.as_ref().and_then(|check| check.last_effect.as_ref()).is_some_and(|(effect, _)| &effect.title == title))
             {
+                // "Can they decide?" stays an inquiry. When I also offer my
+                // own part, first let the helper consider the actual proposal.
+                if scene.inquiry.as_ref().is_some_and(|(title, _)| title == "Choice remains open")
+                    && locallore::engine::Engine::simultaneous_work(&draft).is_some()
+                {
+                    if let Some(answer) = division::interpret(&scene, &draft, &profile, None,
+                        |request| attempt.generate(request),
+                        |text, label| checked_answer(text, label).map(|effect| effect.title),
+                    ) {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                }
                 if let Some(answer) = scoped_question::inquiry(&scene, &draft, &profile,
                     |request| attempt.generate(request),
                     |text, label| checked_answer(text, label).map(|effect| effect.title),

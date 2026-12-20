@@ -418,8 +418,10 @@ fn terms(
     let v: Value = if let Some((helper, player)) = sequential {
         if let Some((_, tail)) = draft.split_once('?').filter(|(_, tail)| !tail.trim().is_empty()) {
             if Engine::short_work_roles(draft).is_some() {
-                let prompt = format!("Read the aside: {}. What does it mean? optional = another person is free to participate or this is extra context. modifies = a restriction, retraction or new instruction for you. You were asked to {}.", json!(tail.trim()), json!(helper));
-                if ask_model(prompt, "effect", &["optional", "modifies"], 14, generate)? != "optional" {
+                // Resolve the addressee before asking whether a third party's
+                // option changes our instructions. Nothing here conscripts them.
+                let prompt = format!("You are {speaker}. Which person is this sentence about? Choose third for someone other than you and the visitor. Choose us if the visitor is changing your instructions, cancelling or commenting on either of you. Sentence: {}", json!(tail.trim()));
+                if ask_model(prompt, "about", &["third", "us"], 14, generate)? != "third" {
                     return None;
                 }
             }

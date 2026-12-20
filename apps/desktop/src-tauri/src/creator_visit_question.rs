@@ -402,7 +402,14 @@ pub(super) fn respond(
                 .then_some(rest.trim())
         })
         .unwrap_or(prompt);
-    let terms = named_parties::tokens(body);
+    // A vocative can also close a short follow-up. The player has
+    // already selected this speaker, and the host checked that everyone
+    // in the current audience heard the visitor's preceding question.
+    let terms = named_parties::tokens(body.strip_suffix('?')
+        .and_then(|body| body.rsplit_once(','))
+        .filter(|(_, name)| scene.speaker.eq_ignore_ascii_case(name.trim())
+            || scene.speaker.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+        .map_or(body, |(question, _)| question));
     let subject = named_parties::tokens(question);
     // This is the first turn since the visitor's question. The listener
     // can say what they need now, but has not yet answered the visitor.
@@ -532,6 +539,15 @@ pub(super) fn respond(
         .split(['“', '"'])
         .next()
         .unwrap_or_default();
+    // A handed-over question about perception isn't itself a record of
+    // seeing anything. A witness without a shared account can propose
+    // a check. Use only a subject supplied in the question.
+    let observation = (!pending && scene.reported_action.is_none()
+        && scene.last_shared_movement.is_none()
+        && subject.windows(3).any(|p| p[0] == "did" && p[1] == "you"
+            && matches!(p[2].as_str(), "see" | "hear" | "notice")))
+        .then(|| subject.windows(2).find(|p| matches!(p[0].as_str(), "the" | "a" | "an")
+            && anchor(&p[1])).map(|p| &p[1])).flatten();
     let self_name = scene.speaker.split_whitespace().next()?;
     let (context, wording) = if pending {
         ("The visitor has just asked. You have not answered yet. Explain what you need to check before you can respond.",
@@ -544,10 +560,10 @@ pub(super) fn respond(
     };
     let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{
         "reply":{"type":"string","pattern":wording}}});
-    for guide in [
+    for (index, guide) in [
         "Give your opinion or suggest a next step.",
         "Explain what you would need before choosing.",
-    ] {
+    ].iter().enumerate() {
         let prompt = format!(
             "You play {}. Your outlook: {}. Here is what is in front of you: {}. {context} {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
             scene.speaker,
@@ -557,7 +573,12 @@ pub(super) fn respond(
             json!(anchors),
             json!(question)
         );
-        let prompt = if pending {
+        let first_reply = !pending && index == 0;
+        let prompt = if let (true, Some(about)) = (first_reply, observation) {
+            format!("They ask: {question} You have no confirmed observation yet. What would you need to check about the {about}? Tell them your next step using the word {about}. Speak directly in one short sentence.")
+        } else if first_reply {
+            format!("Someone beside you asks {}. Speak for yourself as {}. {} Give your own decision or say what you need in order to answer. Mention the subject {}. Hearing a question is not evidence that you witnessed an event. No narration. One short sentence.", json!(question), scene.speaker, scene.own_persona, json!(anchors))
+        } else if pending {
             format!(
                 "You are {}. A visitor just asked you {}. Someone asks whether you answered. You haven't. Begin with Not yet. Continue with I need or I want. Say what you need to check first. Use the topic word {} in your reply. Give only your spoken words.",
                 scene.speaker, json!(question), json!(anchors)
@@ -568,7 +589,10 @@ pub(super) fn respond(
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt,
-            schema: Some(schema.clone()),
+            schema: Some(if first_reply {
+                json!({"type":"object","additionalProperties":false,"required":["reply"],
+                    "properties":{"reply":{"type":"string","maxLength":136}}})
+            } else {schema.clone()}),
             max_tokens: 80,
         })
         .ok()?;
@@ -576,6 +600,9 @@ pub(super) fn respond(
         let line = parsed["reply"].as_str()?.trim();
         let words = named_parties::tokens(line);
         if !spoken_question::displayable_speech(line, &scene.own_persona)
+            || first_reply && observation.is_some_and(|noun| !words.contains(noun)
+                || !words.iter().any(|word| matches!(word.as_str(), "could" | "need" | "would" | "want" | "try" | "can")))
+            || first_reply && (!line.ends_with(['.', '!', '?']) || !words.iter().any(|s| matches!(s.as_str(), "i" | "my" | "me")))
             || line.contains(['*', '"', ':', '\n', '“', '”'])
             || !(4..=35).contains(&words.len())
             || !words.iter().any(|s| anchor(s) && subject.contains(s))

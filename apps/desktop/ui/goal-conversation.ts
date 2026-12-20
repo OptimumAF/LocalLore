@@ -387,7 +387,9 @@ export function resolveGoalConversation(
     const value = { audience: [listener], text };
     if (
         discussionQuestion ||
-        (question && asksForOwnAccount(utterance, direct))
+        (question && asksForOwnAccount(utterance, direct)) ||
+        (question &&
+            /^what did i (?:show|draw|trace|sketch|illustrate)\b/.test(direct))
     )
         return { intent: { kind: "dialogue", value } };
     const goal = play.goal;

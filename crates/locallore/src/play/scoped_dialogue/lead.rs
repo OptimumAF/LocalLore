@@ -13,6 +13,8 @@ enum View {
     NewSketch,
     Comparison,
     RecallSketch,
+    NoView,
+    ProposedView,
 }
 
 struct Lead<'a> {
@@ -27,70 +29,7 @@ struct Lead<'a> {
     words: &'a str,
 }
 
-// A drawing is a representation of the visitor's account, not evidence
-// that the listener was present at the original discovery. Reconstruct the
-// topic only from this listener's adjacent, witnessed dialogue.
-fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, String)> {
-    let query = prose_words(draft);
-    let recall = draft.ends_with('?')
-        && query.windows(2).any(|w| w == ["did", "i"])
-        && query.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "show" | "draw" | "sketch" | "trace" | "illustrate"
-            )
-        });
-    let comparison = !recall
-        && !draft.contains(['?', ';', '!', '"', '“', '\n'])
-        && query.len() >= 3
-        && matches!(query.first()?.as_str(), "the" | "that" | "it" | "this");
-    let mut picture = None;
-    let mut report = None;
-    for turn in engine.receipts().iter().rev().take(4) {
-        let play = turn.play()?;
-        let [event] = turn.events() else {
-            return None;
-        };
-        let Effect::Said(claim) = event.outcome() else {
-            return None;
-        };
-        if claim.speaker != engine.seed().player
-            || claim.audience.len() != 1
-            || !claim.audience.contains(speaker)
-            || !event.witnesses().contains(speaker)
-            || play.narration.speaker != speaker
-        {
-            return None;
-        }
-        if play.policy == REPORTED_ACCOUNT_POLICY {
-            continue;
-        }
-        if play.policy != POLICY_ID {
-            return None;
-        }
-        let text = addressed_body(&claim.text, speaker).unwrap_or(&claim.text);
-        let words = prose_words(text);
-        if words.first().is_none_or(|w| w != "i") {
-            if recall && !text.contains('?') && picture.is_none() {
-                continue;
-            }
-            return None;
-        }
-        if words.get(1).is_some_and(|w| observation_word(w)) {
-            report = Some(words);
-            break;
-        }
-        if (!recall && !comparison) || picture.is_some() {
-            return None;
-        }
-        picture = Some(text);
-    }
-    let report = report?;
-    let action = if recall || comparison {
-        picture?
-    } else {
-        draft
-    };
+fn drawing_subject(action: &str, speaker: &str) -> Option<String> {
     if action.len() > 190
         || action
             .trim_end_matches('.')
@@ -127,6 +66,110 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
     if parts.windows(2).any(|w| w[0] == "for" && w[1] != speaker) {
         return None;
     }
+    Some(subject.clone())
+}
+
+// A later question can cross a visit or an interruption. Only consult
+// validated private sketches for this pair, never an adjacent report or
+// the subject of another listener's conversation.
+fn recalled_drawing(engine: &Engine, speaker: &str) -> (View, String) {
+    for turn in engine.receipts().iter().rev().take(64) {
+        let Some(play) = turn.play() else {
+            continue;
+        };
+        if play.policy != POLICY_ID || play.narration.speaker != speaker {
+            continue;
+        }
+        let [event] = turn.events() else {
+            continue;
+        };
+        if !event.witnesses().contains(speaker) {
+            continue;
+        }
+        let Effect::Said(claim) = event.outcome() else {
+            continue;
+        };
+        if claim.speaker != engine.seed().player
+            || claim.audience.len() != 1
+            || !claim.audience.contains(speaker)
+        {
+            continue;
+        }
+        if let Some(subject) = drawing_subject(
+            addressed_body(&claim.text, speaker).unwrap_or(&claim.text),
+            speaker,
+        ) {
+            return (View::RecallSketch, subject);
+        }
+    }
+    (View::NoView, String::new())
+}
+
+// A drawing is a representation of the visitor's account, not evidence
+// that the listener was present at the original discovery. Reconstruct the
+// topic only from this listener's adjacent, witnessed dialogue.
+fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, String)> {
+    let query = prose_words(draft);
+    if draft.ends_with('?')
+        && matches!(query.as_slice(),
+        [what,did,i,action,..] if what=="what" && did=="did" && i=="i" &&
+        matches!(action.as_str(),"show"|"draw"|"trace"|"sketch"|"illustrate") &&
+        query[4..].iter().all(|word|matches!(word.as_str(),"you"|"here"|"earlier"|"before"|"again")))
+    {
+        return Some(recalled_drawing(engine, speaker));
+    }
+    if draft.ends_with('?')
+        && query.first()?.as_str() == "if"
+        && query.iter().any(|w| w == "compare")
+    {
+        let (plan, _) = draft.split_once(',')?;
+        let subject = drawing_subject(plan.split_once(' ')?.1, speaker)?;
+        return Some((View::ProposedView, subject));
+    }
+    let comparison = !draft.contains(['?', ';', '!', '"', '“', '\n'])
+        && query.len() >= 3
+        && matches!(query.first()?.as_str(), "the" | "that" | "it" | "this");
+    let mut picture = None;
+    let mut report = None;
+    for turn in engine.receipts().iter().rev().take(4) {
+        let play = turn.play()?;
+        let [event] = turn.events() else {
+            return None;
+        };
+        let Effect::Said(claim) = event.outcome() else {
+            return None;
+        };
+        if claim.speaker != engine.seed().player
+            || claim.audience.len() != 1
+            || !claim.audience.contains(speaker)
+            || !event.witnesses().contains(speaker)
+            || play.narration.speaker != speaker
+        {
+            return None;
+        }
+        if play.policy == REPORTED_ACCOUNT_POLICY {
+            continue;
+        }
+        if play.policy != POLICY_ID {
+            return None;
+        }
+        let text = addressed_body(&claim.text, speaker).unwrap_or(&claim.text);
+        let words = prose_words(text);
+        if words.first().is_none_or(|w| w != "i") {
+            return None;
+        }
+        if words.get(1).is_some_and(|w| observation_word(w)) {
+            report = Some(words);
+            break;
+        }
+        if !comparison || picture.is_some() {
+            return None;
+        }
+        picture = Some(text);
+    }
+    let report = report?;
+    let action = if comparison { picture? } else { draft };
+    let subject = drawing_subject(action, speaker)?;
     let familiar = report
         .iter()
         .skip(2)
@@ -138,18 +181,13 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
             .filter(|w| w.len() >= 3 && w.chars().all(char::is_alphabetic))?;
         return Some((View::Comparison, detail.clone()));
     }
-    if recall && (query.first()?.as_str() != "what" || query.len() > 6) {
-        return None;
-    }
     Some((
-        if recall {
-            View::RecallSketch
-        } else if familiar {
+        if familiar {
             View::Sketch
         } else {
             View::NewSketch
         },
-        subject.clone(),
+        subject,
     ))
 }
 
@@ -166,7 +204,7 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
             #[cfg(feature = "host")]
             described: true,
             #[cfg(feature = "host")]
-            prior: engine.receipts().last()?.narration().to_owned(),
+            prior: String::new(),
             #[cfg(feature = "host")]
             words: text,
         });
@@ -275,6 +313,68 @@ pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
 // A question can request more evidence. It cannot establish a measurement,
 // grant permission, claim a transfer, or put a decision in the player's mouth.
 fn grounded(text: &str, lead: &Lead<'_>) -> bool {
+    if lead.view == View::NoView {
+        let terms = prose_words(text);
+        return text.ends_with('?')
+            && terms.len() <= 16
+            && terms.iter().any(|w| w == "show")
+            && terms.iter().all(|w| {
+                matches!(
+                    w.as_str(),
+                    "can"
+                        | "could"
+                        | "would"
+                        | "please"
+                        | "you"
+                        | "show"
+                        | "me"
+                        | "what"
+                        | "mean"
+                        | "it"
+                        | "again"
+                        | "the"
+                        | "one"
+                        | "more"
+                        | "time"
+                )
+            });
+    }
+    if lead.view == View::ProposedView {
+        let terms = prose_words(text);
+        return text.ends_with('?')
+            && terms.len() <= 20
+            && terms.contains(&lead.topic)
+            && terms.iter().any(|w| w == "sketch")
+            && terms.iter().any(|w| w == "original")
+            && terms.iter().all(|w| {
+                w == &lead.topic
+                    || matches!(
+                        w.as_str(),
+                        "could"
+                            | "you"
+                            | "would"
+                            | "can"
+                            | "how"
+                            | "show"
+                            | "me"
+                            | "your"
+                            | "sketch"
+                            | "and"
+                            | "the"
+                            | "original"
+                            | "compare"
+                            | "it"
+                            | "with"
+                            | "to"
+                            | "please"
+                            | "beside"
+                            | "a"
+                            | "side"
+                            | "by"
+                            | "both"
+                    )
+            });
+    }
     if lead.view == View::RecallSketch {
         let words = prose_words(text);
         return words.len() <= 16
@@ -381,7 +481,11 @@ pub(crate) fn execute(
     let answer = loop {
         let overhead = trace.overhead;
         let (bytes,_)=trace.generate(if repairs==0 {Stage::Director} else {Stage::Repair},provider,cancel,|| {
-            let prompt=if lead.view == View::RecallSketch {
+            let prompt=if lead.view == View::NoView {
+                "The visitor asks what they showed you. You don't know. Ask them to show you what they mean. Begin with Could you.".into()
+            } else if lead.view == View::ProposedView {
+                format!("If a visitor makes a sketch of a {}, could you compare it? Ask to see the sketch beside the original {}. Ask a single question starting with Could.",lead.topic,lead.topic)
+            } else if lead.view == View::RecallSketch {
                 format!("Respond to your friend. They showed you their sketch of the {}. What did they show you? Use the word sketch and the word {}. Start with You showed me. Keep it short.",lead.topic,lead.topic)
             } else if lead.view == View::Comparison && repairs==0 {
                 format!("You have seen a drawing. You cannot see the original. A friend says: {} Ask how to verify the {}. Use a short question and the word {}.",lead.words,lead.topic,lead.topic)

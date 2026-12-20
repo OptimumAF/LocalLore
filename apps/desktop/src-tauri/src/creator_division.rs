@@ -2065,10 +2065,11 @@ fn shared_reminder(
         && clause.iter().any(|w| matches!(*w, "why" | "purpose" | "for" | "came" | "come"))
         && clause.iter().any(|w| matches!(*w, "here" | "come" | "came" | "visit"))
         && !clause.iter().any(|w| matches!(*w, "can" | "see" | "hear" | "leave"));
-    if clause.len() > 16 || !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
+    let mine = role_subject(clause) && clause.iter().any(|w| matches!(*w, "my" | "mine" | "i"));
+    if clause.len() > 16 || !mine && !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
         || !visit && !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
         || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "yet"))
-        || !visit && !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
+        || !visit && !mine && !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
             || matches!(*w, "split" | "roles" | "parts" | "jobs" | "plan"))
     {
         return None;
@@ -2076,7 +2077,8 @@ fn shared_reminder(
     let prompt = if visit {
         format!("We have arrived together to carry out our agreement. Classify {}. agreement = asking why we came or what we agreed to do here. result = asking what already happened. other = asking about the place, what we see, or a different topic.", json!(question))
     } else { format!("What is the visitor asking? {} Label: agreement if asking to recall our own agreement, roles or split of tasks, result if asking what we have actually done, other if asking about anything else.",json!(question)) };
-    if ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
+    let direct = mine && clause.iter().all(|w| matches!(*w, "which" | "what" | "s" | "is" | "my" | "mine" | "part" | "role" | "job" | "task" | "again"));
+    if !direct && ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
         return None;
     }
     let own = task.trim_end_matches(['.', '!']);
@@ -2103,13 +2105,51 @@ fn shared_reminder(
     prompts.into_iter().find_map(|prompt| {
         let line = utter(prompt, generate)?;
         let answer = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
-        let (start, rest) = answer.split_once(&own.to_lowercase())?;
-        let join = rest.strip_suffix(&theirs.to_lowercase())?.trim_matches([',', '.', ' ']);
-        let other = join.strip_prefix("and ").or_else(|| join.strip_prefix("while ")).unwrap_or(join);
-        (matches!(start, "i agreed to " | "i will " | "i'll " | "my part is to ")
-            && matches!(other, "you would" | "you'd" | "you will" | "you'll" | "your part is to"))
-            .then_some(line)
+        // Either person may be mentioned first. Validate both subjects
+        // against their own action, not against the order of the clauses.
+        let assigned = |subject: &str, helper: bool| {
+            if helper {
+                matches!(subject, "i agreed to" | "i will" | "i'll" | "my part is to")
+            } else {
+                matches!(subject, "you would" | "you'd" | "you will" | "you'll" | "your part is to")
+            }
+        };
+        let paired = |first: &str, last: &str, helper_first: bool| {
+            let body = answer.strip_suffix(&format!(" {last}"))?;
+            let (subject, rest) = body.split_once(&format!(" {first}"))?;
+            if !rest.starts_with([',', '.', ' ']) { return None; }
+            let join = rest.trim_start_matches([',', '.', ' ']);
+            let second = join.strip_prefix("and ").or_else(|| join.strip_prefix("while ")).unwrap_or(join);
+            (assigned(subject, helper_first) && assigned(second, !helper_first)).then_some(())
+        };
+        let (a, b) = (own.to_lowercase(), theirs.to_lowercase());
+        paired(&a, &b, true).or_else(|| paired(&b, &a, false))?;
+        Some(line)
+    }).or_else(|| {
+        if !mine { return None; }
+        let prompt = format!("A visitor asks you {}. Remind them of their part of the agreement in second person. Use the exact action {}. Mention only their role.", json!(question), json!(theirs));
+        let line = utter_with_minimum(prompt, 3, generate)?;
+        let lower = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+        let lead = lower.strip_suffix(&theirs.to_lowercase())?;
+        matches!(lead, "you would " | "you agreed to " | "you will " | "you'll " | "your part is to " | "your role is to ").then_some(line)
     })
+}
+
+// Keep personal questions about the helper or a new subject out of
+// the job reminder. A possessive by itself is not a work reference.
+fn progress_question(words: &[String]) -> bool {
+    let Some(action) = past_predicate(words) else { return false; };
+    matches!(words.first().map(String::as_str), Some("what" | "which"))
+        && role_subject(&words.iter().map(String::as_str).collect::<Vec<_>>())
+        && matches!(action, "do" | "done" | "finish" | "finished" | "complete" | "completed")
+        && words.last().is_some_and(|w| w == action || w == "yet")
+}
+
+fn role_subject(clause: &[&str]) -> bool {
+    clause.iter().any(|w| {
+        matches!(*w, "part" | "job" | "role" | "task" | "assignment") || w.starts_with("agree")
+            || w.starts_with("promis") || w.starts_with("commit")
+    }) && !clause.iter().any(|w| matches!(*w, "if" | "or" | "and" | "instead" | "before" | "after"))
 }
 
 fn asks_for_role(
@@ -2118,9 +2158,12 @@ fn asks_for_role(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> bool {
     if clause.len() > 14
-        || !clause.iter().any(|w| matches!(*w, "you" | "your"))
+        || !clause.iter().any(|w| matches!(*w, "you" | "your" | "yours"))
         || !matches!(clause.first(), Some(&"what" | &"which" | &"and" | &"your" | &"remind"))
         || clause.contains(&"if")
+        || clause.windows(2).any(|p| p == ["me", "to"])
+        || clause.iter().any(|w| matches!(*w, "before" | "after"))
+        || clause.iter().any(|w| matches!(*w, "i" | "mine" | "my"))
     {
         return false;
     }
@@ -2189,6 +2232,43 @@ fn blocked_terms(
     agreement_reply(draft, profile, &line, preview)
 }
 
+/// Resolve a request for the helper's pending role against the shared
+/// agreement itself. Asking who is doing what neither cues the work nor
+/// changes the terms. A new proposal still belongs to the director.
+pub(super) fn agreed_part(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, Option<u64>)> {
+    let role = scene.division.as_ref()?;
+    if !matches!(role.step.as_str(), "perform" | "accept") || role.speaker != scene.speaker || role.helper != scene.speaker
+        || role.recipient.is_some() || role.relay.is_some() || role.condition.is_some()
+        || role.answer.is_empty() || role.player_task.is_empty() || scene.inquiry.is_some()
+        || draft.trim_end().strip_suffix('?')?.contains(['?', '.', ';', '!', '"', '“', '\n'])
+    {
+        return None;
+    }
+    let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let words = named_parties::tokens(question);
+    let clause = words.iter().map(String::as_str).collect::<Vec<_>>();
+    if role.step == "accept" && role_subject(&clause)
+        && clause.iter().any(|w| matches!(*w, "mine" | "my" | "i"))
+    {
+        let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+        let line = shared_reminder(&clause, draft, false, task, &role.player_task, generate)?;
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), None));
+    }
+    if progress_question(&words) {
+        if role.step != "perform" { return None; }
+    } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
+        return None;
+    }
+    let wire = json!({"act":"respond", "original":draft, "line":role.answer, "basis":draft,
+        "division":{"step":"recall","source":role.source}});
+    Some((format!("Open scene: {wire}"), Some(role.source)))
+}
+
 /// A question about an act isn't evidence that it happened. In particular
 /// an old suggestion involving the same prop is not a performance receipt.
 pub(super) fn job_status(
@@ -2211,7 +2291,7 @@ pub(super) fn job_status(
         &scene.speaker, Engine::work_request(draft, &scene.speaker),
     )?;
     let words = named_parties::tokens(question);
-    let implicit = matches!(past_predicate(&words), Some("do" | "done"))
+    let implicit = progress_question(&words) || matches!(past_predicate(&words), Some("do" | "done"))
         && words.first().is_some_and(|w| w == "what")
         && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "before" | "after"));
     let [aux, person, verb, rest @ ..] = words.as_slice() else { return None };
@@ -2268,7 +2348,7 @@ pub(super) fn job_status(
         if (!clause.starts_with("i ") && !clause.starts_with("i'"))
             || clause.contains(['.', '?', '!', ',', ';']) || clause.contains("i will ") || clause.contains("i'll ")
             || clause.split_whitespace().any(|w| matches!(w, "but" | "and" | "because" | "instead"))
-            || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some()
+            || scene.assigns_self_as_other(&line) || scene.unsupported_object(&format!("{task} {draft}"), &line).is_some()
         {
             continue;
         }
@@ -2660,7 +2740,7 @@ pub(super) fn personal_interruption(
     }
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
     let words = named_parties::tokens(&question);
-    if words.len() < 5 || !matches!(words.first()?.as_str(), "who" | "why" | "how" | "what" | "which" | "where")
+    if words.len() < 5 || progress_question(&words) || !matches!(words.first()?.as_str(), "who" | "why" | "how" | "what" | "which" | "where")
         || !words.iter().any(|s| matches!(s.as_str(), "you" | "your"))
         || words.iter().any(|s| matches!(s.as_str(), "we" | "us" | "me" | "i" | "our" | "that" | "this"
             | "agree" | "agreed" | "promise" | "promised" | "see" | "hear" | "tell" | "say"))

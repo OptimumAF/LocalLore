@@ -420,3 +420,57 @@ pub(super) fn meaning(
     );
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
 }
+
+/// An opinion of the visitor isn't evidence of a past deed. Keep the
+/// question separate from asking to do a job or take an object.
+pub(super) fn personal_opinion(speaker: &str, draft: &str) -> bool {
+    if !question(draft) || draft.contains([';', '\n', '"', '“']) {
+        return false;
+    }
+    let name = super::wayfinding::tokens(speaker);
+    let input = super::wayfinding::tokens(draft);
+    let addressed = input.strip_prefix(name.as_slice()).or_else(|| {
+        name.first().and_then(|first| input.strip_prefix(std::slice::from_ref(first)))
+    }).unwrap_or(&input);
+    let words = addressed.iter().map(String::as_str).collect::<Vec<_>>();
+    let Some((start, rest)) = words.split_first_chunk::<2>() else {
+        return false;
+    };
+    // Strip time and degree qualifiers, never a second job or action.
+    let mut predicate = rest.iter().copied().filter(|w| {
+        !matches!(*w, "still" | "really" | "now" | "yet" | "anymore")
+    });
+    let personal = match start {
+        ["do" | "can" | "could", "you"] =>
+            matches!(predicate.next(), Some("trust" | "believe")) && predicate.next() == Some("me"),
+        ["are", "we"] => predicate.next() == Some("okay"),
+        _ => false,
+    };
+    personal && matches!(predicate.collect::<Vec<_>>().as_slice(),
+        [] | ["with" | "after", "that" | "this" | "it"])
+}
+
+pub(super) fn impression(
+    speaker: &str,
+    style: &str,
+    words: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = json!(words);
+    // No event is being recalled. Give the model the speaker's own
+    // perspective without disclosing a bargain from another audience.
+    let direct = format!(
+        "You are {speaker}. {style}\nVisitor: {question}\nAnswer this visitor face to face in your own voice. Talk about what matters to you when deciding. Use \"you\" for the visitor. No past events or promises. Only your brief answer in JSON with text."
+    );
+    let retry = format!(
+        "Speak as {speaker}. {style}\nThe visitor asks you: {question} Give a personal answer about how you feel toward the visitor right now. Use I and you. You can be unsure. Say what you need from them, but do not make a promise or describe past events. A single short sentence, JSON text."
+    );
+    [direct, retry].into_iter().find_map(|prompt| {
+        let line = spoken_reply(speaker, words, prompt, generate)?;
+        let lower = line.to_lowercase().replace('’', "'");
+        (!["you can ", "you may ", "you kept", "you shared", "you told", "we've ", "i'll ", "i will "]
+            .iter()
+            .any(|claim| lower.contains(claim)))
+        .then_some(line)
+    })
+}

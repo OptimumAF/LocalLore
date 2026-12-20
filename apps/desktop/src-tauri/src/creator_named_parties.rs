@@ -497,6 +497,19 @@ pub(crate) async fn creator_named_parties_for_player(
                 .copied()
                 .filter(|p| direct_name.iter().all(|other| other.id == p.id));
             let selected = people.iter().find(|p| p.id == speaker)?;
+            // The player, not the model, decides whether another person hears
+            // this request. No listener is granted by the preview itself.
+            if !indirect && listeners.is_empty()
+                && super::visit_question::indirect_topic(&selected.name, &draft).is_some()
+            {
+                return Some(Parties {
+                    speaker: selected.id.clone(),
+                    listeners: Vec::new(),
+                    accepted: draft.clone(),
+                    label: "Select a listener for this question".into(),
+                    profile: None,
+                });
+            }
             if !indirect && vocative.is_none() {
                 let mut targets = people.iter().filter(|p| offered_to(&draft, &p.name).is_some());
                 if let Some(target) = targets.next().filter(|_| targets.next().is_none()) {

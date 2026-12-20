@@ -37,9 +37,12 @@ export function privateAddress(draft: string, cast: CreatorActor[], present: Cre
 // draft cannot change the current audience, even when typing or traveling.
 export function useNamedAudience(session: CreatorSession | undefined | null,
     speaker: CreatorActor, present: CreatorActor[], listeners: string[], draft: string, ready: boolean,
-    loading: boolean) {
+    loading: boolean, visiting = false) {
     const words: string[] = draft.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    const named = present.length > 1 && present.some(person => words.includes(person.name.split(/\s+/u)[0].toLocaleLowerCase()));
+    const named = present.length > 1 && (
+        (visiting && /\bask\s+(him|her|them)\b/iu.test(draft)) ||
+        present.some(person => words.includes(person.name.split(/\s+/u)[0].toLocaleLowerCase()))
+    );
     const args = session && named && ready ? JSON.stringify({
         session: session.session, scope: session.scope, revision: session.revision,
         speaker: speaker.id, listeners, people: present.map(({id,name}) => ({id,name})), draft,

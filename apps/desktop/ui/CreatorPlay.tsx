@@ -1201,9 +1201,11 @@ function CreatorConversation({
     const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
     const asideLabel = aside?.target ? `To ${aside.target.name} · private`
         : aside?.problem ? "Private · check the listener" : undefined;
+    const visiting = !pending && !direct && !aside && !clarification &&
+        history?.creator?.direction?.partners[actor.id]?.role === "visiting";
     const namedAudience = useNamedAudience(session, actor, present, listeners, departure?.line ?? draft,
         !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && (!clarification || !!beforeLeaving),
-        !pending && (!session || waitingForModel));
+        !pending && (!session || waitingForModel), visiting);
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
         ? history?.exchanges.find(({ id }) => id === pending.request.turn)
@@ -1798,13 +1800,7 @@ function CreatorConversation({
         composer.current?.focus({ preventScroll: true });
     }
 
-    // An unnamed recipient is not consent to expand a private audience.
-    // Offer a one-turn choice, leaving the text and saved audience intact.
-    const possibleRecipients = !pending && !direct && !aside && !clarification &&
-        !listeners.length && !readerDraft.confirmed &&
-        history?.creator?.direction?.partners[actor.id]?.role === "visiting" &&
-        /^(?:(?:can|will|would|could)\s+you\s+)?(?:please\s+)?ask\s+(?:him|her|them)\s+[^.!?;\n]+[.!?]?$/iu.test(draft.trim()) &&
-        !/\b(?:private(?:ly)?|quietly|later|alone|confidential(?:ly)?|without|unless|after|tomorrow|secret|before|instead|between)\b/iu.test(draft)
+    const possibleRecipients = visiting && !listeners.length && !readerDraft.confirmed
         ? present.filter(person => person.id !== actor.id)
         : [];
     const [choosingFor, setChoosingFor] = useState<string>();
@@ -1888,11 +1884,6 @@ function CreatorConversation({
             return;
         }
         if (recipient && !possibleRecipients.some(person => person.id === recipient)) return;
-        if (!destination && !selected && !asWritten && !recipient && possibleRecipients.length) {
-            setChoosingFor(visitKey);
-            choiceButton.current?.focus();
-            return;
-        }
         setChoosingFor(undefined);
         const splitting = remaining && selected === firstPart ? firstPart : undefined;
         if (selected?.label === splitLabel && !splitting) {
@@ -1943,6 +1934,11 @@ function CreatorConversation({
                 let audience = recipient ? [recipient] : aside ? [] : listeners;
                 if (!recipient && !aside && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
+                    if (possibleRecipients.length && named?.label === "Select a listener for this question") {
+                        setChoosingFor(visitKey);
+                        choiceButton.current?.focus();
+                        return;
+                    }
                     const target = named && present.find(person => person.id === named.speaker);
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
                         addressed = target;
@@ -2166,9 +2162,8 @@ function CreatorConversation({
                 <div className="reader-status authored-interpretation">
                     <p role="status">Who should hear this question with {actor.name}? They'll hear your whole line.</p>
                     <div className="button-row">
-                        {possibleRecipients.map((person, i) => (
+                        {possibleRecipients.map(person => (
                             <button key={person.id} type="button"
-                                ref={i === 0 ? choiceButton : undefined}
                                 disabled={composerLocked || waitingForModel}
                                 onClick={() => void send(undefined, undefined, false, false, person.id)}>
                                 Send with {person.name} listening
@@ -2178,7 +2173,7 @@ function CreatorConversation({
                             onClick={() => void send(undefined, undefined, true)}>
                             Say it privately as written
                         </button>
-                        <button type="button" onClick={() => {
+                        <button type="button" ref={choiceButton} onClick={() => {
                             setChoosingFor(undefined);
                             composer.current?.focus();
                         }}>Keep editing</button>

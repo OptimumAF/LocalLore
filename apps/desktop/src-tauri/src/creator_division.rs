@@ -1367,7 +1367,6 @@ pub(super) fn recent_question(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, Option<u64>)> {
-    let prior = scene.last_question.as_deref()?;
     let body = draft.trim().strip_suffix('?')?;
     if body.contains(['?', '.', '!', ';', '\n', '"', '“']) { return None; }
     let words = named_parties::tokens(body);
@@ -1376,13 +1375,29 @@ pub(super) fn recent_question(
         query.first().is_some_and(|w| w.eq_ignore_ascii_case(s))) {
         query.remove(0);
     }
-    let [aux, "you", verb, target] = query.strip_prefix(&["what"]).unwrap_or(&query) else {
+    let query = query.strip_suffix(&["yet"]).unwrap_or(&query);
+    let [aux, "you", verb, target] = query.strip_prefix(&["what"]).unwrap_or(query) else {
         return None;
     };
     if !matches!((*aux, *verb), ("did", "ask") | ("have" | "had", "asked")) {
         return None;
     }
     let indirect = matches!(*target, "him" | "her" | "them");
+    // The helper may have promised to leave this question to the player.
+    // Never substitute an unrelated choice or supply a recipient's answer.
+    if let Some(role) = scene.division.as_ref().filter(|r|
+        r.step == "decline" && r.helper == scene.speaker && r.speaker == r.helper
+        && r.recipient.as_deref().and_then(|name| name.split_whitespace().next())
+            .is_some_and(|first| indirect || target.eq_ignore_ascii_case(first))
+        && r.helper_task.starts_with("ask ") && !r.answer.is_empty())
+    {
+        let prompt = format!("Rewrite this in the past tense. Keep it negative. Repeat the full task. Use I didn’t. Just one short sentence: {}", json!(role.answer));
+        let line = utter_with_minimum(prompt, 3, &mut generate)?;
+        let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+            "division":{"step":"recall","source":role.source}});
+        return Some((format!("Open scene: {wire}"), Some(role.source)));
+    }
+    let prior = scene.last_question.as_deref()?;
     if let Some((source, name, question)) = &scene.addressed_question {
         let named = name.split_whitespace().next().is_some_and(|first| target.eq_ignore_ascii_case(first));
         if (named || indirect) && question == prior {

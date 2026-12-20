@@ -6088,7 +6088,18 @@ fn recall(
             // The helper may repeat their exact firsthand performance.
             // An agreement, a bystander's quotation or any embellished
             // account must still pass the attribution checks below.
-            if v.step == "perform" && v.recipient.is_none() && v.speaker == v.helper
+            if v.step == "decline" && v.recipient.is_some() && v.speaker == v.helper
+                && engine.state.actors.get(speaker).is_some_and(|a| a.name == v.helper)
+                && normalized(&v.answer).trim_end_matches(['.', '!'])
+                    .strip_prefix("i won't ") == Some(normalized(&v.helper_task).as_str())
+                && l.trim_end_matches(['.', '!']).strip_prefix("i didn't ")
+                    .or_else(|| l.trim_end_matches(['.', '!']).strip_prefix("i did not "))
+                    .is_some_and(|job| job == normalized(&v.helper_task))
+                && engine.division_history().find(|(r, _)| r.origin == v.origin)
+                    .is_some_and(|(r, witnesses)| r.source == id && audience.is_subset(witnesses))
+            {
+                true
+            } else if v.step == "perform" && v.recipient.is_none() && v.speaker == v.helper
                 && engine.state.actors.get(speaker).is_some_and(|a| a.name == v.speaker)
                 && line == v.answer
                 && engine.receipts().iter().rev().any(|receipt| {

@@ -1038,6 +1038,54 @@ pub(super) fn follow_through(
     alternative
 }
 
+/// The previous question is a subject to explore, not a sighting. A
+/// suggestion can leave both the original question and a helper's job open.
+pub(super) fn explore_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let line = scene.shared_previous_reply.as_deref()?;
+    let (_, quoted) = line.split_once('“')?;
+    let (_, subject) = quoted.split_once(',')?;
+    let subject = subject.trim().strip_suffix("?”")?;
+    let body = draft.trim().strip_suffix('?')?;
+    let words = named_parties::tokens(body);
+    if body.contains(['.', '?', '!', ';', '\n'])
+        || !words.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "which"))
+        || !words.iter().any(|w| w == "we")
+        || !words.iter().any(|w| matches!(w.as_str(), "should" | "could" | "might"))
+    {
+        return None;
+    }
+    let classify = format!(
+        "Our open question is {}. The visitor asks {}. Choose idea if they want another clue or method for the same subject. Choose other for a new topic, a factual question, permission or an instruction.",
+        json!(subject), json!(draft),
+    );
+    if ask_model(classify, "intent", &["idea", "other"], 14, &mut generate)? != "idea" {
+        return None;
+    }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("Help me investigate: {subject}? {draft} Suggest a clue. Start with a verb such as Check or Look. Be concrete. One sentence."),
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})),
+        max_tokens: 94,
+    }).ok()?;
+    let reply = spoken(&raw)?;
+    if !shares_subject(&reply, subject) || spoken_question::echoes_player(draft, &reply)
+        || scene.assigns_self_as_other(&reply) || !reply.ends_with(['.', '!', '?'])
+    {
+        return None;
+    }
+    let verify = format!("Does {} suggest what to look for (idea), or claim something already happened (report)?", json!(reply));
+    if ask_model(verify, "speech", &["idea", "report"], 14, &mut generate)? != "idea" {
+        return None;
+    }
+    agreement_reply(draft, profile, &reply, preview)
+}
+
 /// A question the player heard on the previous turn is stronger evidence
 /// than an earlier agreement. Check the address before involving generation.
 pub(super) fn recent_question(
@@ -1941,7 +1989,7 @@ pub(super) fn another_route(
     preview: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let role = scene.division.as_ref()?;
-    if !matches!(role.step.as_str(), "perform" | "accept") || role.helper != scene.speaker
+    if role.step != "perform" || role.helper != scene.speaker
         || role.speaker != scene.speaker || role.recipient.is_some()
         || role.player_task.is_empty() || role.relay.is_some()
         || scene.inquiry.is_some() || scene.position_question.is_some()
@@ -1956,19 +2004,6 @@ pub(super) fn another_route(
     {
         return None;
     }
-    // A question recalled during a visit can be the new subject, even
-    // while a different task remains open. Only use words heard by this
-    // audience. A suggestion does not carry out either person's job.
-    let discussion = if role.step == "accept" {
-        if !words.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "which"))
-            || !words.iter().any(|w| matches!(w.as_str(), "should" | "could" | "might"))
-        {
-            return None;
-        }
-        Some(scene.shared_previous_reply.as_deref().filter(|s| s.contains('?'))?)
-    } else {
-        None
-    };
     let prompt = format!(
         "Visitor: {}. Do they want you to suggest a different approach to a shared problem? Choose idea to ask for a new method, other for specific instructions, permission, invitations, facts or conversation.",
         json!(draft)
@@ -1977,34 +2012,20 @@ pub(super) fn another_route(
         return None;
     }
     let setting = scene.current_place.as_deref().unwrap_or(&scene.here);
-    let roles = match discussion {
-        Some(line) => format!("You just raised this question: {}. It's still open. Suggest what to check next.", json!(line)),
-        None => format!("Your task was to {}. My part was to {}.", role.helper_task, role.player_task),
-    };
+    let roles = format!("Your task was to {}. My part was to {}.", role.helper_task, role.player_task);
     // If the full opening pulls the response back to another speaker's
     // agenda, retry from the visible room before the opening dialogue.
     let room = setting.split(['“', '"']).next()?.trim();
     let props = room.strip_prefix(&scene.here).unwrap_or(room)
         .trim_start_matches(['.', ' ']).split(". ").take(2)
         .collect::<Vec<_>>().join(". ");
-    let anchor = match discussion {
-        Some(line) => format!("{line} {room}"),
-        None => format!("{} {} {room}", role.helper_task, role.player_task),
-    };
-    // Separate the question from its attribution. Repeating the quote
-    // as a chat prompt often elicits another copy instead of a next step.
-    let clue = discussion.and_then(|line| {
-        let (_, quoted) = line.split_once('“')?;
-        let (_, subject) = quoted.split_once(',')?;
-        let subject = subject.trim().strip_suffix("?”")?;
-        Some(format!("Help me investigate: {subject}? Suggest a clue. Start with a verb such as Check or Look. Be concrete. One sentence."))
-    });
-    for prompt in clue.into_iter().chain([
+    let anchor = format!("{} {} {room}", role.helper_task, role.player_task);
+    for prompt in [
         format!("You are {}. {} Place: {setting}. {roles} I ask you: {} Suggest a new way we could use something already here. Speak directly, in a single short sentence. An idea only, no results.", scene.speaker,scene.own_persona,json!(draft)),
         format!("{}. {draft} Suggest one practical thing we could do with these objects. Say it simply.", props.trim_end_matches('.')),
         format!("You and a friend are here: {setting}. {roles} Your friend asks: {} Offer one different practical idea we could try with the same materials. One sentence.",json!(draft)),
         format!("{room} {draft} Suggest a new way to use a detail you can see. Ask a short question."),
-    ]) {
+    ] {
         let Some(line) = utter(prompt, &mut generate) else { continue };
         if spoken_question::echoes_player(draft, &line)
             || spoken_question::narrates_own_mind(&line, &scene.speaker)

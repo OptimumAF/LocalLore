@@ -664,6 +664,70 @@ impl Engine {
             && !job.is_empty() && work_terms(job) == work_terms(task)
     }
 
+    // An imperative can name the activity instead of repeating the
+    // accepted verb. Keep this a complete cue, never one clause of a
+    // hypothetical or a direction involving another actor.
+    fn activity_cue(draft: &str, task: &str) -> bool {
+        let text = normalized(draft);
+        let words = text.trim().trim_end_matches(['.', '!']);
+        let words = words.strip_prefix("please ").unwrap_or(words);
+        let Some((order, activity)) = words.split_once(" the ") else { return false };
+        let task = work_terms(task);
+        matches!(order, "try" | "begin" | "start") && task.len() == 1
+            && activity.ends_with("ing") && mentions_duty_action(activity, &task[0])
+    }
+
+    /// In "leave out the singing", the gerund identifies the existing job.
+    /// It is not itself a cue to perform. The narrator decides whether the
+    /// player meant to withdraw it. Only consider an unqualified, named
+    /// activity belonging to this helper, never a condition or a delivery.
+    pub fn named_work_activity(role: &WorkDivisionView, draft: &str) -> bool {
+        if role.step != "accept" || role.recipient.is_some() || role.condition.is_some()
+            || role.shift.is_some() || role.cover_line.is_some() || role.relay.is_some()
+            || Self::activity_cue(draft, &role.helper_task)
+            || draft.contains(['?', '"', '“', '”', ';', '\n'])
+        {
+            return false;
+        }
+        let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
+        let parts = work_terms(task);
+        let Some(verb) = parts.first() else { return false };
+        if parts.len() != 1 && !Self::short_adverbial_task(task) {
+            return false;
+        }
+        let text = normalized(draft);
+        let clause = text.split(['.', '!']).next().unwrap_or("");
+        let Some((request, activity)) = clause.trim().rsplit_once(" the ") else {
+            return false;
+        };
+        let order = request.rsplit(',').next().unwrap_or("").trim();
+        !order.is_empty() && order.split_whitespace().count() <= 4
+            && activity.ends_with("ing") && mentions_duty_action(activity, verb)
+            && !words(&text).any(|w| matches!(w.as_str(),
+                "if" | "not" | "unless" | "until" | "yet" | "later" | "when" | "could" | "might"))
+            && !text.contains("n't")
+    }
+
+    // Releasing a named job is a narrow decline of the previous source.
+    // Preserve the generated words but reject double negatives, a second
+    // commitment or a different verb. No other duty can change here.
+    pub fn stands_down_from_activity(role: &WorkDivisionView, draft: &str, line: &str) -> bool {
+        if !Self::named_work_activity(role, draft) {
+            return false;
+        }
+        let line = normalized(line);
+        let Some((lead, task)) = line.split_once("i won't ").or_else(|| line.split_once("i will not ")) else {
+            return false;
+        };
+        if lead.split_whitespace().count() > 2 || lead.contains(['?', ';', ':']) {
+            return false;
+        }
+        let task = task.trim_end_matches(['.', '!']);
+        let agreed = normalized(&Self::job_in_own_words(role));
+        task == agreed || (Self::short_adverbial_task(&agreed)
+            && agreed.split_whitespace().next() == Some(task))
+    }
+
     fn short_refusal(draft: &str) -> bool {
         matches!(
             normalized(draft).trim().trim_end_matches(['.', '!']),
@@ -1601,6 +1665,9 @@ impl Engine {
             return false;
         }
         let task = Self::agreed_work_action(task);
+        if explicit && !omit_brief && Self::activity_cue(draft, task) {
+            return true;
+        }
         let subject = work_terms(task);
         if subject.is_empty() {
             return false;
@@ -6760,8 +6827,9 @@ pub(super) fn accept(
                             && matches!(event.outcome(), Effect::Said(q) if q.speaker == speaker
                             && Engine::confirm_current_job(&visible).contains(&q.text))
                     }))
-            && Engine::stand_down_reply(&visible, original)
-                .is_some_and(|lines| lines.iter().any(|l| l == line));
+            && (Engine::stand_down_reply(&visible, original)
+                .is_some_and(|lines| lines.iter().any(|l| l == line))
+                || Engine::stands_down_from_activity(&visible, original, line));
         match (r.step.as_str(), visible.step.as_str()) {
             ("decline", "accept") if released => title = "Task called off",
             ("decline", "accept") if signal_decision => {}

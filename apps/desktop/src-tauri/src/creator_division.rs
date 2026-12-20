@@ -1768,6 +1768,42 @@ pub(super) fn pending_answer(
             });
         }
     }
+    if Engine::named_work_activity(role, draft) {
+        // A reason may use the opposite verb ("keep the room quiet").
+        // Isolate the direction to the helper, then give the actor the
+        // full turn when composing the reply.
+        let order = draft.split(['.', '!']).next()?.trim();
+        let intent = ask_model(
+            format!("Someone asks to alter a performance. The action must be either 'remove' or 'retain'. Which action did they request? {}", json!(order)),
+            "decision", &["retain", "remove"], 16, &mut generate,
+        )?;
+        if intent == "retain" {
+            let context = format!("You agreed to {task}. No one has acted. The visitor said {}", json!(draft));
+            let line = free_voice::follow(&scene.speaker, &scene.disposition, &context,
+                "Check whether they still want you to do your part. Refer to yourself as I.", &mut generate)
+                .filter(|line| !scene.assigns_self_as_other(line))?;
+            return agreement_reply(draft, profile, &line, preview);
+        }
+        for prompt in [
+            format!("You are {}. {} The plan to {} is cancelled. I say {}. Agree to leave out your part. Tell me what you won't do, one short sentence.", scene.speaker, scene.disposition, json!(task), json!(draft)),
+            // Repair only the previously agreed act. Replaying a persona
+            // here led to an extra promise about the whole performance.
+            format!("Turn this statement into a negative promise. Preserve the verb. Use I won’t. No explanation. {}", json!(format!("I will {task}."))),
+        ] {
+            let Some(line) = utter_with_minimum(prompt, 3, &mut generate)
+                .filter(|line| Engine::stands_down_from_activity(role, draft, line)) else { continue };
+            let label = "Call off the agreed task";
+            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"source":role.source,"step":"decline"}}));
+            if preview(&text, label).as_deref() == Some("Task called off") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
+        }
+        return None;
+    }
     let withdrawn = Engine::stand_down_reply(role, draft);
     let releasing = withdrawn.is_some();
     if let Some((step, lines)) = withdrawn

@@ -349,6 +349,9 @@ pub(super) fn reconsidered(
 ) -> Option<String> {
     let (ask, after) = draft.trim().split_once('?')?;
     let after = after.trim().trim_end_matches(['.', '!']);
+    if Engine::qualified_short_work(draft).is_some() {
+        return None;
+    }
     if after.is_empty() || after.contains(['?', '.', ';', '!', '\n'])
         || ask.contains(['.', ';', '!', '\n'])
         || addressed(ask).is_none() || sequential_roles(draft).is_some()
@@ -368,7 +371,7 @@ pub(super) fn reconsidered(
             && !spoken_question::echoes_player(draft, line))
         .or_else(|| free_voice::follow(
             &scene.speaker, &scene.disposition,
-            &format!("The visitor just changed their mind. Their last words were {}. Nothing happened yet.", json!(after)),
+            "Your visitor withdrew a suggestion. Nobody acted. The next choice is still theirs.",
             "Ask what they would like to try instead. Address them as you. Do not ask them to continue the old proposal.",
             generate,
         ).filter(|line| !spoken_question::echoes_player(draft, line)
@@ -386,6 +389,13 @@ fn terms(
         || past_question(draft, speaker)
         || super::spoken_question::asks_player_step(draft, speaker)
     {
+        return None;
+    }
+    if let Some((helper, player)) = Engine::qualified_short_work(draft) {
+        let prompt = format!("A visitor says {}. Does the final word describe how they want you to do the task {}? Choose manner if they give you a way to do it, otherwise choose other.", json!(draft), json!(helper));
+        if ask_model(prompt, "kind", &["manner", "other"], 14, generate)? == "manner" {
+            return Some((helper, player.to_owned(), None));
+        }
         return None;
     }
     let action_first = action_and_request(draft);

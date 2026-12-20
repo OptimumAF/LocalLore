@@ -84,6 +84,7 @@ struct Proposed {
     surface_contact: Option<String>,
     contact_count: Option<u8>,
     contact_report: Option<u64>,
+    touch_source: Option<u64>,
     observation_comparison: Option<ObservationComparison>,
     observation_account: Option<ObservationComparison>,
     practical_account: Option<PracticalAccount>,
@@ -755,6 +756,60 @@ impl Engine {
         })
     }
 
+    /// Only the addressed listener is the target of "your" in a
+    /// first-person action. Observers can remember seeing that attempt,
+    /// not how it felt. An unrelated opinion is not evidence either way.
+    pub(crate) fn witnessed_contact(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(u64, String, String, String, bool)> {
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', '!', ';', '"', '“', '”']) {
+            return None;
+        }
+        let query = crate::story_authoring::words(question).collect::<Vec<_>>();
+        if !query.windows(2).any(|w| w == ["did", "you"])
+            || !query.iter().any(|w| w == "feel")
+            || query.iter().any(|w| matches!(w.as_str(), "if" | "would" | "or" | "then" | "and"))
+        {
+            return None;
+        }
+        let part = query.windows(2).find(|w| w[0] == "your"
+            && matches!(w[1].as_str(), "palm" | "arm" | "hand" | "wrist" | "shoulder" | "elbow"))?;
+        for receipt in self.receipts().iter().rev() {
+            let Some((wire, target, _)) = receipt.request().intent.addressed_dialogue() else { continue; };
+            let Ok(record) = parse(wire) else { continue; };
+            if record.act != Act::Observe || record.basis != record.original {
+                continue;
+            }
+            let Some((start, _)) = record.original.split_once(['.', '!', ';', '\n']) else { continue; };
+            let action = start.trim().to_lowercase();
+            let terms = action.split_whitespace().collect::<Vec<_>>();
+            let ["i", verb @ ("tap" | "pat" | "touch" | "squeeze"), "your", rest @ ..] = terms.as_slice() else { continue; };
+            let (body, count) = match rest {
+                [body, count] | ["free" | "left" | "right" | "open", body, count] => (body, count),
+                _ => continue,
+            };
+            if *body != part[1] || !matches!(*count, "once" | "twice") {
+                continue;
+            }
+            let Some(event) = receipt.events().iter().find(|e| matches!(e.outcome(),
+                Effect::CreatorDialogue(fx) if fx.gameplay.iter().any(|g| g.title == "Shared observation")))
+            else { continue; };
+            if !event.witnesses().contains(speaker) || !event.witnesses().contains(&self.seed.player) {
+                continue;
+            }
+            if !audience.is_subset(event.witnesses()) || !event.witnesses().contains(target) {
+                return None;
+            }
+            return Some((event.sequence(), self.state.actors.get(target)?.name.clone(),
+                format!("{verb} {body}"), count.to_string(), speaker == target));
+        }
+        None
+    }
+
     /// A question about one's part asks for an earlier offer, not
     /// permission, an assignment or proof the work was performed.
     pub fn part_question(draft: &str) -> bool {
@@ -1238,6 +1293,36 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
+    if let Some(reference) = p.touch_source {
+        // Only the four fields in the read-only answer are admissible.
+        let args = serde_json::from_str::<serde_json::Value>(
+            text.strip_prefix(PREFIX).ok_or(Error::Rule)?,
+        ).map_err(|_| Error::Rule)?;
+        let (prior, target, motion, count, mine) = engine
+            .witnessed_contact(speaker, audience, &p.original).ok_or(Error::Rule)?;
+        let (verb, body) = motion.split_once(' ').ok_or(Error::Rule)?;
+        let tokens = crate::story_authoring::words(line).collect::<Vec<_>>();
+        let first = target.split_whitespace().next().ok_or(Error::Rule)?.to_lowercase();
+        let count_pair = if count == "twice" { ["twice", "two"] } else { ["once", "one"] };
+        if !recipe.observed_action() || p.act != Act::Respond || prior != reference
+            || args.as_object().is_none_or(|map| map.len() != 4)
+            || !audience.contains(speaker) || line.len() > 200 || line.contains(['?', '\n'])
+            || !tokens.iter().any(|w| w == body)
+            || !tokens.iter().any(|w| count_pair.contains(&w.as_str()))
+            || tokens.iter().any(|w| !count_pair.contains(&w.as_str()) && matches!(w.as_str(), "one" | "once" | "two" | "twice"))
+            || tokens.iter().any(|w| matches!(w.as_str(), "three" | "thrice" | "agreed" | "promised"))
+            || (mine && (!tokens.contains(&"my".to_owned())
+                || !tokens.iter().any(|w| w == "felt" || w.starts_with(verb))))
+            || (!mine && (!tokens.contains(&first) || tokens.iter().any(|w| matches!(w.as_str(), "my" | "felt" | "feel"))))
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Lead, "Contact recalled", line, source, Some(prior));
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
     if p.keeping.is_some() {
         return keeping::accept(engine, state, speaker, audience, text, source, recipe);
     }

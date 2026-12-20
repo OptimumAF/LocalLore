@@ -77,6 +77,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub contact_report: Option<(u64, u8)>,
     #[serde(skip)]
+    pub witnessed_contact: Option<(u64, String, String, String, bool)>,
+    #[serde(skip)]
     pub observation_attempt: Option<(u64, String)>,
     #[serde(skip)]
     pub listening_attempt: Option<(u64, String)>,
@@ -1162,6 +1164,7 @@ impl Host {
                 .creator_surface_contact(speaker, draft)
                 .map(|action| action.replace(" with my ", " with your ")),
             contact_report: engine.creator_contact_report(speaker, draft),
+            witnessed_contact: engine.witnessed_contact(speaker, &audience, draft),
             observation_attempt: engine.agreed_observation_attempt(speaker, &audience, draft),
             listening_attempt: engine.agreed_listening_attempt(speaker, &audience, draft),
             agreed_player_attempt: engine.attempting_agreed_part(speaker, &audience, draft),

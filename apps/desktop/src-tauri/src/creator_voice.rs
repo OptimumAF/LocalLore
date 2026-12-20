@@ -961,6 +961,42 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if let Some((source, target, motion, count, mine)) = &scene.witnessed_contact {
+                let (verb, body) = motion.split_once(' ').unwrap_or_default();
+                let past = match verb {
+                    "tap" => "tapped",
+                    "pat" => "patted",
+                    "touch" => "touched",
+                    _ => "squeezed",
+                };
+                let poses = if *mine {
+                    [
+                        format!("Someone just asked what you felt. They {past} your {body} {count}. Tell them in first person exactly what contact you felt. State the number and where. One sentence."),
+                        format!("A visitor {past} your {body} {count}. Respond directly to that visitor: {}. Use my {body} and {count}. One short sentence, no interpretation.", json!(draft)),
+                    ]
+                } else {
+                    [
+                        format!("You watched the visitor {verb} {target}'s {body} {count}. Tell the visitor what you saw, in first person. Mention the recipient and the count. One sentence."),
+                        format!("Who did the visitor {verb} and how often? Answer in a short sentence using this evidence: the visitor {past} {target}'s {body} {count}."),
+                    ]
+                };
+                for prompt in poses {
+                    let Some(line) = division::utter_with_minimum(prompt, 3, &mut |r| attempt.generate(r)) else { continue; };
+                    let label = "Recall a witnessed touch";
+                    let wire = json!({"act":"respond","line":line,"original":draft,"touch_source":source});
+                    let text = format!("Open scene: {wire}");
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading),
+                    ).is_some_and(|g| g.title == "Contact recalled" && g.agreement == Some(*source)) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text, label:label.into()}, model_profile:profile,
+                        };
+                    }
+                }
+            }
             if let Some(text) = division::recall_aside(&scene, &draft, listeners.is_empty(), |r| attempt.generate(r)) {
                 let label = "Recall the aside";
                 let reading = locallore::contracts::DialogueInterpretation {

@@ -2020,17 +2020,16 @@ pub(super) fn assess_attempt(
         // Keep the actual experiment in the repair. Recasting the
         // question as a request for advice made the model report what
         // a third party wanted to know instead of judging the effect.
-        let shared = scene.shared_previous_reply.as_deref()
-            .map(|prior| format!(" Your last reply here was {}.", json!(prior)))
-            .unwrap_or_default();
+        // A previous suggestion can swamp a new question. Keep the speaker
+        // and the present move together; don't force a sentence boundary
+        // that can cut off a longer answer in the middle of a phrase.
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: format!(
-                "You are {} at {}. {}{shared} A visitor shows you this movement: {}. They ask you: {} Respond as yourself in one short sentence about their movement. Give your own judgment, not instructions to the writer.",
-                scene.speaker, scene.here, scene.disposition, json!(lead),
-                json!(format!("{}?", question.trim())),
+                "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
+                scene.speaker, scene.here, draft,
             ),
-            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;
         spoken_line(&raw, draft, scene).filter(responds)

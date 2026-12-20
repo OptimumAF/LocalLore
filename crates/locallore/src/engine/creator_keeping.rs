@@ -288,7 +288,7 @@ pub(super) fn accept(
         {
             (
                 CreatorGameplayKind::Lead,
-                ACCOUNT,
+                if plan.refused { "Refusal recalled" } else { ACCOUNT },
                 format!("{name} previously said: {}", plan.recall.unwrap()),
             )
         }

@@ -20,12 +20,12 @@ pub(super) fn keeping(
         } else {
             format!("Answer in first person from this earlier remark: {}. You kept the {} {}.",json!(record),plan.item,plan.position)
         };
-        ("recall", "Position recalled", aim)
+        ("recall", if plan.refused { "Refusal recalled" } else { "Position recalled" }, aim)
     } else {
         if ask_model(format!("Does the visitor ask the listener to put the {} {}? Use yes for orders and placement requests, no for hypothetical discussion. Visitor: {}",plan.item,plan.position,json!(draft)),
             "decision", &["yes","no"], 24, generate)?.as_str()!="yes" { return None; }
         if let Some(limit) = &plan.limit {
-            ("decline", "Placement declined", format!("Tell the visitor why you cannot do this. Explain this limit: {limit}. No further promises."))
+            ("decline", "Placement declined", format!("Explain the practical constraint: {limit}. Object to the request in your own words."))
         } else {
             let willing=ask_model(format!("{actor} The visitor asks you to put the {} {}. Decide whether to do it now. You can decline for your own reasons.",plan.item,plan.position),
                 "decision", &["do","decline"], 24, generate)?;
@@ -37,12 +37,14 @@ pub(super) fn keeping(
         }
     };
     for retry in 0..2 {
-        let prompt = if mode == "decline" || plan.refused {
-            format!("{actor} Visitor: {} {aim} Mention the {}. Give one short spoken sentence, no actions.", json!(draft),plan.anchor)
+        let prompt = if plan.refused {
+            format!("A visitor asks what you did with the {}. You could not move it. Your reason: {}. Explain why it is still in your hands. One short sentence.",plan.item,json!(plan.recall))
+        } else if mode == "decline" {
+            format!("{actor} {aim} Mention the {}. One short spoken sentence.",plan.anchor)
         } else if retry==0 {
-            format!("You are {}. {aim} Reply to me in one full sentence starting with I. Name the {} and the place. Use your own voice.",scene.speaker,plan.item)
+            format!("I just moved an object. Tell the visitor where I placed it. Object: {}. Exact position: {}. Use a complete first-person sentence including the object and its exact position.",plan.item,plan.position)
         } else {
-            format!("You are {}. You just moved the {}. Where is it now? New position: {}. Reply to me in one full sentence starting with I. Name the {} and the place. Use your own voice.",scene.speaker,plan.item,plan.position,plan.item)
+            format!("You have just moved the {}. Tell the visitor where you placed it, in the first person. Keep the words {}. Use one full sentence.",plan.item,json!(plan.position))
         };
         let Some(line) = utter_with_minimum(prompt, 3, generate) else {continue};
         let lower = line.to_lowercase();

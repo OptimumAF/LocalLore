@@ -721,6 +721,70 @@ pub(super) fn offered_preference(
     record_preference(draft, &line, profile, checked)
 }
 
+/// A direct choice can overlap an opening keyword ("which side ...").
+/// A factual question about those alternatives still belongs to the evidence
+/// path. A recipient answering a delivered question needs its source instead.
+pub(super) fn personal_options(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    if scene.carried_job || scene.report_reply.is_some() {
+        return None;
+    }
+    let folded = draft.split_whitespace().collect::<Vec<_>>().join(" ");
+    let question = opening_question::question_for_speaker(&scene.speaker, &folded)?;
+    if question.contains(['"', '“', '”', ';']) {
+        return None;
+    }
+    let words = named_parties::tokens(question);
+    if !words.iter().any(|w| w == "or")
+        || !words.iter().any(|w| matches!(w.as_str(), "you" | "your"))
+        || !words.first().is_some_and(|w| matches!(w.as_str(), "which" | "what" | "where" | "how"))
+        || words.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "i" | "we"))
+    {
+        return None;
+    }
+    let intent = division::ask_model(
+        format!("What does the visitor want from the person addressed? {} preference = their own personal taste or choice between options. fact = knowledge, observation, ability, evidence or someone else's choice. task = a request for help or action.", json!(question)),
+        "intent", &["preference", "fact", "task"], 16, &mut generate,
+    )?;
+    if intent != "preference" {
+        return None;
+    }
+    let options = question.rsplit([',', ':']).next()?;
+    let topics = if named_parties::tokens(options).iter().any(|w| w == "or") {
+        options
+    } else {
+        question
+    };
+    let anchors = named_parties::tokens(topics);
+    let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
+    for prompt in [
+        format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
+        format!("{context} Answer {} in your own voice. Mention one option by name. You may have doubts. Only a preference, no promises or completed actions.", json!(question)),
+    ] {
+        let Some(line) = division::utter_with_minimum(prompt, 2, &mut generate) else {
+            continue;
+        };
+        let spoken = named_parties::tokens(&line);
+        if line.contains('?') || scene.assigns_self_as_other(&line)
+            || !locallore::engine::Engine::nonbinding_answer(&line, question)
+            || !spoken.iter().any(|word| word.len() >= 3 && !matches!(
+                word.as_str(), "the" | "your" | "you" | "and" | "would" | "which" | "what"
+            ) && anchors.contains(word))
+        {
+            continue;
+        }
+        if let Some(reply) = record_preference(draft, &line, profile, &checked) {
+            return Some(reply);
+        }
+    }
+    None
+}
+
 fn record_preference(
     draft: &str,
     line: &str,

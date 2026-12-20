@@ -1985,6 +1985,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         answer.unwrap_or(CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None })
                     } else { fallback(Fallback::Stale) };
                 }
+                if inspection.is_none() {
+                    if let Some(answer) = choice_question::personal_options(
+                        &scene, &draft, &profile, |r| attempt.generate(r), &checked,
+                    ) {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                }
                 if let Some(answer) = scoped_question::decision_answer(
                     &scene, &draft, inspection, &profile, |request| attempt.generate(request), checked,
                 ) {

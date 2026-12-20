@@ -1978,29 +1978,35 @@ pub(super) fn answer_priority(
 ) -> Option<(String, &'static str)> {
     let (source, task, changed) = scene.priority_answer.as_ref()?;
     let asked = scene.shared_previous_reply.as_deref()?;
-    let raw = generate(Generation {
-        role: Role::Narrator, max_tokens: 80,
-        prompt: format!("You are {}. {} You asked {}. They said {}. You are being asked to {}. Give your own short first-person answer. If willing, begin I will and restate that exact task. Otherwise give a reason to decline or ask a question. Nobody has acted yet.", scene.speaker, scene.own_persona, json!(asked), json!(draft), task),
-        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"],"additionalProperties":false})),
-    }).ok()?;
-    let line = spoken_line_in_context(&raw, draft, scene, asked)?;
-    let agrees = line.trim_end_matches('.').strip_prefix("I will ")
-        .or_else(|| line.trim_end_matches('.').strip_prefix("I'll "))
-        .is_some_and(|value| value.eq_ignore_ascii_case(task));
-    if *changed && agrees {
-        let wire = json!({"act":Act::Delegate,"original":draft,"line":line,
-            "priority_to":source,"undertaking":"accept","undertaking_basis":line});
-        return Some((format!("Open scene: {wire}"), Act::Delegate.effect()));
+    for prompt in [
+        format!("You are {}. {} You asked {}. They said {}. You are being asked to {}. Give your own short first-person answer. If willing, begin I will and restate that exact task. Otherwise give a reason to decline or ask a question. Nobody has acted yet.", scene.speaker, scene.own_persona, json!(asked), json!(draft), task),
+        format!("Your friend chose: {}. What will you do? Speak in first person, using I will or I cannot. One plain sentence only.", json!(task)),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, max_tokens: 80,
+            prompt,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let Some(line) = spoken_line_in_context(&raw, draft, scene, asked) else { continue; };
+        let agrees = line.trim_end_matches('.').strip_prefix("I will ")
+            .or_else(|| line.trim_end_matches('.').strip_prefix("I'll "))
+            .is_some_and(|value| value.eq_ignore_ascii_case(task));
+        if *changed && agrees {
+            let wire = json!({"act":Act::Delegate,"original":draft,"line":line,
+                "priority_to":source,"undertaking":"accept","undertaking_basis":line});
+            return Some((format!("Open scene: {wire}"), Act::Delegate.effect()));
+        }
+        if !agrees && !(line.ends_with('?') || commitment(&line, "decline")) {
+            continue;
+        }
+        let reply = named_parties::tokens(&line);
+        if scene.assigns_self_as_other(&line) || !named_parties::tokens(task).iter().any(|w| w.len()>3 && reply.contains(w)) {
+            continue;
+        }
+        let wire = json!({"act":Act::Respond,"original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
     }
-    if !agrees && !(line.ends_with('?') || commitment(&line, "decline")) {
-        return None;
-    }
-    let reply = named_parties::tokens(&line);
-    if scene.assigns_self_as_other(&line) || !named_parties::tokens(task).iter().any(|w| w.len()>3 && reply.contains(w)) {
-        return None;
-    }
-    let wire = json!({"act":Act::Respond,"original":draft,"line":line});
-    Some((format!("Open scene: {wire}"), Act::Respond.effect()))
+    None
 }
 
 // A short possessive can change the people or property in an agreement

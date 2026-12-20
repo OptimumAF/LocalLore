@@ -893,6 +893,151 @@ assert.throws(
     /Wire/,
 );
 
+for (const restoring of [true, false]) {
+    for (const stale of [false, true]) {
+        const refreshStarted = deferred(),
+            refreshResult = deferred();
+        const transferCalls = [];
+        let generation = 10;
+        const invokeTransfer = async (command, args) => {
+            if (command === "player_preferences")
+                return { generation, values: {} };
+            transferCalls.push({ command, args });
+            if (command === "archive_import_preview")
+                return complete(20, restoring ? restorePreview : preview);
+            assert.equal(command, "archive_import");
+            assert.deepEqual(args, {
+                token,
+                consent: true,
+                ...(restoring ? { restoreFileSha256: exactFile } : {}),
+            });
+            if (restoring) generation++;
+            return complete(21, {
+                version: 1,
+                status: restoring ? "restored" : "imported",
+                root: scope,
+                branches: 1,
+                committed_turns: 1,
+                ...(restoring
+                    ? { restore_file_sha256: exactFile }
+                    : {
+                          staging_cleanup_complete: true,
+                          pending_workflow_resumed: false,
+                          model_loaded: false,
+                      }),
+            });
+        };
+        await initializePlayerPreferences(invokeTransfer);
+        const archive = new ArchiveController(invokeTransfer, () => {
+            refreshStarted.resolve();
+            return refreshResult.promise;
+        });
+        archive.contextChanged("refresh|library", true);
+        archive.show();
+        await archive.previewImport(restoring);
+        archive.consent(true);
+        const confirmation = archive.confirm();
+        await refreshStarted.promise;
+        const acknowledged = archive.get().result;
+        assert.equal(
+            acknowledged.status,
+            restoring ? "restored" : "imported",
+        );
+        if (stale) archive.contextChanged("new|library", true);
+        const current = archive.get();
+        refreshResult.reject(Error("Closed"));
+        await confirmation;
+        if (stale) {
+            assert.equal(
+                archive.get(),
+                current,
+                "stale refresh failure cannot replace the new context",
+            );
+        } else {
+            const settled = archive.get();
+            assert.equal(settled.result, acknowledged);
+            assert.equal(settled.error, null);
+            assert.equal(settled.preview, null);
+            assert.equal(settled.consent, false);
+            assert.equal(settled.busy, false);
+            assert.equal(settled.restoreNeedsReopen, false);
+            assert.deepEqual(settled.result.root, scope);
+            assert.match(
+                settled.notice,
+                /Adventure (?:imported|restored)\. Library couldn't refresh/i,
+            );
+            assert.match(settled.notice, /restart LocalLore/);
+            for (const player of [false, true]) {
+                const markup = renderToStaticMarkup(
+                    createElement(ArchivePanel, {
+                        archive,
+                        controller: { get: () => ({}), selected: () => null },
+                        context: "refresh|library",
+                        allowed: true,
+                        ...(player ? { onOpenImportedStory: () => {} } : {}),
+                    }),
+                );
+                assert.match(markup, /Library couldn/);
+                assert.match(markup, /Open imported story/);
+                assert.doesNotMatch(
+                    markup,
+                    /Archive error|acknowledgement was lost/,
+                );
+            }
+            await archive.confirm();
+        }
+        assert.equal(
+            transferCalls.filter(({ command }) => command === "archive_import")
+                .length,
+            1,
+        );
+    }
+}
+
+let restoredWithoutPreferences = false;
+let restoreLibraryRefreshes = 0;
+const unavailablePreferences = async (command) => {
+    if (command === "player_preferences") {
+        if (restoredWithoutPreferences) throw Error("Closed");
+        return { generation: 15, values: {} };
+    }
+    if (command === "archive_import_preview") return complete(30, restorePreview);
+    assert.equal(command, "archive_import");
+    restoredWithoutPreferences = true;
+    return complete(31, {
+        version: 1,
+        status: "restored",
+        root: scope,
+        branches: 1,
+        committed_turns: 1,
+        restore_file_sha256: exactFile,
+    });
+};
+await initializePlayerPreferences(unavailablePreferences);
+const needsReopen = new ArchiveController(unavailablePreferences, async () => {
+    restoreLibraryRefreshes++;
+});
+needsReopen.contextChanged("reopen|library", true);
+needsReopen.show();
+await needsReopen.previewImport(true);
+needsReopen.consent(true);
+await needsReopen.confirm();
+assert.equal(restoreLibraryRefreshes, 0);
+assert.equal(needsReopen.get().result.status, "restored");
+assert.equal(needsReopen.get().restoreNeedsReopen, true);
+assert.equal(needsReopen.get().error, null);
+const reopenMarkup = renderToStaticMarkup(
+    createElement(ArchivePanel, {
+        archive: needsReopen,
+        controller: { get: () => ({}), selected: () => null },
+        context: "reopen|library",
+        allowed: true,
+        onOpenImportedStory: () => {},
+    }),
+);
+assert.match(reopenMarkup, /Adventure restored\. Close and reopen LocalLore/);
+assert.doesNotMatch(reopenMarkup, /Open imported story/);
+
 console.log(
-    "PASS: actual archive controller stale-context/consent and strict private metadata fences; inert React previews, including import-only Play with explicit consent (native doubles).",
+    "PASS: actual archive controller stale-context/consent, private metadata fences, and confirmed import/restore recovery; inert React previews and explicit consent (native doubles).",
 );

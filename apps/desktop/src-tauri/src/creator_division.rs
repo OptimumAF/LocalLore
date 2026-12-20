@@ -2356,6 +2356,18 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if scene.takes_visit_floor {
+        let prompt = format!("Turn this statement into a negative promise. Preserve the verb. Use I won’t. No explanation. {}", json!(format!("I will {}.",role.helper_task)));
+        let line = utter_with_minimum(prompt, 3, &mut generate)?;
+        let label = "Take back the question";
+        let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"basis":draft,
+            "division":{"source":role.source,"step":"decline"}}));
+        return (preview(&text, label).as_deref()==Some("Task called off"))
+            .then(|| CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label:label.into() },
+                model_profile: profile.into(),
+            });
+    }
     if scene.check_paused_part {
         let prompt = format!("You are {}. {} You agreed to {}. I asked you to wait. Now I say {}. Ask me whether you should start your part now. One short question, first person, include your task.", scene.speaker, scene.disposition, json!(task), json!(draft));
         let repair = format!("Change this statement into a question by replacing will with should. Statement: I will {task} now. Reply with the question only.");
@@ -4570,6 +4582,7 @@ fn interpret_plan(
         }
         if !plain {
             data["step"] = json!(stage);
+            if stage == "carry" { data["checked_floor"] = json!(true); }
             if stage == "accept" {
                 data["honor_visit_terms"] = json!(true);
             }

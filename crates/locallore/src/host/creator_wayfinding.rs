@@ -230,6 +230,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub joint_start: bool,
     #[serde(skip)]
+    pub check_paused_part: bool,
+    #[serde(skip)]
     pub suggested_performer: Option<crate::engine::ProposedDivision>,
     #[serde(skip)]
     pub carried_job: bool,
@@ -969,6 +971,8 @@ impl Host {
                 .and_then(|slot| origin.accepted.characters.get(slot))
                 .map(|person| bounded(&person.description, 280))
                 .unwrap_or_default(),
+            check_paused_part: division.as_ref().is_some_and(|role|
+                engine.check_paused_part(role, draft, &audience)),
             joint_start: division.as_ref().is_some_and(|role|
                 engine.simultaneous_start(role, draft, &audience).is_some()),
             player_pickup: division.as_ref().and_then(|r| engine.player_pickup(r, speaker, &audience, draft)),

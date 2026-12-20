@@ -2232,6 +2232,13 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if scene.check_paused_part {
+        let prompt = format!("You are {}. You had agreed to {} but I asked you to wait. Now I say {}. You have not started. Ask me one short question about whether to do your part now. Name your task. Speak as I.", scene.speaker, json!(task), json!(draft));
+        let line = utter(prompt, &mut generate)
+            .filter(|s| s.ends_with('?') && !s.contains(['.', '!']) && shares_subject(s, task)
+                && !scene.assigns_self_as_other(s))?;
+        return agreement_reply(draft, profile, &line, preview);
+    }
     if Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.

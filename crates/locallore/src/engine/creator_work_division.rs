@@ -3189,6 +3189,30 @@ impl Engine {
         (on_topic && !changed_pose && !changed_fixture).then_some((role.source, motion))
     }
 
+    /// Doing your own part after a pause is a reason to check timing,
+    /// never permission to finish the other person's job.
+    pub(crate) fn check_paused_part(
+        &self,
+        role: &WorkDivisionView,
+        draft: &str,
+        audience: &BTreeSet<String>,
+    ) -> bool {
+        if !Self::simple_pair(role, draft)
+            || draft.trim().trim_end_matches(['.', '!']).contains(['.', '!'])
+            || Self::directed_work_gesture(role, draft).is_some()
+            || Self::paired_motion(role, draft, true).is_none()
+        {
+            return false;
+        }
+        self.receipts().iter().rev()
+            .flat_map(|receipt| receipt.events().iter().rev())
+            .take_while(|event| event.sequence() > role.source)
+            .any(|event| audience.is_subset(event.witnesses())
+                && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.gameplay.iter().any(|effect|
+                        effect.title == "Duty on hold" && effect.agreement == Some(role.source))))
+    }
+
     /// The pair agreed on simultaneous timing. Only an immediate performance
     /// of the very action in that agreement can supply its own start signal.
     /// A pause, revision, separate job or intervening instruction still needs

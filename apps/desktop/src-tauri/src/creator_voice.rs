@@ -1104,7 +1104,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if scene.division.as_ref().is_some_and(|role| {
-                division::discussion_of_duty(&draft).is_some()
+                scene.check_paused_part
+                    || division::discussion_of_duty(&draft).is_some()
                     || locallore::engine::Engine::pauses_agreed_task(role, &draft)
                     || locallore::engine::Engine::named_work_activity(role, &draft)
             }) {

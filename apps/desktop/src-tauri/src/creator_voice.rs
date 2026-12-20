@@ -872,6 +872,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if scene.private_choice_reply && original.as_ref().is_none_or(|p|
+                !p.earns_ending && !p.runs_trial && !p.practical)
+            {
+                let check = |text: &str, label: &str| host.creator_checked_dialogue_effect(
+                    &session, &scope, revision, &speaker, &listeners, text,
+                    Some(locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    }),
+                );
+                if let Some(answer) = division::private_choice_account(
+                    &scene, &draft, &profile, |r| attempt.generate(r), check,
+                ) {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             if scene.keeping.is_some() && original.as_ref().is_some_and(|p|
                 !p.earns_ending && !p.runs_trial && !p.practical && !p.witnessed_reply &&
                 p.last_effect.as_ref().is_none_or(|(e, checked)| !checked &&

@@ -1854,6 +1854,59 @@ pub(super) fn answer_record(
     Some((format!("Open scene: {wire}"), role.source))
 }
 
+pub(super) fn private_choice_account(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    mut preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let terms = named_parties::tokens(&q);
+    if terms.len() > 12 || !terms.iter().any(|term| matches!(
+        term.as_str(), "did" | "told" | "said" | "was" | "answered"
+    )) {
+        return None;
+    }
+    let named = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+        .any(|name| name.split_whitespace().next().is_some_and(|first|
+            terms.iter().any(|t| t.eq_ignore_ascii_case(first))));
+    let request = ask_model(format!(
+        "After a private answer the visitor asks {}. What do they want? repeat = recall what you just said to this visitor. audience = what another person heard. other = change of subject, a new request or a question about other events.",
+        json!(q)), "intent", &["repeat", "audience", "other"], 16, &mut generate)?;
+    if !named && request == "repeat" {
+        // Use the original words and source, through the same receipt
+        // validation as a longer question about the agreement.
+        return interpret(scene, draft, profile, None, generate, preview);
+    }
+    if !named || request == "other" || !work_question(draft) {
+        return None;
+    }
+    let name = role.helper.split_whitespace().next()?;
+    if !terms.windows(2).any(|pair| pair[1].eq_ignore_ascii_case(name)
+        && matches!(pair[0].as_str(), "to" | "tell" | "told")) {
+        return None;
+    }
+    let label = "Recall the private audience";
+    let line = utter(format!(
+        "You are {}. You just answered one visitor privately. {} did not hear this reply. The visitor asks: {}. Clarify in one short sentence who you were speaking to. Use I and you. Do not repeat what you said or claim any other act.",
+        scene.speaker, name, json!(draft)), &mut generate)?;
+    let words = named_parties::tokens(&line);
+    if !words.iter().any(|s| s == "you") || !words.iter().any(|s| s == "i")
+        || !words.iter().any(|s| matches!(s.as_str(), "privately" | "alone" | "only" | "just"))
+        || words.iter().any(|s| s.eq_ignore_ascii_case(name))
+    {
+        return Some(CreatorInterpretation::Clarification { candidates: vec![], model_profile: Some(profile.into()) });
+    }
+    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+    matches!(preview(&text, label).as_deref(), Some("Scene conversation" | "In their own words"))
+        .then(|| CreatorInterpretation::LocalModel {
+            candidate: CreatorActionCandidate { text, label: label.into() },
+            model_profile: profile.into(),
+        })
+}
+
 pub(super) fn work_question(draft: &str) -> bool {
     let l = draft.to_lowercase();
     let evidence = [

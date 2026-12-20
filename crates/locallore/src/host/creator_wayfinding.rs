@@ -241,6 +241,8 @@ pub struct WayfindingScene {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub division: Option<crate::engine::WorkDivisionView>,
     #[serde(skip)]
+    pub private_choice_reply: bool,
+    #[serde(skip)]
     pub needs_recipient_in_audience: bool,
     #[serde(skip)]
     pub gives_visit_floor: bool,
@@ -1017,6 +1019,17 @@ impl Host {
             player_pickup: division.as_ref().and_then(|r| engine.player_pickup(r, speaker, &audience, draft)),
             recipient_cue: division.as_ref().and_then(|r| engine.recipient_cue(r, speaker, &audience, draft)),
             carried_job: division.as_ref().is_some_and(|r| engine.carried_job(r)),
+            // A participant in the original plan need not have heard
+            // the private reply. Match both the source and its actual speech.
+            private_choice_reply: listeners.is_empty() && division.as_ref().is_some_and(|role| {
+                role.step == "choose" && engine.receipts().last().is_some_and(|receipt| {
+                    receipt.events().iter().any(|e| shared(e) && e.sequence() == role.source)
+                        && receipt.events().last().is_some_and(|e| shared(e) && e.witnesses().len() == 2
+                            && matches!(e.outcome(), Effect::Said(line)
+                                if line.speaker == speaker && line.text == role.answer
+                                    && line.audience.len() == 1 && line.audience.contains(&seed.player)))
+                })
+            }),
             division,
             mentioned_tasks,
             needs_recipient_in_audience,

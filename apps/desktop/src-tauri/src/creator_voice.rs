@@ -204,9 +204,10 @@ pub(crate) async fn creator_turn_voice_for_player(
         };
         // The submitted scene already contains the locally generated spoken line.
         // Generating it again can contradict the accepted account or its attribution.
+        let remembered = context.remembered_event();
         if let Some((model_profile, text)) = context.spoken_scene.take() {
             return CreatorVoice::LocalModel { text, model_profile, presentation:None,
-                suggested_lead:None, witnessed_event:context.remembered_event() };
+                suggested_lead:None, witnessed_event:remembered };
         }
         if let Some((source, statement)) = &context.view_report {
             // If the follow-up question fails, the verified quote still
@@ -1446,12 +1447,30 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // the whole turn before a speech-only interpretation consumes it.
             let literal_motion = locallore::engine::Engine::visible_player_action(&draft);
             let proposed_motion = locallore::engine::Engine::proposed_player_pose(&draft);
+            let recruit = wayfinding::invites_companion(&scene, &draft);
             let speech_only = literal_motion.is_none() && proposed_motion.is_none();
             let conversational = original.as_ref().is_some_and(|preview|
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
                     && !preview.witnessed_reply && preview.last_effect.is_none())
                 && speech_only;
             if speech_only && original.as_ref().is_none_or(|p| !p.practical && !p.witnessed_reply && !p.earns_ending && !p.runs_trial) {
+                if scene.report_reply.is_none() && scene.inquiry.is_none() && scene.surface_contact.is_none()
+                    && scene.position_question.is_none() && !recruit
+                {
+                    if let Some(text) = open_scene::improv::response_to_plan(&scene,&draft,|r| attempt.generate(r)) {
+                        let label = "Consider the proposal";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(
+                            &session,&scope,revision,&speaker,&listeners,&text,Some(reading),
+                        ).as_deref() == Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                            };
+                        }
+                    }
+                }
                 // An explicit new subject and a request to improvise can follow an
                 // old preference. Don't let that memory answer a different question.
                 if locallore::engine::Engine::proposed_name(&draft).is_some()
@@ -1819,7 +1838,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && speech_only;
             // An explicit request to accompany the player belongs to the
             // companion decision even if someone has just offered a part.
-            let recruit = wayfinding::invites_companion(&scene, &draft);
             if safe_to_direct && !recruit && !scene.shared_improv.is_empty() {
                 if let Some(text) = open_scene::improv::change_part(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Improvise together";

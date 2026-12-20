@@ -3033,6 +3033,32 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     if let Some(DecisionVoice::Recall { source, .. }) = &decision {
         observer_account_source = Some(Some(*source));
     }
+    // A proposal is not a recollection of whatever preference happened to
+    // precede it. Link a definition only when its cue and the content of the
+    // answer are both present on the same witnessed player turn.
+    if let Intent::Dialogue { interpretation: Some(i), .. }
+    | Intent::GroupDialogue { interpretation: Some(i), .. } = &receipt.request().intent {
+        if spoken_scene.is_some() && i.label == "Consider the proposal" {
+            let question: Vec<_> = words(&i.original).collect();
+            let said: Vec<_> = words(&reply.text).collect();
+            let source = engine.receipts().iter().rev().skip(1).take(6)
+                .map_while(|turn| {
+                    let event = turn.events().iter().find(|e| matches!(e.outcome(), Effect::Said(line) if &line.speaker == player))?;
+                    let Effect::Said(line) = event.outcome() else {return None;};
+                    (event.witnesses().contains(player) && event.witnesses().contains(speaker)
+                        && audience.is_subset(event.witnesses())).then_some((event.sequence(), &line.text))
+                }).find_map(|(id, text)| {
+                    let (setup, _) = text.split_once(['.', '!', ';', '\n'])?;
+                    let terms: Vec<_> = words(setup).collect();
+                    let at = terms.iter().position(|w| matches!(w.as_str(), "mean" | "means"))?;
+                    let (name, definition) = terms.split_at(at);
+                    (!name.is_empty() && name.iter().all(|word| question.contains(word) && said.contains(word))
+                        && definition.iter().skip(1).any(|word| word.len() > 3 && said.contains(word)))
+                        .then_some(id)
+                });
+            observer_account_source = Some(source);
+        }
+    }
     if character.action_question && character.relevant_result.is_none()
         && observation_gap.is_none() && !protected && !authored_response
         && !includes_authored_answer && !directed_work && !scene_answer

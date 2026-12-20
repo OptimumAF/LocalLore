@@ -300,6 +300,10 @@ fn broken_word(line: &str, scene: &WayfindingScene, draft: &str, seed: Option<&s
 }
 
 fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String> {
+    spoken_line_in_context(raw,draft,scene,draft)
+}
+
+fn spoken_line_in_context(raw: &str, draft: &str, scene: &WayfindingScene, shared: &str) -> Option<String> {
     let reply: Value = serde_json::from_str(raw).ok()?;
     let line = reply
         .get("reply")?
@@ -330,11 +334,11 @@ fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String
             "responds with",
             "speaks directly",
             "specific shape",
-            "the visitor",
             "as an ai",
         ]
         .iter()
         .any(|marker| lower.contains(marker))
+        || (lower.contains("the visitor") && !shared.to_lowercase().contains("the visitor"))
         || lower.starts_with(&format!("{name} "))
         || lower.starts_with(&format!("{name}:"))
     {

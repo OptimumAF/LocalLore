@@ -34,24 +34,28 @@ pub(super) fn perspective(
         ["what" | "how" | "which", "would" | "might", "you", ..] => true,
         _ => return None,
     };
-    let opening = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker);
-    let evidence = json!({
-        "place": scene.current_place.as_ref().unwrap_or(&scene.here),
-        "opening": opening,
-        "local": scene.evidence.iter().take(3).collect::<Vec<_>>(),
-        "conversation": scene.recent,
-    });
+    let aim = scene.speaker_aim.as_ref().unwrap_or(&scene.own_persona);
+    let place = scene.current_place.as_ref().unwrap_or(&scene.here);
+    // Keep the visible setup apart from quoted opening dialogue and
+    // private background. The question may refer to the previous subject.
+    let setting = place.split(['“', '"']).next()?.trim();
+    let earlier = scene.recent.iter().rev().find(|s| s.starts_with("player: ")).map_or("", String::as_str);
     let task = if advice {
-        "Give your own suggestion. Say what you would do and why. Resolve pronouns from your conversation. A suggestion only, no promise or report of work."
+        "Which thing here would you show or use to help them? Suggest one thing you would do and why. No promises."
     } else {
-        "Explain the reason in plain language. Tell them the difference it could make for someone here. Distinguish a risk from a known result."
+        "Why does their choice matter for your goal? Explain what could happen, using a detail from this scene."
     };
+    let mut prompt = format!("You are talking to a visitor. Goal: {aim}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{task} Give a direct spoken answer. One short sentence in the first person.");
     for attempt in 0..2 {
-        let hint = if attempt == 0 { "" } else { "Answer directly in one short sentence. Use a concrete detail from this scene." };
+        if attempt == 1 {
+            if let Some(reply) = &scene.shared_previous_reply {
+                prompt.push_str(&format!(" Your previous words: {reply}"));
+            }
+            prompt.push_str(" Reconsider the visitor's actual question. Use only what is here, without repeating the visitor or quoting the scene.");
+        }
         let raw = generate(request(
             Role::Narrator,
-            format!("You are {}. Your priorities: {}. Your situation and shared conversation: {evidence}. They ask: {}. {task} Speak naturally to them in at most two short sentences. Do not quote the story or invent what others said or did. {hint}",
-                scene.speaker, scene.disposition, json!(draft)),
+            prompt.clone(),
             json!({"text":{"type":"string","maxLength":200}}),
             &["text"],
         )).ok()?;
@@ -60,7 +64,7 @@ pub(super) fn perspective(
             || !displayable_speech(&line, &scene.disposition)
             || scene.unsupported_object(draft, &line).is_some()
             || scene.recent.iter().any(|s| s.ends_with(&line))
-            || opening.is_some_and(|s| s.contains(&line))
+            || place.contains(&line)
         {
             continue;
         }

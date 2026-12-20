@@ -224,6 +224,7 @@ export interface State {
     observer: string;
     play: PlayView | null;
     playV2?: import("./v2-view-model").PlaySnapshotV2 | null;
+    labActorRoster?: import("./inspection-lenses").LabActorRoster | null;
     inspection: Json;
     inspectionRevision: number | null;
     inspectionObserver: string | null;

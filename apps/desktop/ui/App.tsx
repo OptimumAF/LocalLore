@@ -35,7 +35,12 @@ import { timelineContext } from "./timeline-controller";
 import type { TimelineController } from "./timeline-controller";
 import type { EvaluationController } from "./evaluation-controller";
 import { TurnDebugger } from "./TurnDebugger";
-import { fixtureActorLenses } from "./inspection-lenses";
+import {
+    fixtureActorLenses,
+    isCreatorScope,
+    labActorLenses,
+    labLensValue,
+} from "./inspection-lenses";
 import { CapturePanel } from "./CapturePanel";
 import type { CaptureController } from "./capture-controller";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -888,25 +893,47 @@ export function App({
                         <BrokerRetentionPanel retention={brokerRetention} />
                     )}
                     {s.view === "lab" && s.playV2 && (
-                        <label>
-                            Inspection lens
-                            <select
-                                value={s.observer}
-                                onChange={(event) =>
-                                    c.setObserver(event.target.value)
-                                }
-                            >
-                                <option value="omniscient">
-                                    Omniscient developer
-                                </option>
-                                <option value="player">Player history</option>
-                                {fixtureActorLenses.map(({ id, label }) => (
-                                    <option key={id} value={id}>
-                                        {label}
+                        <>
+                            <label>
+                                Inspection lens
+                                <select
+                                    aria-label="Inspection lens"
+                                    value={labLensValue(s)}
+                                    onChange={(event) =>
+                                        c.setObserver(event.target.value)
+                                    }
+                                >
+                                    {labLensValue(s) === "" && (
+                                        <option value="" disabled>
+                                            Character selection unavailable
+                                        </option>
+                                    )}
+                                    <option value="omniscient">
+                                        Omniscient developer
                                     </option>
-                                ))}
-                            </select>
-                        </label>
+                                    <option value="player">Player history</option>
+                                    {labActorLenses(s).map(({ id, label }) => (
+                                        <option key={id} value={id}>
+                                            {label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            {isCreatorScope(s.playV2.scope) && s.labActorRoster?.status !== "ready" && (
+                                <div>
+                                    <p role="status">
+                                        {s.labActorRoster?.status === "loading"
+                                            ? "Reading current story cast…"
+                                            : "Current story cast unavailable."}
+                                    </p>
+                                    {s.labActorRoster?.status === "unavailable" && (
+                                        <button type="button" onClick={() => c.refreshLabActorRoster()}>
+                                            Retry cast read
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </>
                     )}
                     {author && authorContext && s.view === "lab" && (
                         <AuthorPanel

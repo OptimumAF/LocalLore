@@ -8,7 +8,7 @@ import type {
 } from "./v2-play-controller";
 import { attemptKey, traceStages, type TraceAttempt } from "./trace-model";
 import { RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
-import { fixtureActorLenses } from "./inspection-lenses";
+import { labActorLenses, labLensValue } from "./inspection-lenses";
 const label = (value: string) => value.replaceAll("_", " ");
 // A rejected stage can precede a successful repair or commit. Show the
 // first issue in the permitted trace without inferring a final cause.
@@ -299,14 +299,20 @@ export function TurnDebugger({
                     <label>
                         Trace inspection lens
                         <select
-                            value={s.observer}
+                            aria-label="Trace inspection lens"
+                            value={labLensValue(s)}
                             onChange={(e) => c.setObserver(e.target.value)}
                         >
+                            {labLensValue(s) === "" && (
+                                <option value="" disabled>
+                                    Character selection unavailable
+                                </option>
+                            )}
                             <option value="omniscient">
                                 Omniscient · original player attempts
                             </option>
                             <option value="player">Player</option>
-                            {fixtureActorLenses.map(({ id, label }) => (
+                            {labActorLenses(s).map(({ id, label }) => (
                                 <option key={id} value={id}>
                                     {label} · own attempts only
                                 </option>

@@ -34,37 +34,51 @@ pub(super) fn perspective(
         ["what" | "how" | "which", "would" | "might", "you", ..] => true,
         _ => return None,
     };
-    let aim = scene.speaker_aim.as_ref().unwrap_or(&scene.own_persona);
     let place = scene.current_place.as_ref().unwrap_or(&scene.here);
     // Keep the visible setup apart from quoted opening dialogue and
-    // private background. The question may refer to the previous subject.
+    // private background. Short references can borrow the previous subject.
     let setting = place.split(['“', '"']).next()?.trim();
     let earlier = scene.recent.iter().rev().find(|s| s.starts_with("player: ")).map_or("", String::as_str);
-    let task = if advice {
-        "Which thing here would you show or use to help them? Suggest one thing you would do and why. No promises."
+    let name = scene.speaker.split_whitespace().next()?;
+    let prompt_question = if advice {
+        "Which thing here would you show or use to help them?"
     } else {
-        "Why does their choice matter for your goal? Explain what could happen, using a detail from this scene."
+        "Why does their choice matter for your goal?"
     };
-    let mut prompt = format!("You are talking to a visitor. Goal: {aim}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{task} Give a direct spoken answer. One short sentence in the first person.");
     for attempt in 0..2 {
-        if attempt == 1 {
-            if let Some(reply) = &scene.shared_previous_reply {
-                prompt.push_str(&format!(" Your previous words: {reply}"));
-            }
-            prompt.push_str(" Reconsider the visitor's actual question. Use only what is here, without repeating the visitor or quoting the scene.");
-        }
+        let prompt = if let Some(aim) = scene.speaker_aim.as_ref().filter(|_| attempt == 0) {
+            let task = if advice {
+                "Suggest one thing you would do and why. No promises."
+            } else {
+                "Explain what could happen, using a detail from this scene."
+            };
+            format!("You are talking to a visitor. Goal: {aim}\nScene: {setting}\n{earlier}\nVisitor: {question}?\n{prompt_question} {task} Give a direct spoken answer. One short sentence in the first person.")
+        } else {
+            let task = if advice {
+                "Answer the new question, giving your own practical suggestion. Say how it helps."
+            } else {
+                "From your perspective, explain what could go wrong here and why."
+            };
+            let context = if attempt == 0 && words.len() > 8 { "" } else { earlier };
+            let persona = &scene.own_persona;
+            format!("You are {name}. {persona}\nScene: {setting}\n{context}\nVisitor: {question}?\n{task} Use one sentence of dialogue, first person. No names, no narration.")
+        };
         let raw = generate(request(
             Role::Narrator,
-            prompt.clone(),
+            prompt,
             json!({"text":{"type":"string","maxLength":200}}),
             &["text"],
         )).ok()?;
-        let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue };
-        if line.ends_with('?') || names_another_place(scene, draft, &line)
-            || !displayable_speech(&line, &scene.disposition)
-            || scene.unsupported_object(draft, &line).is_some()
-            || scene.recent.iter().any(|s| s.ends_with(&line))
-            || place.contains(&line)
+        let Some(answer) = spoken_reply(&raw, draft, &scene.speaker) else { continue };
+        // A model can preface an otherwise complete answer with the
+        // directing question. Never place the instruction in the story.
+        let line = answer.strip_prefix(prompt_question).unwrap_or(&answer).trim();
+        if line.len() < 8 || line.contains('?') || names_another_place(scene, draft, line)
+            || !displayable_speech(line, &scene.disposition)
+            || scene.unsupported_object(draft, line).is_some()
+            || scene.shared_previous_reply.as_ref().is_some_and(|prior| echoes_player(prior, line))
+            || scene.recent.iter().any(|s| s.ends_with(line))
+            || place.contains(line)
         {
             continue;
         }

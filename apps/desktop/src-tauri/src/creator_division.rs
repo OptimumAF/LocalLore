@@ -6,6 +6,71 @@ mod inspection_voice;
 mod return_place_voice;
 use locallore::{engine::Engine, host::creator_voice::WayfindingScene};
 
+// Decisions are local to this request. A granted role does not move an item
+// until the engine accepts the holder's corresponding action.
+pub(super) fn keeping(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str, u64)> {
+    let plan = scene.keeping.as_ref()?;
+    let item = &plan.item;
+    let position = &plan.position;
+    let (mode, title) = if plan.recall.is_some() {
+        (
+            "recall",
+            if plan.refused {
+                "Refusal recalled"
+            } else {
+                "Position recalled"
+            },
+        )
+    } else {
+        let intent = ask_model(
+            format!("Does the visitor ask the listener to put the {item} {position}? Use yes for orders and placement requests, no for hypothetical discussion. Visitor: {}",json!(draft)),
+            "decision", &["yes","no"], 24, generate)?;
+        if intent != "yes" {
+            return None;
+        }
+        let agrees = plan.limit.is_none() && ask_model(
+            format!("You are {}. {} The visitor asks you to put the {item} {position}. Decide whether to do it now. You can decline for your own reasons.", scene.speaker, scene.disposition),
+            "decision", &["do","decline"], 24, generate)? == "do";
+        if agrees {
+            ("place", "Item positioned")
+        } else {
+            ("decline", "Placement declined")
+        }
+    };
+    for retry in 0..2 {
+        let prompt = if plan.refused {
+            format!("A visitor asks what you did with the {item}. You could not move it. Your reason: {}. Explain why it is still in your hands. One short sentence.",json!(plan.recall))
+        } else if let Some(limit) = &plan.limit {
+            let request = if retry == 0 {
+                format!("wants you to put the {item} {position}")
+            } else {
+                format!("asks: {}", json!(draft))
+            };
+            format!("A visitor {request}. You need to refuse because {limit}. Answer in your own voice. Give a short reason and nothing else.")
+        } else if mode == "decline" {
+            format!("You are {}. {} Explain why you prefer not to hold the {item} {position}. Give one brief reason.",scene.speaker,scene.disposition)
+        } else if retry == 0 {
+            format!("I just moved an object. Tell the visitor where I placed it. Object: {item}. Exact position: {position}. Use a complete first-person sentence including the object and its exact position.")
+        } else {
+            format!("You are {}. You have just moved the {item}. Tell the visitor where you placed it, in the first person. Keep the words {}. Use one full sentence.",scene.speaker,json!(position))
+        };
+        let Some(line) = utter_with_minimum(prompt, 3, generate) else {
+            continue;
+        };
+        if !plan.accepts_words(mode, &line) {
+            continue;
+        }
+        let wire = json!({"act":"respond","original":draft,"keeping":mode,
+            "holding_source":plan.basis,"holding_position":position,"line":line});
+        return Some((format!("Open scene: {wire}"), title, plan.basis));
+    }
+    None
+}
+
 fn spoken_with_minimum(raw: &str, words: usize) -> Option<String> {
     let parsed: Value = serde_json::from_str(raw).ok()?;
     let line = parsed["reply"]

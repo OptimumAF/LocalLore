@@ -844,6 +844,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if scene.keeping.is_some() && original.as_ref().is_some_and(|p|
+                !p.earns_ending && !p.runs_trial && !p.practical && !p.witnessed_reply &&
+                p.last_effect.as_ref().is_none_or(|(e, checked)| !checked &&
+                    matches!(e.title.as_str(), "Known custody" | "Shared observation" | "Scene conversation")))
+            {
+                if let Some((text, label, source)) = division::keeping(&scene, &draft, &mut |r| attempt.generate(r)) {
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).is_some_and(|e| e.title == label && e.agreement == Some(source)) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             // A custody answer is already scoped to the listeners on the
             // transfer. Don't turn it into an unrelated scene discussion.
             if original.as_ref().and_then(|p| p.last_effect.as_ref())

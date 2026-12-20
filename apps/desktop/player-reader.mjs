@@ -641,9 +641,17 @@ export async function createPlayer(paths, options) {
                     if (a.text !== undefined) await field.fill(a.text);
                     const send = button(a.choice || "Send");
                     await send.waitFor({ timeout: 30000 });
-                    if (!a.choice && await send.isDisabled()
-                        && await button("Recover local dialogue").isVisible()) {
-                        return { ...(await view()), pending: true };
+                    if (!a.choice && await send.isDisabled()) {
+                        // Loading can finish with a working model or an action
+                        // the reader must take. Never click a recovery option
+                        // or switch to story rules on the player's behalf.
+                        const setup = page.locator(".reader-model-line").getByRole("button", {
+                            name: /^(?:Recover|Set up|Start|Retry|Restart) local dialogue$/,
+                        });
+                        await send.and(page.locator(":enabled")).or(setup)
+                            .first().waitFor({ timeout: 90000 });
+                        if (await setup.isVisible() && await send.isDisabled())
+                            return { ...(await view()), pending: true, committed: false };
                     }
                     const recovery = page
                         .locator(".reader-status")

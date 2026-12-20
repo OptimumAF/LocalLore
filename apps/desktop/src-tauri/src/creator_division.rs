@@ -1909,9 +1909,13 @@ pub(super) fn another_route(
     }
     let setting = scene.current_place.as_deref().unwrap_or(&scene.here);
     let roles = format!("Your task was to {}. My part was to {}.", role.helper_task, role.player_task);
-    let anchor = format!("{roles} {setting}");
+    // If the full opening pulls the response back to another speaker's
+    // agenda, retry from the visible room before the opening dialogue.
+    let room = setting.split(['“', '"']).next()?.trim();
+    let anchor = format!("{} {} {room}", role.helper_task, role.player_task);
     for prompt in [
         format!("You are {}. {} Place: {setting}. {roles} I ask you: {} Suggest a new way we could use something already here. Speak directly, in a single short sentence. An idea only, no results.", scene.speaker,scene.own_persona,json!(draft)),
+        format!("{room} {draft} Suggest one practical thing we could do with these objects. Say it simply."),
         format!("You and a friend are here: {setting}. {roles} Your friend asks: {} Offer one different practical idea we could try with the same materials. One sentence.",json!(draft)),
         format!("Scene: {setting}. {roles} I ask: {} Suggest something we could try with an object in this scene. Keep it under eighteen words.",json!(draft)),
     ] {
@@ -1924,7 +1928,8 @@ pub(super) fn another_route(
             continue;
         }
         let spoken = named_parties::tokens(&line);
-        if spoken.iter().any(|w| matches!(w.as_str(), "already" | "promised" | "promise"))
+        if line.to_lowercase().replace('’', "'").contains("i'll ")
+            || spoken.iter().any(|w| matches!(w.as_str(), "already" | "promised" | "promise"))
             || !line.ends_with(['.', '!', '?'])
             || line.trim_end_matches(['.', '!', '?']).ends_with(' ')
         {

@@ -298,6 +298,24 @@ fn condition_only(
 // A question can contain both participants and a timing clause without
 // offering a job. Keep this in interpretation so older accepted divisions
 // still replay under their original recipe.
+/// An explicit question about someone's own task has a stronger
+/// source than a loosely related preference from an earlier exchange.
+pub(super) fn asks_helper(scene: &WayfindingScene, draft: &str) -> bool {
+    let Some(role) = scene.division.as_ref().filter(|r| r.helper == scene.speaker) else { return false; };
+    let lower = draft.trim().to_lowercase();
+    let Some(question) = lower.strip_suffix('?') else { return false; };
+    let Some((_, predicate)) = ["did you ", "have you ", "were you ", "had you "]
+        .into_iter().find_map(|w| question.split_once(w)) else { return false; };
+    if question.contains(['.', '?', '!', ';', '"', '“', '”']) { return false; }
+    let Some(action) = role.helper_task.split_whitespace().next() else { return false; };
+    let verb = action.to_lowercase();
+    let stem = verb.trim_end_matches('e');
+    stem.len() >= 3 && predicate.split(|c: char| !c.is_alphabetic()).any(|w|
+        w == verb || ["ing", "d", "ed"].iter().any(|suffix|
+            w.strip_suffix(suffix).is_some_and(|s| s == verb || s == stem)))
+        && shares_subject(predicate, &role.helper_task)
+}
+
 pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     let Some(question) = super::opening_question::question_for_speaker(speaker, draft) else {
         return false;
@@ -2554,6 +2572,32 @@ pub(super) fn unverified_attempt(
             model_profile: profile.into(),
         }
     })
+}
+
+/// Treat a question about a just-performed cue as feedback on the
+/// accepted task, before it can be mistaken for a second assignment.
+pub(super) fn listen_to_motion(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let role = scene.division.as_ref()?;
+    if role.helper != scene.speaker || scene.listening_attempt.is_some() {
+        return None;
+    }
+    let motion = Engine::listening_motion(role, draft, scene.expressive_cue.as_ref())?;
+    let prompt = format!("You listened as your friend made this movement: {motion}. Say why you cannot distinguish the sound. One sentence starting I listened, but I. No numbers.");
+    let retry = format!("A friend describes an attempt: {draft}. Explain why you can't confirm what sound reached you. One concise sentence in first person.");
+    let last = "You have no verified sound. Say why you can't confirm what sound reached you. One concise sentence in first person.";
+    for request in [prompt, retry, last.to_owned()] {
+        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, request, generate)
+            .filter(|line| Engine::uncertain_listening_report(line)
+                && scene.unsupported_object(draft, line).is_none()) else { continue; };
+        let wire = json!({"act":"respond","original":draft,"line":line,
+            "division":{"step":"perform","source":role.source,"observation":"attend_motion","records_player_motion":true}});
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
 }
 
 pub(super) fn report_observation(

@@ -2218,13 +2218,17 @@ pub(super) fn unverified_count(
     // A described attempt does not establish an auditory measurement.
     // Do not feed the proposed count to the model as an observed result.
     let query = super::named_parties::tokens(question);
-    if query.iter().any(|w| w == "hear")
-        && query.iter().any(|w| w == "you")
-        && query.iter().any(|w| w == "many" || w == "count")
+    let asks_count = query.iter().any(|w| w == "many" || w == "count");
+    let asks_about_attempt = query.iter().any(|w| w == "did" || w == "heard");
+    if query.iter().any(|w| w == "you")
+        && query.iter().any(|w| w == "hear" || w == "heard")
+        && (asks_count || asks_about_attempt)
+        && !query.iter().any(|w| matches!(w.as_str(), "about" | "when" | "while" | "if" | "from"))
     {
-        let prompt = format!("A friend describes an attempt: {draft}. Explain why you can't confirm how many you heard. One concise sentence in first person.");
-        let repair = "You have no verified count. Say why you can't confirm how many you heard. One concise sentence in first person.";
-        for task in [prompt, repair.to_owned()] {
+        let uncertain = if asks_count { "how many you heard" } else { "what sound reached you" };
+        let prompt = format!("A friend describes an attempt: {draft}. Explain why you can't confirm {uncertain}. One concise sentence in first person.");
+        let repair = format!("You have no verified sound. Say why you can't confirm {uncertain}. One concise sentence in first person.");
+        for task in [prompt, repair] {
             if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, task, generate)
                 .filter(|s| {
                     let lower = s.to_lowercase().replace('’', "'");
@@ -2448,24 +2452,38 @@ pub(super) fn check_perception(
             return None;
         }
         if let Some(audience) = sound_audience(query) {
-            let listener = audience.split_whitespace().last()?;
+            // A proposal may refer to where to stand or what to repeat
+            // without repeating the name of the listeners. Keep the movement
+            // and question together, including on a hypothetical second clause.
+            let source = draft.split_once(['.', '!', '?'])
+                .map(|(action, _)| action.trim())
+                .filter(|part| !part.is_empty() && !query.starts_with(part))
+                .unwrap_or(motion);
+            let details = super::named_parties::tokens(source);
             let prompts = [
-                format!("You are {}. {} Your friend says: {}. How could the {audience} test whether the sound carries? In a short sentence suggest what to listen for, without guessing that they heard. The visitor makes the sound.", scene.speaker, scene.disposition, json!(draft)),
-                format!("Suggest how to test the sound in {}. What could we ask the {audience} to compare? Use one short sentence.", json!(draft)),
-                format!("Give a practical suggestion in one short sentence. The {audience} can help test a sound by listening with their eyes closed. Suggest asking them to report how many sounds they hear. Start with We could ask the {audience} to."),
+                format!("I ask you: {source}. {query} Suggest a way to test for this. Write one sentence beginning Try. Address me as you."),
+                format!("A friend says: {source}. {query} Ask them to repeat this motion at different speeds for the {audience}. Mention what they are doing. Give a concise suggestion beginning Try."),
+                format!("Your friend asks: {source}. {query} Give them one practical suggestion about how to vary the distance to check. Mention what they are doing. One sentence."),
             ];
             for prompt in prompts {
-                if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
-                    .filter(|line| {
-                        let words = super::named_parties::tokens(line);
-                        words.iter().any(|w| w == listener)
-                            && words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare"))
-                            && words.iter().any(|w| matches!(w.as_str(), "listen" | "count" | "check" | "report" | "compare" | "identify"))
-                            && !words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already"))
-                            && !line.contains('…') && !line.contains("...")
-                            && scene.unsupported_object(draft, line).is_none()
-                    })
+                let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
+                else { continue; };
+                let words = super::named_parties::tokens(&line);
+                if line.trim_start().to_lowercase().starts_with(&query.trim().to_lowercase())
+                    || line.matches(['.', '!', '?']).count() > 2
+                    || details.get(1).is_some_and(|verb| line.to_lowercase().replace('’', "'").contains(&format!("the {verb}'s ")))
+                    || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite"))
+                    || words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already" | "confirmed" | "agreed"))
+                    || words.iter().any(|w| w == "my" || w == "mine")
+                    || line.contains('…') || scene.assigns_self_as_other(&line)
+                    || scene.unsupported_object(draft, &line).is_some()
                 {
+                    continue;
+                }
+                if details.iter().any(|word| {
+                    word.len() >= 3 && !matches!(word.as_str(), "the" | "and" | "this" | "that" | "you" | "with" | "for" | "from")
+                        && words.iter().any(|w| w == word || w.strip_suffix("ing").is_some_and(|v| v.starts_with(word)))
+                }) {
                     return Some(line);
                 }
             }
@@ -2505,17 +2523,22 @@ pub(super) fn check_perception(
     let available = if scene.present_helpers.contains(other) { "here" } else { "elsewhere" };
     let name = other.split_whitespace().next()?;
     let prompt = format!(
-        "You are {}. Your friend asks: {}. {name} is {available}. Suggest a test. Your friend makes the movement, {name} reports what they notice. How would you involve {name} without giving away the cue? One spoken suggestion.",
-        scene.speaker, json!(speech),
+        "You are {}. Speak only to your friend who says {}. {name} is {available}. How could your friend find out what {name} noticed without telling them what to expect? One suggestion in the third person about {name}.",
+        scene.speaker, json!(draft),
     );
     let retry = format!(
         "A friend made this gesture: {motion}. They ask you: {}. Only {name} can answer. Suggest a practical way to find out together. Begin with Let's ask {name}.",
         json!(speech),
     );
-    [prompt, retry].into_iter().find_map(|prompt| {
+    let indirect = format!("A friend asks: {draft} Suggest a way for your friend to test this by repeating the movement, then asking {name} for feedback. Address the friend as you. One sentence.");
+    let test = format!("I ask you: {draft} Suggest a way to test for this. Write one sentence beginning Try. Address me as you. Include {name} as the person to ask.");
+    [test, indirect, prompt, retry].into_iter().find_map(|prompt| {
         super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
             let words = super::named_parties::tokens(line);
             words.contains(&name.to_lowercase())
+                && !line.to_lowercase().starts_with(&format!("{},", name.to_lowercase()))
+                && !words.iter().any(|w| matches!(w.as_str(), "already" | "saw"))
+                && !line.contains('?')
                 && words.iter().any(|w| matches!(w.as_str(),
                     "ask" | "try" | "check" | "could" | "test" | "let" | "find" | "need" | "suggest" | "invite" | "compare"))
                 && !scene.assigns_self_as_other(line)
@@ -2772,7 +2795,9 @@ pub(super) fn respond_to_motion(
     }
     // A short quoted cue can ask for attention without creating a job.
     // Let the witness ask for direction, leaving the visitor's choice open.
-    if let Some(line) = check_perception(scene, draft, motion, &mut generate) {
+    let listening = proposed_pose.then(|| draft.rsplit_once(['.', '!', ';', '\n']))
+        .flatten().and_then(|(_, question)| unverified_count(scene, draft, question, &mut generate));
+    if let Some(line) = listening.or_else(|| check_perception(scene, draft, motion, &mut generate)) {
         let mut wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
         if proposed_pose {
             wire["shown_pose"] = json!(motion);

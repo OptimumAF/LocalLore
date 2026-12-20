@@ -1201,7 +1201,8 @@ function CreatorConversation({
     const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
     const handoff = !direct && !pending && !aside && !deferredHandoff
         ? handoffAddress(draft, cast, present) : undefined;
-    const handoffListeners = listeners.filter(id => id !== handoff?.target?.id);
+    const handoffListeners = listeners.length
+        ? [actor.id, ...listeners].filter(id => id !== handoff?.target?.id) : [];
     const handoffNames = present.filter(person => handoffListeners.includes(person.id)).map(person => person.name);
     const handoffLabel = handoff?.target
         ? `To ${handoff.target.name}${handoffNames.length ? " · heard by " + handoffNames.join(", ") : " · private"}`

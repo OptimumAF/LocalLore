@@ -36,12 +36,18 @@ export function privateAddress(draft: string, cast: CreatorActor[], present: Cre
 // selector. Resolve the recipient against the entire cast before checking
 // presence. Do not route a hypothetical, an invitation or a quoted line.
 export function handoffAddress(draft: string, cast: CreatorActor[], present: CreatorActor[]) {
-    const match = /^\s*i\s+(?:hand|give|lend|entrust|offer)\s+([^.!?;“”"\n]+)[.!]?\s*$/iu.exec(draft);
-    if (!match) return;
+    const match = /^\s*i\s+(?:hand|give|lend|entrust|offer)\s+([^.!?;“”"\n]+)/iu.exec(draft);
+    if (!match || draft[match[0].length] === "?") return;
     const object = match[1].trim().toLocaleLowerCase();
+    // Match both “give Alex the note” and “give the note to Alex”.
+    // A second clause can ask the recipient a question. It cannot change
+    // who gets the first action or bring another listener in silently.
+    const tail = object.split(/\s+to\s+/u)[1];
+    const at = (text: string, name: string) => text.startsWith(name) &&
+        /^(?:$|[\s,:!?.—])/u.test(text.slice(name.length));
     const matches = (name: string) => {
         const who = name.toLocaleLowerCase();
-        return object.endsWith(" to " + who) || object.startsWith(who + " ");
+        return at(object, who) || (!!tail && at(tail, who));
     };
     const full = cast.filter(person => /\s/u.test(person.name) && matches(person.name));
     const named = full.length ? full : cast.filter(person => matches(person.name.split(/\s+/u)[0]));

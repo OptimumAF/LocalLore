@@ -1039,7 +1039,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if listeners.is_empty() && original.as_ref().is_some_and(|p| !p.earns_ending
-                && !p.practical && !p.runs_trial && p.last_effect.is_none()) {
+                && !p.practical && !p.runs_trial && p.last_effect.is_none()
+                && (!draft.ends_with('?') || !p.witnessed_reply)) {
                 if let Some(text) = division::consider_aside(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Respond privately";
                     let reading = locallore::contracts::DialogueInterpretation {

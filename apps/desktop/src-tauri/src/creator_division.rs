@@ -2700,8 +2700,12 @@ pub(super) fn consider_aside(
         }
         let words = named_parties::tokens(draft);
         let body = aside_body(scene, &words, true)?;
-        if !matches!(body, [modal, person, ..] if matches!(modal.as_str(), "should" | "could" | "would")
-            && matches!(person.as_str(), "i" | "we")) {
+        // A private opinion about the visitor's next choice may also be
+        // phrased indirectly. Leave the speaker's jobs and accounts of
+        // past events to the work and memory paths.
+        if !body.iter().any(|w| matches!(w.as_str(), "i" | "me" | "we" | "us"))
+            || body.iter().any(|w| matches!(w.as_str(), "you" | "did" | "was" | "were" | "have" | "had"))
+        {
             return None;
         }
         // Keep case, contractions and punctuation in the visitor's own words.
@@ -2713,7 +2717,7 @@ pub(super) fn consider_aside(
             begins
         }).nth(words.len() - body.len())?;
         let question = &draft[start..];
-        let shared = scene.division.as_ref().filter(|r| r.helper == scene.speaker)
+        let shared = scene.division.as_ref().filter(|r| r.step == "accept" && r.helper == scene.speaker)
             .map(|r| format!("Our plan: your part is to {}. My part is to {}.", r.helper_task, r.player_task));
         let prompts = [
             format!("You are {}. {} {} I ask you in confidence: {} Give me your advice and one reason. One short sentence. No promises.", scene.speaker, scene.own_persona, shared.unwrap_or_default(), question),

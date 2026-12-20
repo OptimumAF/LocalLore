@@ -505,13 +505,14 @@ export function checkedPlaySnapshotV2(
     return p as PlaySnapshotV2;
 }
 
+type EventProjection = "player-event-summaries" | "lab-history" | "lab-history-recheck";
 type Binding = {
     story: string;
     revision: number;
     observer: ObserverV2;
     view: ViewV2;
     selectedPlayerId?: string;
-    playerEventSummaries?: boolean;
+    projection?: EventProjection;
 };
 function source(value: unknown, b: Binding): void {
     const s = object(value);
@@ -715,20 +716,37 @@ function row(value: unknown, b: Binding, nested = false): string {
             set(e.participants, id);
             set(e.witnesses, id);
             const outcome = object(e.consequence);
-            if (b.playerEventSummaries && outcome.effect === "creator_dialogue") {
-                // Project from a detached, bounded native reply. Never expose
-                // raw notes, private rule data or proposed commands to search.
-                requireWire(b.observer.kind === "player" && b.selectedPlayerId !== undefined
-                    && Array.isArray(e.witnesses) && e.witnesses.includes(b.selectedPlayerId)
-                    && outcome.source === e.sequence && Array.isArray(outcome.notes) && Array.isArray(outcome.stats));
-                const items = outcome.gameplay === undefined ? [] : outcome.gameplay;
-                requireWire(Array.isArray(items));
-                const titles = items.map(item => {
-                    const record = object(item);
-                    requireWire(record.source === e.sequence);
-                    return text(record.title);
-                });
-                e.consequence = { effect: "creator_dialogue", titles };
+            const lab = b.projection === "lab-history" || b.projection === "lab-history-recheck";
+            if (lab && b.observer.kind !== "omniscient") {
+                const actor = b.observer.kind === "player" ? b.selectedPlayerId : b.observer.id;
+                requireWire(actor !== undefined && Array.isArray(e.witnesses) && e.witnesses.includes(actor));
+            }
+            if (b.projection && outcome.effect === "creator_dialogue") {
+                // The scoped event can be visible even when its attached notes
+                // and rule data are private. Drop those before binding any UI.
+                if (!lab) {
+                    requireWire(b.observer.kind === "player" && b.selectedPlayerId !== undefined
+                        && Array.isArray(e.witnesses) && e.witnesses.includes(b.selectedPlayerId));
+                }
+                if (b.projection === "lab-history-recheck") {
+                    // Paging only revalidates the detached projection. Never
+                    // accept this reduced shape on the native reply path.
+                    exact(outcome, ["effect", "titles"]);
+                    list(outcome.titles, text);
+                    requireWire(b.observer.kind !== "character" ||
+                        (Array.isArray(outcome.titles) && outcome.titles.length === 0));
+                } else {
+                    requireWire(outcome.source === e.sequence &&
+                        Array.isArray(outcome.notes) && Array.isArray(outcome.stats));
+                    const items = outcome.gameplay === undefined ? [] : outcome.gameplay;
+                    requireWire(Array.isArray(items));
+                    const titles = items.map(item => {
+                        const record = object(item);
+                        requireWire(record.source === e.sequence);
+                        return text(record.title);
+                    });
+                    e.consequence = { effect: "creator_dialogue", titles: b.observer.kind === "character" ? [] : titles };
+                }
             } else {
                 effect(e.consequence, b);
             }
@@ -867,7 +885,7 @@ export function checkedPageV2(
     value: unknown,
     requested: InspectionQueryV2,
     selectedPlayerId?: string,
-    projection?: "player-event-summaries",
+    projection?: EventProjection,
 ): InspectionPageV2 {
     if (selectedPlayerId !== undefined) id(selectedPlayerId);
     const q = exact(detached(requested, 24576), [
@@ -948,7 +966,7 @@ export function checkedPageV2(
         observer: lens,
         view,
         selectedPlayerId,
-        playerEventSummaries: projection === "player-event-summaries",
+        projection,
     };
     const identities = p.rows.map((r) => row(r, b));
     requireWire(new Set(identities).size === identities.length);

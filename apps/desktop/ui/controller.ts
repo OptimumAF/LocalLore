@@ -7,7 +7,20 @@ import type {
 import { checkedNarrationValidationDataV1 } from "./narration-diagnostic-model";
 import type { NarrationValidationQueryV1 } from "./narration-diagnostic-model";
 import { initialQuery, checkedPage } from "./query-model";
-import { checkedJsonV2, checkedPlaySnapshotV2 } from "./v2-view-model";
+import {
+    checkedJsonV2,
+    checkedPageV2,
+    checkedPlaySnapshotV2,
+} from "./v2-view-model";
+import type { InspectionQueryV2 } from "./v2-view-model";
+import {
+    isCreatorScope,
+    labActorLenses,
+    labRosterKey,
+    labRosterSource,
+    usesCreatorLenses,
+} from "./inspection-lenses";
+import type { ActorRosterSource } from "./inspection-lenses";
 import { decodeBranchCatalog } from "./timeline-model";
 import type { InspectionQuery, Source, Row } from "./query-model";
 import {
@@ -241,6 +254,7 @@ export class Controller {
             this.listeners.delete(listener);
         };
     };
+    private actorRosterSequence = 0;
     private patch(value: Partial<State>) {
         if (this.state.disposed) return;
         if (value.pending) {
@@ -255,6 +269,31 @@ export class Controller {
         }
         const previous = this.state;
         const next = { ...previous, ...value };
+        const previousScope = previous.sessions.find(
+            (s) => s.id === previous.selectedId,
+        )?.scope;
+        const nextScope = next.sessions.find((s) => s.id === next.selectedId)?.scope;
+        if (
+            (next.selectedId !== previous.selectedId ||
+                (!!previousScope && !!nextScope &&
+                    !sameScope(previousScope, nextScope))) &&
+            (isCreatorScope(previousScope) || isCreatorScope(nextScope)) &&
+            next.view === "lab" &&
+            next.observer !== "omniscient"
+        ) {
+            next.observer = "player";
+        }
+        const rosterSource = labRosterSource(next);
+        const rosterKey = rosterSource ? labRosterKey(rosterSource) : null;
+        const rosterChanged = rosterKey !== (previous.labActorRoster?.key ?? null);
+        const rosterSequence = rosterChanged
+            ? ++this.actorRosterSequence
+            : this.actorRosterSequence;
+        if (rosterChanged) {
+            next.labActorRoster = rosterKey
+                ? { key: rosterKey, status: "loading", actors: [] }
+                : null;
+        }
         if (
             next.selectedId !== previous.selectedId ||
             next.view !== previous.view ||
@@ -270,6 +309,79 @@ export class Controller {
         }
         this.state = next;
         this.listeners.forEach((listener) => listener());
+        if (rosterChanged && rosterSource)
+            void this.readLabActorRoster(rosterSource, rosterSequence);
+    }
+    refreshLabActorRoster() {
+        const source = labRosterSource(this.state);
+        if (!source || this.state.labActorRoster?.status !== "unavailable") return;
+        const sequence = ++this.actorRosterSequence;
+        this.patch({
+            labActorRoster: { key: labRosterKey(source), status: "loading", actors: [] },
+        });
+        void this.readLabActorRoster(source, sequence);
+    }
+    private async readLabActorRoster(source: ActorRosterSource, sequence: number) {
+        const key = labRosterKey(source);
+        const current = () => {
+            const selected = labRosterSource(this.state);
+            return (
+                sequence === this.actorRosterSequence &&
+                !!selected && labRosterKey(selected) === key
+            );
+        };
+        // Query2 supports both engine domains; original creator titles can have
+        // Domain1 history while using the scoped V2 renderer.
+        const query: InspectionQueryV2 = {
+            version: 2,
+            scope: source.scope,
+            expected_head: source.head,
+            at_revision: null,
+            observer: { kind: "omniscient" },
+            view: "profiles",
+            cursor: null,
+            limit: 64,
+            search: '"field":"name"',
+        };
+        if (!current()) return;
+        try {
+            const reply = await this.gateway.call({
+                op: "inspection_query",
+                session: source.session,
+                query: structuredClone(query),
+            });
+            if (!current()) return;
+            const page = checkedPageV2(reply, query, source.player);
+            if (page.rows.length !== page.total || page.next_cursor !== null)
+                throw Error("Wire");
+            const actors = new Map<string, string>();
+            for (const row of page.rows) {
+                if (
+                    row.kind !== "field" || row.field !== "name" ||
+                    row.value.type !== "text" || actors.has(row.actor)
+                ) throw Error("Wire");
+                actors.set(row.actor, row.value.value);
+            }
+            if (!actors.delete(source.player) || actors.has("player") || actors.has("omniscient"))
+                throw Error("Wire");
+            this.patch({
+                labActorRoster: {
+                    key,
+                    status: "ready",
+                    actors: Array.from(actors, ([id, name]) => ({ id, label: `${name} (${id})` })),
+                },
+            });
+        } catch {
+            if (!current()) return;
+            this.patch({ labActorRoster: { key, status: "unavailable", actors: [] } });
+        }
+        if (
+            current() && this.state.observer !== "player" &&
+            this.state.observer !== "omniscient" &&
+            !labActorLenses(this.state).some(({ id }) => id === this.state.observer)
+        ) {
+            this.setObserver("player");
+        }
     }
     continuation() {
         const continued = this.continuedStory;
@@ -2256,6 +2368,10 @@ export class Controller {
     }
     setObserver(observer: string) {
         if (this.state.view !== "lab") return;
+        if (
+            usesCreatorLenses(this.state) && observer !== "player" && observer !== "omniscient" &&
+            !labActorLenses(this.state).some(({ id }) => id === observer)
+        ) return;
         this.clearTrace();
         this.clearQuery(true);
         this.patch({ observer });
@@ -2879,6 +2995,7 @@ export class Controller {
             inspectionObserver: null,
             play: null,
             playV2: null,
+            labActorRoster: null,
             sessions: [],
             selectedId: null,
             draft: "",

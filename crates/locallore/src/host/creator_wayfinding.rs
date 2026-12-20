@@ -206,6 +206,8 @@ pub struct WayfindingScene {
     /// language summary, which may be truncated or supplied by the player.
     #[serde(skip)]
     pub open_responsibility: Option<String>,
+    #[serde(skip)]
+    pub work_evidence: Option<(u64, String, bool)>,
     /// An earlier acknowledgment by this speaker, shared with this audience.
     #[serde(skip)]
     pub own_detail_acknowledgment: Option<(u64, String, String)>,
@@ -1012,6 +1014,8 @@ impl Host {
             shared_improv,
             shared_attempts,
             rehearsal,
+            work_evidence: engine.state().creator.as_ref()
+                .and_then(|s| s.work_evidence(speaker, &audience, draft)),
             open_responsibility: engine.state().creator.as_ref()
                 .and_then(|s| s.responsibilities.get(speaker))
                 .filter(|r| r.continued_at.is_none() && audience.is_subset(&r.audience))

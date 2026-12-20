@@ -3038,6 +3038,11 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     // answer are both present on the same witnessed player turn.
     if let Intent::Dialogue { interpretation: Some(i), .. }
     | Intent::GroupDialogue { interpretation: Some(i), .. } = &receipt.request().intent {
+        if spoken_scene.is_some() && i.label == "Recall work in progress" {
+            observer_account_source = Some(engine.state().creator.as_ref()
+                .and_then(|s| s.work_evidence(speaker, audience, &i.original))
+                .map(|(id, _, _)| id));
+        }
         if spoken_scene.is_some() && i.label == "Consider the proposal" {
             let question: Vec<_> = words(&i.original).collect();
             let said: Vec<_> = words(&reply.text).collect();

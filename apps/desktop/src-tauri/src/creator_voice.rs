@@ -1354,6 +1354,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { turn } else { fallback(Fallback::Stale) };
                 }
             }
+            if scene.work_evidence.is_some() && scene.inquiry.is_none() && scene.report_reply.is_none()
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial) {
+                if let Some(text) = open_scene::recall_continuation(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Recall work in progress";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             if let Some(text) = division::check_addressee(&scene, &draft, |r| attempt.generate(r)) {
                 let label = "Check who they meant";
                 let reading = locallore::contracts::DialogueInterpretation {

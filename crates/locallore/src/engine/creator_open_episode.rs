@@ -142,6 +142,30 @@ pub struct SceneBeat {
 }
 
 impl CreatorState {
+    /// A witness to an offer does not necessarily witness its continuation.
+    /// Resolve both audiences and the actual beat before attributing words.
+    pub(crate) fn work_evidence(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<(u64, String, bool)> {
+        let duty = self.responsibilities.get(speaker)?;
+        let id = duty.continued_at.unwrap_or(duty.source);
+        if !audience.is_subset(&duty.audience) || !audience.contains(speaker) {return None;}
+        let beat = self.open_scenes.iter().find(|b| b.source == id && b.speaker == speaker
+            && audience.is_subset(&b.audience))?;
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['.', ';', '!', '?', '"', '“']) {return None;}
+        let q = words(question).collect::<Vec<_>>();
+        if !q.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "have" | "has" | "won"))
+            || !q.iter().any(|w| matches!(w.as_str(), "what" | "which" | "how" | "who"))
+            || q.iter().any(|w| matches!(w.as_str(), "i" | "we" | "if" | "would" | "could"))
+        {return None;}
+        let subject = q.iter().any(|w| w.len()>2 && !matches!(w.as_str(),
+            "the"|"you"|"was"|"did"|"how"|"who"|"has"|"and"|"for"|"ask"|"what"|"which"|"with"|"were"|"have"|"your"|"them"|"they"|"that"|"this"|"about"|"there")
+            && words(&beat.line).any(|part| part.trim_end_matches('s') == w.trim_end_matches('s')));
+        let own_job = q.iter().any(|s| s=="you") && q.iter().any(|s| matches!(s.as_str(),"job"|"task"|"responsibility"));
+        (subject || own_job).then(||(id,beat.line.clone(),duty.continued_at.is_some()))
+    }
+
     pub fn open_threads_for(&self, speaker: &str, audience: &BTreeSet<String>) -> Vec<String> {
         let mut entries: Vec<_> = self
             .open_scenes

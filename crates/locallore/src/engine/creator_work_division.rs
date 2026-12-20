@@ -6730,23 +6730,22 @@ impl Engine {
         let (reference, rest) = words.split_at(at);
         let tail = rest[1..].strip_prefix(&["on"]).unwrap_or(&rest[1..]);
         let [to @ ("to" | "with"), name @ ..] = tail else { return None };
-        let name = name.strip_suffix(&["now"]).unwrap_or(name);
-        let target = recipient.split_whitespace().collect::<Vec<_>>();
-        if name.is_empty() || !(name.len() == 1 || name.len() == target.len())
-            || !name.iter().zip(&target).all(|(a, b)| a.eq_ignore_ascii_case(b))
-            || original.contains(['"', '“', '”', ';', '\n'])
+        if original.contains(['"', '“', '”', ';', '\n'])
             || original.trim_end_matches(['?', '!', '.', ' ']).contains(['.', '?', '!'])
         {
             return Some(false);
         }
+        // Reduce just the reference to its short form. Check the whole
+        // remaining destination under the same rule as "pass it to …".
         let request = match reference {
             ["would" | "can" | "could" | "will", "you", rest @ ..] => rest,
             other => other,
         };
-        let request = request.strip_prefix(&["please"]).unwrap_or(request);
-        Some(matches!((request, *to),
-            (["put" | "pass" | "relay" | "repeat", "the" | "this" | "that"], "to")
-                | (["share", "the" | "this" | "that"], "with")))
+        let [verb, "the" | "this" | "that"] = request.strip_prefix(&["please"]).unwrap_or(request)
+        else { return Some(false) };
+        Some(Self::refers_to_delivery(
+            &format!("{verb} that {to} {}", name.join(" ")), recipient,
+        ))
     }
 
     /// A deictic delivery request can refer to just the pending question.

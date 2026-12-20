@@ -2220,6 +2220,8 @@ function CreatorConversation({
                             ? `Travel to ${deferredHandoff.destination.place} first and keep the handoff as a draft, or edit who holds the item before you go?`
                             : clarification.candidates.length
                             ? "Which meaning should count for this turn?"
+                            : outwardRecipient && listeners.length === 0
+                            ? <>Only {actor.name} is listening. The open question is for {outwardRecipient.name}. Send your words privately to {actor.name}, or keep editing?</>
                             : "I couldn’t identify a specific action. Send your words or revise them."}
                     </p>
                     <div

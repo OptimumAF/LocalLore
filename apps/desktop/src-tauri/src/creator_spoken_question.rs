@@ -880,7 +880,7 @@ pub(super) fn practical_advice(
         if let Some(details) = super::wayfinding::opening_pair(scene, draft)
             .filter(|_| companion_part.is_empty())
         {
-            return format!("Your visitor asks {draft}. You see this: {details} What would you suggest, and why? Answer them in a single spoken sentence using the facts in front of you.");
+            return format!("Your friend asks: {draft} Use only these details: {details} Give a short answer to your friend. What could you both check? Use one specific detail.");
         }
         if let Some(details) = context.filter(|_| companion_part.is_empty()) {
             if placement_question.split(|c: char| !c.is_alphabetic())
@@ -1013,6 +1013,12 @@ pub(super) fn practical_advice(
             (Advice::Coordination, _) if player_step == Some(true) => (
                 json!({"text":{"type":"string","pattern":r"^(Tell them|Say that|Explain that|Ask them|Let them know) [^.!?
 ]{5,140}[.?!]$"}}),
+                &["text"],
+            ),
+            (Advice::Coordination, 0) if player_step == Some(false) && limit.is_none()
+                && companion_part.is_empty() && trial.is_none() && evidence.is_none()
+                && super::wayfinding::opening_pair(scene, draft).is_some() => (
+                json!({"text":{"type":"string","pattern":r"^(I|We|You|Could we|What if we) [^.!?*:\n]{12,110}[.?]$"}}),
                 &["text"],
             ),
             (Advice::Coordination, _) if player_step.is_some() => (

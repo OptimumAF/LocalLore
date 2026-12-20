@@ -1150,12 +1150,12 @@ pub(super) fn explore_question(
         // Advice must remain a proposal. A readback gives us the subject
         // of a conversation, not authority to act or to speak for someone.
         let prompts = [
-            format!("Give a practical suggestion about {question} Context: {line}. The player asks: {draft} Mention the object and leave them free to decline. Suggest a reversible next step. One short sentence."),
-            format!("Earlier I asked: {question} {draft} Offer one practical option. Mention the object of the question. Describe where we could put it to let them choose. One short sentence."),
+            format!("Give a practical suggestion about {question} Context: {line}. The player asks: {draft} Suggest where we might put the object to let them choose, without making the decision for them. One short sentence."),
+            format!("Give a practical suggestion about {question} Context: {line}. The player asks: {draft} Begin with We could. Mention the object. Describe where to put it to let them choose. One short sentence."),
         ];
         for prompt in prompts {
             let Some(reply) = utter(prompt, &mut generate) else { continue; };
-            if !(shares_subject(&reply, subject) || shares_subject(&reply, line))
+            if !(shares_subject(&reply, subject) || line.split_once('“').is_some_and(|(_, quote)| shares_subject(&reply, quote)))
                 || spoken_question::echoes_player(draft, &reply)
                 || scene.assigns_self_as_other(&reply)
                 || !reply.ends_with('.') || reply[..reply.len()-1].contains(['.', '!', '?'])

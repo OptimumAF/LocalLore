@@ -4005,10 +4005,26 @@ fn interpret_plan(
             "You are {}. You agreed to {} while the visitor would {}. They now say {}. You have not done your part. Check what they want you to do now. Ask one brief practical question about the mismatch in first person, no claims or promises. JSON reply.",
             scene.speaker, json!(role.helper_task), json!(role.player_task), json!(draft)
         );
-        if let Some(line) = utter(prompt, &mut generate)
-            .filter(|s| super::free_voice::question(s)
+        let concrete = |s: &String| {
+            super::free_voice::question(s)
                 && !scene.assigns_self_as_other(s)
-                && scene.unsupported_object(draft, s).is_none())
+                && scene.unsupported_object(draft, s).is_none()
+                && !super::spoken_question::echoes_player(draft, s)
+        };
+        let question = utter(prompt, &mut generate).filter(&concrete).or_else(|| {
+            let prompt = format!(
+                "You agreed to {}. They changed the plan. They say: {}. In a few words, ask if they still want you to {} or do something different. No other actions.",
+                role.helper_task, json!(draft), role.helper_task
+            );
+            let schema = json!({"type":"object","properties":{"reply":{"type":"string",
+                "pattern":r"^(Should|Shall|Could|Can) I [^.!?\n]{7,95}[?]$"}},
+                "required":["reply"],"additionalProperties":false});
+            let raw = generate(Generation {
+                role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 94,
+            }).ok()?;
+            spoken(&raw).filter(concrete)
+        });
+        if let Some(line) = question
         {
             let label = "Check the revised handoff";
             let wire = json!({"act":"respond","original":draft,"line":line});

@@ -3279,6 +3279,7 @@ impl Engine {
         rest.split([',', '.', '!', ';', '\n']).any(|part| {
             let part = normalized(part.trim());
             let part = part.strip_prefix("please ").unwrap_or(&part);
+            let part = part.strip_prefix("don't ").or_else(|| part.strip_prefix("do not ")).unwrap_or(part);
             Self::handoff_tail(part).is_some()
                 || part == "go on" || part.starts_with("go on ")
         })

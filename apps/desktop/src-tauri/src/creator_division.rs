@@ -178,6 +178,22 @@ fn repair_single_verb(
     (!line.strip_prefix("I ")?.trim_end_matches('.').eq_ignore_ascii_case(task)).then_some(line)
 }
 
+// A model may return only the infinitive, even after it decides to act.
+// Ask again with a first-person subject. The whole result must still match
+// the helper's task in the engine, including its object and qualifiers.
+fn repair_report(
+    task: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let schema = json!({"type":"object","additionalProperties":false,
+        "properties":{"reply":{"type":"string","pattern":r"^I [a-z]+ [^.!?\n]{2,130}[.]$"}},"required":["reply"]});
+    let raw = generate(Generation {
+        role: Role::Narrator, schema: Some(schema), max_tokens: 72,
+        prompt: format!("Rewrite this sentence in simple past tense: {}", json!(format!("I {task}."))),
+    }).ok()?;
+    spoken_with_minimum(&raw, 3)
+}
+
 fn repair_modifier(
     task: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
@@ -1176,14 +1192,15 @@ pub(super) fn follow_through(
     let mut alternative = None;
     // Attempt a final repair only after normal generation and retry failed.
     let single = !role.helper_task.is_empty() && role.helper_task.chars().all(|c| c.is_ascii_alphabetic());
-    let repair = (coordinated || scene.confirmed_restart) && step == "perform"
-        && (single || Engine::short_adverbial_task(&role.helper_task));
+    let repair = (coordinated || scene.confirmed_restart) && step == "perform";
     for prompt in prompts.into_iter().map(Some).chain(repair.then_some(None)) {
         let candidate = match prompt {
             Some(prompt) => utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate),
             None if single => repair_single_verb(&role.helper_task, &mut generate),
-            None => repair_modifier(&role.helper_task, &mut generate)
-                .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
+            None if Engine::short_adverbial_task(&role.helper_task) =>
+                repair_modifier(&role.helper_task, &mut generate)
+                    .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
+            None => repair_report(&role.helper_task, &mut generate),
         };
         let Some(line) = candidate else {
             continue;

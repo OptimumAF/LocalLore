@@ -231,6 +231,11 @@ fn real_owner_summary_search_reopen_cancel_stale_and_invalidation_preserve_canon
         store.search_memory(&search, &|| false).unwrap()[0].packet,
         packet
     );
+    for metadata in ["visibility", "provenance", "source_revision"] {
+        let mut query = search.clone();
+        query.text = metadata.into();
+        assert!(store.search_memory(&query, &|| false).unwrap().is_empty());
+    }
     let mut hidden = search.clone();
     hidden.observer = "sable".into();
     assert!(store.search_memory(&hidden, &|| false).unwrap().is_empty());

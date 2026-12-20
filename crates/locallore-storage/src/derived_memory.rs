@@ -500,6 +500,38 @@ fn literal_query(text: &str) -> Result<Option<String>> {
             .join(" AND ")
     }))
 }
+/// Index only values from the verified target and observed entries. Field names,
+/// extraction provenance and scope headers describe the packet, not its evidence.
+fn search_body(packet: &SummaryPacket) -> String {
+    fn append_values(value: &Value, body: &mut String) {
+        match value {
+            Value::Array(values) => {
+                for value in values {
+                    append_values(value, body);
+                }
+            }
+            Value::Object(fields) => {
+                for value in fields.values() {
+                    append_values(value, body);
+                }
+            }
+            Value::String(text) => {
+                body.push_str(text);
+                body.push(' ');
+            }
+            Value::Number(_) | Value::Bool(_) => {
+                body.push_str(&value.to_string());
+                body.push(' ');
+            }
+            Value::Null => {}
+        }
+    }
+
+    let mut body = String::new();
+    append_values(&packet.0["target"], &mut body);
+    append_values(&packet.0["entries"], &mut body);
+    body
+}
 /// Fixture-only transaction adapter; production uses search_in_snapshot.
 #[cfg(test)]
 #[allow(dead_code)] // Used only by the prototype integration test's included module.
@@ -585,7 +617,7 @@ pub(crate) fn search_in_snapshot(
             check(cancel)?;
             connection.execute(
                 "INSERT INTO temp.derived_memory_search(body) VALUES(?1)",
-                [packet.0.to_string()],
+                [search_body(packet)],
             )?;
         }
         let Some(expression) = expression else {

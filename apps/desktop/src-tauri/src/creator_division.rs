@@ -367,7 +367,6 @@ pub(super) fn reconsidered(
     free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
         .filter(|line| free_voice::question(line)
             && !scene.assigns_self_as_other(line)
-            && scene.unsupported_object(draft, line).is_none()
             && !spoken_question::echoes_player(draft, line))
         .or_else(|| {
             // Repeating the first question here can make the model offer
@@ -376,11 +375,10 @@ pub(super) fn reconsidered(
             [(scene.disposition.as_str(), context), ("", "The visitor decided against their plan.".to_owned())]
                 .into_iter().find_map(|(style, context)| {
                     free_voice::follow(&scene.speaker, style, &context,
-                        "Ask what they would prefer instead, in the second person. Leave the decision to them.",
+                        "Ask what they want to try next. Address them as you. Leave out the old idea.",
                         generate,
                     ).filter(|line| !spoken_question::echoes_player(draft, line)
-                        && !scene.assigns_self_as_other(line)
-                        && scene.unsupported_object(draft, line).is_none())
+                        && !scene.assigns_self_as_other(line))
                 })
         })
 }
@@ -3516,7 +3514,9 @@ fn interpret_plan(
             let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
             // A bare verb can also be the name of an object. Repair it as
             // an action without adding a tool the speaker never needed.
-            if retry > 0 && task.split_whitespace().count() == 1 {
+            if retry > 0 && Engine::short_adverbial_task(task) {
+                format!("Rewrite 'I will {task}.' as a completed action. Use just three words: I, a past-tense verb, and the same adverb. No more.")
+            } else if retry > 0 && task.split_whitespace().count() == 1 {
                 if retry == 1 {
                     format!("Rewrite 'I will {task}.' as a completed action in simple past tense. Answer with I and one verb. No object.")
                 } else {
@@ -3596,6 +3596,9 @@ fn interpret_plan(
                 .or_else(|| confirm_own_task(speaker, &scene.disposition, task, &mut generate))
         } else if next == "accept" {
             confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
+        } else if next == "perform" && Engine::short_adverbial_task(own_task?) {
+            utter_with_minimum(prompt, 3, &mut generate)
+                .filter(|line| own_task.is_some_and(|task| Engine::complete_short_report(task, line)))
         } else if next == "perform" && own_task?.split_whitespace().count() == 1 {
             // A complete report of an intransitive action can be just
             // pronoun and verb. It must still pass the agreed-work check.

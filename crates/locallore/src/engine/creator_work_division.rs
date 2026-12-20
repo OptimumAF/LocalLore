@@ -280,6 +280,19 @@ fn quoted_part(text: &str, span: Option<&str>) -> Result<String, Error> {
         .ok_or(Error::Rule)
 }
 impl Engine {
+    /// When a short action is qualified, a report about only imagining it
+    /// is not a performance. Apply this before accepting new generated text.
+    pub fn short_adverbial_task(task: &str) -> bool {
+        let mut parts = task.split_whitespace();
+        parts.next().is_some() && parts.next().is_some_and(|s| s.len() >= 5 && s.ends_with("ly"))
+            && parts.next().is_none()
+    }
+
+    pub fn complete_short_report(task: &str, line: &str) -> bool {
+        let spoken = work_terms(line);
+        spoken.len() == 3 && Self::completed_agreed_work(line, task)
+    }
+
     /// A separate manner modifier can complete a bare verb. Preserve both
     /// source spans. The speaker still decides whether to take this role.
     pub fn qualified_short_work(original: &str) -> Option<(String, &str)> {

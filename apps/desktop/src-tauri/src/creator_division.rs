@@ -1056,6 +1056,25 @@ pub(super) fn question_receipt(
             query.remove(0);
         }
     }
+    if let Some((source, name, question)) = &scene.addressed_question {
+        // A third-person pronoun can refer back to this immediate exchange.
+        // Never certify an answer or borrow it for a different addressee.
+        let target = query.last().copied()?;
+        let named = name.split_whitespace().next().is_some_and(|first| target.eq_ignore_ascii_case(first));
+        if (named || matches!(target, "him" | "her" | "them"))
+            && query.windows(2).any(|pair| matches!(pair, ["did" | "have" | "had", "you"]))
+            && query.iter().any(|w| matches!(*w, "ask" | "asked"))
+            && ask_model(
+                format!("You just asked {name} {}. The player says {}. Are they asking whether or what you already asked that person (quote), or requesting a new action or a different topic (other)?", json!(question), json!(draft)),
+                "intent", &["quote", "other"], 12, &mut generate,
+            )? == "quote"
+        {
+            let wire = json!({"act":"respond","original":draft,"basis":draft,
+                "line":format!("I asked, “{question}”"),
+                "division":{"step":"recall","source":source}});
+            return Some((format!("Open scene: {wire}"), Some(*source)));
+        }
+    }
     if let Some(account) = &scene.named_duty {
         let name = &account.helper;
         let (line, source) = match &account.receipt {

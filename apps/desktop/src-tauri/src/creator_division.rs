@@ -369,14 +369,20 @@ pub(super) fn reconsidered(
             && !scene.assigns_self_as_other(line)
             && scene.unsupported_object(draft, line).is_none()
             && !spoken_question::echoes_player(draft, line))
-        .or_else(|| free_voice::follow(
-            &scene.speaker, &scene.disposition,
-            "Your visitor withdrew a suggestion. Nobody acted. The next choice is still theirs.",
-            "Ask what they would like to try instead. Address them as you. Do not ask them to continue the old proposal.",
-            generate,
-        ).filter(|line| !spoken_question::echoes_player(draft, line)
-            && !scene.assigns_self_as_other(line)
-            && scene.unsupported_object(draft, line).is_none()))
+        .or_else(|| {
+            // Repeating the first question here can make the model offer
+            // the cancelled task back, with both participants reversed.
+            let context = format!("The visitor has changed their mind. They finished with {}. No one acted.", json!(after));
+            [(&*scene.disposition, context.as_str()), ("", "The visitor decided against their plan.")]
+                .into_iter().find_map(|(style, context)| {
+                    free_voice::follow(&scene.speaker, style, context,
+                        "Ask what they would prefer instead, in the second person. Leave the decision to them.",
+                        generate,
+                    ).filter(|line| !spoken_question::echoes_player(draft, line)
+                        && !scene.assigns_self_as_other(line)
+                        && scene.unsupported_object(draft, line).is_none())
+                })
+        })
 }
 
 fn terms(

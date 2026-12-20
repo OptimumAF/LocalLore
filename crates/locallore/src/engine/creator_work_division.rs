@@ -285,7 +285,7 @@ impl Engine {
     pub fn qualified_short_work(original: &str) -> Option<(String, &str)> {
         let (request, tail) = original.trim().split_once('?')?;
         let tail = tail.trim().trim_end_matches(['.', '!']).to_lowercase();
-        let modifier = tail.strip_suffix("please")?.trim_end_matches([' ', ',']);
+        let modifier = tail.strip_suffix("please").unwrap_or(&tail).trim_end_matches([' ', ',']);
         if modifier.len() < 5 || !modifier.ends_with("ly") || !modifier.chars().all(char::is_alphabetic) {
             return None;
         }
@@ -360,8 +360,9 @@ impl Engine {
 fn task_span(original: &str, proposed: Option<&str>, player: bool) -> Result<String, Error> {
     if let Some((helper, actor)) = Engine::qualified_short_work(original) {
         let part = if player { actor } else { &helper };
-        return proposed.filter(|s| s.eq_ignore_ascii_case(part))
-            .map(|_| part.to_owned()).ok_or(Error::Rule);
+        if proposed.is_some_and(|s| s.eq_ignore_ascii_case(part)) {
+            return Ok(part.to_owned());
+        }
     }
     if let Some((helper, actor)) = Engine::short_work_roles(original) {
         let role = if player { actor } else { helper };

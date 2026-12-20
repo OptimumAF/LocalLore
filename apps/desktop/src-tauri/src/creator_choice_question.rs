@@ -651,6 +651,7 @@ fn choose_role(
     for prompt in [
         format!("{setting} Your visitor asks {}. Say which part you prefer and why in one sentence. They can take the other role. Speak only for yourself. Nobody has done anything yet.",json!(draft)),
         format!("Which role would you prefer, to {left} or to {right}? {setting} Give one first-person preference. Choose one or decline both. No promises."),
+        format!("Your two options are {left} and {right}. Which do you prefer? Give one short sentence beginning with I prefer. Mention only the one you like best."),
     ] {
         let Some(line) = division::utter_with_minimum(prompt, 3, generate) else { continue };
         let words = named_parties::tokens(&line);

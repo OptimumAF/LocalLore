@@ -40,7 +40,14 @@ impl PersonalHistory {
             .split_inclusive(['.', '!'])
             .next_back()
             .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
-        personal && feeling && personal_question
+        // "We" can refer to the relationship. Do not read questions about
+        // permission ("are we okay to ...") or a group task that way.
+        let mut pair = question.iter().map(String::as_str);
+        let mutual = matches!(pair.next(), Some("are"))
+            && pair.next() == Some("we")
+            && pair.find(|w| *w != "still") == Some("okay")
+            && matches!(pair.next(), None | Some("now" | "after"));
+        personal && feeling && personal_question || mutual
     }
 
     pub fn supports(&self, text: &str) -> bool {
@@ -297,6 +304,19 @@ impl CreatorVoiceContext {
             return None;
         }
         history.addressed_by(&self.player_words).then_some(history)
+    }
+
+    /// Only repeat evidence already shared with this audience. Earlier
+    /// replies are examples of wording to avoid, never a new source of facts.
+    pub fn earlier_checkins(&self, history: &PersonalHistory) -> Vec<&str> {
+        self.character
+            .witnessed_dialogue
+            .iter()
+            .filter(|line| line.speaker == "character")
+            .flat_map(|line| line.text.split_inclusive(['.', '!', '?']))
+            .map(str::trim)
+            .filter(|s| history.supports(s))
+            .collect()
     }
 
     pub fn remembered_event(&self) -> Option<u64> {

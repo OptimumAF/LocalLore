@@ -712,6 +712,13 @@ pub(crate) async fn creator_turn_voice_for_player(
                         "Your reason for feeling this way, in your own words: \"I feel {} because {}.\" Put that in your own words. Explain the effect on trust in one sentence. Address the person as you, do not promise anything.",
                         history.stance, history.cause
                     );
+                    let prior = context.earlier_checkins(history);
+                    if !prior.is_empty() {
+                        request.prompt = format!(
+                            "Your visitor asks {}. You have already said {}. In one fresh sentence explain why this still matters to you today. You are {} because {}. Describe your own feeling, without promises or new facts. Return JSON with one field named text.",
+                            json!(context.player_words()), json!(prior), history.stance, history.cause
+                        );
+                    }
                     if let Some(schema) = &mut request.schema {
                         schema["properties"]["text"]["pattern"] = json!(format!(
                             r"^I (feel|am|still feel) {} [^.!?\n]{{7,106}}[.]$", history.stance
@@ -3487,7 +3494,13 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         });
     } else if let Some(history) = context.personal_checkin() {
         let question = json!(context.player_words());
-        format!("Visitor: {question}. Speak directly to the visitor. Your feeling: {}. Your reason in your own words: '{}'. Say how that affects your trust in them in a single short sentence. Use I for yourself and you for the visitor. No new decisions. {focus} Return JSON with one field named text.", history.stance, history.cause)
+        let prior = context.earlier_checkins(history);
+        let variation = if prior.is_empty() {
+            String::new()
+        } else {
+            format!("These are your earlier answers: {}. They are old dialogue. Give a new reason this matters to you today, keeping the same facts. ", json!(prior))
+        };
+        format!("{variation}Visitor: {question}. Speak directly to the visitor. Your feeling: {}. Your reason in your own words: '{}'. Say how that affects your trust in them in a single short sentence. Use I for yourself and you for the visitor. No new decisions. {focus} Return JSON with one field named text.", history.stance, history.cause)
     } else if let Some(limit) = context.limiting_fact() {
         let data = json!({"speaker":context.speaker(), "proposal":context.player_words(), "constraint":limit});
         format!("Speak as the person who knows this constraint: {data}. Explain in one short sentence why the suggested approach cannot proceed. Name the object and its actual limitation. Let the player choose a revision. Never invent a way to remove the constraint. {focus} Return JSON with one field named text.")

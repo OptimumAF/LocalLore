@@ -247,9 +247,11 @@ export function resolveGoalTurn(
         world.people.length === 1 &&
         world.people[0].toLowerCase() === asked &&
         last?.events.at(-1)?.sequence === play.revision &&
-        ["returning-lead-question-v1", "scoped-reported-account-v1"].includes(
-            last.play?.policy ?? "",
-        ) &&
+        [
+            "returning-lead-question-v1",
+            "private-action-question-v1",
+            "scoped-reported-account-v1",
+        ].includes(last.play?.policy ?? "") &&
         ((/^i (?:draw|sketch|trace|illustrate) [^?!;."“\n]+\.?$/i.test(text) &&
             !/\b(?:and|then|while|unless|if|not|never)\b/i.test(text) &&
             Array.from(text.matchAll(/\bfor (\w+)/gi)).every(

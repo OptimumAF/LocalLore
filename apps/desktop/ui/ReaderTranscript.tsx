@@ -493,6 +493,8 @@ function playerLines(receipt: Receipt, observer: string): PlayerLine[] {
 }
 
 function source(receipt: Receipt): string | undefined {
+    if (receipt.play?.policy === "private-action-question-v1")
+        return "Local model dialogue · Asked about your intention";
     if (receipt.play?.policy === "returning-lead-question-v1")
         return "Local model dialogue · Earlier exchange";
     if (scopedReplyKind(receipt))

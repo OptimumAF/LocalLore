@@ -4,6 +4,7 @@
 use super::*;
 
 pub(crate) const VERSION: &str = "locallore-returning-lead-v1";
+const ACTION_QUESTION: &str = "private-action-question-v1";
 const POLICY_ID: &str = "returning-lead-question-v1";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -15,6 +16,7 @@ enum View {
     RecallSketch,
     NoView,
     ProposedView,
+    AskPurpose,
 }
 
 struct Lead<'a> {
@@ -67,6 +69,39 @@ fn drawing_subject(action: &str, speaker: &str) -> Option<String> {
         return None;
     }
     Some(subject.clone())
+}
+
+// "Draw" alone doesn't prove an illustration. If the previous report
+// doesn't anchor the object, don't invent a picture or take custody of
+// anything. Keep the question on the direct object, not its source.
+fn uncertain_object(lead: &Lead<'_>, request: &Request) -> Option<String> {
+    if !matches!(lead.view, View::NewSketch | View::Sketch) {
+        return None;
+    }
+    let (text, speaker, _) = addressed_speech(&request.intent)?;
+    let action = addressed_body(text, speaker).unwrap_or(text);
+    let words = prose_words(action);
+    if words.get(1)?.as_str() != "draw" {
+        return None;
+    }
+    let object = &words[2..];
+    let end = object.iter().position(|w| matches!(w.as_str(),
+        "from" | "out" | "against" | "on" | "in" | "at" | "onto" | "with" | "for" | "to" | "into"
+    )).unwrap_or(object.len());
+    let source = object.get(end).is_some_and(|w| matches!(w.as_str(), "from" | "out" | "against"));
+    if !source && (lead.view == View::Sketch
+        || object.iter().any(|w| matches!(w.as_str(), "on" | "onto" | "in" | "sketch" | "picture" | "diagram")))
+    {
+        return None;
+    }
+    object[..end].iter().rev().find(|w| w.len() >= 3
+        && !matches!(w.as_str(), "the" | "this" | "that" | "your" | "our")).cloned()
+}
+
+fn inquiry(lead: &mut Lead<'_>, request: &Request) -> Option<()> {
+    lead.topic = uncertain_object(lead, request)?;
+    lead.view = View::AskPurpose;
+    Some(())
 }
 
 // A later question can cross a visit or an interruption. Only consult
@@ -147,7 +182,7 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
         {
             return None;
         }
-        if play.policy == REPORTED_ACCOUNT_POLICY {
+        if play.policy == REPORTED_ACCOUNT_POLICY || play.policy == ACTION_QUESTION {
             continue;
         }
         if play.policy != POLICY_ID {
@@ -313,6 +348,11 @@ pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
 // A question can request more evidence. It cannot establish a measurement,
 // grant permission, claim a transfer, or put a decision in the player's mouth.
 fn grounded(text: &str, lead: &Lead<'_>) -> bool {
+    if lead.view == View::AskPurpose && prose_words(text).iter().any(|w| {
+        matches!(w.as_str(), "picture" | "sketch" | "drawing" | "illustration")
+    }) {
+        return false;
+    }
     if lead.view == View::NoView {
         let terms = prose_words(text);
         return text.ends_with('?')
@@ -468,7 +508,8 @@ pub(crate) fn execute(
     if let Some(saved) = engine.recorded(request)? {
         return Ok(saved);
     }
-    let lead = context(engine, request).ok_or(Error::Agency)?;
+    let mut lead = context(engine, request).ok_or(Error::Agency)?;
+    let _ = inquiry(&mut lead, request);
     let mut receipt = engine.preview(request, &Engine::proposal(request)?)?;
     let event_ids = private_say(engine, &receipt, lead.speaker, ReplyKind::Dialogue)?;
     profile.validate()?;
@@ -481,7 +522,13 @@ pub(crate) fn execute(
     let answer = loop {
         let overhead = trace.overhead;
         let (bytes,_)=trace.generate(if repairs==0 {Stage::Director} else {Stage::Repair},provider,cancel,|| {
-            let prompt=if lead.view == View::NoView {
+            let prompt=if lead.view == View::AskPurpose {
+                if repairs == 0 {
+                    format!("Visitor: {}. You are {}. Ask what they plan to do with the {}. Use the word {}. One short question about their purpose. Assume nothing changed.", json!(lead.words), lead.speaker, lead.topic, lead.topic)
+                } else {
+                    format!("In one short question starting What, ask about their plans for the {}. Use the word {}.", lead.topic, lead.topic)
+                }
+            } else if lead.view == View::NoView {
                 "The visitor asks what they showed you. You don't know. Ask them to show you what they mean. Begin with Could you.".into()
             } else if lead.view == View::ProposedView {
                 format!("If a visitor makes a sketch of a {}, could you compare it? Ask to see the sketch beside the original {}. Ask a single question starting with Could.",lead.topic,lead.topic)
@@ -531,7 +578,7 @@ pub(crate) fn execute(
     receipt.narration = answer.clone();
     receipt.play = Some(PlayRecord {
         version: PLAY_VERSION,
-        policy: POLICY_ID.into(),
+        policy: if lead.view == View::AskPurpose { ACTION_QUESTION } else { POLICY_ID }.into(),
         prompt_version: VERSION.into(),
         profile: profile.clone(),
         repairs,
@@ -559,10 +606,16 @@ pub(super) fn validate(
     approved: &Receipt,
     record: &PlayRecord,
 ) -> Result<(), Error> {
-    let lead = context(engine, approved.request()).ok_or(Error::Agency)?;
+    let mut lead = context(engine, approved.request()).ok_or(Error::Agency)?;
+    // Validate earlier records with the meaning recorded at the time.
+    // An inquiry is never eligible as a sketch in subsequent recall.
+    match record.policy.as_str() {
+        POLICY_ID => (),
+        ACTION_QUESTION => inquiry(&mut lead, approved.request()).ok_or(Error::Agency)?,
+        _ => return Err(Error::Narration),
+    };
     record.profile.validate()?;
     if record.version != PLAY_VERSION
-        || record.policy != POLICY_ID
         || record.fallback
         || record.interpretation.is_some()
         || record.repairs > record.profile.repair_limit.min(1)

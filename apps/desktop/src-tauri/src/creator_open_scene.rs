@@ -1627,7 +1627,9 @@ pub(super) fn propose(
                 .unwrap_or_default();
             format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if solo {
-            format!("The following is happening now: {} Ask the person doing this one short question about their technique or intent, using their own verb. Return one line of dialogue.", json!(draft))
+            let action = movement.as_deref()?;
+            let focus = action.rsplit(" and ").next()?.split_whitespace().next()?;
+            format!("I just did this: {} Ask me one specific question about why I did that. Use the word {} so I know what you mean.", json!(draft), json!(focus))
         } else if let Some(action) = &movement {
             if !detail.is_empty() || demonstration_in_reply || suggestion.is_some() {
                 format!("React to what you see in front of you: I see you {action}. Give your reaction about that visible detail in one sentence.")
@@ -1657,7 +1659,7 @@ pub(super) fn propose(
             if movement.is_some() {
                 let answer = spoken.to_lowercase();
                 if !movement.as_deref().is_some_and(|action| action.split_whitespace().any(|word|
-                        word.len() > 3 && word != "your"
+                        (word.len() > 3 || solo && word.len() >= 3 && action.starts_with(word)) && word != "your"
                             && answer.split(|c: char| !c.is_alphanumeric()).any(|token|
                                 token.trim_end_matches('s') == word.to_lowercase().trim_end_matches('s'))))
                     || !answer.ends_with(['.', '!', '?'])

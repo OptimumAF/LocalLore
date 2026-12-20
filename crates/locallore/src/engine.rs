@@ -853,7 +853,8 @@ impl Engine {
         }
         if matches!(
             record.prompt_version.as_str(),
-            crate::play::scoped_dialogue::PROMPT_VERSION
+            crate::play::scoped_dialogue::lead::VERSION
+                | crate::play::scoped_dialogue::PROMPT_VERSION
                 | crate::play::scoped_dialogue::LEGACY_PROMPT_VERSION
                 | crate::play::scoped_dialogue::REPORTED_PROMPT_VERSION_V1
                 | crate::play::scoped_dialogue::REPORTED_PROMPT_VERSION

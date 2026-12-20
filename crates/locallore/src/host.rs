@@ -635,6 +635,7 @@ impl AcceleratedPlay {
 
 #[derive(Clone, Copy)]
 enum GenerationLane {
+    ReturningLead,
     ScopedDialogue,
     Lesson,
     DirectListener,
@@ -649,7 +650,9 @@ impl GenerationLane {
         let Some(local) = local.filter(|p| p.real_model) else {
             return Self::Standard;
         };
-        if crate::play::scoped_dialogue::applies(engine, request) {
+        if crate::play::scoped_dialogue::lead::applies(engine, request) {
+            Self::ReturningLead
+        } else if crate::play::scoped_dialogue::applies(engine, request) {
             Self::ScopedDialogue
         } else if crate::play::lesson_action::applies(engine, request) {
             Self::Lesson
@@ -3126,6 +3129,12 @@ impl Host {
             let sink = ring_sink.as_mut().map(|s| s as &mut dyn turn_trace::TraceSink);
             if let Some(local) = &work.local_play {
                 match lane {
+                    GenerationLane::ReturningLead => {
+                        return crate::play::scoped_dialogue::lead::execute(
+                            &engine, &work.request, &mut provider(local), &work.cancel,
+                            &local.profile, sink,
+                        );
+                    }
                     GenerationLane::ScopedDialogue => {
                         return crate::play::scoped_dialogue::execute(
                             &engine, &work.request, &mut provider(local), &work.cancel,
@@ -3762,9 +3771,13 @@ fn trace_provenance(
     seed: &Seed,
     lane: GenerationLane,
 ) -> Provenance {
-    if model_turn || matches!(lane, GenerationLane::ScopedDialogue) {
+    if model_turn || matches!(lane, GenerationLane::ScopedDialogue | GenerationLane::ReturningLead) {
         if let Some(local) = local {
             let (prompt_label, schema_label) = match lane {
+                GenerationLane::ReturningLead => (
+                    crate::play::scoped_dialogue::lead::VERSION,
+                    crate::play::scoped_dialogue::lead::VERSION,
+                ),
                 GenerationLane::ScopedDialogue => (
                     crate::play::scoped_dialogue::PROMPT_VERSION,
                     crate::play::scoped_dialogue::SCHEMA_ID,

@@ -1161,6 +1161,12 @@ pub(super) fn follow_through(
             return check(&text, label, "Scene conversation", None).then_some((text, label));
         }
     }
+    // Stored helper tasks are in the player's voice. Shift the perspective
+    // once for every generation attempt, never in the agreement itself.
+    let own = (coordinated || scene.confirmed_restart)
+        .then(|| Engine::reciprocal_task(Engine::work_action_for_helper(&role.helper_task, &role.helper)))
+        .flatten();
+    let spoken_task = own.as_deref().unwrap_or(&role.helper_task);
     let label = "Follow through";
     let (step, effect, prompts) = if let Some(motion) = &scene.player_pickup {
         // Don't feed the previous reply back as a sample for the next one.
@@ -1192,7 +1198,7 @@ pub(super) fn follow_through(
             if decision != "fulfill" {
                 return None;
             }
-            &role.helper_task
+            spoken_task
         } else {
             scene.recipient_cue.as_ref()?
         };
@@ -1216,12 +1222,15 @@ pub(super) fn follow_through(
             None if Engine::short_adverbial_task(&role.helper_task) =>
                 repair_modifier(&role.helper_task, &mut generate)
                     .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
-            None => repair_report(&role.helper_task, &mut generate),
+            None => repair_report(spoken_task, &mut generate),
         };
         let Some(line) = candidate else {
             continue;
         };
-        if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {
+        if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft)
+            || (repair && own.is_some()
+                && Engine::reciprocal_report(&line, Engine::work_action_for_helper(&role.helper_task, &role.helper)) != Some(true))
+        {
             continue;
         }
         let text = format!(

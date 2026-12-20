@@ -1953,7 +1953,8 @@ pub(super) fn recall_continuation(
             if !matches!(answer.get(1).map(String::as_str), Some("agreed" | "promised")) ||
                 answer.get(2).is_none_or(|w| w!="to") || source.len()<4 || source[2..] != answer[3..] {continue;}
         } else if own {
-            if !answer.iter().any(|w| matches!(w.as_str(),"was"|"began"|"started"))
+            if !keeps_possessors(&source, &answer)
+                || !answer.iter().any(|w| matches!(w.as_str(),"was"|"began"|"started"))
                 || !source.iter().filter(|w| w.len()>3 && !matches!(w.as_str(),"starting"|"they"|"which"))
                     .all(|w|answer.iter().any(|a|a.trim_end_matches("ed")==w.trim_end_matches("ed")))
                 || !answer.iter().all(|w|source.contains(w) || matches!(w.as_str(),"was"|"began"|"started") ||
@@ -1967,6 +1968,18 @@ pub(super) fn recall_continuation(
         return Some(format!("Open scene: {wire}"));
     }
     None
+}
+
+// A short possessive can change the people or property in an agreement
+// even when every longer word in the answer was in the source.
+fn keeps_possessors(source: &[String], spoken: &[String]) -> bool {
+    let supported = |from: &[String], by: &[String]| {
+        from.windows(2).all(|pair| {
+            !matches!(pair[0].as_str(), "my" | "your" | "his" | "her" | "our" | "its" | "their")
+                || by.windows(2).any(|other| other == pair)
+        })
+    };
+    supported(source, spoken) && supported(spoken, source)
 }
 
 // A player making room for an agreed job is different from asking a
@@ -1996,24 +2009,30 @@ pub(super) fn take_up_job(
         })
         || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
     {return None;}
-    let raw = generate(Generation {
-        role: Role::Narrator, max_tokens: 75,
-        prompt: format!("You agreed: {} Your friend gives you time. What do you start doing? Say it to your friend in one sentence beginning I'm, using the same verb in the present continuous. Do not claim a result or give anyone else's answer.", json!(accepted)),
-        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
-    }).ok()?;
-    let line = spoken_line_in_context(&raw, draft, scene, accepted)?;
-    let spoken = named_parties::tokens(&line);
-    let stem = job[2].trim_end_matches('e');
-    let underway = spoken.iter().any(|w| w.starts_with(stem) && w.ends_with("ing"))
-        || spoken.windows(3).any(|w| w[0] == "starting" && w[1] == "to" && w[2] == job[2]);
-    if !commitment(&line,"continue") || stem.len() < 3 || !underway ||
-        !job.iter().skip(3).any(|w| w.len()>3 && spoken.contains(w)) ||
-        spoken.iter().any(|w| w.len()>2 && !job.contains(w) && !w.ends_with("ing")) ||
-        scene.assigns_self_as_other(&line)
-    {return None;}
-    let wire = json!({"act":Act::Wait,"original":draft,"line":line,
-        "undertaking":"continue","undertaking_basis":line});
-    Some(format!("Open scene: {wire}"))
+    for prompt in [
+        format!("You agreed: {} Your friend gives you time. What do you start doing? Say it to your friend in one sentence beginning I'm, using the same verb in the present continuous. Do not claim a result or give anyone else's answer.", json!(accepted)),
+        format!("Change only the tense of this promise to present continuous beginning I'm. Keep all the other words exactly. {}", json!(accepted)),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, max_tokens: 75,
+            prompt,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let Some(line) = spoken_line_in_context(&raw, draft, scene, accepted) else { continue; };
+        let spoken = named_parties::tokens(&line);
+        let stem = job[2].trim_end_matches('e');
+        let underway = spoken.iter().any(|w| w.starts_with(stem) && w.ends_with("ing"))
+            || spoken.windows(3).any(|w| w[0] == "starting" && w[1] == "to" && w[2] == job[2]);
+        if !commitment(&line,"continue") || stem.len() < 3 || !underway ||
+            !job.iter().skip(3).any(|w| w.len()>3 && spoken.contains(w)) ||
+            spoken.iter().any(|w| w.len()>2 && !job.contains(w) && !w.ends_with("ing")) ||
+            !keeps_possessors(&job, &spoken) || scene.assigns_self_as_other(&line)
+        {continue;}
+        let wire = json!({"act":Act::Wait,"original":draft,"line":line,
+            "undertaking":"continue","undertaking_basis":line});
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
 }
 
 // A visible move followed by an appeal to the listener has two different

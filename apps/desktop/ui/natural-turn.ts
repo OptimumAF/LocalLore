@@ -249,7 +249,7 @@ function tactileTarget(phrase: string): string | undefined {
     );
     return (
         motion.exec(phrase)?.[1] ??
-        /^(?:trace|feel|follow(?= .* with (?:a|my|one) (?:finger|hand|thumb))) (?!like\b|as\b|for\b)(.+)$/.exec(
+        /^(?:trace|feel(?= (?:the|those|these|each) )|follow(?= .* with (?:a|my|one) (?:finger|hand|thumb))) (?!like\b|as\b|for\b)(.+)$/.exec(
             phrase,
         )?.[1]
     );
@@ -279,24 +279,10 @@ export function investigationRefusal(
     if (target.place !== play.player.self_state.location)
         return `You’ll need to reach ${places[target.place].label} to examine that.`;
     if (
-        play.receipts.some(({ events }) =>
-            events.some(({ outcome }) => {
-                if (
-                    !outcome ||
-                    typeof outcome !== "object" ||
-                    Array.isArray(outcome) ||
-                    outcome.effect !== "discovered" ||
-                    outcome.actor !== play.player.observer
-                )
-                    return false;
-                return (
-                    typeof outcome.fact === "string" &&
-                    target.ids.some(
-                        (id) => discoveredBy.get(id) === outcome.fact,
-                    )
-                );
-            }),
-        ) ||
+        target.ids.some((id) => {
+            const fact = discoveredBy.get(id);
+            return fact !== undefined && Object.hasOwn(play.player.facts, fact);
+        }) ||
         target.ids.some(
             (id) =>
                 play.goal_evidence?.[id] ||

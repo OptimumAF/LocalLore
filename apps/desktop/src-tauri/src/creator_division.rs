@@ -2115,6 +2115,14 @@ fn shared_reminder(
 
 // Keep personal questions about the helper or a new subject out of
 // the job reminder. A possessive by itself is not a work reference.
+fn progress_question(words: &[String]) -> bool {
+    matches!(words.first().map(String::as_str), Some("what" | "which"))
+        && role_subject(&words.iter().map(String::as_str).collect::<Vec<_>>())
+        && past_predicate(words).is_some_and(|v| {
+            !matches!(v, "agree" | "promise" | "commit" | "take" | "choose" | "say" | "want")
+        })
+}
+
 fn role_subject(clause: &[&str]) -> bool {
     clause.iter().any(|w| {
         matches!(*w, "part" | "job" | "role" | "task" | "assignment") || w.starts_with("agree")
@@ -2131,6 +2139,8 @@ fn asks_for_role(
         || !clause.iter().any(|w| matches!(*w, "you" | "your" | "yours"))
         || !matches!(clause.first(), Some(&"what" | &"which" | &"and" | &"your" | &"remind"))
         || clause.contains(&"if")
+        || clause.windows(2).any(|p| p == ["me", "to"])
+        || clause.iter().any(|w| matches!(*w, "i" | "mine" | "my"))
     {
         return false;
     }
@@ -2218,7 +2228,7 @@ pub(super) fn agreed_part(
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
     let words = named_parties::tokens(question);
     let clause = words.iter().map(String::as_str).collect::<Vec<_>>();
-    if !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
+    if !role_subject(&clause) || progress_question(&words) || !asks_for_role(&clause, draft, generate) {
         return None;
     }
     let wire = json!({"act":"respond", "original":draft, "line":role.answer, "basis":draft,
@@ -2248,7 +2258,7 @@ pub(super) fn job_status(
         &scene.speaker, Engine::work_request(draft, &scene.speaker),
     )?;
     let words = named_parties::tokens(question);
-    let implicit = matches!(past_predicate(&words), Some("do" | "done"))
+    let implicit = progress_question(&words) || matches!(past_predicate(&words), Some("do" | "done"))
         && words.first().is_some_and(|w| w == "what")
         && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "before" | "after"));
     let [aux, person, verb, rest @ ..] = words.as_slice() else { return None };
@@ -2305,7 +2315,7 @@ pub(super) fn job_status(
         if (!clause.starts_with("i ") && !clause.starts_with("i'"))
             || clause.contains(['.', '?', '!', ',', ';']) || clause.contains("i will ") || clause.contains("i'll ")
             || clause.split_whitespace().any(|w| matches!(w, "but" | "and" | "because" | "instead"))
-            || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some()
+            || scene.assigns_self_as_other(&line) || scene.unsupported_object(&format!("{task} {draft}"), &line).is_some()
         {
             continue;
         }
@@ -2697,7 +2707,7 @@ pub(super) fn personal_interruption(
     }
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
     let words = named_parties::tokens(&question);
-    if words.len() < 5 || !matches!(words.first()?.as_str(), "who" | "why" | "how" | "what" | "which" | "where")
+    if words.len() < 5 || progress_question(&words) || !matches!(words.first()?.as_str(), "who" | "why" | "how" | "what" | "which" | "where")
         || !words.iter().any(|s| matches!(s.as_str(), "you" | "your"))
         || words.iter().any(|s| matches!(s.as_str(), "we" | "us" | "me" | "i" | "our" | "that" | "this"
             | "agree" | "agreed" | "promise" | "promised" | "see" | "hear" | "tell" | "say"))

@@ -2578,7 +2578,7 @@ impl Engine {
             .collect()
     }
 
-    fn question_target<'a>(
+    pub(crate) fn question_target<'a>(
         &self,
         event: &'a crate::contracts::AcceptedEvent,
         speaker: &str,

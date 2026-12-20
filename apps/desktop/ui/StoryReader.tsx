@@ -300,7 +300,9 @@ export function StoryComposer({
                             value={draft}
                             placeholder={placeholder}
                             aria-describedby={
-                                context ? `${helpId}-context ${helpId}` : helpId
+                                context && context !== label
+                                    ? `${helpId}-context ${helpId}`
+                                    : helpId
                             }
                             aria-invalid={invalid || undefined}
                             onChange={(event) =>

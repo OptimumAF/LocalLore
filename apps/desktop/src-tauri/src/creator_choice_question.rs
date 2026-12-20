@@ -1253,7 +1253,7 @@ pub(super) fn answer(
                     relevant.trim()
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
-                    format!("{} My question: {} We have the {name} right here. Suggest how to position the {name} so they can make a comparison and decide for themselves. One short spoken suggestion.", json!(context), json!(draft))
+                    format!("Here is what you can see: {}. I ask you: {} We have the {name} right here. Suggest a quick hands-on way to use the {name}. What could we physically do with it, and what could they see or try for themselves? Speak to me in one short sentence.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
                     if !recent.is_empty() {
@@ -1289,7 +1289,7 @@ pub(super) fn answer(
         };
         let line = suggestion.or_else(|| {
             let retry = instrument.map(|name| format!(
-                "I ask {}. The {name} is already here. Mention it in one brief suggestion. Describe a concrete move that would help with the choice.", json!(draft)
+                "I ask {}. The {name} is already here. In one spoken line, name the {name} and suggest a physical action they could take with it. Leave the decision to them.", json!(draft)
             ));
             std::iter::once(prompt).chain(retry).find_map(|prompt| {
                 let raw = generate(Generation {

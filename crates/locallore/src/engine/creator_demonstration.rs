@@ -653,6 +653,41 @@ fn relative_pose(sentence: &str) -> Option<String> {
     Some(format!("you {past} your {surface}"))
 }
 
+// A silhouette is evidence of the visitor's own pose. Keep a comparison
+// ("like a ...") distinct from reaching into a container. Do not certify
+// a nearby prop, contact with it, or an effect on another person.
+fn shaped_pose(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
+    if excluded_pose_verb(verb) || !verb.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    let at = rest.iter().position(|w| w == "like" || w == "into")?;
+    let surface = owned_surface(&rest[..at])?;
+    let [relation, article, shape @ ..] = &rest[at..] else { return None };
+    if !matches!(article.as_str(), "a" | "an")
+        || (relation == "into" && !matches!(verb.as_str(), "cup" | "form" | "curve" | "bend" | "curl" | "shape" | "fold"))
+    {
+        return None;
+    }
+    let shape = match shape {
+        [outline @ .., spatial, the, place]
+            if matches!(spatial.as_str(), "beside" | "near" | "above" | "over" | "under")
+                && the == "the" && place.chars().all(char::is_alphabetic) => outline,
+        other => other,
+    };
+    if !(1..=3).contains(&shape.len()) || shape.iter().any(|w|
+        !w.chars().all(char::is_alphabetic) || matches!(w.as_str(),
+            "to" | "on" | "in" | "with" | "from" | "for" | "of" | "by" | "before" | "after" | "behind"
+                | "the" | "my" | "his" | "her" | "your" | "their" | "our"))
+    {
+        return None;
+    }
+    // The Director decides whether the unquoted action was performed.
+    // Keep the player's shape, even if it has no authored name.
+    Some(format!("you shaped your {surface} like {article} {}", shape.join(" ")))
+}
+
 // Only certify a motion, even when the player offers a new personal
 // reference. Seeing a tap says nothing about ownership, contact, sound,
 // or who might have heard it. This path requires an explicit model
@@ -1537,6 +1572,7 @@ impl Engine {
         physical_clauses(text, bounded_motion).or_else(|| physical_clauses(text, relative_pose))
             // Preserve the original source if an older turn had another pose.
             .or_else(|| allow_count.then(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?, true))).flatten())
+            .or_else(|| allow_count.then(|| physical_clauses(text, shaped_pose)).flatten())
     }
 
     pub fn proposed_body_gesture(text: &str) -> Option<String> {

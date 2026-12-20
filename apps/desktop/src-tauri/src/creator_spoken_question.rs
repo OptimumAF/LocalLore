@@ -2739,7 +2739,7 @@ pub(super) fn respond_to_motion(
             format!("Read this roleplay turn: {}. Are the physical actions narrated as happening now (performed), or only discussed, imagined or planned (other)?", json!(draft))
         } else if let Some(statement) = draft.split_inclusive(['.', '!', ';']).find(|sentence|
             locallore::engine::Engine::proposed_bounded_motion(sentence).as_deref() == Some(motion)
-        ).filter(|s| s.len() < draft.len() && draft.ends_with('?')) {
+        ).filter(|s| s.len() < draft.len() && draft.trim_end_matches(['”', '"', '’']).ends_with('?')) {
             format!("Classify this first action: {}. Is the visitor narrating a movement now ({motion}) or only discussing it? The later question in {} isn't part of the movement. A gesture they make now is performed. A plan or an imagined action is other.", json!(statement), json!(draft))
         } else {
             format!("Did the player actually make a simple, immediately visible movement with their own body or clothing? Full message: {}. Proposed physical observation: {}. Choose performed only for a harmless gesture the player actually performs; choose other for a hypothesis, a recollection, pretend dialogue, a plan, an inability, injury or a change that requires equipment or permission.",json!(draft),json!(motion))
@@ -2978,7 +2978,10 @@ pub(super) fn respond_to_motion(
             }
         }
     }
-    let mut prompt = if follow_through {
+    let mut prompt = if follow_through && speech.contains('?') && speech != draft {
+        let aim = scene.speaker_aim.as_ref().unwrap_or(&scene.own_persona);
+        format!("Goal: {aim}. You see a visitor making a gesture. Their movement: {motion}. They ask you: {}. Answer the question in a short spoken sentence. Refer to the gesture and say how it could help or why you doubt it. Speak only for yourself.", json!(speech))
+    } else if follow_through {
         // Keep the instruction and the visitor's movement in distinct roles.
         // Only the immediately shared line can complete an elliptical answer.
         let earlier = scene.shared_previous_reply.as_ref().map_or_else(String::new, |reply| {

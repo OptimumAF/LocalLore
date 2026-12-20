@@ -283,14 +283,23 @@ impl Engine {
     /// A short role can stand alone when its full boundaries and both
     /// participants are explicit. Don't accept fragments of a longer job.
     pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
-        let full = original.trim().strip_suffix('?')?.trim_end();
+        // Only the direct question can supply jobs. Surrounding context
+        // stays in the director's input, never in a third person's duty.
+        let (question, tail) = original.trim().split_once('?')?;
+        if tail.contains(['?', '"', '“', '”'])
+            || words(tail).any(|w| matches!(w.as_str(), "not" | "unless" | "never" | "cancel" | "instead" | "forget" | "only"))
+        {
+            return None;
+        }
+        let full = question.trim_end();
         // The visitor can set an alternative aside, then address a new
         // proposal directly to the helper. Keep the complete turn for the
         // director. Only the final independent question supplies both jobs.
         let input = match full.rsplit_once(['.', '!', ';', ',', '\n']) {
             Some((lead, request)) => {
                 if lead.contains(['?', '"', '“', '”'])
-                    || !(lead.to_ascii_lowercase().starts_with("instead of ")
+                    || !(lead.split_whitespace().count() <= 3 && full.contains('.')
+                        || lead.to_ascii_lowercase().starts_with("instead of ")
                         || lead.to_ascii_lowercase().replace('’', "'").starts_with("let's "))
                     || words(lead).any(|w| matches!(w.as_str(),
                         "if" | "unless" | "only" | "never" | "not" | "pretend" | "suppose" | "imagine"))

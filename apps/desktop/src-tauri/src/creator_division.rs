@@ -307,6 +307,14 @@ pub(super) fn asks_helper(scene: &WayfindingScene, draft: &str) -> bool {
     let Some((_, predicate)) = ["did you ", "have you ", "were you ", "had you "]
         .into_iter().find_map(|w| question.split_once(w)) else { return false; };
     if question.contains(['.', '?', '!', ';', '"', '“', '”']) { return false; }
+    // A player can ask what the helper did with the object without
+    // supplying the answer (the agreed verb) in their question.
+    if predicate.starts_with("do ") && role.helper_task.split_whitespace().skip(1)
+        .any(|word| word.len() >= 4 && predicate.split_whitespace().any(|w| w == word.to_lowercase()))
+        && shares_subject(predicate, &role.helper_task)
+    {
+        return true;
+    }
     let Some(action) = role.helper_task.split_whitespace().next() else { return false; };
     let verb = action.to_lowercase();
     let stem = verb.trim_end_matches('e');
@@ -408,6 +416,14 @@ fn terms(
     // whether this is a proposal, without asking it to retype both
     // sides, swap pronouns or shorten a timing condition.
     let v: Value = if let Some((helper, player)) = sequential {
+        if let Some((_, tail)) = draft.split_once('?').filter(|(_, tail)| !tail.trim().is_empty()) {
+            if Engine::short_work_roles(draft).is_some() {
+                let prompt = format!("Here is the full message: {}. The request is for you to {} while the visitor will {}. Does the last thought {} leave this request intact? Choose separate for optional participation or context. Choose changes for a condition, correction, withdrawal, or another request.", json!(draft), json!(helper), json!(player), json!(tail.trim()));
+                if ask_model(prompt, "effect", &["separate", "changes"], 14, generate)? != "separate" {
+                    return None;
+                }
+            }
+        }
         if action_first.is_some() {
             // Classify the request separately: the preceding action is
             // evidence about the player and can swamp a short question.

@@ -109,6 +109,41 @@ fn item_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn asks_past_promise(text: &str) -> bool {
+    let words = item_words(text);
+    if text.contains(['"', '“', '”'])
+        || words
+            .iter()
+            .any(|word| matches!(word.as_str(), "if" | "unless" | "or" | "and"))
+    {
+        return false;
+    }
+    words.iter().enumerate().any(|(index, verb)| {
+        let past = (verb == "promise"
+            && index >= 2
+            && words[index - 2] == "did"
+            && words[index - 1] == "i")
+            || (verb == "promised" && index >= 1 && words[index - 1] == "i");
+        if !past
+            || !words[..index]
+                .iter()
+                .any(|word| matches!(word.as_str(), "what" | "which"))
+        {
+            return false;
+        }
+        // The listener must be the recipient of the promise, not the person
+        // asked to remember a promise to another actor.
+        let after = &words[index + 1..];
+        let recipient = if after.first().is_some_and(|word| word == "to") {
+            &after[1..]
+        } else {
+            after
+        };
+        recipient.first().is_some_and(|word| word == "you")
+            && !recipient.get(1).is_some_and(|word| matches!(word.as_str(), "all" | "both"))
+    })
+}
+
 impl Engine {
     /// The recent exchange window can lose a receipt after two asides. Use
     /// the transfer index only as a pointer. Neither current ownership nor
@@ -175,6 +210,73 @@ impl Engine {
             question.earlier_exchanges = vec![Exchange::ReceivedFromPlayer { item, quantity: 1 }];
         }
         Ok(found)
+    }
+
+    /// Resolve an explicit recall question against original promise receipts,
+    /// even after unrelated dialogue has displaced them. The ledger is only
+    /// a source pointer; current or completed status is not a listener account.
+    /// Do not pick one of several witnessed promises without a unique source.
+    pub(crate) fn focus_direct_promise<'a>(
+        &'a self,
+        question: &mut ListenerQuestionV1<'a>,
+        listener: &str,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<bool, Error> {
+        if question.reply_to.is_some() || !asks_past_promise(question.player_words()) {
+            return Ok(false);
+        }
+        let player = &self.seed.player;
+        let mut found = None;
+        for (id, commitment) in &self.state.commitments {
+            check(cancel)?;
+            if commitment.from != *player || commitment.to != listener {
+                continue;
+            }
+            let Evidence::Event(sequence) = commitment.source else {
+                continue;
+            };
+            let index = self
+                .records
+                .partition_point(|r| r.last_revision() < sequence);
+            let Some(event) = self
+                .records
+                .get(index)
+                .and_then(|r| r.receipt())
+                .and_then(|r| r.events().iter().find(|e| e.sequence() == sequence))
+            else {
+                continue;
+            };
+            let visible = |actor| self.actor_event_eligible(actor, self.scope(), self.revision(), event);
+            if !visible(player) || !visible(listener) {
+                continue;
+            }
+            let Effect::Promised {
+                id: recorded_id,
+                commitment: original,
+            } = event.outcome() else {
+                continue;
+            };
+            if recorded_id != id
+                || original.from != *player
+                || original.to != listener
+                || original.source != Evidence::Event(sequence)
+            {
+                continue;
+            }
+            if found.is_some() {
+                question.earlier_exchanges.clear();
+                return Ok(true);
+            }
+            found = Some(Exchange::HeardPlayerPromise {
+                terms: &original.terms,
+                deadline: original.deadline,
+            });
+        }
+        if let Some(promise) = found {
+            question.earlier_exchanges = vec![promise];
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Only the immediately preceding direct exchange can open an answer.

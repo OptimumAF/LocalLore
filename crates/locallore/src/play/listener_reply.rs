@@ -148,10 +148,16 @@ pub fn prepare(
     };
     let mut question = question.accounts();
     let prospective = is_prospective(question.player_words());
-    let received = if prospective {
-        None
+    let (promise_focus, received) = if prospective {
+        (false, None)
     } else {
-        engine.focus_direct_receipt(&mut question, listener, &cancelled)?
+        let promise_focus = engine.focus_direct_promise(&mut question, listener, &cancelled)?;
+        let received = if promise_focus {
+            None
+        } else {
+            engine.focus_direct_receipt(&mut question, listener, &cancelled)?
+        };
+        (promise_focus, received)
     };
     let loan = shared_loan_word(engine, listener, &question);
     let here = presence::current(engine, listener, &question);
@@ -189,6 +195,9 @@ pub fn prepare(
                 // Keep the sender and recipient in the listener's point of view.
                 let label = item.replace(['-', '_'], " ");
                 format!("Summarize a past transfer. Giver: You. Recipient: me. Object: {label}. Use one short sentence in the active voice. Return only JSON with reply.")
+            } else if promise_focus && question.only_promise() && repairs > 0 {
+                let terms = question.promised_terms().next().ok_or(Error::Agency)?;
+                format!("The player's original promise to you was {}. Briefly repeat those terms beginning You promised me to. Do not claim the player completed it. Return only JSON with reply.", json!(terms))
             } else if let Some(noun) = loan.as_ref().filter(|_| repairs > 0 || prospective) {
                 format!("Someone asks {} You have not decided. Ask when they can return the {noun}. Use their noun. One short question starting with When. No extra details.", json!(question.player_words()))
             } else if repairs > 0 && !has_words {
@@ -283,6 +292,9 @@ pub(crate) fn validated_receipt(
         && record.policy != staged.listener_policy(&question, text)?
     {
         engine.focus_direct_receipt(&mut question, &record.narration.speaker, &|| false)?;
+        if record.policy != staged.listener_policy(&question, text)? {
+            engine.focus_direct_promise(&mut question, &record.narration.speaker, &|| false)?;
+        }
     }
     if record.version != PLAY_VERSION
         || record.prompt_version != PROMPT_VERSION

@@ -664,6 +664,19 @@ impl Engine {
             && !job.is_empty() && work_terms(job) == work_terms(task)
     }
 
+    // An imperative can name the activity instead of repeating the
+    // accepted verb. Keep this a complete cue, never one clause of a
+    // hypothetical or a direction involving another actor.
+    fn activity_cue(draft: &str, task: &str) -> bool {
+        let text = normalized(draft);
+        let words = text.trim().trim_end_matches(['.', '!']);
+        let words = words.strip_prefix("please ").unwrap_or(words);
+        let Some((order, activity)) = words.split_once(" the ") else { return false };
+        let task = work_terms(task);
+        matches!(order, "try" | "begin" | "start") && task.len() == 1
+            && activity.ends_with("ing") && mentions_duty_action(activity, &task[0])
+    }
+
     /// In "leave out the singing", the gerund identifies the existing job.
     /// It is not itself a cue to perform. The narrator decides whether the
     /// player meant to withdraw it. Only consider an unqualified, named
@@ -671,6 +684,7 @@ impl Engine {
     pub fn named_work_activity(role: &WorkDivisionView, draft: &str) -> bool {
         if role.step != "accept" || role.recipient.is_some() || role.condition.is_some()
             || role.shift.is_some() || role.cover_line.is_some() || role.relay.is_some()
+            || Self::activity_cue(draft, &role.helper_task)
             || draft.contains(['?', '"', '“', '”', ';', '\n'])
         {
             return false;
@@ -1651,6 +1665,9 @@ impl Engine {
             return false;
         }
         let task = Self::agreed_work_action(task);
+        if explicit && !omit_brief && Self::activity_cue(draft, task) {
+            return true;
+        }
         let subject = work_terms(task);
         if subject.is_empty() {
             return false;

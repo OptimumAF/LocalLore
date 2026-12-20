@@ -1777,16 +1777,10 @@ pub(super) fn pending_answer(
             format!("Someone asks to alter a performance. The action must be either 'remove' or 'retain'. Which action did they request? {}", json!(order)),
             "decision", &["retain", "remove"], 16, &mut generate,
         )?;
-        let terms = order.to_lowercase();
-        let verb = terms.rsplit_once(" the ")?.0.split_whitespace().last()?;
-        let action = ask_model(
-            format!("Give the nearest synonym for the verb {}. Choose from retain, remove or other.", json!(verb)),
-            "decision", &["retain", "remove", "other"], 16, &mut generate,
-        )?;
-        if intent == "retain" && action != "remove" {
-            let context = format!("Your friend still likes your agreement to {task}, but no one has acted. They said {}", json!(draft));
+        if intent == "retain" {
+            let context = format!("You agreed to {task}. No one has acted. The visitor said {}", json!(draft));
             let line = free_voice::follow(&scene.speaker, &scene.disposition, &context,
-                "Ask your friend when to start your part. Use the verb of your part.", &mut generate)
+                "Check whether they still want you to do your part. Refer to yourself as I.", &mut generate)
                 .filter(|line| !scene.assigns_self_as_other(line))?;
             return agreement_reply(draft, profile, &line, preview);
         }

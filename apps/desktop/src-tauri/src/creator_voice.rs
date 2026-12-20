@@ -2433,6 +2433,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 Some(spoken.title)
             };
+            if current_record.as_ref().is_none_or(|effect| matches!(effect.title.as_str(),
+                "Goal set" | "Speaker's priority" | "Shared observation" | "Work still open" | "Action witnessed")) {
+                if let Some(text) = open_scene::take_up_job(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Continue the agreed job";
+                    if checked_work(&text,label).as_deref() == Some("Time passed") {
+                        return if current() { CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                        }} else {fallback(Fallback::Stale)};
+                    }
+                }
+            }
             if let Some(text) = open_scene::discuss_constraint(&scene, &draft, |r| attempt.generate(r)) {
                 let label = "Discuss a constraint";
                 if checked_work(&text, label).as_deref() == Some("Scene conversation") {

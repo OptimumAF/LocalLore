@@ -1915,6 +1915,117 @@ pub(super) fn recommend(
     })
 }
 
+// A player making room for an agreed job is different from asking a
+// question about waiting. Continue only that speaker's witnessed duty.
+// This never establishes a result, a third party's choice or a transfer.
+pub(super) fn take_up_job(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let accepted = scene.open_responsibility.as_deref()?;
+    let draft_words = draft.to_lowercase().replace('’', "'");
+    if draft.contains(['?', '"', '“', '”']) || !commitment(accepted, "accept") {return None;}
+    let (wait, task) = draft_words.split_once(" while you ")?;
+    if wait.contains(['.',';','!',',','\n']) || (!chooses_time_passage(wait) && !ends_with_elapsed_interval(wait)) {return None;}
+    let job = named_parties::tokens(accepted);
+    let requested = named_parties::tokens(task);
+    if job.get(2) != requested.first() || job.len() < 4 || !matches!(job[1].as_str(), "will" | "ll")
+        || requested.iter().any(|w| w.len() > 2 && !job.contains(w))
+        || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
+    {return None;}
+    let raw = generate(Generation {
+        role: Role::Narrator, max_tokens: 75,
+        prompt: format!("You agreed: {} Your friend gives you time. What do you start doing? Say it to your friend in one sentence beginning I'm, using the same verb in the present continuous. Do not claim a result or give anyone else's answer.", json!(accepted)),
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let line = spoken_line_in_context(&raw, draft, scene, accepted)?;
+    let spoken = named_parties::tokens(&line);
+    let stem = job[2].trim_end_matches('e');
+    let underway = spoken.iter().any(|w| w.starts_with(stem) && w.ends_with("ing"))
+        || spoken.windows(3).any(|w| w[0] == "starting" && w[1] == "to" && w[2] == job[2]);
+    if !commitment(&line,"continue") || stem.len() < 3 || !underway ||
+        !job.iter().skip(3).any(|w| w.len()>3 && spoken.contains(w)) ||
+        spoken.iter().any(|w| w.len()>2 && !job.contains(w) && !w.ends_with("ing")) ||
+        scene.assigns_self_as_other(&line)
+    {return None;}
+    let wire = json!({"act":Act::Wait,"original":draft,"line":line,
+        "undertaking":"continue","undertaking_basis":line});
+    Some(format!("Open scene: {wire}"))
+}
+
+// A visible move followed by an appeal to the listener has two different
+// owners. Keep the first clause as the player's contribution. A decision
+// belongs to the addressee only when their own words support it.
+fn answer_after_motion(
+    scene: &WayfindingScene,
+    draft: &str,
+    attempt: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question.trim();
+    let request = match question.split_once(',') {
+        Some((name, rest)) if scene.speaker.split_whitespace().next()?.eq_ignore_ascii_case(name.trim()) => rest.trim(),
+        _ => question,
+    };
+    let terms = named_parties::tokens(request);
+    if terms.len() < 4 || terms[1] != "you" || !matches!(terms[0].as_str(), "can" | "would" | "will" | "could")
+        || matches!(terms[2].as_str(), "see" | "hear" | "notice" | "feel" | "tell" | "sense" | "have" | "know" | "remember")
+    { return None; }
+    let task = &terms[2..];
+    // Relative time belongs to the person who set it. Resolve the
+    // perspective once, then check the generated clause against it.
+    let limit = task.iter().position(|w| matches!(w.as_str(),"until"|"unless"|"before"|"after"|"if"|"while"))
+        .map(|at| task[at..].iter().map(|w| match w.as_str() {
+            "i" => "you", "my" => "your", "me" => "you", "your" => "my", "you" => "i", other => other,
+        }).collect::<Vec<_>>());
+    let repair = if let Some(bound) = limit.as_ref() {
+        format!("Your friend asks: {request}? In your reply, the condition is '{}'. Accept or decline the task in one sentence using I will or I cannot.",bound.join(" "))
+    } else {
+        format!("Your friend asks: {request}? Give your decision in first person, using 'I will' or 'I cannot' with the verb {}. One plain sentence only.",task[0])
+    };
+    for prompt in [
+        format!("You are {}. {} Your friend just did this: {}. Now they ask you: {}? Respond to the request. Say briefly what you personally will or won't do and why. Leave other decisions to them.",scene.speaker, scene.own_persona,json!(attempt),request),
+        repair,
+        format!("Your friend asks: {request}? Give a direct first-person decision. Repeat the task including its time limit. Begin with I will or I cannot. Keep it short."),
+        format!("\"{request}?\" Reply to this request as yourself. Accept using I will, decline using I cannot, or propose an alternative. Repeat the task in your own words. One short sentence."),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 85,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let first = parsed["reply"].as_str()?.split_inclusive(['.', '?', '!']).next()?.trim();
+        let line = if let Some(start) = first.strip_suffix(',') { format!("{start}.") } else { first.to_owned() };
+        let Some(line) = spoken_line(&json!({"reply":line}).to_string(),attempt,scene) else {continue;};
+        let reply = named_parties::tokens(&line);
+        if !reply.contains(&task[0]) || !task.iter().skip(1).any(|w| w.len() > 3 && reply.contains(w))
+            || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft,&line).is_some()
+            || !reply.iter().any(|word| word == "i") || line.contains(request)
+            || limit.as_ref().is_some_and(|bound| !reply.windows(bound.len()).any(|w| w == bound.as_slice()))
+        {continue;}
+        let mut wire = json!({"act":Act::Delegate,"original":draft,"basis":request,"detail":attempt,"line":line});
+        // For a direct answer, the exact first-person clause is already
+        // the evidence. A qualified or indirect reply still needs a reading.
+        let explicit = ["accept","decline"].into_iter().find(|choice| {
+            reply.first().is_some_and(|word| word == "i") && reply.get(2) == task.first()
+                && commitment(&line, choice) && !retained_by_player(draft, &line)
+                && !reply.iter().any(|w|matches!(w.as_str(),"if"|"unless"|"when"|"but"|"maybe"|"or"))
+        });
+        let decision = explicit.map(|choice| (choice.to_string(),line.clone()))
+            .or_else(|| undertaking(Act::Delegate, &basis(scene), draft, &line, generate));
+        if let Some((choice, quote)) = decision {
+            wire["undertaking"] = json!(choice);
+            wire["undertaking_basis"] = json!(quote);
+        } else if commitment(&line,"accept") || commitment(&line,"decline") {
+            continue;
+        }
+        return Some((format!("Open scene: {wire}"), Act::Delegate.effect()));
+    }
+    None
+}
+
 // A first-person move followed by a question may be asking the
 // listener to judge a physical attempt, not to invent a line of fiction.
 pub(super) fn assess_attempt(
@@ -1927,6 +2038,7 @@ pub(super) fn assess_attempt(
     // A short lead-in can precede the action. Keep all clauses for
     // classification and the saved statement, and use the actual move
     // rather than the introduction when repairing an answer.
+    let lead = lead.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ';' | '!'));
     let attempt = lead.rsplit(['.', '!', ';', '\n']).next()?.trim();
     if !attempt.to_ascii_lowercase().starts_with("i ")
         || lead.contains(['?', '"', '“', '”']) || question.trim().is_empty()
@@ -1976,6 +2088,9 @@ pub(super) fn assess_attempt(
                 let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
                 return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
             }
+        }
+        if let Some(reply) = answer_after_motion(scene, draft, attempt, question, &mut generate) {
+            return Some(reply);
         }
         if let Some(line) = super::spoken_question::check_perception(scene, draft, attempt, &mut generate) {
             let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});

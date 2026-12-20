@@ -891,13 +891,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && !p.witnessed_reply && p.last_effect.is_none())
             {
                 if let Some((text, source)) = division::agreed_part(&scene, &draft, &mut |r| attempt.generate(r)) {
-                    let label = "Ask what they heard";
+                    let (label, expected) = if source.is_some() {
+                        ("Ask what they heard", "Work account")
+                    } else {
+                        ("Check an open agreement", "Scene conversation")
+                    };
                     let reading = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };
                     if current() && host.creator_checked_dialogue_record(
                         &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
-                    ).is_some_and(|e| e.title == "Work account" && e.agreement == Some(source)) {
+                    ).is_some_and(|e| e.title == expected && e.agreement == source) {
                         return CreatorInterpretation::LocalModel {
                             candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
                         };

@@ -2077,7 +2077,8 @@ fn shared_reminder(
     let prompt = if visit {
         format!("We have arrived together to carry out our agreement. Classify {}. agreement = asking why we came or what we agreed to do here. result = asking what already happened. other = asking about the place, what we see, or a different topic.", json!(question))
     } else { format!("What is the visitor asking? {} Label: agreement if asking to recall our own agreement, roles or split of tasks, result if asking what we have actually done, other if asking about anything else.",json!(question)) };
-    if !(mine && clause.len() <= 4) && ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
+    let direct = mine && clause.iter().all(|w| matches!(*w, "which" | "what" | "s" | "is" | "my" | "mine" | "part" | "role" | "job" | "task" | "again"));
+    if !direct && ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
         return None;
     }
     let own = task.trim_end_matches(['.', '!']);
@@ -2147,6 +2148,7 @@ fn asks_for_role(
         || !matches!(clause.first(), Some(&"what" | &"which" | &"and" | &"your" | &"remind"))
         || clause.contains(&"if")
         || clause.windows(2).any(|p| p == ["me", "to"])
+        || clause.iter().any(|w| matches!(*w, "before" | "after"))
         || clause.iter().any(|w| matches!(*w, "i" | "mine" | "my"))
     {
         return false;
@@ -2223,7 +2225,7 @@ pub(super) fn agreed_part(
     scene: &WayfindingScene,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<(String, u64)> {
+) -> Option<(String, Option<u64>)> {
     let role = scene.division.as_ref()?;
     if !matches!(role.step.as_str(), "perform" | "accept") || role.speaker != scene.speaker || role.helper != scene.speaker
         || role.recipient.is_some() || role.relay.is_some() || role.condition.is_some()
@@ -2235,6 +2237,14 @@ pub(super) fn agreed_part(
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
     let words = named_parties::tokens(question);
     let clause = words.iter().map(String::as_str).collect::<Vec<_>>();
+    if role.step == "accept" && role_subject(&clause)
+        && clause.iter().any(|w| matches!(*w, "mine" | "my" | "i"))
+    {
+        let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+        let line = shared_reminder(&clause, draft, false, task, &role.player_task, generate)?;
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), None));
+    }
     if progress_question(&words) {
         if role.step != "perform" { return None; }
     } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
@@ -2242,7 +2252,7 @@ pub(super) fn agreed_part(
     }
     let wire = json!({"act":"respond", "original":draft, "line":role.answer, "basis":draft,
         "division":{"step":"recall","source":role.source}});
-    Some((format!("Open scene: {wire}"), role.source))
+    Some((format!("Open scene: {wire}"), Some(role.source)))
 }
 
 /// A question about an act isn't evidence that it happened. In particular

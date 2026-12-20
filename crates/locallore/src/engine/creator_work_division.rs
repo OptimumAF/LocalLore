@@ -6436,6 +6436,7 @@ pub(in crate::engine) fn raw_recall(
         },
     );
     let r = Reading {
+        checked_floor: false,
         honor_visit_terms: false,
         confirm_mutual_condition: false,
         observation_prompt: false,
@@ -6555,51 +6556,94 @@ fn outward_cue(original: &str) -> bool {
 }
 
 impl Engine {
+    fn speaker_retains_floor(text: &str) -> bool {
+        normalized(text)
+            .split(['.', '!', ';', ',', '\n'])
+            .any(|clause| {
+                let Some((prefix, _)) = clause.split_once("take it from here") else {
+                    return false;
+                };
+                words(prefix).any(|w| matches!(w.as_str(), "i" | "we" | "me" | "us"))
+            })
+    }
+
     /// A reply handing over the floor only has this meaning immediately
     /// after that companion arrived and invited the player to choose.
     /// No other line, bystander, or earlier visit can authorize disclosure.
-    pub fn speaker_retains_floor(text: &str) -> bool {
-        normalized(text).split(['.', '!', ';', ',', '\n']).any(|clause| {
-            let Some((prefix, _)) = clause.split_once("take it from here") else { return false; };
-            words(prefix).any(|w| matches!(w.as_str(), "i" | "we" | "me" | "us"))
-        })
-    }
-
     fn offered_visit_floor(&self, speaker: &str) -> bool {
-        let Some(actor) = self.state.actors.get(speaker) else { return false };
-        let Some(receipt) = self.receipts().last() else { return false };
-        let Some((last, arrival)) = receipt.events().split_last() else { return false };
+        let Some(actor) = self.state.actors.get(speaker) else {
+            return false;
+        };
+        let Some(receipt) = self.receipts().last() else {
+            return false;
+        };
+        let Some((last, arrival)) = receipt.events().split_last() else {
+            return false;
+        };
         if !self.visiting_companion(speaker)
             || !matches!(last.outcome(), Effect::Said(s) if s.speaker == speaker && s.text.ends_with('?'))
             || !last.witnesses().contains(&self.seed.player)
-            || !arrival.iter().any(|e| matches!(e.outcome(), Effect::Moved { actor: id, to, .. }
-                if id == speaker && to == &actor.location))
+            || !arrival.iter().any(|e| {
+                matches!(e.outcome(), Effect::Moved { actor: id, to, .. }
+                if id == speaker && to == &actor.location)
+            })
         {
             return false;
         }
         true
     }
 
-    pub(crate) fn takes_visit_floor(&self, speaker: &str, role: &WorkDivisionView, draft: &str) -> bool {
-        if role.step != "accept" || !role.recipient_here || role.condition.is_some()
-            || role.relay.is_some() || role.shift.is_some() || role.cover_line.is_some()
-            || !self.offered_visit_floor(speaker) || draft.contains(['?', '“', '”', '"'])
+    pub(crate) fn takes_visit_floor(
+        &self,
+        speaker: &str,
+        role: &WorkDivisionView,
+        draft: &str,
+    ) -> bool {
+        if role.step != "accept"
+            || !role.recipient_here
+            || role.condition.is_some()
+            || role.relay.is_some()
+            || role.shift.is_some()
+            || role.cover_line.is_some()
+            || !self.offered_visit_floor(speaker)
+            || draft.contains(['?', '“', '”', '"'])
         {
             return false;
         }
-        let Some(name) = &role.recipient else { return false };
-        let Some(helper) = self.state.actors.get(speaker) else { return false };
-        if helper.name != role.helper { return false; }
+        let Some(name) = &role.recipient else {
+            return false;
+        };
+        let Some(helper) = self.state.actors.get(speaker) else {
+            return false;
+        };
+        if helper.name != role.helper {
+            return false;
+        }
         let line = normalized(draft);
         let mut parts = line.trim().trim_end_matches(['.', '!']).rsplit(['.', '!']);
-        let Some(offer) = parts.next().map(str::trim) else { return false };
+        let Some(offer) = parts.next().map(str::trim) else {
+            return false;
+        };
         // A prior refusal can precede the statement of who takes over.
         // Do not silently reinterpret a conditional, new task, or aside.
         if let Some(before) = parts.next() {
-            let Some(refusal) = before.trim().strip_prefix("don't ").or_else(|| before.trim().strip_prefix("do not ")) else { return false; };
+            let Some(refusal) = before
+                .trim()
+                .strip_prefix("don't ")
+                .or_else(|| before.trim().strip_prefix("do not "))
+            else {
+                return false;
+            };
             let refusal = match refusal.split_once(',') {
-                Some((body, addressed)) if helper.name.split_whitespace().next()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(addressed.trim())) => body,
+                Some((body, addressed))
+                    if helper
+                        .name
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(addressed.trim())) =>
+                {
+                    body
+                }
                 None => refusal,
                 _ => return false,
             };
@@ -6607,28 +6651,55 @@ impl Engine {
                 return false;
             }
         }
-        let Some(action) = offer.strip_prefix("i'll ").or_else(|| offer.strip_prefix("i will "))
-            .or_else(|| offer.strip_prefix("let me ")) else { return false; };
-        if action == "take it from here" { return true; }
-        let Some(target) = action.strip_prefix("ask ") else { return false; };
-        let target = target.trim_end_matches(" myself").trim_end_matches(" instead");
-        name.eq_ignore_ascii_case(target) || name.split_whitespace().next()
-            .is_some_and(|n| n.eq_ignore_ascii_case(target))
+        let Some(action) = offer
+            .strip_prefix("i'll ")
+            .or_else(|| offer.strip_prefix("i will "))
+            .or_else(|| offer.strip_prefix("let me "))
+        else {
+            return false;
+        };
+        if action == "take it from here" {
+            return true;
+        }
+        let Some(target) = action.strip_prefix("ask ") else {
+            return false;
+        };
+        let target = target
+            .trim_end_matches(" myself")
+            .trim_end_matches(" instead");
+        name.eq_ignore_ascii_case(target)
+            || name
+                .split_whitespace()
+                .next()
+                .is_some_and(|n| n.eq_ignore_ascii_case(target))
     }
 
     pub(crate) fn gives_visit_floor(&self, speaker: &str, draft: &str) -> bool {
-        if !self.offered_visit_floor(speaker) { return false; }
-        let Some(actor) = self.state.actors.get(speaker) else { return false };
+        if !self.offered_visit_floor(speaker) {
+            return false;
+        }
+        let Some(actor) = self.state.actors.get(speaker) else {
+            return false;
+        };
         let cue = draft.trim().trim_end_matches(['.', '!']).trim();
-        let same = |text: &str| actor.name.eq_ignore_ascii_case(text.trim())
-            || actor.name.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(text.trim()));
+        let same = |text: &str| {
+            actor.name.eq_ignore_ascii_case(text.trim())
+                || actor
+                    .name
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| first.eq_ignore_ascii_case(text.trim()))
+        };
         let body = match cue.split_once(',') {
             Some((who, cue)) if same(who) => cue.trim(),
             Some((cue, who)) if same(who) => cue.trim(),
             Some(_) => return false,
             None => cue,
         };
-        matches!(body.to_ascii_lowercase().as_str(), "you first" | "you go first" | "speak first" | "you speak first")
+        matches!(
+            body.to_ascii_lowercase().as_str(),
+            "you first" | "you go first" | "speak first" | "you speak first"
+        )
     }
 
     /// A deictic delivery request can refer to just the pending question.

@@ -1163,7 +1163,7 @@ pub(super) fn answer(
                     relevant.trim()
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
-                    format!("{} My question: {} We already have the {name}. As my partner, propose one physical action we could take with the {name} to help them choose. Speak directly to me in one short line of dialogue. Leave the decision to them.", json!(context), json!(draft))
+                    format!("{} My question: {} We have the {name} right here. Suggest how to position the {name} so they can make a comparison and decide for themselves. One short spoken suggestion.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
                     if !recent.is_empty() {
@@ -1198,7 +1198,7 @@ pub(super) fn answer(
                     prompt,
                     max_tokens: 90,
                     schema: Some(json!({"type":"object","additionalProperties":false,
-                        "properties":{"text":{"type":"string","maxLength":195}},"required":["text"]})),
+                        "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
                 }).ok()?;
                 spoken_question::spoken_reply(&raw, draft, &scene.speaker)
                     .filter(|line| uses_instrument(name, line)

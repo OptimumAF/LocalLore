@@ -1613,7 +1613,7 @@ pub(super) fn propose(
     } else if let Some(asked) = answer {
         prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
     } else if let Some(facts) = &opening_pair {
-        prompt = format!("You are at {}. What you can see: {facts}\nYour visitor asks: {draft} Give one practical suggestion and a reason. Mention one specific detail in front of you. One short spoken sentence in your own words.", scene.here);
+        prompt = format!("I ask: {draft} What we have: {facts} Give me a concrete suggestion using what's here and say why. One short sentence in your own words.");
     } else if let Some(ref facts) = situation {
         prompt = format!("We are at {}. {facts}\nI ask: {draft} What would you try? Answer in the first person with one simple proposal. Start with I could.", scene.here);
     }

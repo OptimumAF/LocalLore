@@ -880,7 +880,7 @@ pub(super) fn practical_advice(
         if let Some(details) = super::wayfinding::opening_pair(scene, draft)
             .filter(|_| companion_part.is_empty())
         {
-            return format!("We see: {details}\nI ask: {draft} What do you recommend and why? Speak to me in one short sentence. Use one specific detail we can see.");
+            return format!("My questions: {draft} We see this: {details} Give me one practical idea based on a detail you see. Explain briefly how it helps. Talk to me in fewer than 18 words.");
         }
         if let Some(details) = context.filter(|_| companion_part.is_empty()) {
             if placement_question.split(|c: char| !c.is_alphabetic())
@@ -1113,6 +1113,9 @@ pub(super) fn practical_advice(
                 "{} Give usable words about their question, not instructions about an object.",
                 speech_prompt()
             )
+        } else if let Some(facts) = super::wayfinding::opening_pair(scene, draft)
+            .filter(|_| player_step.is_some() && limit.is_none() && companion_part.is_empty()) {
+            format!("Your visitor asks {}. You see this: {facts} What would you suggest, and why? Answer them in a single spoken sentence using the facts in front of you.", json!(draft))
         } else if player_step.is_some() {
             format!("{} If you cannot identify the exact signal, ask them to check one particular object from the local evidence.", player_step_prompt())
         } else if let Some(question) = alternative {

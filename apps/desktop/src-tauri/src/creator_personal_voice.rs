@@ -1194,31 +1194,40 @@ pub(super) fn trip_account(
     if question.contains(['.', '!', '?', ';', ',', '\n']) {
         return None;
     }
-    let lower = question.to_lowercase();
-    let here = scene.here.to_lowercase();
-    let simplified = lower.replace(&here, "here");
-    let words: Vec<_> = simplified.split_whitespace().collect();
-    let tail = match words.as_slice() {
-        ["how" | "where", "did", "you" | "we", rest @ ..] | ["did", "you" | "we", rest @ ..] => {
-            rest
+    // Match a question about our own finished journey, not an object
+    // we brought along, another visitor, a proposal, or a destination.
+    let terms = named_parties::tokens(question);
+    let mut words = terms.iter().map(String::as_str).collect::<Vec<_>>();
+    let here = named_parties::tokens(&scene.here);
+    if !here.is_empty() {
+        let place: Vec<_> = here.iter().map(String::as_str).collect();
+        if let Some(i) = words.windows(place.len()).position(|w| w == place) {
+            words.splice(i..i + place.len(), ["here"]);
         }
-        _ => return None,
+    }
+    let q = match words.as_slice() {
+        ["how" | "where", rest @ ..] => rest,
+        other => other,
     };
-    let Some(("come" | "get" | "travel" | "arrive" | "reach", rest)) =
-        tail.split_first().map(|(&verb, rest)| (verb, rest))
+    let [
+        "did",
+        "you" | "we",
+        "come" | "get" | "travel" | "arrive" | "reach",
+        rest @ ..,
+    ] = q
     else {
         return None;
     };
-    if !matches!(
-        rest,
-        ["here"]
-            | ["to" | "at", "here"]
-            | ["to" | "at", "the", "here"]
-            | ["here", "with", "me"]
-            | ["with", "me"]
-            | ["here", "together"]
-            | ["from"]
-    ) {
+    let dest = rest
+        .strip_suffix(&["with", "me"])
+        .or_else(|| rest.strip_suffix(&["together"]))
+        .unwrap_or(rest);
+    if !(matches!(
+        dest,
+        ["here"] | ["to" | "at", "here"] | ["to" | "at", "the", "here"]
+    ) || dest.is_empty() && !rest.is_empty()
+        || words.first() == Some(&"where") && dest == ["from"])
+    {
         return None;
     }
     let fact = if let Some(from) = &scene.shared_trip_from {
@@ -1239,6 +1248,10 @@ pub(super) fn trip_account(
         format!(
             "Question: {}. Speak as {}. {fact} State that fact in your own words, first person, very short.",
             json!(draft),
+            scene.speaker
+        ),
+        format!(
+            "In the voice of {}, describe your own whereabouts in a short sentence. Stay in character. {fact}",
             scene.speaker
         ),
     ] {
@@ -1272,6 +1285,7 @@ pub(super) fn trip_account(
             || has("together")
             || has("came")
             || has("arrived")
+            || has("scene")
             || has("not")
             || has("t")
         {

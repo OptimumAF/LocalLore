@@ -323,7 +323,7 @@ pub(super) fn separate_request(draft: &str) -> Option<(&str, &str)> {
 
 // A player can state their part before or after the question. Preserve
 // the original span and use the same boundaries in either order.
-fn offered_part(clause: &str) -> Option<&str> {
+pub(super) fn offered_part(clause: &str) -> Option<&str> {
     let lower = clause.to_ascii_lowercase();
     let prefix = ["i'll ", "i’ll ", "i will ", "i can "]
         .into_iter().find(|prefix| lower.starts_with(prefix))?;
@@ -548,6 +548,11 @@ fn terms(
         if ask_model(prompt, "kind", &["manner", "other"], 14, generate)? == "manner" {
             return Some((helper, player.to_owned(), None));
         }
+        return None;
+    }
+    // Offering to cover the remaining part leaves the listener a choice.
+    // Never turn both alternatives into a single accepted duty.
+    if super::choice_question::role_choice(draft).is_some() {
         return None;
     }
     let action_first = action_and_request(draft);

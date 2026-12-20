@@ -624,6 +624,50 @@ fn open_floor(
                 && scene.unsupported_object(draft, line).is_none()))
 }
 
+// The speaker is choosing a role. The following offer is context for
+// the choice, not evidence of consent or of either task being completed.
+pub(super) fn role_choice(draft: &str) -> Option<(&str, &str)> {
+    let (question, rest) = draft.trim().split_once('?')?;
+    let offer = division::offered_part(rest.trim())?;
+    if offer.trim_end_matches(['.', '!']).is_empty()
+        || offer.contains(['?', '"', '“', '”'])
+        || question.contains(['.', ';', '!', '"', '“', '”'])
+    {
+        return None;
+    }
+    let (left, right, leads) = alternatives(draft.trim().get(..=question.len())?)?;
+    leads.iter().all(|lead| lead.contains("you")).then_some((left, right))
+}
+
+fn choose_role(
+    scene: &WayfindingScene,
+    draft: &str,
+    options: (&str, &str),
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (left, right) = options;
+    let topics = [named_parties::tokens(left), named_parties::tokens(right)];
+    let setting = format!("You are {}. Your priorities: {}.", scene.speaker, scene.own_persona);
+    for prompt in [
+        format!("{setting} Your visitor asks {}. Say which part you prefer and why in one sentence. They can take the other role. Speak only for yourself. Nobody has done anything yet.",json!(draft)),
+        format!("Which role would you prefer, to {left} or to {right}? {setting} Give one first-person preference. Choose one or decline both. No promises."),
+    ] {
+        let Some(line) = division::utter_with_minimum(prompt, 3, generate) else { continue };
+        let words = named_parties::tokens(&line);
+        let mentions = |i: usize| topics[i].iter().any(|word|
+            word.len() >= 3 && !topics[1-i].contains(word) && words.contains(word));
+        if (mentions(0) != mentions(1) || words.iter().any(|w| w == "neither"))
+            && !scene.assigns_self_as_other(&line)
+            && !spoken_question::echoes_player(draft, &line)
+            && locallore::engine::Engine::nonbinding_answer(&line, draft)
+            && scene.unsupported_object(draft, &line).is_none()
+        {
+            return Some(line);
+        }
+    }
+    None
+}
+
 pub(super) fn offered_preference(
     scene: &WayfindingScene,
     draft: &str,
@@ -631,6 +675,10 @@ pub(super) fn offered_preference(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
+    if let Some(options) = role_choice(draft) {
+        let line = choose_role(scene, draft, options, &mut generate)?;
+        return record_preference(draft, &line, profile, checked);
+    }
     // A composer line break inside a single question isn't a second
     // direction. Fold it only for interpretation. The original text and
     // audience still go through validated recording, unchanged.

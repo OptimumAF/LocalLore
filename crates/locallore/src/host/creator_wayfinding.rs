@@ -221,6 +221,10 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub own_detail_acknowledgment: Option<(u64, String, String)>,
     #[serde(skip)]
+    pub shared_trip_from: Option<String>,
+    #[serde(skip)]
+    pub here_since_opening: bool,
+    #[serde(skip)]
     pub witnessed_scheduled_arrival: Option<(String, bool)>,
     /// Only actions the player names or the present audience has heard about.
     #[serde(skip)]
@@ -702,6 +706,25 @@ impl Host {
         let shared = |e: &crate::contracts::AcceptedEvent| {
             e.witnesses().contains(&seed.player) && audience.is_subset(e.witnesses())
         };
+        // Inspect the last arrival, never an older journey that happened
+        // to have a more convenient audience. Co-location is not travel.
+        let last_trip = engine.receipts().iter().rev().find_map(|r| {
+            r.events().iter().rev().find_map(|e| match e.outcome() {
+                crate::contracts::Effect::Moved { actor, from, to } if actor == speaker =>
+                    Some((r, e, from, to)),
+                _ => None,
+            })
+        });
+        let shared_trip_from = last_trip.and_then(|(r, arrival, origin, dest)| {
+            if dest == here && shared(arrival) && r.events().iter().any(|e| {
+                matches!(e.outcome(), crate::contracts::Effect::Moved { actor, from, to }
+                    if actor == &seed.player && from == origin && to == dest)
+            }) {
+                named_location(origin)
+            } else {
+                None
+            }
+        });
         let responsibility = engine.state().creator.as_ref()
             .and_then(|s| s.responsibilities.get(speaker))
             .map(|job| job.active())
@@ -1070,6 +1093,8 @@ impl Host {
             own_detail_acknowledgment: own_detail_acknowledgment(
                 engine, speaker, here, &audience, draft,
             ),
+            shared_trip_from,
+            here_since_opening: last_trip.is_none(),
             witnessed_scheduled_arrival: witnessed_scheduled_arrival(engine, speaker),
             active_player_goal: engine
                 .state()

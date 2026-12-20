@@ -1169,6 +1169,77 @@ pub(super) fn interpret(
     accepted_words(draft, line, basis, profile, &checked)
 }
 
+
+// A question about a past journey must not start a new visit. Only the
+// speaker's own route is available here, never a bystander's movement.
+fn trip_account(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim().strip_suffix('?')?;
+    let question = question.split_once(',').filter(|(name, _)| {
+        scene.speaker.eq_ignore_ascii_case(name)
+            || scene.speaker.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(name))
+    }).map_or(question, |(_, rest)| rest.trim());
+    if question.contains(['.', '!', '?', ';', ',', '\n']) {
+        return None;
+    }
+    let lower = question.to_lowercase();
+    let here = scene.here.to_lowercase();
+    let simplified = lower.replace(&here, "here");
+    let words: Vec<_> = simplified.split_whitespace().collect();
+    let tail = match words.as_slice() {
+        ["how" | "where", "did", "you" | "we", rest @ ..]
+        | ["did", "you" | "we", rest @ ..] => rest,
+        _ => return None,
+    };
+    let Some(("come" | "get" | "travel" | "arrive" | "reach", rest)) =
+        tail.split_first().map(|(&verb, rest)| (verb, rest)) else {
+        return None;
+    };
+    if !matches!(rest, ["here"] | ["to" | "at", "here"] | ["to" | "at", "the", "here"]
+        | ["here", "with", "me"] | ["with", "me"] | ["here", "together"] | ["from"]) {
+        return None;
+    }
+    let fact = if let Some(from) = &scene.shared_trip_from {
+        format!("You came here together with the person asking. The two of you came from {from}. Mention both the companion and the departure point.")
+    } else if scene.here_since_opening {
+        "You were already here when the scene began. You have stayed here the whole time. You can't say anything about a journey before that. Say where you were.".into()
+    } else {
+        return None;
+    };
+    for prompt in [
+        format!("You are {} at {}. {} A visitor asks: {} Give a short, first-person spoken answer. Recall only this fact: {fact}", scene.speaker, scene.here, scene.own_persona, json!(draft)),
+        format!("Answer {} in one sentence as {}. {fact} Reply in past tense with I or we. No extra explanation.", json!(draft), scene.speaker),
+    ] {
+        let Some(answer) = free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) else {continue};
+        let line = answer.split_inclusive(['.', '!', '?']).next()?.trim();
+        let tokens = named_parties::tokens(line);
+        let has = |word: &str| tokens.iter().any(|w| w == word);
+        if line.ends_with('?') || scene.assigns_self_as_other(line)
+            || scene.unsupported_object(&fact, line).is_some()
+        {
+            continue;
+        }
+        if let Some(from) = &scene.shared_trip_from {
+            if !(has("we") || has("you") && has("i"))
+                || !line.to_lowercase().contains(&from.to_lowercase())
+                || !has("from") || has("not") || has("t") || has("never")
+            {
+                continue;
+            }
+        } else if !has("i") || !(has("already") || has("stayed") || has("been") || has("was"))
+            || !(has("here") || line.to_lowercase().contains(&here))
+            || has("we") || has("together") || has("came") || has("arrived") || has("not") || has("t")
+        {
+            continue;
+        }
+        return Some(line.to_owned());
+    }
+    None
+}
+
 pub(super) fn scheduled_arrival_answer(
     scene: &WayfindingScene,
     draft: &str,
@@ -1176,6 +1247,9 @@ pub(super) fn scheduled_arrival_answer(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
+    if let Some(line) = trip_account(scene, draft, &mut generate) {
+        return accepted_words(draft, line, None, profile, checked);
+    }
     let (traveler, is_traveler) = scene.witnessed_scheduled_arrival.as_ref()?;
     let question = draft.trim().strip_suffix('?')?;
     if question.contains(['.', '!', '?', ';', '\n']) {

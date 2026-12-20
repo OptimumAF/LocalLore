@@ -790,6 +790,15 @@ pub(super) fn surface_answer(
     })
 }
 
+fn uses_instrument(name: &str, line: &str) -> bool {
+    let Some(noun) = name.split_whitespace().last() else { return false; };
+    // Permit ordinary singular/plural shifts and omitted adjectives.
+    let head = noun.trim_end_matches('s');
+    named_parties::tokens(line).iter().any(|term| {
+        term == noun || head.len() >= 3 && term.trim_end_matches('s') == head
+    })
+}
+
 /// A suggestion about evidence needs the clue as well as the object's
 /// name. Keep a shared adjacent observation, not later
 /// instructions or unshared facts. Ask for a check, never a result.
@@ -1154,7 +1163,7 @@ pub(super) fn answer(
                     relevant.trim()
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
-                    format!("{} My question: {} Give me a practical suggestion using the {name} we already have. Explain how that helps with the decision. One short sentence.", json!(context), json!(draft))
+                    format!("{} My question: {} We have the {name} right here. Suggest how to position the {name} so they can make a comparison and decide for themselves. One short spoken suggestion.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
                     if !recent.is_empty() {
@@ -1177,18 +1186,33 @@ pub(super) fn answer(
         } else {
             r"^(You could |Try |Let |We could |Show |I would |Use |Have )[^.!?\n]{14,162}[.]$"
         };
-        let suggestion = (grounded && advice && alternatives.is_none()
-            && (applied || subject.is_some()) && (has("choose") || has("decide")))
-            .then(|| witness_suggestion(scene, draft, &mut generate)).flatten();
+        // If the question supplies an instrument, the player is asking
+        // what to do with it. A generic request to question a witness can
+        // answer an entirely different problem in the same opening.
+        let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
+        let suggestion = if grounded && advice && alternatives.is_none()
+            && instrument.is_none() && applied && (has("choose") || has("decide"))
+        {
+            witness_suggestion(scene, draft, &mut generate)
+        } else {
+            None
+        };
         let line = suggestion.or_else(|| {
-            let raw = generate(Generation {
-                role: Role::Narrator,
-                prompt,
-                max_tokens: 82,
-                schema: Some(json!({"type":"object","additionalProperties":false,
-                    "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
-            }).ok()?;
-            spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+            let retry = instrument.map(|name| format!(
+                "I ask {}. The {name} is already here. Mention it in one brief suggestion. Describe a concrete move that would help with the choice.", json!(draft)
+            ));
+            std::iter::once(prompt).chain(retry).find_map(|prompt| {
+                let raw = generate(Generation {
+                    role: Role::Narrator,
+                    prompt,
+                    max_tokens: if instrument.is_some() { 90 } else { 82 },
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+                }).ok()?;
+                spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+                    .filter(|line| instrument.is_none_or(|name|
+                        uses_instrument(name, line) && spoken_question::displayable_speech(line, &scene.own_persona)))
+            })
         })
             .filter(|line| spoken_question::displayable_speech(line, &scene.own_persona))
             .filter(|line| {

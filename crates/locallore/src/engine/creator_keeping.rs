@@ -15,6 +15,7 @@ pub struct Keeping {
     pub recall: Option<String>,
     pub refused: bool,
     pub basis: u64,
+    pub question: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +51,44 @@ impl Keeping {
             return false;
         }
         let object = line.to_lowercase().contains(&self.item.to_lowercase());
+        // An opinion can refer to the transfer, but cannot stand in for
+        // consent, a fresh promise, a change of custody, or an inspection.
+        if let Some(question) = self.question {
+            if mode != question
+                || !object
+                || any(
+                    &said,
+                    &[
+                        "will", "shall", "ll", "promise", "promises", "returned", "opened", "sold",
+                        "bought",
+                    ],
+                )
+            {
+                return false;
+            }
+            return match question {
+                "origin" => {
+                    let source = said.windows(2).any(|w| {
+                        (w[0] == "you"
+                            && matches!(w[1].as_str(), "gave" | "handed" | "passed" | "entrusted"))
+                            || (w[0] == "from" && w[1] == "you")
+                    });
+                    source
+                        && !any(
+                            &said,
+                            &["else", "originally", "wrote", "found", "bought", "sold"],
+                        )
+                }
+                "view" => {
+                    any(&said, &["i", "my", "me", "our"])
+                        && !any(&said, &["gave", "delivered", "read", "told"])
+                }
+                _ => false,
+            };
+        }
+        if matches!(mode, "origin" | "view") {
+            return false;
+        }
         if self.refused {
             return mode == "recall"
                 && (said.contains(&self.anchor) || object)
@@ -127,6 +166,75 @@ impl Engine {
         let explicit = input.iter().any(|w| noun_key(w) == item.subject);
         let pronoun = any(&input, &["it", "them"]);
         let original = draft.trim();
+        // The visible holder can discuss a direct transfer without changing
+        // the item. A reserve or an earlier owner's handoff does not establish
+        // that the player personally gave this particular object to the holder.
+        if original.ends_with('?')
+            && (explicit || pronoun)
+            && !any(
+                &input,
+                &["if", "unless", "might", "would", "could", "should"],
+            )
+            && input
+                .iter()
+                .filter(|w| matches!(w.as_str(), "who" | "where" | "how" | "what"))
+                .count()
+                == 1
+        {
+            let provenance = any(&input, &["who", "where", "how"])
+                && (any(
+                    &input,
+                    &["gave", "handed", "got", "received", "came", "come"],
+                ) || (any(&input, &["get"]) && any(&input, &["did"])));
+            let judgment = any(&input, &["what", "how"])
+                && any(&input, &["opinion", "feel", "think"])
+                && any(&input, &["about", "of"]);
+            let about_holder = any(&input, &["you", "your"])
+                || (any(&input, &["where"]) && any(&input, &["from"]));
+            let related = explicit
+                || self
+                    .records
+                    .iter()
+                    .rev()
+                    .filter_map(CanonicalRecord::receipt)
+                    .find_map(|r| {
+                        r.events().iter().find_map(|e| match e.outcome() {
+                            Effect::CreatorDialogue(d) => Some(
+                                audience.is_subset(e.witnesses())
+                                    && d.gameplay.iter().any(|g| {
+                                        g.source == item.source
+                                            || g.agreement == Some(item.source)
+                                            || (g.title == ACCOUNT
+                                                && tokens(&g.detail)
+                                                    .iter()
+                                                    .any(|w| noun_key(w) == item.subject))
+                                    }),
+                            ),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or(false);
+            if related && about_holder && (provenance || judgment) {
+                let direct = self.records.iter().rev()
+                    .filter_map(CanonicalRecord::receipt)
+                    .flat_map(|r| r.events())
+                    .find(|e| e.sequence() == item.source)
+                    .is_some_and(|e| matches!(e.outcome(), Effect::CreatorDialogue(d)
+                        if d.gameplay.iter().any(|g| g.title == "Custody entrusted" && g.source == item.source)));
+                if direct {
+                    return Some(Keeping {
+                        item: item_name,
+                        position: String::new(),
+                        anchor: String::new(),
+                        limit: None,
+                        recall: None,
+                        refused: false,
+                        basis: item.source,
+                        question: Some(if provenance { "origin" } else { "view" }),
+                    });
+                }
+            }
+        }
         // An item can also be the subject of questions about its origin,
         // value or a proposed use. Only recall a location when the question
         // asks for that information or for the holder's completed action.
@@ -186,6 +294,7 @@ impl Engine {
                     recall: Some(prior.line),
                     limit: None,
                     basis: event.sequence(),
+                    question: None,
                 });
             }
             return None;
@@ -321,6 +430,7 @@ impl Engine {
             recall: None,
             refused: false,
             basis: item.source,
+            question: None,
         })
     }
 }
@@ -349,6 +459,15 @@ pub(super) fn accept(
     }
     let name = &engine.state.actors[speaker].name;
     let (kind, title, detail) = match req.keeping.as_str() {
+        "origin" | "view" if plan.question.is_some() => (
+            CreatorGameplayKind::Lead,
+            if req.keeping == "origin" {
+                "Transfer recalled"
+            } else {
+                "Holder’s opinion"
+            },
+            format!("{name}: {line}"),
+        ),
         "recall" if plan.recall.is_some() => (
             CreatorGameplayKind::Lead,
             if plan.refused {

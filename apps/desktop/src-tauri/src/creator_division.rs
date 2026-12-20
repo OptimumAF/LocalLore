@@ -16,7 +16,16 @@ pub(super) fn keeping(
     let plan = scene.keeping.as_ref()?;
     let item = &plan.item;
     let position = &plan.position;
-    let (mode, title) = if plan.recall.is_some() {
+    let (mode, title) = if let Some(kind) = plan.question {
+        (
+            kind,
+            if kind == "origin" {
+                "Transfer recalled"
+            } else {
+                "Holder’s opinion"
+            },
+        )
+    } else if plan.recall.is_some() {
         (
             "recall",
             if plan.refused {
@@ -42,7 +51,26 @@ pub(super) fn keeping(
         }
     };
     for retry in 0..2 {
-        let prompt = if plan.refused {
+        let prompt = if mode == "origin" {
+            if retry == 0 {
+                format!("Visitor asks: {}. Speak directly to them. They gave you the {item} for safekeeping. You only witnessed that handoff. Explain in one sentence what you know about how it reached you, using you for the visitor.",json!(draft))
+            } else {
+                format!("Speak directly to me. I gave you the {item}. Who gave you the {item}? Answer with just one short sentence starting with You, include the object.")
+            }
+        } else if mode == "view" {
+            // The host supplies only the location evidence the listeners
+            // share. Keep the actual scene together rather than quoting a
+            // single noun out of context.
+            let evidence = scene.opening_evidence.as_deref()
+                .and_then(|text| text.split_once(". ").map(|(_, body)| body))
+                .unwrap_or(&scene.here);
+            let scene_text: String = evidence.chars().take(430).collect();
+            if retry == 0 {
+                format!("You are {}. {}\n{scene_text}\nVisitor: {draft}\nTell me why the {item} matters to you here in one brief sentence. Speak as yourself. Include the word {item}.", scene.speaker, scene.disposition)
+            } else {
+                format!("You are {}. {}\n{scene_text}\nYou have the {item} in your hands. Why do you care about this {item} in particular? Talk about one concrete detail from this scene. A single short personal reply, in character.",scene.speaker,scene.disposition)
+            }
+        } else if plan.refused {
             format!("A visitor asks what you did with the {item}. You could not move it. Your reason: {}. Explain why it is still in your hands. One short sentence.",json!(plan.recall))
         } else if let Some(limit) = &plan.limit {
             let request = if retry == 0 {

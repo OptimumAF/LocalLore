@@ -2457,16 +2457,16 @@ pub(super) fn check_perception(
                 .unwrap_or(motion);
             let details = super::named_parties::tokens(source);
             let prompts = [
-                format!("You're talking to a friend who says {} and asks {}. They want to test whether that sound reaches the {audience}. Suggest a change of position or timing to try with the same action. Answer your friend directly in one short sentence. No result yet.", json!(source), json!(query)),
-                format!("Someone says {}. Their question is {}. How could you check together whether the sound carries? Give one practical suggestion involving the actual sound source. Address them as you. Include the action or its object.", json!(source), json!(query)),
-                format!("You are {}. Suggest how to compare two attempts with this same movement: {}. What should the {audience} listen for? One brief spoken suggestion to the person making the sound.", scene.speaker, json!(source)),
+                format!("I ask you: {source}. {query} Suggest a way to test for this. Write one sentence beginning Try. Address me as you."),
+                format!("Your friend is making this sound: {source}. How could the {audience} let you know when they hear it? Make a short suggestion in under 18 words. Include the source of the sound."),
+                format!("Your friend asks: {source}. {query} Give them one practical suggestion about how to vary the distance to check. Mention what they are doing. One sentence."),
             ];
             for prompt in prompts {
                 let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
                 else { continue; };
                 let words = super::named_parties::tokens(&line);
-                if words.windows(terms.len()).any(|part| part == terms)
-                    || line.matches(['.', '!', '?']).count() != 1
+                if line.trim_start().to_lowercase().starts_with(&query.trim().to_lowercase())
+                    || line.matches(['.', '!', '?']).count() > 2
                     || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite"))
                     || words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already" | "confirmed" | "agreed"))
                     || line.contains('…') || scene.assigns_self_as_other(&line)

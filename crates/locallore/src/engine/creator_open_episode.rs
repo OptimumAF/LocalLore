@@ -771,7 +771,7 @@ impl Engine {
         {
             return None;
         }
-        Some((verb.into(), body.into(), count.into()))
+        Some(((*verb).into(), body.into(), count.into()))
     }
 
     /// Only the addressed listener is the target of "your" in a

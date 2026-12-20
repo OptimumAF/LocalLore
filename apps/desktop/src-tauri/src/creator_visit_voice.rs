@@ -19,6 +19,7 @@ pub(super) fn speak(
     };
     let prompts = [
         format!("You're {speaker}. {}. Your friend asks: {invitation}. {choice} Give your short answer in one first-person sentence. No travel yet and no other action.", brief["persona"]),
+        format!("Answer as {speaker}. Your friend asks: {invitation}? {choice} Speak in the first person with an intention, using ten words or less. Mention the topic. No other action."),
         {
             let request = invitation.as_str().unwrap_or_default().trim_end_matches('?');
             let answer = if comes_along {

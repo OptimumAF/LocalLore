@@ -4234,30 +4234,32 @@ fn interpret_plan(
             && opening == "Would you";
         let destination = record.filter(|_| next == "carry" && plain)
             .and_then(|r| r.recipient_location.as_deref());
-        // Ask the recipient directly when the embedded subject refers to
-        // them. Leave questions about named third parties intact.
-        // The noun phrase can precede the subject in an indirect question.
-        // Do not rewrite a named third party, a quote or an extra clause.
-        let indirect = next == "carry" && !plain
-            && subject.strip_prefix(opening).is_some_and(|s| {
-                let mut parts = s.split_whitespace();
-                let head = parts.by_ref().take_while(|p| !matches!(*p,"she" | "he" | "they"));
-                let mut count = 0;
-                for word in head {
-                    if word.chars().next().is_some_and(char::is_uppercase)
-                        || matches!(word, "you" | "I" | "and" | "if" | "when" | "because") {
-                        return false;
-                    }
-                    count += 1;
+        // Preserve the interrogative and any intervening noun phrase.
+        // Only shift an embedded subject, never another named person.
+        let addressed_subject = subject.strip_prefix(opening)
+            .filter(|_| next == "carry" && !plain)
+            .and_then(|body| {
+                let words: Vec<_> = body.split_whitespace().collect();
+                let at = words.iter().position(|p| matches!(*p, "she" | "he" | "they"))?;
+                let modifiers = &words[..at];
+                if at > 4 || words.get(at + 1).is_none() || modifiers.iter().any(|word|
+                    word.chars().next().is_some_and(char::is_uppercase)
+                        || matches!(*word, "you" | "and" | "if" | "when" | "because"))
+                {
+                    return None;
                 }
-                count <= 4 && parts.next().is_some()
+                Some((words[at], std::iter::once(opening).chain(modifiers.iter().copied())
+                    .collect::<Vec<_>>().join(" ")))
             });
+        let indirect = addressed_subject.is_some();
         let asks_preference = next == "choose" && record.is_some_and(|r| {
             let text = r.answer.to_lowercase();
             text.split_whitespace().any(|w| w == "you")
                 && text.split_whitespace().any(|w| matches!(w, "want" | "prefer" | "like"))
         });
-        let prompt = if indirect && (retry > 0 || subject.ends_with(" it")) {
+        let prompt = if let Some((pronoun, _)) = addressed_subject.as_ref().filter(|_| retry == 0 && !subject.ends_with(" it")) {
+            format!("Turn this indirect query into a question asked directly to the person involved. Use you instead of {pronoun}: {subject}. Only the question.")
+        } else if indirect && (retry > 1 || subject.ends_with(" it")) {
             format!(r#"Rewrite dialogue in second person. Example: "how she likes it" becomes "How do you like it?" Now: "{subject}". Write just the question."#)
         } else if indirect {
             format!("You are speaking to one person about their own preference. Ask them directly {subject}. Rewrite that indirect question in second person, using you. Only the question.")
@@ -4456,7 +4458,10 @@ fn interpret_plan(
                 continue;
             }
         }
-        if indirect && !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you")) {
+        if addressed_subject.as_ref().is_some_and(|(_, head)|
+            !line.to_lowercase().starts_with(&head.to_lowercase())
+                || !line.split_whitespace().any(|w| w.eq_ignore_ascii_case("you"))
+                || line.contains('*')) {
             continue;
         }
         if let Some(place) = destination {

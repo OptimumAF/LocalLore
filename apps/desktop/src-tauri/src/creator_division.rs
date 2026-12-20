@@ -418,8 +418,8 @@ fn terms(
     let v: Value = if let Some((helper, player)) = sequential {
         if let Some((_, tail)) = draft.split_once('?').filter(|(_, tail)| !tail.trim().is_empty()) {
             if Engine::short_work_roles(draft).is_some() {
-                let prompt = format!("Here is the full message: {}. The request is for you to {} while the visitor will {}. Does the last thought {} leave this request intact? Choose separate for optional participation or context. Choose changes for a condition, correction, withdrawal, or another request.", json!(draft), json!(helper), json!(player), json!(tail.trim()));
-                if ask_model(prompt, "effect", &["separate", "changes"], 14, generate)? != "separate" {
+                let prompt = format!("Read the aside: {}. What does it mean? optional = another person is free to participate or this is extra context. modifies = a restriction, retraction or new instruction for you. You were asked to {}.", json!(tail.trim()), json!(helper));
+                if ask_model(prompt, "effect", &["optional", "modifies"], 14, generate)? != "optional" {
                     return None;
                 }
             }

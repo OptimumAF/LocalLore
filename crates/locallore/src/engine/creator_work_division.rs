@@ -298,7 +298,7 @@ impl Engine {
         let input = match full.rsplit_once(['.', '!', ';', ',', '\n']) {
             Some((lead, request)) => {
                 if lead.contains(['?', '"', '“', '”'])
-                    || !(lead.split_whitespace().count() <= 3 && full.contains('.')
+                    || !(!lead.contains([',', ';']) && full.contains('.')
                         || lead.to_ascii_lowercase().starts_with("instead of ")
                         || lead.to_ascii_lowercase().replace('’', "'").starts_with("let's "))
                     || words(lead).any(|w| matches!(w.as_str(),

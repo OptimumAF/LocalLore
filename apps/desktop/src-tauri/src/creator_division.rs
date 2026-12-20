@@ -777,6 +777,17 @@ fn terms(
     {
         return None;
     }
+    // Recover a known participant from the full span even when the
+    // proposal was split into two exact clauses without a model name.
+    let mut delegates = scene.present_helpers.iter()
+        .chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+        .filter(|name| name.as_str() != speaker && Engine::delegated_role(helper, name).is_some());
+    if let Some(person) = delegates.next() {
+        if delegates.next().is_some() {
+            return None;
+        }
+        return Some((helper.into(), player.into(), Some(person.clone())));
+    }
     let name = v["recipient"].as_str().unwrap_or("").trim();
     let recipient = helper
         .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '\'')
@@ -1888,6 +1899,9 @@ pub(super) fn work_question(draft: &str) -> bool {
 
 /// Take the topic of the accepted clause into the new addressee's frame.
 fn question_subject<'a>(task: &'a str, name: &str) -> (&'a str, &'static str) {
+    if let Some(role) = Engine::delegated_role(task, name) {
+        return (role, "Would you like to");
+    }
     let l = task.to_ascii_lowercase();
     let recipient = name
         .split_whitespace()

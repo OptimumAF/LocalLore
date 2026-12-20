@@ -1,4 +1,4 @@
-import { privateAddress, useNamedAudience } from "./useNamedAudience";
+import { handoffAddress, privateAddress, useNamedAudience } from "./useNamedAudience";
 import {
     ReaderInventory,
     ReaderRelationships,
@@ -1199,12 +1199,20 @@ function CreatorConversation({
           ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
           : "";
     const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
+    const handoff = !direct && !pending && !aside && !deferredHandoff
+        ? handoffAddress(draft, cast, present) : undefined;
+    const handoffListeners = listeners.length
+        ? [actor.id, ...listeners].filter(id => id !== handoff?.target?.id) : [];
+    const handoffNames = present.filter(person => handoffListeners.includes(person.id)).map(person => person.name);
+    const handoffLabel = handoff?.target
+        ? `To ${handoff.target.name}${handoffNames.length ? " · heard by " + handoffNames.join(", ") : " · private"}`
+        : handoff?.problem ? "Check the recipient" : undefined;
     const asideLabel = aside?.target ? `To ${aside.target.name} · private`
         : aside?.problem ? "Private · check the listener" : undefined;
     const visiting = !pending && !direct && !aside && !clarification &&
         history?.creator?.direction?.partners[actor.id]?.role === "visiting";
     const namedAudience = useNamedAudience(session, actor, present, listeners, departure?.line ?? draft,
-        !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && (!clarification || !!beforeLeaving),
+        !aside && !handoff && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && (!clarification || !!beforeLeaving),
         !pending && (!session || waitingForModel), visiting);
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
@@ -1220,7 +1228,7 @@ function CreatorConversation({
     // The toolbar selects defaults. A named recipient or private aside
     // can change this turn alone. Don't label that draft with the defaults.
     const defaultAudience = `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`;
-    const effectiveAudience = savedAudience ?? asideLabel ?? namedAudience.label ?? defaultAudience;
+    const effectiveAudience = savedAudience ?? asideLabel ?? handoffLabel ?? namedAudience.label ?? defaultAudience;
     const showTurnAudience = !direct && !aloneHere && effectiveAudience !== defaultAudience;
     const selectedOpening = creatorSessionOpening(title, branch);
     const openingArt = title.sceneImages?.find(
@@ -1868,8 +1876,9 @@ function CreatorConversation({
             return;
         }
         if (selectedMove) destination = selectedMove.placeId;
-        if (!destination && aside?.problem) {
-            setError(aside.problem);
+        const problem = aside?.problem ?? handoff?.problem;
+        if (!destination && problem) {
+            setError(problem);
             composer.current?.focus({ preventScroll: true });
             return;
         }
@@ -1949,9 +1958,9 @@ function CreatorConversation({
             }
             if (!work) {
                 let accepted = sendingDraft.confirmed;
-                let addressed = aside?.target ?? actor;
-                let audience = recipient ? [recipient] : aside ? [] : listeners;
-                if (!recipient && !aside && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
+                let addressed = aside?.target ?? handoff?.target ?? actor;
+                let audience = recipient ? [recipient] : aside ? [] : handoff ? handoffListeners : listeners;
+                if (!recipient && !aside && !handoff && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
                     if (possibleRecipients.length && named?.label === "Select a listener for this question") {
                         setChoosingFor(visitKey);

@@ -308,6 +308,19 @@ fn addressed(clause: &str) -> Option<&'static str> {
         .find(|prefix| lower.starts_with(prefix))
 }
 
+// A change of direction and a new request can share the same Send.
+// Expose the two spans for interpretation, never for a second commit.
+pub(super) fn separate_request(draft: &str) -> Option<(&str, &str)> {
+    let (before, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    if before.trim().is_empty() || before.contains(['?', '"', '“', '”'])
+        || question.contains(['?', '"', '“', '”']) {
+        return None;
+    }
+    let question = question.trim();
+    let request = question.get(addressed(question)?.len()..)?.trim();
+    (!request.is_empty()).then_some((before, request))
+}
+
 // A player can state their part before or after the question. Preserve
 // the original span and use the same boundaries in either order.
 fn offered_part(clause: &str) -> Option<&str> {
@@ -321,16 +334,9 @@ fn offered_part(clause: &str) -> Option<&str> {
 /// verbatim. This proposes no physical effect: the engine independently
 /// checks the demonstration on the full, original input.
 pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
-    let (before, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
-    // A preface such as an acknowledgment isn't the player's job. Keep
-    // the actual adjacent action verbatim, plus the full text on the turn.
-    if before.contains(['?', '"', '“', '”']) { return None; }
+    let (before, request) = separate_request(draft)?;
+    // A preface such as an acknowledgment isn't the player's job.
     let action = before.rsplit(['.', '!', ';', '\n']).next()?.trim();
-    let question = question.trim();
-    if question.contains(['.', '?', '!', ';', '\n', '"', '“', '”']) {
-        return None;
-    }
-    let request = question.get(addressed(question)?.len()..)?.trim();
     // Asking for a description of the move just made offers no future job.
     if spoken_question::asks_witness(request) {
         return None;
@@ -340,13 +346,23 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
     let request = request.strip_suffix(" for me")
         .filter(|task| task.split_whitespace().count() >= 2)
         .unwrap_or(request);
-    let player = offered_part(action)
-        .or_else(|| action.strip_prefix("I "))
-        .or_else(|| action.strip_prefix("i "))?;
-    // When the question supplies both roles, the preceding action
-    // is a demonstration, not the player's part of the proposed work.
-    // Preserve that evidence separately on the original turn.
-    let (request, player) = Engine::simultaneous_work(request).unwrap_or((request, player));
+    // When both subjects are explicit, take the two spans from the
+    // request itself. A first-person aside can include a contraction.
+    let (request, player) = if let Some(roles) = Engine::simultaneous_work(request) {
+        let words = named_parties::tokens(action);
+        if words.first()?.as_str() != "i" || words.iter().any(|w|
+            matches!(w.as_str(), "if" | "unless" | "never" | "not" | "pretend" | "suppose" | "imagine"))
+            || action.to_lowercase().replace('’', "'").contains("n't")
+        {
+            return None;
+        }
+        roles
+    } else {
+        let player = offered_part(action)
+            .or_else(|| action.strip_prefix("I "))
+            .or_else(|| action.strip_prefix("i "))?;
+        (request, player)
+    };
     Some((exact(draft, request.trim())?, exact(draft, player.trim())?))
 }
 

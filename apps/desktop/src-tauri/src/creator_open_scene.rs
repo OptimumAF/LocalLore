@@ -1107,6 +1107,38 @@ pub(super) fn discuss_reported_plan(
     Some((format!("Open scene: {wire}"), "Discuss what to tell them"))
 }
 
+/// A proposal about someone else's choice is not that person's reply.
+/// Answer the live request without granting a duty or speaking for them.
+pub(super) fn consider_request(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (context, request) = super::division::separate_request(draft)?;
+    let words = named_parties::tokens(request);
+    if !words.iter().any(|w| matches!(w.as_str(), "if" | "whether"))
+        || named_parties::tokens(context).iter().any(|w| matches!(w.as_str(), "unless" | "if" | "suppose" | "imagine"))
+    {
+        return None;
+    }
+    let prompt = format!("You are {}. {}. A visitor explains the change: {}. They want your decision: would you {}? Answer this last question with your own preference and one reason. Name the subject of their request. Leave other people's answers open. One short sentence in first person.",scene.speaker,scene.own_persona,json!(context),request);
+    let retry = format!("You are {}. Visitor: {}. What would you prefer about the proposal to {}? Start with your view, explain why. Nobody has acted yet. Speak directly to the visitor.",scene.speaker,json!(draft),request);
+    let focused = format!("You are {}. Would you {request}? Give your opinion in the first person. Explain your reason in fewer than twenty words. No promises.", scene.speaker);
+    for prompt in [prompt, focused, retry] {
+        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else { continue; };
+        let spoken = named_parties::tokens(&line);
+        if !scene.assigns_self_as_other(&line) && !commitment(&line, "accept")
+            && scene.unsupported_object(draft, &line).is_none()
+            && !spoken_question::echoes_player(draft,&line)
+            && words.iter().any(|w| w.len() >= 4 && spoken.contains(w))
+            && !changes_owner(&words, &spoken)
+        {
+            return Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})));
+        }
+    }
+    None
+}
+
 // Asking to talk, even with a following preference, does not perform an
 // observation. Leave actions and less explicit wording to ordinary planning.
 /// Keep an exploratory question in speech. No prop, goal, permission
@@ -2008,6 +2040,21 @@ pub(super) fn answer_priority(
         return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
     }
     None
+}
+
+// A speaker can paraphrase or omit a detail. If both parties name the
+// same thing, swapping perspectives must not make it change hands.
+fn changes_owner(source: &[String], spoken: &[String]) -> bool {
+    let owner = |w: &str| matches!(w, "my" | "your" | "his" | "her" | "our" | "their" | "its");
+    source.windows(2).any(|pair| {
+        let expected = match pair[0].as_str() {
+            "my" => "your",
+            "your" => "my",
+            word if owner(word) => word,
+            _ => return false,
+        };
+        spoken.windows(2).any(|other| other[1] == pair[1] && owner(&other[0]) && other[0] != expected)
+    })
 }
 
 // A short possessive can change the people or property in an agreement

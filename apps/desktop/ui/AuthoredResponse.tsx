@@ -606,7 +606,7 @@ export function AuthoredResponse({
                 {deed}
                 {!replyFirst && spoken}
                 {trialMark && <p className="reader-status">{trialMark.detail}</p>}
-                {invitation && <p className="reader-status">Invitation {invitation.kind === "agreed" ? "accepted" : "declined"}</p>}
+                {invitation && <p className="reader-status">Invitation {invitation.kind === "agreed" ? "accepted · one visit" : "declined"}</p>}
                 {assignment && <p className="reader-status">
                     {assignment.kind === "applied"
                         ? [assignment.title, ...effects!.stats.map(change => change.phrase)].join(" · ")

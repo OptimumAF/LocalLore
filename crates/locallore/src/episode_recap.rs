@@ -2041,10 +2041,27 @@ pub fn project_with_suggestion(
             .terms
             .split_once(" to ")
             .map(|(_, purpose)| purpose.trim());
-        Some(match purpose.filter(|text| !text.is_empty()) {
+        let visit = match purpose.filter(|text| !text.is_empty()) {
             Some(purpose) => format!("Visit with {companion} to {purpose}"),
             None => format!("Visit with {companion}"),
-        })
+        };
+        // An ordinary shared task can still be open during the visit. Keep
+        // the destination without implying the new audience knows the plan.
+        if !closed {
+            if let Some((work, _)) = latest_division.filter(|(work, _)| {
+                work.step == "accept"
+                    && work.source < partner.source
+                    && work.helper == *companion
+                    && work.recipient.is_none()
+                    && !work.player_task.trim().is_empty()
+                    && engine
+                        .witnessed_division(id, &BTreeSet::from([id.clone()]))
+                        .is_some_and(|current| current.source == work.source)
+            }) {
+                return Some(format!("{visit} · Your part is “{}”", work.player_task));
+            }
+        }
+        Some(visit)
     });
     Ok(Some(EpisodeRecap {
         scope: engine.scope().clone(),

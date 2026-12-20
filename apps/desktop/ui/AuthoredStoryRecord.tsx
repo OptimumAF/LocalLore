@@ -516,6 +516,8 @@ export function AuthoredStoryRecord({
     const { goal, agreements, custody, ending, scenes, work, direction } =
         history.creator ?? {};
     const directionBeforeGoal = direction && goal && direction.source < goal.source;
+    const latestRole = history.latestRole;
+    const roleRecord = latestRole?.record;
     const partners = (history.participants ?? []).flatMap((actor) => {
         const partner = activePartnerCommitment(history, actor.id);
         return partner ? [{ actor, partner }] : [];
@@ -575,6 +577,34 @@ export function AuthoredStoryRecord({
                         context={direction.decision || direction.next}
                         onOpen={onOpenExchange}
                     />
+                </section>
+            )}
+            {latestRole && (
+                <section className="sheet-section">
+                    <h3>Latest recorded work roles</h3>
+                    {roleRecord ? (
+                        <>
+                            <p><strong>{roleRecord.effect.title}</strong></p>
+                            {roleRecord.division.helper_task && (
+                                <p><strong>Recorded helper role</strong><br />
+                                    {roleRecord.division.helper && `${roleRecord.division.helper}: `}
+                                    {roleRecord.division.helper_task}</p>
+                            )}
+                            {roleRecord.division.player_task && (
+                                <p><strong>Recorded player role</strong><br />{roleRecord.division.player_task}</p>
+                            )}
+                            {roleRecord.effect.detail && roleRecord.effect.detail !== direction?.decision &&
+                                roleRecord.effect.detail !== direction?.next && <p>{roleRecord.effect.detail}</p>}
+                            <CreatorSource
+                                history={history}
+                                source={latestRole.source}
+                                originalScope={roleRecord.exchange.originalScope}
+                                context={roleRecord.effect.title}
+                                label="Latest work role record"
+                                onOpen={onOpenExchange}
+                            />
+                        </>
+                    ) : <p className="sheet-dim">Role record unavailable in this view · Source event {latestRole.source}</p>}
                 </section>
             )}
             <section className="sheet-section">

@@ -424,6 +424,25 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                 cited.extend(signal.briefing_source);
             }
         }
+        // A direction can be superseded by conversation while a helper's
+        // last answer still matters. Identify the record before applying
+        // the display budget, so a missing source never promotes an older
+        // agreement to the most recent one.
+        let last_role = visible.iter().rev().filter(|receipt| receipt.complete())
+            .flat_map(|receipt| receipt.events.iter().rev())
+            .find_map(|event| {
+                let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
+                turn.gameplay.iter().rev().find_map(|effect| {
+                    let division = effect.division.as_ref()?;
+                    (division.relay.is_none()
+                        && division.step != "checkpoint"
+                        && division.source == event.sequence()
+                        && effect.source == event.sequence()).then_some(effect.source)
+                })
+            });
+        if let Some(source) = last_role {
+            view["player"]["latest_role_source"] = json!(source);
+        }
         let earlier = &visible[..start];
         let mut selected = BTreeSet::new();
         for (index, receipt) in earlier.iter().enumerate().rev() {
@@ -523,6 +542,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
             // The last decision can be a direction without a formal promise.
             // Keep its visible source behind all earlier citation priorities.
             .chain(creator.direction.iter().map(|d| d.source))
+            .chain(last_role)
         {
             if selected.len() >= MAX_CITED_TURNS {
                 break;

@@ -8,6 +8,7 @@ import {
     parseCreatorEffects,
     parseCreatorState,
     type CreatorDialogueEffects,
+    type CreatorGameplay,
     type CreatorState,
 } from "./creator-play-effects";
 import {
@@ -288,6 +289,10 @@ export type CreatorHistory = {
     participants?: CreatorHistoryParticipant[];
     exchanges: CreatorExchange[];
     citedExchanges?: CreatorExchange[];
+    latestRole?: {
+        source: number;
+        record?: { exchange: CreatorExchange; effect: CreatorGameplay; division: NonNullable<CreatorGameplay["division"]> };
+    };
     earlier: number;
     playerName: string;
     playerId: string;
@@ -724,6 +729,7 @@ export async function readCreatorHistory(
             self_state: { name: string; location?: string };
             timed_visitor?: TimedVisitor;
             scheduled_actor_presence?: ScheduledActorPresence;
+            latest_role_source?: unknown;
             creator?: unknown;
         };
         window: { start: number; end: number; total: number };
@@ -937,6 +943,22 @@ export async function readCreatorHistory(
     }
     const citedExchanges = (raw.cited_turns ?? []).flatMap(parseTurn)
         .map(turn => ({ ...turn, firstMeeting: false }));
+    const roleSource = raw.player.latest_role_source;
+    let latestRole: CreatorHistory["latestRole"];
+    if (typeof roleSource === "number" && Number.isSafeInteger(roleSource) &&
+        roleSource > 0 && roleSource <= session.revision) {
+        latestRole = { source: roleSource };
+        const containingTurns = [...exchanges, ...citedExchanges].filter(turn => turn.eventIds.includes(roleSource));
+        if (containingTurns.length === 1) {
+            const exchange = containingTurns[0];
+            if (exchange.canForkAfter === undefined && !exchange.arrival && exchange.originalScope) {
+                const effect = exchange.creator?.gameplay?.slice().reverse().find(entry =>
+                    entry.source === roleSource && entry.division?.source === roleSource &&
+                    entry.division.step !== "checkpoint" && !entry.division.relay);
+                if (effect?.division) latestRole.record = { exchange, effect, division: effect.division };
+            }
+        }
+    }
     if (creator?.ending) {
         void rememberCreatorEnding(title, creator.ending).catch(() => {});
     }
@@ -954,6 +976,7 @@ export async function readCreatorHistory(
     return {
         exchanges,
         citedExchanges,
+        latestRole,
         earlier: raw.window.start,
         participants: homes.map(({ id, name, place }) => ({ id, name, home: place })),
         playerName: raw.player.self_state.name,

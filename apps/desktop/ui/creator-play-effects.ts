@@ -49,6 +49,7 @@ const activityKinds = ["applied", "shared", "performed_by_companion"] as const;
 
 export type CreatorGameplay = {
     division?: {
+        source?: number;
         step: string;
         speaker: string;
         answer: string;
@@ -503,6 +504,8 @@ export function parseCreatorEffects(
                 (entry.agreement === undefined || source(entry.agreement)) &&
                 (entry.division === undefined || (object(entry.division) &&
                     strings(entry.division, ["step","speaker","answer","helper","helper_task","player_task"]) &&
+                    (entry.division.source === undefined || source(entry.division.source)) &&
+                    (entry.division.recipient == null || typeof entry.division.recipient === "string") &&
                     (entry.division.relay === undefined || (object(entry.division.relay) &&
                         strings(entry.division.relay, ["issuer", "recipient", "subject", "report"]) &&
                         (entry.division.relay.delivery === undefined || source(entry.division.relay.delivery)) &&

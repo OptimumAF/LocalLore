@@ -15,6 +15,7 @@ export class CaptureController {
         busy: false,
         controlBusy: false,
         reply: null as CaptureReply | null,
+        replyOutcome: null as TraceAttempt["outcome"] | null,
         preview: null as CapturePreview | null,
         saved: null as string | null,
         error: null as string | null,
@@ -60,6 +61,7 @@ export class CaptureController {
         this.readEpoch++;
         this.patch({
             reply: null,
+            replyOutcome: null,
             preview: null,
             saved: null,
             error: null,
@@ -121,7 +123,7 @@ export class CaptureController {
             attempt = null;
         }
         const context = `${session?.id}|${session?.scope.story}|${session?.scope.branch}|${permitted}`;
-        const selection = JSON.stringify([head, attempt?.identity]);
+        const selection = JSON.stringify([head, attempt?.identity, attempt?.outcome]);
         if (context !== this.context) {
             const old = this.session;
             this.epoch++;
@@ -276,6 +278,7 @@ export class CaptureController {
         this.clear();
         const sequence = this.readEpoch;
         const actor = this.attempt!.identity.observer;
+        const outcome = this.attempt!.outcome;
         this.patch({ busy: true });
         try {
             const reply = checkedCapture(await this.gateway.call(q), q);
@@ -287,6 +290,7 @@ export class CaptureController {
             if (sequence === this.readEpoch && this.state.permitted)
                 this.patch({
                     reply,
+                    replyOutcome: reply.details.identity ? outcome : null,
                     enabled: ["disabled", "expired"].includes(
                         reply.details.status,
                     )
@@ -306,6 +310,7 @@ export class CaptureController {
         this.clear();
         const sequence = this.readEpoch;
         const actor = this.attempt!.identity.observer;
+        const outcome = this.attempt!.outcome;
         this.patch({ busy: true });
         let token: string | null = null;
         try {
@@ -334,6 +339,7 @@ export class CaptureController {
             this.patch({
                 preview,
                 reply,
+                replyOutcome: reply.details.identity ? outcome : null,
             });
         } catch (error) {
             if (token)

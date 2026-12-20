@@ -1218,6 +1218,58 @@ pub(super) fn scheduled_arrival_answer(
     accepted_words(draft, selected.clone(), None, profile, checked)
 }
 
+/// After a shared preference, the visitor can offer their own part
+/// and check whether the speaker's part would be possible. Keep the
+/// two roles separate and don't narrate the proposed work as completed.
+pub(super) fn discuss_roles(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let (source, who, earlier) = scene.personal_words.as_ref()?;
+    if who != &scene.speaker || scene.division.is_some() || earlier.ends_with('?') {
+        return None;
+    }
+    let (setup, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    if setup.contains(['?', '.', '!', '"', '“', '”'])
+        || !setup.to_ascii_lowercase().replace('’', "'").split_whitespace()
+            .any(|word| word == "i'll")
+        || !matches!(named_parties::tokens(question).iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+            ["can" | "could", "you", _, ..])
+    {
+        return None;
+    }
+    let details = named_parties::tokens(question);
+    for prompt in [
+        format!("You are {who}. {}. You said {}. Your friend plans their own part: {}. Their question for YOU: {}. Answer what you could do, or give one obstacle. Use first person, one sentence, future possibilities only. Nothing has happened.", scene.own_persona, json!(earlier), json!(setup), json!(question.trim())),
+        format!("Your friend asks you: {}? In one sentence explain how you could do that. Say what you would need from them. This is a possible future plan.", question.trim()),
+    ] {
+        let Some(line) = free_voice::spoken_reply(who, draft, prompt, &mut generate) else {
+            continue;
+        };
+        let tokens = named_parties::tokens(&line);
+        if !tokens.iter().any(|w| matches!(w.as_str(), "could" | "would" | "might" | "can" | "need"))
+            || !details.iter().any(|w| w.len() >= 4 && w != "could" && tokens.contains(w))
+            || scene.assigns_self_as_other(&line)
+            || spoken_question::echoes_player(draft, &line)
+            || scene.unsupported_object(draft, &line).is_some()
+            || witness_voice::same_statement(earlier, &line)
+        {
+            continue;
+        }
+        let sense = division::ask_model(
+            format!("Is this a possible approach, or does the speaker claim the task has already happened? {}", json!(line)),
+            "time", &["possible", "already happened"], 16, &mut generate,
+        );
+        if sense.as_deref() == Some("possible") {
+            return accepted_words(draft, line, Some(*source), profile, checked);
+        }
+    }
+    None
+}
+
 fn accepted_words(
     draft: &str,
     line: String,

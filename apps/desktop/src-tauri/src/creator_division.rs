@@ -945,7 +945,8 @@ pub(super) fn follow_through(
             return None;
         }
     }
-    let coordinated = role.helper == scene.speaker && Engine::joint_work_motion(role, draft).is_some();
+    let coordinated = role.helper == scene.speaker
+        && (scene.joint_start || Engine::joint_work_motion(role, draft).is_some());
     if role.helper == scene.speaker && Engine::directed_work_gesture(role, draft).is_some() {
         // A look can invite the agreed action or mean something else.
         // Preserve an interruption or revision as the player's next move.

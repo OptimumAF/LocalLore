@@ -624,6 +624,61 @@ fn open_floor(
                 && scene.unsupported_object(draft, line).is_none()))
 }
 
+// The speaker is choosing a role. The following offer is context for
+// the choice, not evidence of consent or of either task being completed.
+pub(super) fn role_choice(draft: &str) -> Option<(&str, &str)> {
+    let (question, rest) = draft.trim().split_once('?')?;
+    let offer = division::offered_part(rest.trim())?;
+    if offer.trim_end_matches(['.', '!']).is_empty()
+        || offer.contains(['?', '"', '“', '”'])
+        || question.contains(['.', ';', '!', '"', '“', '”'])
+    {
+        return None;
+    }
+    let (left, right, leads) = alternatives(draft.trim().get(..=question.len())?)?;
+    leads.iter().all(|lead| lead.contains("you")).then_some((left, right))
+}
+
+fn choose_role(
+    scene: &WayfindingScene,
+    draft: &str,
+    options: (&str, &str),
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (left, right) = options;
+    let topics = [named_parties::tokens(left), named_parties::tokens(right)];
+    let setting = format!("You are {}. Your priorities: {}.", scene.speaker, scene.own_persona);
+    for prompt in [
+        format!("{setting} Your visitor asks {}. Say which part you prefer and why in one sentence. They can take the other role. Speak only for yourself. Nobody has done anything yet.",json!(draft)),
+        format!("Which role would you prefer, to {left} or to {right}? {setting} Give one first-person preference. Choose one or decline both. No promises."),
+        format!("Your two options are {left} and {right}. Which do you prefer? Give one short sentence beginning with I prefer. Mention only the one you like best."),
+    ] {
+        let Some(line) = division::utter_with_minimum(prompt, 3, generate) else { continue };
+        // A generated explanation may go on to volunteer for the other
+        // job. Only the speaker's own complete preference can stand alone.
+        let first = line.split_inclusive(['.', '!', '?']).next()?.trim();
+        let conditional = named_parties::tokens(&line).iter().any(|w|
+            matches!(w.as_str(), "if" | "unless" | "only" | "provided"));
+        for reply in [line.as_str(), first] {
+            let words = named_parties::tokens(reply);
+            let mentions = |i: usize| topics[i].iter().any(|word|
+                word.len() >= 3 && !topics[1 - i].contains(word) && words.contains(word));
+            if (mentions(0) != mentions(1) || words.iter().any(|w| w == "neither"))
+                && reply.ends_with(['.', '!'])
+                && !scene.assigns_self_as_other(reply)
+                && !spoken_question::echoes_player(draft, reply)
+                && locallore::engine::Engine::nonbinding_answer(reply, draft)
+                && scene.unsupported_object(draft, reply).is_none()
+                && (reply == line || words.first().is_some_and(|w| w == "i")
+                    && !conditional)
+            {
+                return Some(reply.into());
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn offered_preference(
     scene: &WayfindingScene,
     draft: &str,
@@ -631,6 +686,15 @@ pub(super) fn offered_preference(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
+    if let Some(options) = role_choice(draft) {
+        let question = draft.get(..=draft.find('?')?)?;
+        let addressed = opening_question::question_for_speaker(&scene.speaker, question)?;
+        if addressed.split_once(',').is_some_and(|(_, tail)| !tail.trim_start().to_ascii_lowercase().starts_with("or ")) {
+            return None;
+        }
+        let line = choose_role(scene, draft, options, &mut generate)?;
+        return record_preference(draft, &line, profile, checked);
+    }
     // A composer line break inside a single question isn't a second
     // direction. Fold it only for interpretation. The original text and
     // audience still go through validated recording, unchanged.
@@ -946,14 +1010,48 @@ pub(super) fn earlier_preference(
     if let Some((source, owner, reply)) = &scene.personal_words {
         let words = named_parties::tokens(question);
         let keys = words.iter().map(String::as_str).collect::<Vec<_>>();
-        // A short question about my last choice is not an invitation
-        // to make up something I did. Reuse only my own shared words.
-        if owner == &scene.speaker && !reply.ends_with('?')
-            && question.trim() == draft.trim().strip_suffix('?')?
-            && matches!(keys.as_slice(),
-                ["which" | "what", "did", "you", "choose" | "pick" | "prefer"]
-                | ["which", "one", "did", "you", "choose" | "pick" | "prefer"])
+        let own_choice = owner == &scene.speaker && !reply.ends_with('?')
+            && question.trim() == draft.trim().strip_suffix('?')?;
+        // The speaker and everyone listening must have shared both
+        // halves of the immediately preceding exchange.
+        let recent = own_choice && scene.shared_previous_reply.as_ref() == Some(reply)
+            && scene.shared_cue_context.first().is_some_and(|q| role_choice(q).is_some());
+        let mut short = keys.clone();
+        if recent {
+            short.retain(|w| !matches!(*w, "just" | "earlier" | "again" | "now"));
+            if matches!(short.as_slice(), ["what", "did", "you", "do"]) {
+                // The only event was stating a preference. Quote that
+                // speaker's words instead of inventing a performance.
+                return Some((reply.clone(), Some(*source)));
+            }
+            if matches!(short.as_slice(), ["why"] | ["why", "that" | "this", ..])
+                && short.len() <= 3
+            {
+                let previous = named_parties::tokens(reply);
+                let prompt = format!("You are {}. {}. You just said: {}. Your friend asks: {}. Give one personal reason for your preference. Name the task. No action has happened.",scene.speaker,scene.own_persona,json!(reply),json!(draft));
+                let retry = format!("Someone prefers this job: {}. Why would they choose that job? Speak as them. Name the work and explain the benefit in one sentence, beginning with Because.", json!(reply));
+                let topic = previous.iter().rev().find(|w| w.len() >= 4 && *w != "prefer")?;
+                let direct = format!("You say {}. Explain why in one sentence. Include the word {}. What matters to you: {}. Begin with Because.",json!(reply),topic,scene.own_persona);
+                for prompt in [direct, prompt, retry] {
+                    let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else {continue};
+                    if named_parties::tokens(&line).iter().any(|w| w.len() >= 4 && w != "prefer" && previous.contains(w))
+                        && !spoken_question::echoes_player(reply, &line)
+                        && !scene.assigns_self_as_other(&line)
+                        && scene.unsupported_object(draft, &line).is_none()
+                        && locallore::engine::Engine::nonbinding_answer(&line, draft)
+                    {
+                        return Some((line, Some(*source)));
+                    }
+                }
+            }
+        }
+        if own_choice && matches!(short.as_slice(),
+            ["which" | "what", "did", "you", "choose" | "pick" | "prefer"]
+            | ["which", "one", "did", "you", "choose" | "pick" | "prefer"])
         {
+            if recent {
+                return Some((reply.clone(), Some(*source)));
+            }
             let kind = division::ask_model(
                 format!("Are these words a personal preference between options? {} Choose preference for a speaker's own choice, doubt for an undecided speaker or other for a report or offer.", json!(reply)),
                 "kind", &["preference", "doubt", "other"], 16, &mut generate,

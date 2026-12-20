@@ -266,8 +266,23 @@ export class ArchiveController {
                     (result.status === "imported" ||
                         (result.status === "restored" && wordingLoaded)) &&
                     epoch === this.epoch
-                )
-                    await this.refreshLibrary();
+                ) {
+                    // The native receipt confirms the commit, even when the
+                    // Library cannot refresh its view of that saved adventure.
+                    try {
+                        await this.refreshLibrary();
+                    } catch {
+                        if (epoch !== this.epoch) return;
+                        this.patch({
+                            notice:
+                                result.status === "restored"
+                                    ? "Adventure restored. Library couldn't refresh. Open the restored adventure below or restart LocalLore to refresh the list."
+                                    : wordingLoaded
+                                      ? "Adventure imported. Library couldn't refresh. Open the imported story below or restart LocalLore to refresh the list."
+                                      : "Adventure imported. Library couldn't refresh. Restart LocalLore to see the story and its saved dialogue.",
+                        });
+                    }
+                }
             }
         } catch (e) {
             if (epoch === this.epoch)

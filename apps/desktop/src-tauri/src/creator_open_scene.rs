@@ -1528,6 +1528,8 @@ pub(super) fn propose(
     if consult {
         act = Act::Respond;
     }
+    let opening_pair = (act == Act::Respond && question.is_none())
+        .then(|| super::wayfinding::opening_pair(scene, draft)).flatten();
     let situation = (consult && scene.recent.is_empty() && !chosen.is_empty()).then(|| {
         let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
         let setup = place.split_inclusive(['.', '!', '?']).take(2).collect::<String>();
@@ -1610,6 +1612,8 @@ pub(super) fn propose(
         prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
     } else if let Some(asked) = answer {
         prompt = format!("You are {}. {} You asked {}. Your visitor explains {}. Respond to this explanation with one concrete thing you can do or one concern about it. No event has happened yet. Answer in one short sentence in your own voice.",scene.speaker,scene.own_persona,json!(asked),json!(draft));
+    } else if let Some(facts) = &opening_pair {
+        prompt = format!("Your visitor asks {}. You see this: {facts} What would you suggest, and why? Answer them in a single spoken sentence using the facts in front of you.", json!(draft));
     } else if let Some(ref facts) = situation {
         prompt = format!("We are at {}. {facts}\nI ask: {draft} What would you try? Answer in the first person with one simple proposal. Start with I could.", scene.here);
     }
@@ -1618,6 +1622,8 @@ pub(super) fn propose(
     for pass in 0..2 {
         let request = if pass == 0 {
             prompt.clone()
+        } else if let Some(facts) = &opening_pair {
+            format!("Visible: {facts}\nMy questions: {draft} Answer with one idea for what we can check together. Talk to me in one simple sentence under 15 words.")
         } else if let Some(ref facts) = situation {
             format!("You and I are at {}. {facts}\nI ask: {draft} {correction} Give me a specific answer in first person, what we could try with what we have. One short sentence.",scene.here)
         } else if let Some(asked) = answer {

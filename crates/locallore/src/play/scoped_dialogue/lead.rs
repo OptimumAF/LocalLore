@@ -171,9 +171,7 @@ fn grounded(text: &str, lead: &Lead<'_>) -> bool {
                     | "instructions"
             )
         })
-        && !words
-            .windows(2)
-            .any(|pair| pair[0] == "i" || pair[0] == "we")
+        && !words.iter().any(|w| matches!(w.as_str(), "i" | "we"))
 }
 
 #[cfg(feature = "host")]
@@ -208,12 +206,14 @@ pub(crate) fn execute(
     let answer = loop {
         let overhead = trace.overhead;
         let (bytes,_)=trace.generate(if repairs==0 {Stage::Director} else {Stage::Repair},provider,cancel,|| {
-            let prompt=if lead.described {
+            let prompt=if repairs!=0 && lead.described {
+                format!("You need help seeing a reported {}. Ask the visitor if they could show you the {}. Use Could. Stop after the first question mark.",lead.topic,lead.topic)
+            } else if lead.described {
                 format!("You asked {}. Visitor's report: {}. You haven't seen the {}. Ask them to demonstrate it to you or suggest how you might compare it together. Mention the {}. Ask only one brief question. JSON reply.",json!(lead.prior),json!(lead.words),lead.topic,lead.topic)
             } else if repairs==0 {
                 format!("You are {}. You told the visitor {}. They came back and asked {}. You did not go with them. Ask them to describe the {} so you can help. Use that noun. Write one short question only in JSON reply.",lead.speaker,json!(lead.prior),json!(lead.words),lead.topic)
             } else {
-                format!("Ask what the {} looked like. Mention {} and address the finder as you. One short question ending in ? Return JSON reply.",lead.topic,lead.topic)
+                format!("You are speaking to a person who found a {}. Ask them which details of the {} they noticed. Start your short question with What or Which. Use {}. JSON reply.",lead.topic,lead.topic,lead.topic)
             };
             let schema=json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false});
             let mut call=role_request(request,profile,"director",prompt,schema,remaining(started,overhead,profile.deadline_ms)?);
@@ -223,8 +223,10 @@ pub(crate) fn execute(
         })?;
         let parsed = crate::engine::parse_unique::<Answer>(&bytes);
         if let Ok(line) = parsed {
-            if grounded(&line.reply, &lead) {
-                break line.reply;
+            let end = line.reply.find('?').map_or(line.reply.len(), |i| i + 1);
+            let question = line.reply[..end].trim();
+            if grounded(question, &lead) {
+                break question.to_owned();
             }
         }
         if repairs >= profile.repair_limit.min(1) {

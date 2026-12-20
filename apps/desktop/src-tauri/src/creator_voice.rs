@@ -715,8 +715,8 @@ pub(crate) async fn creator_turn_voice_for_player(
                     let prior = context.earlier_checkins(history);
                     if !prior.is_empty() {
                         request.prompt = format!(
-                            "Your visitor asks {}. You have already said {}. In one fresh sentence explain why this still matters to you today. You are {} because {}. Describe your own feeling, without promises or new facts. Return JSON with one field named text.",
-                            json!(context.player_words()), json!(prior), history.stance, history.cause
+                            "The other person asks {}. Your reason \"I feel {} because {}.\" Explain how that affects your trust in them today. Include the fact \"{}\" and your feeling. Write one fresh personal sentence, no promises. Return JSON with one field named text.",
+                            json!(context.player_words()), history.stance, history.cause, history.cause
                         );
                     }
                     if let Some(schema) = &mut request.schema {

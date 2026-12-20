@@ -42,11 +42,13 @@ impl PersonalHistory {
             .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
         // "We" can refer to the relationship. Do not read questions about
         // permission ("are we okay to ...") or a group task that way.
-        let mut pair = question.iter().map(String::as_str);
-        let mutual = matches!(pair.next(), Some("are"))
-            && pair.next() == Some("we")
-            && pair.find(|w| *w != "still") == Some("okay")
-            && matches!(pair.next(), None | Some("now" | "after"));
+        let pair = question.iter().map(String::as_str).collect::<Vec<_>>();
+        let mutual = match pair.as_slice() {
+            ["are", "we", "still", "okay", rest @ ..] | ["are", "we", "okay", rest @ ..] => {
+                matches!(rest, [] | ["now"] | ["after", "that"] | ["after", "all", "that"])
+            }
+            _ => false,
+        };
         personal && feeling && personal_question || mutual
     }
 

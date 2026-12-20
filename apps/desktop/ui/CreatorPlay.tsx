@@ -1328,12 +1328,11 @@ function CreatorConversation({
                 "dialogue:private-target": request?.intent.kind === "dialogue"
                     ? request.intent.value.audience[0] : undefined,
                 "dialogue:solo-travel": movement?.op === "move_alone" ? "yes" : undefined,
-                "dialogue:listeners":
-                    request?.intent.kind === "group_dialogue"
-                        ? request.intent.value.audience
-                              .filter((id) => id !== owner.id)
-                              .join(",")
-                        : audience.join(",") || undefined,
+                // A turn may add a listener or address someone other than the
+                // toolbar speaker. Retrying it must not change the next draft.
+                "dialogue:listeners": audience.join(",") || undefined,
+                "dialogue:group-targets": request?.intent.kind === "group_dialogue"
+                    ? JSON.stringify(request.intent.value.audience) : undefined,
                 [slots.reply]: value.text,
                 [slots.original]: value.original,
                 [slots.confirmed]: value.confirmed
@@ -1391,7 +1390,14 @@ function CreatorConversation({
                 const restored = readLocalDraft(key);
                 const edited = incomingDraft.current && !restored.text["dialogue:address"] ? editAudience : undefined;
                 const address = edited?.speaker ?? restored.text["dialogue:address"];
-                const invited = edited?.listeners ?? restored.text["dialogue:listeners"]?.split(",") ?? [];
+                const groupTargets = restored.text["dialogue:group-targets"];
+                const previousListeners = restored.text["dialogue:listeners"]?.split(",") ?? [];
+                // Older pending group requests saved their actual recipients in
+                // the listener slot. Use those for replay only. With no record
+                // of the prior room, resume the next conversation privately.
+                const legacyGroup = restored.attempt && restored.attempt.slot !== "action" &&
+                    !restored.text["dialogue:private-target"] && !groupTargets && previousListeners.length > 0;
+                const invited = edited?.listeners ?? (legacyGroup ? [] : previousListeners);
                 const restoredCast = creatorCast(title, accepted.creator?.direction, accepted.timedVisitor);
                 const restoredActor = restoredCast.find(
                     (person) =>
@@ -1474,10 +1480,23 @@ function CreatorConversation({
                         const resolved = parseConfirmedCreatorInterpretation(
                             attempt.resolved,
                         );
+                        let replaySpeaker = recipient || accepted.actor;
+                        let replayListeners = privateId ? [] : savedListeners;
+                        if (!pendingMove && !privateId && (groupTargets || legacyGroup)) {
+                            const targets: unknown = groupTargets
+                                ? JSON.parse(groupTargets) : [address, ...previousListeners];
+                            if (!Array.isArray(targets) || targets.length < 2 ||
+                                new Set(targets).size !== targets.length ||
+                                !targets.every(id => restoredCast.some(person => person.id === id &&
+                                    creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence))))
+                                throw Error("Stale");
+                            replaySpeaker = restoredCast.find(person => person.id === targets[0])!;
+                            replayListeners = targets.slice(1);
+                        }
                         const request = pendingMove
                             ? creatorTravelRequest(opened, destination, restored.text["dialogue:solo-travel"] === "yes")
                             : creatorRequest(
-                                  recipient || accepted.actor,
+                                  replaySpeaker,
                                   opened,
                                   resolved?.accepted ?? loaded.text.trim(),
                                   resolved?.label
@@ -1488,7 +1507,7 @@ function CreatorConversation({
                                                 resolved.model_profile,
                                         }
                                       : undefined,
-                                  privateId ? [] : savedListeners,
+                                  replayListeners,
                               );
                         setReaderDraft({
                             ...loaded,

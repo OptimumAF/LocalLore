@@ -209,6 +209,10 @@ pub(super) fn pause(
     })
 }
 
+pub(super) fn indirect_topic(speaker: &str, draft: &str) -> Option<String> {
+    target(speaker, ["him", "her", "them"].into_iter(), draft).map(|(_, topic)| topic)
+}
+
 pub(super) fn speak(
     scene: &WayfindingScene,
     draft: &str,
@@ -218,7 +222,13 @@ pub(super) fn speak(
         &scene.speaker,
         scene.present_helpers.iter().map(String::as_str),
         draft,
-    )?;
+    ).or_else(|| {
+        // Reuse the direct-request grammar. No guessed person, implicit
+        // audience expansion or private instructions go to this listener.
+        let [chosen] = scene.visit_listeners.as_slice() else { return None };
+        let topic = indirect_topic(&scene.speaker, draft)?;
+        Some((chosen.as_str(), topic))
+    })?;
     if !scene.visit_listeners.iter().any(|n| n == listener) {
         return None;
     }

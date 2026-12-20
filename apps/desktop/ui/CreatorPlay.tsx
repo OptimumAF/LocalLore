@@ -1201,9 +1201,11 @@ function CreatorConversation({
     const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
     const asideLabel = aside?.target ? `To ${aside.target.name} · private`
         : aside?.problem ? "Private · check the listener" : undefined;
+    const visiting = !pending && !direct && !aside && !clarification &&
+        history?.creator?.direction?.partners[actor.id]?.role === "visiting";
     const namedAudience = useNamedAudience(session, actor, present, listeners, departure?.line ?? draft,
         !aside && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && (!clarification || !!beforeLeaving),
-        !pending && (!session || waitingForModel));
+        !pending && (!session || waitingForModel), visiting);
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
         ? history?.exchanges.find(({ id }) => id === pending.request.turn)
@@ -1798,11 +1800,23 @@ function CreatorConversation({
         composer.current?.focus({ preventScroll: true });
     }
 
+    const possibleRecipients = visiting && !listeners.length && !readerDraft.confirmed
+        ? present.filter(person => person.id !== actor.id)
+        : [];
+    const [choosingFor, setChoosingFor] = useState<string>();
+    const visitKey = JSON.stringify([session?.session, session?.revision, actor.id, draft]);
+    const choosingRecipient = possibleRecipients.length > 0 && choosingFor === visitKey;
+    const choiceButton = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (choosingRecipient) choiceButton.current?.focus({ preventScroll: true });
+    }, [choosingRecipient]);
+
     async function send(
         destination?: string,
         selected?: CreatorCandidate,
         asWritten = false,
         acceptStoryReply = false,
+        recipient?: string,
     ) {
         const typedMove =
             !pending &&
@@ -1869,6 +1883,8 @@ function CreatorConversation({
             editWordingButton.current?.focus();
             return;
         }
+        if (recipient && !possibleRecipients.some(person => person.id === recipient)) return;
+        setChoosingFor(undefined);
         const splitting = remaining && selected === firstPart ? firstPart : undefined;
         if (selected?.label === splitLabel && !splitting) {
             setError("The route has changed. Edit your draft before leaving.");
@@ -1915,9 +1931,14 @@ function CreatorConversation({
             if (!work) {
                 let accepted = sendingDraft.confirmed;
                 let addressed = aside?.target ?? actor;
-                let audience = aside ? [] : listeners;
-                if (!aside && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
+                let audience = recipient ? [recipient] : aside ? [] : listeners;
+                if (!recipient && !aside && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
+                    if (possibleRecipients.length && named?.label === "Select a listener for this question") {
+                        setChoosingFor(visitKey);
+                        choiceButton.current?.focus();
+                        return;
+                    }
                     const target = named && present.find(person => person.id === named.speaker);
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
                         addressed = target;
@@ -2135,6 +2156,28 @@ function CreatorConversation({
                             ? `${actor.name} is replying…`
                             : "Sending your turn."}
                     </span>
+                </div>
+            )}
+            {choosingRecipient && (
+                <div className="reader-status authored-interpretation">
+                    <p role="status">Who should hear this question with {actor.name}? They'll hear your whole line.</p>
+                    <div className="button-row">
+                        {possibleRecipients.map(person => (
+                            <button key={person.id} type="button"
+                                disabled={composerLocked || waitingForModel}
+                                onClick={() => void send(undefined, undefined, false, false, person.id)}>
+                                Send with {person.name} listening
+                            </button>
+                        ))}
+                        <button type="button" disabled={composerLocked || waitingForModel}
+                            onClick={() => void send(undefined, undefined, true)}>
+                            Say it privately as written
+                        </button>
+                        <button type="button" ref={choiceButton} onClick={() => {
+                            setChoosingFor(undefined);
+                            composer.current?.focus();
+                        }}>Keep editing</button>
+                    </div>
                 </div>
             )}
             {interpreting && clarification && (

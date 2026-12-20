@@ -705,6 +705,17 @@ fn terms(
             } else {
                 (left, right)
             };
+            // A change of subject can precede the actual request. Don't
+            // file its preface (or the words "I'd like you to") as a duty.
+            let clause = helper.rsplit(['.', '!', '\n']).next()?.trim();
+            let hl = clause.to_ascii_lowercase();
+            let explicit = ["i'd like you to ", "i’d like you to ", "i want you to ", "i would like you to "]
+                .iter().find(|p| hl.starts_with(**p));
+            let helper = if let Some(prefix) = explicit {
+                &clause[prefix.len()..]
+            } else {
+                helper
+            };
             let hl = helper.to_ascii_lowercase();
             let helper = [
                 "could you ",
@@ -1160,13 +1171,18 @@ pub(super) fn follow_through(
         ])
     } else {
         let task = if coordinated || scene.confirmed_restart {
+            let cue = if scene.confirmed_restart {
+                format!("You asked {}. They gave you permission. Only your part is established.", json!(scene.shared_previous_reply))
+            } else {
+                "The other person has finished their share.".to_owned()
+            };
             let decision = ask_model(
-                format!("You are {}. {} You agreed to {} while the player would {}. The player now says {}. The other person has finished their share. It's your turn. Will you fulfill the agreement, or is there a specific obstacle?",scene.speaker,scene.own_persona,json!(role.helper_task),json!(role.player_task),json!(draft)),
+                format!("You are {}. {} You agreed to {} while the player would {}. The player now says {}. {cue} It's your turn. Will you fulfill the agreement, or is there a specific obstacle?",scene.speaker,scene.own_persona,json!(role.helper_task),json!(role.player_task),json!(draft)),
                 "action", &["fulfill", "obstacle"], 16, &mut generate,
             )?;
             if decision == "obstacle" {
                 let line = utter(format!(
-                    "As {} you agreed to {}. {} Explain one practical concern in first person and ask for what you need. The other person has acted: {}. You haven't performed yet.",
+                    "As {} you agreed to {}. {} Explain one practical concern in first person and ask for what you need. They said: {}. You haven't performed yet.",
                     scene.speaker,json!(role.helper_task),scene.own_persona,json!(draft)),&mut generate)?;
                 let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line});
                 let text = format!("Open scene: {wire}");

@@ -1594,11 +1594,18 @@ pub(super) fn propose(
             .map(|(_, _, words)| words);
         prompt = format!("You are {} at {}. {} Known to you: {}. Your previous suggestion: {}. The visitor's aim: {}. The visitor asks you: {}. {} Start with I or I'd. Reply in one brief first-person sentence. Refer to the visitor as you. Use only known objects and no stage directions.", scene.speaker,scene.here,scene.own_persona,json!(scene.evidence),json!(offer),json!(stated),json!(request),task);
     }
+    // The partner has accepted a role, but an action by the player
+    // alone doesn't cue that partner. Ask for a reaction rather than
+    // a new offer of work or an invented joint performance.
+    let solo = movement.is_some() && scene.division.is_some() && !handling
+        && !demonstration_in_reply && super::wayfinding::first_person_activity(draft);
     let suggestion = movement.as_ref().and(previous_idea);
     if let Some(idea) = suggestion {
         prompt = format!("What you just suggested: {} Their action: {}. Speak to them about the detail that catches your eye in their version. Up to 12 words. No narration.",json!(idea),json!(draft));
     } else if handling && movement.is_some() {
         prompt = format!("You are at the {}. A visitor just did this in front of you: {} Ask them a short question about that specific action in the second person.",scene.here,json!(draft));
+    } else if solo {
+        prompt = format!("Your scene partner says: {} You notice something about their timing. What would you say to them? Mention the action directly. One sentence of dialogue.", json!(draft));
     } else if movement.is_some() {
         prompt = format!("Speak as {} at {}. {} You just watched the visitor do this: {}. React to a specific detail you saw. Speak directly to them as you. One brief sentence in your own voice. No stage directions, no guessing results.",scene.speaker,scene.here,scene.own_persona,json!(draft));
     } else if let Some(asked) = answer {
@@ -1619,6 +1626,8 @@ pub(super) fn propose(
                 .map(|role| format!("You already agreed to {}. That is still pending.",role.helper_task))
                 .unwrap_or_default();
             format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
+        } else if solo {
+            format!("The following is happening now: {} Ask the person doing this one short question about their technique or intent, using their own verb. Return one line of dialogue.", json!(draft))
         } else if let Some(action) = &movement {
             if !detail.is_empty() || demonstration_in_reply || suggestion.is_some() {
                 format!("React to what you see in front of you: I see you {action}. Give your reaction about that visible detail in one sentence.")
@@ -1636,7 +1645,7 @@ pub(super) fn propose(
         let result = generate(Generation {
             role: Role::Narrator,
             prompt: request,
-            schema: Some(if pass > 0 && movement.is_some() {
+            schema: Some(if pass > 0 && movement.is_some() && !solo {
                 json!({"type":"object","properties":{"reply":{"type":"string",
                     "pattern":r"^(I (see|notice|can see|noticed|like) (a|the|your)|Your|That) [^.!?*:\n]{10,174}[.]$"}},
                     "required":["reply"],"additionalProperties":false})

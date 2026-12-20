@@ -1215,6 +1215,11 @@ function CreatorConversation({
         ? cast.filter(({ id }) => id !== pendingSpeaker && pendingIntent.value.audience.includes(id)).map(({ name }) => name)
         : []);
     const savedAudience = addressed ? `To ${addressed.name}${pendingListeners.length ? " · heard by " + pendingListeners.join(", ") : " · private"}` : undefined;
+    // The toolbar selects defaults. A named recipient or private aside
+    // can change this turn alone. Don't label that draft with the defaults.
+    const defaultAudience = `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`;
+    const effectiveAudience = savedAudience ?? asideLabel ?? namedAudience.label ?? defaultAudience;
+    const showTurnAudience = !direct && !aloneHere && effectiveAudience !== defaultAudience;
     const selectedOpening = creatorSessionOpening(title, branch);
     const openingArt = title.sceneImages?.find(
         ({ id }) => id === (selectedOpening?.image_id ?? "cover"),
@@ -2448,10 +2453,8 @@ function CreatorConversation({
                                         {present.length > 1 && (
                                             <details className="creator-conversation-audience">
                                                 <summary>
-                                                    Speak with {actor.name}
-                                                    {heardBy
-                                                        ? ` · also heard by ${heardBy}`
-                                                        : " privately"}
+                                                    {showTurnAudience ? "Audience settings" :
+                                                        `Speak with ${actor.name}${heardBy ? " · also heard by " + heardBy : " privately"}`}
                                                 </summary>
                                                 <label>
                                                     Reply from someone here{" "}
@@ -2605,12 +2608,13 @@ function CreatorConversation({
                                 ? `Message ${actor.name}`
                                 : "What do you do or say?"
                         }
+                        context={showTurnAudience ? effectiveAudience : undefined}
                         label={
                             savedAudience ?? (direct
                                 ? `Message ${actor.name}`
                                 : aloneHere ? "No one here to hear you · Choose a place to visit"
                                 : cast.length > 1
-                                  ? asideLabel ?? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
+                                  ? effectiveAudience
                                   : "Your turn")
                         }
                         status={

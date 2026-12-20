@@ -1672,6 +1672,7 @@ pub(in crate::engine) fn record(
         fx.gameplay.insert(
             0,
             CreatorGameplayEffect {
+                custody_source: None,
                 position: None,
                 division: None,
                 demonstration: Some(action.clone()),

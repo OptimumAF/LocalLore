@@ -665,6 +665,10 @@ fn personal_beat(tokens: &[String]) -> Option<String> {
         [prep, rest @ ..] if matches!(prep.as_str(), "against" | "on") => rest,
         _ => target,
     };
+    let (target, count) = match target {
+        [rest @ .., count] if matches!(count.as_str(), "once" | "twice") => (rest, Some(count)),
+        _ => (target, None),
+    };
     let noun = match target {
         [my, noun] if my == "my" => noun,
         [the, part, of, my, noun]
@@ -674,7 +678,10 @@ fn personal_beat(tokens: &[String]) -> Option<String> {
     if !noun.chars().all(char::is_alphabetic) || personal_surface(noun) {
         return None;
     }
-    Some(format!("you {verb}"))
+    Some(match count {
+        Some(count) => format!("you {verb} {count}"),
+        None => format!("you {verb}"),
+    })
 }
 
 fn surface_part(word: &str) -> bool {

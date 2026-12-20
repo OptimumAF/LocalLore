@@ -283,7 +283,22 @@ impl Engine {
     /// A short role can stand alone when its full boundaries and both
     /// participants are explicit. Don't accept fragments of a longer job.
     pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
-        let input = original.trim().strip_suffix('?')?.trim_end();
+        let full = original.trim().strip_suffix('?')?.trim_end();
+        // The visitor can set an alternative aside, then address a new
+        // proposal directly to the helper. Keep the complete turn for the
+        // director. Only the final independent question supplies both jobs.
+        let input = match full.rsplit_once(['.', '!', ';', ',', '\n']) {
+            Some((lead, request)) => {
+                if lead.contains(['?', '"', '“', '”'])
+                    || words(lead).any(|w| matches!(w.as_str(),
+                        "if" | "unless" | "only" | "never" | "not" | "pretend" | "suppose" | "imagine"))
+                {
+                    return None;
+                }
+                request.trim_start()
+            }
+            None => full,
+        };
         let lower = input.to_ascii_lowercase();
         let prefix = ["how about you ", "can you ", "could you ", "would you ", "will you "]
             .into_iter().find(|p| lower.starts_with(p))?;

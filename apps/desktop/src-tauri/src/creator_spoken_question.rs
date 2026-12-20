@@ -2218,13 +2218,17 @@ pub(super) fn unverified_count(
     // A described attempt does not establish an auditory measurement.
     // Do not feed the proposed count to the model as an observed result.
     let query = super::named_parties::tokens(question);
-    if query.iter().any(|w| w == "hear")
-        && query.iter().any(|w| w == "you")
-        && query.iter().any(|w| w == "many" || w == "count")
+    let asks_count = query.iter().any(|w| w == "many" || w == "count");
+    let asks_about_attempt = query.iter().any(|w| w == "did" || w == "heard");
+    if query.iter().any(|w| w == "you")
+        && query.iter().any(|w| w == "hear" || w == "heard")
+        && (asks_count || asks_about_attempt)
+        && !query.iter().any(|w| matches!(w.as_str(), "about" | "when" | "while" | "if" | "from"))
     {
-        let prompt = format!("A friend describes an attempt: {draft}. Explain why you can't confirm how many you heard. One concise sentence in first person.");
-        let repair = "You have no verified count. Say why you can't confirm how many you heard. One concise sentence in first person.";
-        for task in [prompt, repair.to_owned()] {
+        let uncertain = if asks_count { "how many you heard" } else { "what sound reached you" };
+        let prompt = format!("A friend describes an attempt: {draft}. Explain why you can't confirm {uncertain}. One concise sentence in first person.");
+        let repair = format!("You have no verified sound. Say why you can't confirm {uncertain}. One concise sentence in first person.");
+        for task in [prompt, repair] {
             if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, task, generate)
                 .filter(|s| {
                     let lower = s.to_lowercase().replace('’', "'");
@@ -2784,7 +2788,9 @@ pub(super) fn respond_to_motion(
     }
     // A short quoted cue can ask for attention without creating a job.
     // Let the witness ask for direction, leaving the visitor's choice open.
-    if let Some(line) = check_perception(scene, draft, motion, &mut generate) {
+    let listening = proposed_pose.then(|| draft.rsplit_once(['.', '!', ';', '\n']))
+        .flatten().and_then(|(_, question)| unverified_count(scene, draft, question, &mut generate));
+    if let Some(line) = listening.or_else(|| check_perception(scene, draft, motion, &mut generate)) {
         let mut wire = json!({"act":"respond","basis":motion,"line":line,"original":draft});
         if proposed_pose {
             wire["shown_pose"] = json!(motion);

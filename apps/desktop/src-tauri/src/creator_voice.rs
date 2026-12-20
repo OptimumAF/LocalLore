@@ -1083,7 +1083,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         || locallore::engine::Engine::explicit_work_cue(&draft, &role.helper_task, true)));
             // Give the listener the opportunity to accept, counter or decline
             // before a gesture-only reaction consumes the entire message.
-            let requests_help = division::action_and_request(&draft).is_some()
+            let requests_help = (division::action_and_request(&draft).is_some()
+                || locallore::engine::Engine::short_work_roles(&draft).is_some())
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial)
                 && scene.division.as_ref().is_none_or(|r| r.relay_intent.is_none());
             // A keeper can still refuse the named prop, but the player

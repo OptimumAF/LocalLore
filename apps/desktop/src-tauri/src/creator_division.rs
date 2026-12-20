@@ -1991,12 +1991,20 @@ pub(super) fn another_route(
         Some(line) => format!("{line} {room}"),
         None => format!("{} {} {room}", role.helper_task, role.player_task),
     };
-    for prompt in [
+    // Separate the question from its attribution. Repeating the quote
+    // as a chat prompt often elicits another copy instead of a next step.
+    let clue = discussion.and_then(|line| {
+        let (_, quoted) = line.split_once('“')?;
+        let (_, subject) = quoted.split_once(',')?;
+        let subject = subject.trim().strip_suffix("?”")?;
+        Some(format!("Help me investigate: {subject}? Suggest a clue. Start with a verb such as Check or Look. Be concrete. One sentence."))
+    });
+    for prompt in clue.into_iter().chain([
         format!("You are {}. {} Place: {setting}. {roles} I ask you: {} Suggest a new way we could use something already here. Speak directly, in a single short sentence. An idea only, no results.", scene.speaker,scene.own_persona,json!(draft)),
         format!("{}. {draft} Suggest one practical thing we could do with these objects. Say it simply.", props.trim_end_matches('.')),
         format!("You and a friend are here: {setting}. {roles} Your friend asks: {} Offer one different practical idea we could try with the same materials. One sentence.",json!(draft)),
         format!("{room} {draft} Suggest a new way to use a detail you can see. Ask a short question."),
-    ] {
+    ]) {
         let Some(line) = utter(prompt, &mut generate) else { continue };
         if spoken_question::echoes_player(draft, &line)
             || spoken_question::narrates_own_mind(&line, &scene.speaker)

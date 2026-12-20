@@ -1036,8 +1036,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }
             }
+            // A recalled question can also trigger an engine method preview.
+            // A suggestion still has to preview as conversation only.
             if listeners.is_empty() && original.as_ref().is_some_and(|p| !p.earns_ending
-                && !p.practical && !p.runs_trial && !p.witnessed_reply && p.last_effect.is_none())
+                && !p.practical && !p.runs_trial
+                && (!p.witnessed_reply && p.last_effect.is_none()
+                    || scene.shared_previous_reply.as_deref().is_some_and(|s| s.ends_with("?”"))))
             {
                 let check = |text: &str, label: &str| {
                     let reading = locallore::contracts::DialogueInterpretation {
@@ -1048,7 +1052,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 };
                 if let Some(answer) = division::another_route(&scene, &draft, &profile,
                     |r| attempt.generate(r), check)
-                    .or_else(|| division::job_status(&scene, &draft, &profile, |r| attempt.generate(r), check))
+                    .or_else(|| {
+                        original.as_ref().filter(|p| !p.witnessed_reply && p.last_effect.is_none())?;
+                        division::job_status(&scene, &draft, &profile, |r| attempt.generate(r), check)
+                    })
                 {
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }

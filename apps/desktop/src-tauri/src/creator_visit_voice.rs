@@ -8,41 +8,74 @@ pub(super) fn speak(
     brief: &Value,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
-    let decisions = if comes_along {
-        [
-            "I'll come with you for one visit.",
-            "One visit, yes. I'll come along.",
-            "I'd like to join you this once.",
-            "Count me in for one visit.",
-        ]
+    // Generate only the words. The choice belongs to the committed invitation,
+    // and neither a new job nor the journey itself can start in this reply.
+    let boundary = if comes_along {
+        "You choose to go with them for ONE visit. Say that limit explicitly."
     } else {
-        [
-            "I'll stay here this time.",
-            "Go on without me. I'm staying here.",
-            "I'd rather keep my place here.",
-            "This time, I'll stay at my post.",
-        ]
+        "You choose to stay here this time. Say that explicitly."
     };
-    let raw = generate(Generation {
-        role: Role::Narrator, max_tokens:105,
-        prompt:format!("Speak as the resident in this exchange: {}. The resident has already decided whether to join for one visit or stay. Choose how they say that decision in their own voice. No one has moved. In question, you may ask one concrete question of the visitor about their invitation or what the visitor wants from you. Use their actual topic. Do not claim that anyone has done something, volunteer another person, or label the visitor's hidden purpose. If you have no question leave the field empty.", brief),
-        schema:Some(json!({"type":"object","additionalProperties":false,"required":["decision","question"],
-            "properties":{"decision":{"enum":decisions},
-                "question":{"type":"string","maxLength":125}}})),
-    })?;
-    let line: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
-    let decision = line["decision"]
-        .as_str()
-        .filter(|d| decisions.contains(d))
-        .ok_or(Fallback::WordingRejected)?;
-    let question = line["question"].as_str().unwrap_or("").trim();
-    if usable_question(question, brief) {
-        Ok(format!("{decision} {question}"))
-    } else {
-        // The optional new thought may be ungrounded. The model's spoken
-        // decision is independently valid and can be displayed on this turn.
-        Ok(decision.to_owned())
+    let speaker = brief["speaker"].as_str().unwrap_or_default();
+    let invitation = &brief["invitation"];
+    let schema = json!({"type":"object","additionalProperties":false,"required":["decision","question"],
+        "properties":{"decision":{"type":"string","maxLength":134},
+            "question":{"type":"string","maxLength":125}}});
+    for context in [brief.clone(), json!({"speaker":speaker, "invitation":invitation})] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            max_tokens: 105,
+            prompt: format!(
+                "You are {speaker}. {context}\nReply to the invitation {invitation}. {boundary} In decision give just your spoken answer in one short first-person sentence. Mention who or what the invitation concerns. Speak naturally. No one has moved yet. No other promise or action. In question optionally ask about the visit, otherwise leave it empty."
+            ),
+            schema: Some(schema.clone()),
+        })?;
+        let line: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
+        let Some(decision) = line["decision"].as_str().map(str::trim) else { continue };
+        if !bounded_decision(decision, comes_along) {
+            continue;
+        }
+        // Judge the proposed wording blind to the requested choice. Being
+        // asked, agreeing to go, and already having gone are distinct.
+        let check = generate(Generation {
+            role: Role::Director,
+            max_tokens: 20,
+            prompt: format!(
+                "What does the speaker decide in {}? Choose accompany for agreeing to go once, stay for remaining here, or other for uncertainty, conditions, additional commitments or action already taken.",
+                json!(decision)
+            ),
+            schema: Some(json!({"type":"object","properties":{"intent":{"enum":["accompany","stay","other"]}},
+                "required":["intent"],"additionalProperties":false})),
+        })?;
+        let answer: Value = serde_json::from_str(&check).map_err(|_| Fallback::WordingRejected)?;
+        if answer["intent"] != if comes_along { "accompany" } else { "stay" } {
+            continue;
+        }
+        let question = line["question"].as_str().unwrap_or("").trim();
+        return if usable_question(question, brief) {
+            Ok(format!("{decision} {question}"))
+        } else {
+            Ok(decision.to_owned())
+        };
     }
+    Err(Fallback::WordingRejected)
+}
+
+fn bounded_decision(text: &str, comes_along: bool) -> bool {
+    let Some(body) = text.strip_suffix(['.', '!']) else { return false };
+    if body.chars().count() > 132 || body.contains(['.', '!', '?', ';', ':', '*', '"', '[', ']', '<', '>'])
+        || body.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let lower = body.to_lowercase().replace('’', "'");
+    let words = lower.split(|ch: char| !ch.is_alphabetic()).collect::<Vec<_>>();
+    let has = |terms: &[&str]| words.iter().any(|w| terms.contains(w));
+    has(&["i", "me"]) && !has(&["if", "unless", "already", "did", "arrived"])
+        && if comes_along {
+            has(&["one", "once", "single"]) && !has(&["not", "stay", "never", "won", "t"])
+        } else {
+            has(&["stay", "staying", "remain", "here"]) && !has(&["go", "join", "come"])
+        }
 }
 
 fn usable_question(question: &str, brief: &Value) -> bool {

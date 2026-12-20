@@ -146,10 +146,11 @@ pub struct SceneBeat {
 
 impl Responsibility {
     // A newly accepted first step never erases the speaker's original job.
-    fn active_mut(&mut self) -> &mut Self {
-        match self.first_job {
-            Some(ref mut first) if first.continued_at.is_none() => first,
-            _ => self,
+    fn active_mut(&mut self) -> Option<&mut Self> {
+        if self.first_job.as_ref().is_some_and(|job| job.continued_at.is_none()) {
+            self.first_job.as_deref_mut()
+        } else {
+            Some(self)
         }
     }
 
@@ -2380,7 +2381,7 @@ pub(in crate::engine) fn accept(
                 let duty = state
                     .responsibilities
                     .get_mut(speaker)
-                    .map(Responsibility::active_mut)
+                    .and_then(Responsibility::active_mut)
                     .filter(|d| {
                         d.continued_at.is_none()
                             && audience.is_subset(&d.audience)

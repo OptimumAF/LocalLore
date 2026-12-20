@@ -1038,6 +1038,76 @@ pub(super) fn follow_through(
     alternative
 }
 
+/// The previous question is a subject to explore, not a sighting. A
+/// suggestion can leave both the original question and a helper's job open.
+pub(super) fn explore_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    // For direct questions use the witness-checked speech event. A later
+    // readback is itself a shared line, not another delivery to that person.
+    let line = scene.shared_previous_reply.as_deref()?;
+    let question = match &scene.addressed_question {
+        Some((_, _, q)) if line == q => q.as_str(),
+        _ => line.split_once('“')?.1.strip_suffix('”')?,
+    };
+    let (_, subject) = question.split_once(',')?;
+    let subject = subject.trim().strip_suffix('?')?;
+    let body = draft.trim().strip_suffix('?')?;
+    let words = named_parties::tokens(body);
+    if body.contains(['.', '?', '!', ';', '\n'])
+        || !words.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "which"))
+        || !words.iter().any(|w| w == "we")
+        || !words.iter().any(|w| matches!(w.as_str(), "should" | "could" | "might"))
+    {
+        return None;
+    }
+    // Extract a possible *new* topic from the player's words alone. An
+    // example repeated by the model isn't a topic the player introduced.
+    let focus = utter_with_minimum(
+        format!(
+            r#"Pick the focus of the user's question. "How can we help the painter?" => painter. "What else might help?" => same. "What should we ask the teacher?" => teacher. "How could we check?" => same. {} =>"#,
+            json!(draft)
+        ),
+        1,
+        &mut generate,
+    )?;
+    let topic = named_parties::tokens(subject);
+    if named_parties::tokens(&focus).iter().any(|w| {
+        words.contains(w) && !topic.contains(w) && w != "same"
+    }) {
+        return None;
+    }
+    let prompts = [
+        format!("Help me investigate: {subject}? {draft} Suggest a clue. Start with a verb such as Check or Look. Be concrete. One sentence."),
+        format!("Earlier I asked \"{subject}?\" {draft} Propose one small alternative that would leave them free to say no. Mention what I asked about. Start with We could."),
+    ];
+    for prompt in prompts {
+        let Some(reply) = utter(prompt, &mut generate) else { continue; };
+        if !shares_subject(&reply, subject)
+            || spoken_question::echoes_player(draft, &reply)
+            || scene.assigns_self_as_other(&reply)
+            || !reply.ends_with(['.', '!', '?'])
+        {
+            continue;
+        }
+        let intent = ask_model(
+            format!("Is this a suggestion for the future or a record of a result? {}", json!(reply)),
+            "speech", &["suggestion", "result"], 14, &mut generate,
+        )?;
+        if intent == "suggestion" {
+            // The preview must be speech alone, never a completed task.
+            if let Some(answer) = agreement_reply(draft, profile, &reply, &preview) {
+                return Some(answer);
+            }
+        }
+    }
+    None
+}
+
 /// A question the player heard on the previous turn is stronger evidence
 /// than an earlier agreement. Check the address before involving generation.
 pub(super) fn recent_question(

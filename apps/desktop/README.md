@@ -482,6 +482,12 @@ when present. A rejected stage can precede a successful commit. Select the
 attempt for the sequence of events and check any matching receipt before
 deciding what changed. A truncated trace may omit earlier problems.
 
+For a saved creator story in **Story Lab**, choose **Inspection lens** to
+switch between the player, an individual cast member and the full record.
+The debugger follows the same selection. Characters get only witnessed
+events. Creator dialogue omits internal rule data and private notes.
+If the cast cannot load, retry from the selector.
+
 In V2 Play, **Inspect this recorded turn** opens an older committed turn’s
 changes when its narration is on the loaded player history page. You can also
 page through History in the inspector to find it. The link uses the exact

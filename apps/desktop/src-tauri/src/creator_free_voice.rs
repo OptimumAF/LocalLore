@@ -427,14 +427,8 @@ pub(super) fn personal_opinion(speaker: &str, draft: &str) -> bool {
     if !question(draft) || draft.contains([';', '\n', '"', '“']) {
         return false;
     }
-    let normalize = |s: &str| {
-        s.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_lowercase)
-            .collect::<Vec<_>>()
-    };
-    let name = normalize(speaker);
-    let input = normalize(draft);
+    let name = super::wayfinding::tokens(speaker);
+    let input = super::wayfinding::tokens(draft);
     let addressed = input.strip_prefix(name.as_slice()).or_else(|| {
         name.first().and_then(|first| input.strip_prefix(std::slice::from_ref(first)))
     }).unwrap_or(&input);
@@ -455,14 +449,21 @@ pub(super) fn impression(
     words: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let prompt = format!(
-        "You are {speaker}. {style}\nSomeone asks you {}. Give your own present impression of them. You can be unsure or ask what would help you judge. No shared history is established. Do not recount past events, promise anything or grant permission. Answer directly, one or two short spoken sentences in JSON with text.",
-        json!(words)
+    let question = json!(words);
+    // No event is being recalled. Give the model the speaker's own
+    // perspective without disclosing a bargain from another audience.
+    let direct = format!(
+        "You are {speaker}. {style}\nVisitor: {question}\nAnswer this visitor face to face in your own voice. Talk about what matters to you when deciding. Use \"you\" for the visitor. No past events or promises. Only your brief answer in JSON with text."
     );
-    let line = spoken_reply(speaker, words, prompt, generate)?;
-    let lower = line.to_lowercase().replace('’', "'");
-    (!["you can ", "you may ", "you kept", "you shared", "you told", "we've ", "i'll ", "i will "]
-        .iter()
-        .any(|claim| lower.contains(claim)))
-    .then_some(line)
+    let retry = format!(
+        "Speak as {speaker}. {style}\nThe visitor asks you: {question} Give a personal answer about how you feel toward the visitor right now. Use I and you. You can be unsure. Say what you need from them, but do not make a promise or describe past events. A single short sentence, JSON text."
+    );
+    [direct, retry].into_iter().find_map(|prompt| {
+        let line = spoken_reply(speaker, words, prompt, generate)?;
+        let lower = line.to_lowercase().replace('’', "'");
+        (!["you can ", "you may ", "you kept", "you shared", "you told", "we've ", "i'll ", "i will "]
+            .iter()
+            .any(|claim| lower.contains(claim)))
+        .then_some(line)
+    })
 }

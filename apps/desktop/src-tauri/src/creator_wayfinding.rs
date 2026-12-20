@@ -8,7 +8,7 @@ pub(super) struct Route {
     pub intent: Intent,
 }
 
-fn tokens(s: &str) -> Vec<String> {
+pub(super) fn tokens(s: &str) -> Vec<String> {
     s.to_lowercase()
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|w| !w.is_empty())

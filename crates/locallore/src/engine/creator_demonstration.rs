@@ -1533,7 +1533,7 @@ impl Engine {
         Self::bounded_motion_for(text, true)
     }
 
-    pub(super) fn bounded_motion_for(text: &str, allow_count: bool) -> Option<String> {
+    pub(in crate::engine) fn bounded_motion_for(text: &str, allow_count: bool) -> Option<String> {
         physical_clauses(text, bounded_motion).or_else(|| physical_clauses(text, relative_pose))
             // Preserve the original source if an older turn had another pose.
             .or_else(|| allow_count.then(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?, true))).flatten())

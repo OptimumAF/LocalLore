@@ -1874,6 +1874,65 @@ pub(super) fn job_status(
     None
 }
 
+/// After a shared attempt the visitor can ask for a new direction
+/// without naming the problem again. A suggestion neither changes the old
+/// account nor commits anyone to doing more work.
+pub(super) fn another_route(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    if role.step != "perform" || role.helper != scene.speaker
+        || role.speaker != scene.speaker || role.recipient.is_some()
+        || role.player_task.is_empty() || role.relay.is_some()
+        || scene.inquiry.is_some() || scene.position_question.is_some()
+        || draft.trim_end().trim_end_matches('?').contains(['.', '?', '!', ';', '\n'])
+    {
+        return None;
+    }
+    let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let words = named_parties::tokens(question);
+    if !words.iter().any(|s| s == "we")
+        || words.iter().any(|s| matches!(s.as_str(), "did" | "have" | "were" | "agreed"))
+    {
+        return None;
+    }
+    let prompt = format!(
+        "Visitor: {}. Do they want you to suggest a different approach to a shared problem? Choose idea to ask for a new method, other for specific instructions, permission, invitations, facts or conversation.",
+        json!(draft)
+    );
+    if ask_model(prompt, "intent", &["idea", "other"], 14, &mut generate)? != "idea" {
+        return None;
+    }
+    let setting = scene.current_place.as_deref().unwrap_or(&scene.here);
+    let roles = format!("Your task was to {}. My part was to {}.", role.helper_task, role.player_task);
+    let anchor = format!("{roles} {setting} {question}");
+    for prompt in [
+        format!("You are {}. {} Place: {setting}. {roles} I ask you: {} Suggest a new way we could use something already here. Speak directly, in a single short sentence. An idea only, no results.", scene.speaker,scene.own_persona,json!(draft)),
+        format!("You and a friend are here: {setting}. {roles} Your friend asks: {} Offer one different practical idea we could try with the same materials. One sentence.",json!(draft)),
+    ] {
+        let Some(line) = utter(prompt, &mut generate) else { continue };
+        if spoken_question::echoes_player(draft, &line)
+            || spoken_question::narrates_own_mind(&line, &scene.speaker)
+            || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some()
+            || !shares_subject(&line, &anchor)
+        {
+            continue;
+        }
+        let spoken = named_parties::tokens(&line);
+        if !spoken.iter().any(|w| matches!(w.as_str(), "could" | "might" | "try" | "maybe" | "let"))
+            || spoken.iter().any(|w| matches!(w.as_str(), "did" | "already" | "will" | "promised"))
+        {
+            continue;
+        }
+        return agreement_reply(draft, profile, &line, preview);
+    }
+    None
+}
+
 /// A promise that has no later performance is not an eyewitness report.
 /// Only answer for the task the current audience actually heard accepted.
 pub(super) fn pending_answer(

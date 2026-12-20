@@ -1210,6 +1210,14 @@ pub(super) fn check_addressee(
     Some(format!("Open scene: {}", json!({"act":"respond", "original":draft, "line":line})))
 }
 
+/// Locate the predicate addressed to the helper. A trailing infinitive
+/// about someone else's role cannot make this a question about our job.
+fn past_predicate(words: &[String]) -> Option<&str> {
+    let pair = words.windows(2).position(|p| matches!(p[0].as_str(), "did" | "have") && p[1] == "you")?;
+    words[pair + 2..].iter().find(|w| !matches!(w.as_str(), "just" | "actually" | "really"))
+        .map(String::as_str)
+}
+
 /// A visitor's question and its recipient's reply are separate receipts.
 /// Use the audience-filtered view, then ask the engine to check the exact source.
 pub(super) fn answer_record(
@@ -1225,16 +1233,42 @@ pub(super) fn answer_record(
                 .next().is_some_and(|name| name.eq_ignore_ascii_case(who.trim()))
         }).map_or(body, |(_, rest)| rest.trim());
         let words = named_parties::tokens(question);
-        let plain = words.iter().filter(|s| !matches!(s.as_str(), "just" | "actually" | "really"))
-            .map(String::as_str).collect::<Vec<_>>();
-        if matches!(plain.as_slice(), ["what","did","you","do"] | ["what","have","you","done"]
-            | ["what","did","you","do","there"] | ["did","you","do","it"]) {
-            let answers = [format!("I said, “{}”", role.answer),format!("My words were “{}”",role.answer)];
-            let reply = ask_model(format!("You are {}. {} The question is {}. Answer from your own completed part, without claiming anyone else's result. Pick the closest account {}.",scene.speaker,scene.own_persona,json!(draft),json!(answers)), "account",&[&answers[0],&answers[1]],128,&mut generate)?;
-            if !answers.contains(&reply) {return None;}
-            let wire=json!({"act":"respond", "original":draft,"basis":draft,"line":reply,
-                "division":{"step":"recall","source":role.source}});
-            return Some((format!("Open scene: {wire}"),role.source));
+        // Read the question without an older preference or the answer
+        // itself in the prompt. Both biased short follow-ups toward echoing
+        // an unrelated exchange. The only new option here is to speak the
+        // helper's own witnessed performance, without a stock quotation frame.
+        let predicate = past_predicate(&words);
+        if predicate.is_some() && role.helper == scene.speaker && role.recipient.is_none()
+            && !question.contains(['?', '!', ';', '.', '\n', '"', '“'])
+        {
+            let task = named_parties::tokens(&role.helper_task);
+            // An open predicate leaves the act implicit. A concrete one
+            // needs a match to the duty, not just the same physical prop.
+            let related = matches!(predicate, Some("do" | "done"))
+                || task.first().map(String::as_str) == predicate;
+            let question = json!(format!("{question}?"));
+            // A verbal paraphrase needs a second, independent check with no
+            // record in view. In particular "what did you want?" asks for a
+            // preference and not what the speaker went on to do.
+            let about_action = if related {
+                true
+            } else {
+                let prompt = format!(
+                    "Your friend wants to know: {question}. What type of answer should you give? Choose deed for your own completed action. Choose other for ideas, perceptions, feelings or words."
+                );
+                ask_model(prompt, "subject", &["deed", "other"], 14, &mut generate)? == "deed"
+            };
+            if about_action {
+                let subject = format!(
+                    "Your last completed action is recorded as {} The visitor asks {question} Give them your completed action if they ask about what you did. Choose account for your completed work, other for their ideas, earlier words or a different topic.",
+                    json!(role.answer)
+                );
+                if ask_model(subject, "subject", &["account", "other"], 14, &mut generate)? == "account" {
+                    let wire = json!({"act":"respond", "original":draft, "basis":draft, "line":role.answer,
+                        "division":{"step":"recall","source":role.source}});
+                    return Some((format!("Open scene: {wire}"),role.source));
+                }
+            }
         }
     }
     let recipient = role.recipient.as_deref()?;
@@ -1763,19 +1797,22 @@ pub(super) fn job_status(
         &scene.speaker, Engine::work_request(draft, &scene.speaker),
     )?;
     let words = named_parties::tokens(question);
+    let implicit = matches!(past_predicate(&words), Some("do" | "done"))
+        && words.first().is_some_and(|w| w == "what")
+        && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "before" | "after"));
     let [aux, person, verb, rest @ ..] = words.as_slice() else { return None };
     // Preserve more specific evidence paths for speech, perception and
     // joint questions, as well as elliptical requests for the last account.
-    if aux != "did" || person != "you"
+    if !implicit && (aux != "did" || person != "you"
         || matches!(verb.as_str(), "do" | "see" | "hear" | "say" | "ask" | "tell" | "agree")
-        || rest.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and"))
+        || rest.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and")))
     {
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
     let own = named_parties::tokens(task);
     let performed = role.step == "perform";
-    let same = own.first() == Some(verb) && (own.len() == 1 || words[2..].starts_with(&own));
+    let same = implicit || own.first() == Some(verb) && (own.len() == 1 || words[2..].starts_with(&own));
     if same && performed {
         // The original completion has its own exact, source-linked account.
         return None;

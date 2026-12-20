@@ -1242,16 +1242,24 @@ pub(super) fn discuss_roles(
         return None;
     }
     let details = named_parties::tokens(question);
+    let context = format!("{earlier} {draft}");
+    let request = format!("{}?", question.trim());
     for prompt in [
-        format!("You're still planning. Your friend wants to know: {}? Answer in one sentence. What would you try? {}", question.trim(), scene.own_persona),
-        format!("You are {who}. {}. Your friend intends to do this part: {}. Their question for YOU: {}? Describe one possibility or an obstacle in the first person. Nothing has happened yet.", scene.own_persona, json!(setup), question.trim()),
-        format!("A visitor asks {}? Tell them how you could do this. Mention their idea. One possible future step, first person.", question.trim()),
+        format!("Your earlier preference: {}. A partner will do this part: {}. They ask about YOUR part: {}. What could you do? Answer in one short sentence with a concrete possibility, not a completed action.", json!(earlier), json!(setup), json!(request)),
+        format!("Someone asks: {}. In one sentence say how you could help with their new plan. Your previous idea was {}. Build on it. No one has acted yet.", json!(request), json!(earlier)),
+        format!("You're still planning. Your friend wants to know: {} Answer in one sentence. What would you try? {}", request, scene.own_persona),
     ] {
         let Some(line) = free_voice::spoken_reply(who, draft, prompt, &mut generate) else {
             continue;
         };
         let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
         let tokens = named_parties::tokens(line);
+        let role = named_parties::tokens(setup);
+        // Do not let the answer appropriate the player's proposed role.
+        if role.windows(2).any(|pair| pair[1].len() >= 3 &&
+            !details.contains(&pair[1]) && tokens.windows(2).any(|p| p == pair)) {
+            continue;
+        }
         // Only the speaker can describe their own ability. Do not
         // accept a direction to the player or a report of completion.
         if !tokens.windows(2).any(|w| w[0] == "i" &&
@@ -1259,7 +1267,7 @@ pub(super) fn discuss_roles(
             || !details.iter().any(|w| w.len() >= 4 && w != "could" && tokens.contains(w))
             || scene.assigns_self_as_other(line)
             || spoken_question::echoes_player(draft, line)
-            || scene.unsupported_object(draft, line).is_some()
+            || scene.unsupported_object(&context, line).is_some()
             || witness_voice::same_statement(earlier, line)
             || line.ends_with('?')
         {

@@ -63,6 +63,7 @@ const accountSourceLabel: Record<string, string> = {
     return_place_relay: "Read who agreed to help",
     recall_place_relay: "Read the exchange",
     "Work account": "Read the exchange they heard",
+    "Recalled own performance": "Read their original response",
     "Visual cue recalled": "Read the cue count",
     "Role carried out": "Read the agreement",
     "Player followed through": "Read their part",

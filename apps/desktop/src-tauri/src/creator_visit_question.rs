@@ -539,6 +539,15 @@ pub(super) fn respond(
         .split(['“', '"'])
         .next()
         .unwrap_or_default();
+    // A handed-over question about perception isn't itself a record of
+    // seeing anything. A witness without a shared account can propose
+    // a check. Use only a subject supplied in the question.
+    let observation = (!pending && scene.reported_action.is_none()
+        && scene.last_shared_movement.is_none()
+        && subject.windows(3).any(|p| p[0] == "did" && p[1] == "you"
+            && matches!(p[2].as_str(), "see" | "hear" | "notice")))
+        .then(|| subject.windows(2).find(|p| matches!(p[0].as_str(), "the" | "a" | "an")
+            && anchor(&p[1])).map(|p| &p[1])).flatten();
     let self_name = scene.speaker.split_whitespace().next()?;
     let (context, wording) = if pending {
         ("The visitor has just asked. You have not answered yet. Explain what you need to check before you can respond.",
@@ -565,7 +574,9 @@ pub(super) fn respond(
             json!(question)
         );
         let first_reply = !pending && index == 0;
-        let prompt = if first_reply {
+        let prompt = if let (true, Some(about)) = (first_reply, observation) {
+            format!("They ask: {question} You have no confirmed observation yet. What would you need to check about the {about}? Tell them your next step using the word {about}. Speak directly in one short sentence.")
+        } else if first_reply {
             format!("Someone beside you asks {}. Speak for yourself as {}. {} Give your own decision or say what you need in order to answer. Mention the subject {}. Hearing a question is not evidence that you witnessed an event. No narration. One short sentence.", json!(question), scene.speaker, scene.own_persona, json!(anchors))
         } else if pending {
             format!(
@@ -589,6 +600,8 @@ pub(super) fn respond(
         let line = parsed["reply"].as_str()?.trim();
         let words = named_parties::tokens(line);
         if !spoken_question::displayable_speech(line, &scene.own_persona)
+            || first_reply && observation.is_some_and(|noun| !words.contains(noun)
+                || !words.iter().any(|word| matches!(word.as_str(), "could" | "need" | "would" | "want" | "try" | "can")))
             || first_reply && (!line.ends_with(['.', '!', '?']) || !words.iter().any(|s| matches!(s.as_str(), "i" | "my" | "me")))
             || line.contains(['*', '"', ':', '\n', '“', '”'])
             || !(4..=35).contains(&words.len())

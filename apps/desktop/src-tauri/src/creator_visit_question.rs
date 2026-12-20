@@ -22,7 +22,7 @@ pub(super) fn target<'a>(
         Some((cue, rest))
             if matches!(
                 cue.trim().to_lowercase().as_str(),
-                "go ahead" | "over to you" | "your turn" | "go on" | "you first" | "yes" | "please"
+                "go ahead" | "over to you" | "your turn" | "go on" | "you first" | "you go first" | "yes" | "please"
             ) =>
         {
             let (address, question) = rest.split_once(['.', '!', ','])?;
@@ -31,7 +31,10 @@ pub(super) fn target<'a>(
             }
             question
         }
-        None if draft.trim_start().to_ascii_lowercase().starts_with("ask ") => draft,
+        // With no vocative, parse the entire request against the same
+        // modal and imperative grammar used after a name. Only a direct
+        // request for a unique, present listener can pass below.
+        None => draft,
         _ => return None,
     };
     let mut request = body.trim().trim_end_matches(['.', '!', '?']);
@@ -265,7 +268,7 @@ pub(super) fn speak(
         // The companion can leave room for the listener to decline.
         json!({"enum":[format!("{ask}?"), format!("{ask}, if you feel like choosing?")]})
     } else {
-        if let Some(prefix) = modal {
+        if let Some(prefix) = &modal {
             json!({"type":"string","pattern":format!("^{prefix} [A-Za-z][^.!?\\n]{{2,105}}\\?$")})
         } else {
             json!({"type":"string","maxLength":160})
@@ -277,12 +280,18 @@ pub(super) fn speak(
         "Ask them in your own words.",
         "Use the topic words, changing he or she to you.",
     ] {
-        let prompt = format!(
+        // A first-person joint decision in the instructions can leak
+        // into a question about one witness's sightline. Keep that
+        // instruction for collective decisions only.
+        let solo = !collective && offered.is_none() && modal.is_none();
+        let prompt = if solo && instruction.starts_with("Ask") {
+            format!("Ask a person {topic}. Address them as you. Write just the question, without their name.")
+        } else { format!(
             "You are {}. You offered to speak first on a visit. Ask the person beside you one short, natural question. The player wants you to find out {}. {} Keep the same words including we should or should we for a joint decision. Otherwise address the listener as you. No names, answers or stage directions.",
             scene.speaker,
             json!(subject),
             instruction
-        );
+        ) };
         let raw = generate(Generation {
             role: Role::Narrator,
             schema: Some(schema.clone()),
@@ -336,7 +345,10 @@ pub(super) fn speak(
                 && !(words.iter().any(|s| s == "we" || s == "us")
                     && (!direct.contains(&"should")
                         || words.iter().any(|w| w == "should" || w == "could"))))
-            || (!collective && !words.iter().any(|s| s == "you" || s == "your"))
+            || (!collective && !words.iter().any(|s| s == "you" || s == "your")
+                && (!solo || direct.iter().any(|s| matches!(*s, "he" | "she" | "they" | "you"))
+                    || words.iter().any(|s| matches!(s.as_str(), "we" | "he" | "she" | "they" | "i"))
+                    || words.first().map(String::as_str) != direct.first().copied()))
             || offered.is_none()
                 && !words.iter().any(|w| {
                     w.len() >= 4

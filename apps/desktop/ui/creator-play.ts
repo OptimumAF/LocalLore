@@ -270,7 +270,8 @@ export type CreatorSession = {
     revision: number;
 };
 export type CreatorHistory = {
-    participants?: Pick<CreatorActor, "id" | "name">[];
+    /** Original story location distinguishes namesakes even after they travel. */
+    participants?: (Pick<CreatorActor, "id" | "name"> & { home?: string })[];
     exchanges: CreatorExchange[];
     citedExchanges?: CreatorExchange[];
     earlier: number;
@@ -940,7 +941,7 @@ export async function readCreatorHistory(
         exchanges,
         citedExchanges,
         earlier: raw.window.start,
-        participants: cast.map(({ id, name }) => ({ id, name })),
+        participants: homes.map(({ id, name, place }) => ({ id, name, home: place })),
         playerName: raw.player.self_state.name,
         playerId: raw.player.observer,
         actor: cast.find(p => p.id === latest?.actor.id && here(p)) ?? actor,

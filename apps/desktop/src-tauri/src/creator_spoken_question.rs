@@ -14,6 +14,26 @@ fn request(role: Role, prompt: String, properties: Value, fields: &[&str]) -> Ge
     }
 }
 
+/// Asking about a subject doesn't establish that a prop exists. Keep the
+/// regular physical checks for the rest of the answer and for any topic
+/// with a predicate, location or further instruction attached.
+fn physical_claims(line: &str) -> &str {
+    let Some((before, topic)) = line.rsplit_once(" about ") else { return line };
+    let mut words = topic.trim_end_matches(['.', '!']).split_whitespace();
+    let mut next = words.next();
+    while next == Some("the") {
+        if !words.next().is_some_and(|n| n.chars().all(char::is_alphabetic)) {
+            return line;
+        }
+        match words.next() {
+            None => return before,
+            Some("of" | "and" | "or") => next = words.next(),
+            _ => break,
+        }
+    }
+    line
+}
+
 /// A question about the stakes or a possible next step asks this speaker
 /// for judgment. A relative clause can name a choice without asking the
 /// speaker to repeat an old line about who or which one it was.
@@ -85,7 +105,7 @@ pub(super) fn perspective(
         if line.len() < 8 || line.contains('?') || names_another_place(scene, draft, line)
             || echoes_player(draft, line) || narrates_own_mind(line, &scene.speaker)
             || !displayable_speech(line, &scene.disposition)
-            || scene.unsupported_object(draft, line).is_some()
+            || scene.unsupported_object(draft, physical_claims(line)).is_some()
             || scene.shared_previous_reply.as_ref().is_some_and(|prior| echoes_player(prior, line))
             || scene.recent.iter().any(|s| s.ends_with(line))
             || place.contains(line)

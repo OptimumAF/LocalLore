@@ -88,6 +88,7 @@ export type CreatorGameplay = {
     event_witnesses?: string[];
     event_witness_ids?: string[];
     heard_question_by?: string;
+    custody_source?: number;
     agreement?: number;
     conduct?: {
         kind: string;
@@ -498,6 +499,9 @@ export function parseCreatorEffects(
                     (name) => typeof name === "string" && name.length > 0,
                 ) &&
                 optionalList(entry.event_witness_ids, (id) => typeof id === "string" && id.length > 0) &&
+                (entry.custody_source === undefined ||
+                    (entry.title === "Known custody" && source(entry.custody_source) &&
+                        source(entry.source) && entry.custody_source < entry.source)) &&
                 (entry.heard_question_by === undefined ||
                     (typeof entry.heard_question_by === "string" && entry.heard_question_by.length > 0 &&
                         object(entry.division) && entry.division.step === "carry")) &&

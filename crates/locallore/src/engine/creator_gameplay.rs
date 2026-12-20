@@ -78,6 +78,10 @@ pub enum CreatorGameplayKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CreatorGameplayEffect {
+    // Rebuilt while processing the question, before a later handoff can
+    // replace its evidence. Never add a field to the archived receipt.
+    #[serde(skip)]
+    pub(crate) custody_source: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<ScenePosition>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1056,6 +1060,7 @@ impl GameplayTurn {
         agreement: Option<u64>,
     ) {
         self.effects.push(CreatorGameplayEffect {
+            custody_source: None,
             position: None,
             division: None,
             testimony: None,
@@ -3601,6 +3606,13 @@ impl Engine {
                     source,
                     None,
                 );
+                // Only the new recipes checked every listener against the
+                // original event. Do not create a source link on older claims.
+                if recipe.witnessed_custody() {
+                    if let Some(answer) = turn.effects.last_mut() {
+                        answer.custody_source = Some(item.source);
+                    }
+                }
                 turn.reply = Some(
                     if (recipe.witnessed_custody() || recipe.spoken_custody()) && item.allocation == "Available" {
                         if item.holder_id == speaker {

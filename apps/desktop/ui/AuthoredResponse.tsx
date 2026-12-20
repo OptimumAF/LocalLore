@@ -629,6 +629,9 @@ export function AuthoredResponse({
                     ) : null,
                 )}
                 {effects?.gameplay?.map(e => {
+                    if (e.custody_source !== undefined && e.custody_source <= exchange.before) {
+                        return <EarlierExchange key={e.source} event={e.custody_source} label="See who took the item" />;
+                    }
                     const key = e.division?.relay ? e.division.step : e.title;
                     if (!Object.hasOwn(accountSourceLabel, key) || e.agreement === undefined || e.agreement > exchange.before ||
                         e.agreement === localVoice?.witnessed_event) return null;

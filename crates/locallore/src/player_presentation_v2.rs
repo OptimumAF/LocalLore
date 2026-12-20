@@ -265,6 +265,11 @@ fn display_turn(engine: &Engine, shown: &DisplayReceipt<'_>) -> Result<Value, Er
             .and_then(Value::as_array_mut)
         {
             for (effect, row) in effects.gameplay.iter().zip(rows) {
+                if let Some(source) = effect.custody_source.filter(|source| {
+                    shown.complete() && *source > 0 && *source <= receipt.request().expected_revision
+                }) {
+                    row["custody_source"] = json!(source);
+                }
                 if player_claim && row["kind"] == "lead" && row["title"] == "Shared observation" {
                     row["title"] = json!("Player claim");
                 }
@@ -467,6 +472,7 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
             })
             .flat_map(|turn| &turn.gameplay)
             .filter_map(|effect| match effect.title.as_str() {
+                "Known custody" => effect.custody_source,
                 "Handoff scope confirmed" | "Witness signs the handoff" => effect
                     .conduct
                     .as_ref()

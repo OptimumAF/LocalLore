@@ -1927,10 +1927,10 @@ pub(super) fn take_up_job(
     let draft_words = draft.to_lowercase().replace('’', "'");
     if draft.contains(['?', '"', '“', '”']) || !commitment(accepted, "accept") {return None;}
     let (wait, task) = draft_words.split_once(" while you ")?;
-    if !chooses_time_passage(wait) && !ends_with_elapsed_interval(wait) {return None;}
+    if wait.contains(['.',';','!',',','\n']) || (!chooses_time_passage(wait) && !ends_with_elapsed_interval(wait)) {return None;}
     let job = named_parties::tokens(accepted);
     let requested = named_parties::tokens(task);
-    if job.get(2) != requested.first() || job.len() < 4
+    if job.get(2) != requested.first() || job.len() < 4 || !matches!(job[1].as_str(), "will" | "ll")
         || requested.iter().any(|w| w.len() > 2 && !job.contains(w))
         || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
     {return None;}
@@ -1942,8 +1942,9 @@ pub(super) fn take_up_job(
     let line = spoken_line_in_context(&raw, draft, scene, accepted)?;
     let spoken = named_parties::tokens(&line);
     let stem = job[2].trim_end_matches('e');
-    if !commitment(&line,"continue") || stem.len() < 3 ||
-        !spoken.iter().any(|w| w.starts_with(stem) && w.ends_with("ing")) ||
+    let underway = spoken.iter().any(|w| w.starts_with(stem) && w.ends_with("ing"))
+        || spoken.windows(3).any(|w| w[0] == "starting" && w[1] == "to" && w[2] == job[2]);
+    if !commitment(&line,"continue") || stem.len() < 3 || !underway ||
         !job.iter().skip(3).any(|w| w.len()>3 && spoken.contains(w)) ||
         spoken.iter().any(|w| w.len()>2 && !job.contains(w) && !w.ends_with("ing")) ||
         scene.assigns_self_as_other(&line)
@@ -1973,10 +1974,20 @@ fn answer_after_motion(
         || matches!(terms[2].as_str(), "see" | "hear" | "notice" | "feel" | "tell" | "sense" | "have" | "know" | "remember")
     { return None; }
     let task = &terms[2..];
-    let limit = task.iter().position(|w| matches!(w.as_str(),"until"|"unless"|"before"|"after"|"if"|"while"));
+    // Relative time belongs to the person who set it. Resolve the
+    // perspective once, then check the generated clause against it.
+    let limit = task.iter().position(|w| matches!(w.as_str(),"until"|"unless"|"before"|"after"|"if"|"while"))
+        .map(|at| task[at..].iter().map(|w| match w.as_str() {
+            "i" => "you", "my" => "your", "me" => "you", "your" => "my", "you" => "i", other => other,
+        }).collect::<Vec<_>>());
+    let repair = if let Some(bound) = limit.as_ref() {
+        format!("Your friend asks: {request}? In your reply, the condition is '{}'. Accept or decline the task in one sentence using I will or I cannot.",bound.join(" "))
+    } else {
+        format!("Your friend asks: {request}? Give your decision in first person, using 'I will' or 'I cannot' with the verb {}. One plain sentence only.",task[0])
+    };
     for prompt in [
         format!("You are {}. {} Your friend just did this: {}. Now they ask you: {}? Respond to the request. Say briefly what you personally will or won't do and why. Leave other decisions to them.",scene.speaker, scene.own_persona,json!(attempt),request),
-        format!("Your friend asks: {request}? Give your decision in first person, using 'I will' or 'I cannot' with the verb {}. One plain sentence only.",task[0]),
+        repair,
         format!("Your friend asks: {request}? Give a direct first-person decision. Repeat the task including its time limit. Begin with I will or I cannot. Keep it short."),
         format!("\"{request}?\" Reply to this request as yourself. Accept using I will, decline using I cannot, or propose an alternative. Repeat the task in your own words. One short sentence."),
     ] {
@@ -1992,8 +2003,7 @@ fn answer_after_motion(
         if !reply.contains(&task[0]) || !task.iter().skip(1).any(|w| w.len() > 3 && reply.contains(w))
             || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft,&line).is_some()
             || !reply.iter().any(|word| word == "i") || line.contains(request)
-            || (commitment(&line, "accept") && limit.is_some_and(|at|
-                !task[at..].iter().filter(|word|word.len() > 2).all(|word|reply.contains(word))))
+            || limit.as_ref().is_some_and(|bound| !reply.windows(bound.len()).any(|w| w == bound.as_slice()))
         {continue;}
         let mut wire = json!({"act":Act::Delegate,"original":draft,"basis":request,"detail":attempt,"line":line});
         // For a direct answer, the exact first-person clause is already

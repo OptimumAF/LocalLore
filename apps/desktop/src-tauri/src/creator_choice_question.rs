@@ -654,16 +654,24 @@ fn choose_role(
         format!("Your two options are {left} and {right}. Which do you prefer? Give one short sentence beginning with I prefer. Mention only the one you like best."),
     ] {
         let Some(line) = division::utter_with_minimum(prompt, 3, generate) else { continue };
-        let words = named_parties::tokens(&line);
-        let mentions = |i: usize| topics[i].iter().any(|word|
-            word.len() >= 3 && !topics[1-i].contains(word) && words.contains(word));
-        if (mentions(0) != mentions(1) || words.iter().any(|w| w == "neither"))
-            && !scene.assigns_self_as_other(&line)
-            && !spoken_question::echoes_player(draft, &line)
-            && locallore::engine::Engine::nonbinding_answer(&line, draft)
-            && scene.unsupported_object(draft, &line).is_none()
-        {
-            return Some(line);
+        // A generated explanation may go on to volunteer for the other
+        // job. Only the speaker's own complete preference can stand alone.
+        let first = line.split_inclusive(['.', '!', '?']).next()?.trim();
+        for reply in [line.as_str(), first] {
+            let words = named_parties::tokens(reply);
+            let mentions = |i: usize| topics[i].iter().any(|word|
+                word.len() >= 3 && !topics[1 - i].contains(word) && words.contains(word));
+            if (mentions(0) != mentions(1) || words.iter().any(|w| w == "neither"))
+                && reply.ends_with(['.', '!'])
+                && !scene.assigns_self_as_other(reply)
+                && !spoken_question::echoes_player(draft, reply)
+                && locallore::engine::Engine::nonbinding_answer(reply, draft)
+                && scene.unsupported_object(draft, reply).is_none()
+                && (reply == line || words.first().is_some_and(|w| w == "i")
+                    && !words.iter().any(|w| matches!(w.as_str(), "if" | "unless")))
+            {
+                return Some(reply.into());
+            }
         }
     }
     None
@@ -677,6 +685,11 @@ pub(super) fn offered_preference(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     if let Some(options) = role_choice(draft) {
+        let (question, _) = draft.split_once('?')?;
+        let addressed = opening_question::question_for_speaker(&scene.speaker, &format!("{question}?"))?.to_owned();
+        if addressed.contains(',') && !addressed.split_once(',')?.1.trim_start().starts_with("or ") {
+            return None;
+        }
         let line = choose_role(scene, draft, options, &mut generate)?;
         return record_preference(draft, &line, profile, checked);
     }

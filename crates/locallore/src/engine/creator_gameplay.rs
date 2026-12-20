@@ -221,6 +221,11 @@ pub(crate) fn literal_creator_action(verb: &str) -> bool {
 
 impl Work {
     fn parse_for(word: &str, recipe: CreatorRecipe) -> Option<Self> {
+        // Offering an item gives the other person a decision. An offer
+        // alone cannot establish that they accepted it or took custody.
+        if recipe.witnessed_custody() && word == "offer" {
+            return None;
+        }
         if recipe.explicit_methods() && matches!(word, "employ" | "utilize") {
             return Some(Self::Use);
         }

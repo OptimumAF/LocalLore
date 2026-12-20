@@ -97,7 +97,7 @@ function authorError(error: unknown) {
         Unsupported: "The local story store is unavailable.",
         NotFound: "The preview has expired. Preview your draft again.",
         Stale: "The preview has changed. Preview your draft again.",
-        EditionChanged: "A newer edition of this title is in My Titles. Preview your draft again to review its new edition number.",
+        EditionChanged: "An edition of this title has since been saved or reserved. Preview your draft again to review its new edition number.",
         DraftPublicationPending: "Retry the earlier publication before publishing different edits to this draft.",
         PendingPublicationCapacity: "Finish an earlier title creation before starting another. Your draft and earlier publication records are still saved.",
         SessionLimit: "Close another open title before publishing this one.",

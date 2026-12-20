@@ -812,14 +812,18 @@ pub(in super::super) fn response_to_plan(
     if let Some((visitor, speaker)) = roles {
         let job = speaker.split_once(' ')?.1;
         let offered = visitor.split_whitespace().nth(if visitor.starts_with("I ") || visitor.starts_with("i ") { 2 } else { 1 })?;
-        let anchors = ask.iter().filter(|w| w.len() > 3 && !matches!(w.as_str(),
+        let context = named_parties::tokens(job);
+        let anchors = ask.iter().chain(&context).filter(|w| w.len() > 3 && !matches!(w.as_str(),
             "what" | "would" | "could" | "might" | "which" | "where" | "that" | "then" | "with" | "your" | "from" | "about")).collect::<Vec<_>>();
         if !anchors.is_empty() {
             let method = ask[0] == "how";
-            let perspective = format!("Your role: {job}. {question}? Suggest one practical thing you could do in that role. Leave everyone else free to choose. Speak in first person.");
+            let perspective = match job.split_once(' ') {
+                Some((_, object)) => format!("{question}? Suggest a gesture with {object}. Start with I could. Keep it short."),
+                None => format!("{question}? How could you help as you {job}? Give one example."),
+            };
             for prompt in [
                 if method { perspective } else { format!("You are {}. {} Your part is to {}. A friend has offered to help with a separate job. They ask: {}? Give just your answer. Suggest a specific way you would handle their question, in one sentence.",scene.speaker,scene.own_persona,job,question) },
-                format!("{job}. {question}? Give a simple idea, one sentence beginning I could."),
+                format!("Your only job is to {job}. {question}? Give one example in your own words, in a single sentence using I could."),
                 format!("Your role is to {job}. Your priority: {}. {question}? Answer directly with one idea of your own. Use a noun from the question. Start with I would.",scene.disposition),
             ] {
                 let raw = generate(Generation {
@@ -830,8 +834,7 @@ pub(in super::super) fn response_to_plan(
                 let Some(first) = parsed["reply"].as_str()?.split_inclusive(['.', '!', '?']).next() else {continue;};
                 let Some(line) = spoken_line(&json!({"reply":first}).to_string(), draft, scene) else {continue;};
                 let answer = named_parties::tokens(&line);
-                if method && (!answer.iter().any(|w| w == "i") ||
-                    !named_parties::tokens(job).iter().any(|w| w.len() > 3 && answer.contains(w))) {
+                if method && !answer.iter().any(|w| w == "i") {
                     continue;
                 }
                 if anchors.iter().any(|w| answer.iter().any(|a| a.trim_end_matches('s') == w.trim_end_matches('s')))

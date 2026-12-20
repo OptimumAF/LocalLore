@@ -433,14 +433,21 @@ pub(super) fn personal_opinion(speaker: &str, draft: &str) -> bool {
         name.first().and_then(|first| input.strip_prefix(std::slice::from_ref(first)))
     }).unwrap_or(&input);
     let words = addressed.iter().map(String::as_str).collect::<Vec<_>>();
-    let Some((start, rest)) = words.split_first_chunk::<2>() else { return false };
-    let rest = rest.strip_prefix(&["still"]).unwrap_or(rest);
-    match start {
-        ["do" | "can", "you"] => matches!(rest,
-            ["trust" | "believe", "me"] | ["trust", "me", "with", "that" | "this" | "it"]),
-        ["are", "we"] => matches!(rest, ["okay"] | ["okay", "now"]),
+    let Some((start, rest)) = words.split_first_chunk::<2>() else {
+        return false;
+    };
+    // Strip time and degree qualifiers, never a second job or action.
+    let mut predicate = rest.iter().copied().filter(|w| {
+        !matches!(*w, "still" | "really" | "now" | "yet" | "anymore")
+    });
+    let personal = match start {
+        ["do" | "can" | "could", "you"] =>
+            matches!(predicate.next(), Some("trust" | "believe")) && predicate.next() == Some("me"),
+        ["are", "we"] => predicate.next() == Some("okay"),
         _ => false,
-    }
+    };
+    personal && matches!(predicate.collect::<Vec<_>>().as_slice(),
+        [] | ["with" | "after", "that" | "this" | "it"])
 }
 
 pub(super) fn impression(

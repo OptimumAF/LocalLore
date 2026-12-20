@@ -187,7 +187,7 @@ impl Engine {
             || !question.line.ends_with('?')
             || !audience.is_subset(&question.audience)
             || self.state().actors.get(speaker)?.location != question.location
-            || reply.contains(['?', '"', '“', '”', ';', '\n'])
+            || reply.contains(['?', '"', '“', '”', ';'])
         {
             return None;
         }
@@ -225,41 +225,43 @@ impl Engine {
             .or_else(|| old.strip_prefix("I'll "))?;
         let before: Vec<_> = words(old).collect();
         let after: Vec<_> = words(new).collect();
-        let answer: Vec<_> = words(reply).collect();
+        // A restatement of both steps can cross a line break. Treat
+        // the first as a selection only when the second points back to
+        // the original task, without granting any additional action.
+        let full: Vec<_> = words(reply).collect();
+        let mut clauses = full.split(|w| w == "then");
+        let answer = clauses.next()?;
+        let later = clauses.next();
+        let conflict = |w: &str| matches!(w,
+            "not" | "never" | "if" | "unless" | "maybe" | "but" | "or" | "don" | "won"
+                | "t" | "and" | "neither" | "both"
+        );
         if before.first()? != after.first()?
             || answer.is_empty()
             || answer.len() > 9
-            || reply.trim_end_matches(['.', '!', ' ']).contains(['.', '!'])
-            || answer.iter().any(|w| {
-                matches!(
-                    w.as_str(),
-                    "not"
-                        | "never"
-                        | "if"
-                        | "unless"
-                        | "maybe"
-                        | "but"
-                        | "or"
-                        | "don"
-                        | "won"
-                        | "t"
-                        | "and"
-                        | "neither"
-                        | "both"
-                )
-            })
+            || clauses.next().is_some()
+            || full.iter().any(|w| conflict(w))
+            || later.is_none() && reply.trim_end_matches(['.', '!', ' ']).contains(['.', '!'])
         {
             return None;
         }
-        let mentioned = |a: &[String], b: &[String]| {
+        let mentions = |part: &[String], a: &[String], b: &[String]| {
             a.iter().any(|w| {
                 w.len() > 3
                     && !b.contains(w)
-                    && answer.contains(w)
+                    && part.contains(w)
                     && words(&question.line).any(|t| &t == w)
             })
         };
-        let changed = match (mentioned(&after, &before), mentioned(&before, &after)) {
+        if let Some(later) = later {
+            if later.len() > 10 || !mentions(answer, &after, &before)
+                || !mentions(later, &before, &after) || mentions(later, &after, &before)
+                || !later.iter().any(|w| w == &before[0] || w == "same" || w == "next")
+            {
+                return None;
+            }
+        }
+        let changed = match (mentions(answer, &after, &before), mentions(answer, &before, &after)) {
             // Naming someone in a new thought is not permission to
             // change the order. Only attach a short selection here.
             (true, false)

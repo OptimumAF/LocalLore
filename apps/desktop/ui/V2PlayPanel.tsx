@@ -4,6 +4,7 @@ import { sameScope } from "./model";
 import type { Action, FakeMode } from "./model";
 import type { V2BoundPage, V2PlayController } from "./v2-play-controller";
 import type { RowV2, SourceV2, ViewV2 } from "./v2-view-model";
+import { V2EventEvidence } from "./V2EventEvidence";
 import { listenerAttribution, ReceiptLoans, RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
 
 const views: ViewV2[] = [
@@ -338,7 +339,7 @@ function NativeRow({
                         Participants: {row.event.participants.join(", ")} ·
                         witnesses: {row.event.witnesses.join(", ")}
                     </p>
-                    <pre>{JSON.stringify(row.event.consequence, null, 2)}</pre>
+                    <V2EventEvidence effect={row.event.consequence} />
                 </>
             ) : row.kind === "knowledge" ? (
                 <>

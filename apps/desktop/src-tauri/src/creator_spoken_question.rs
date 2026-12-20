@@ -880,7 +880,7 @@ pub(super) fn practical_advice(
         if let Some(details) = super::wayfinding::opening_pair(scene, draft)
             .filter(|_| companion_part.is_empty())
         {
-            return format!("Here is what we see: {details}\nMy questions: {draft} Give me an idea for a check using one thing we can see. Speak to me as you. One short sentence, under 15 words.");
+            return format!("Your visitor asks {draft}. You see this: {details} What would you suggest, and why? Answer them in a single spoken sentence using the facts in front of you.");
         }
         if let Some(details) = context.filter(|_| companion_part.is_empty()) {
             if placement_question.split(|c: char| !c.is_alphabetic())

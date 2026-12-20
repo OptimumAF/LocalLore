@@ -1623,7 +1623,7 @@ pub(super) fn propose(
         let request = if pass == 0 {
             prompt.clone()
         } else if let Some(facts) = &opening_pair {
-            format!("Visible: {facts}\nMy questions: {draft} Answer with one idea for what we can check together. Talk to me in one simple sentence under 15 words.")
+            format!("Here is the scene: {facts} I ask: {draft} Mention what you see. No guesses. What should we tell them? One short sentence in your own voice.")
         } else if let Some(ref facts) = situation {
             format!("You and I are at {}. {facts}\nI ask: {draft} {correction} Give me a specific answer in first person, what we could try with what we have. One short sentence.",scene.here)
         } else if let Some(asked) = answer {

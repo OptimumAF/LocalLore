@@ -971,7 +971,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 };
                 let poses = if *mine {
                     [
-                        format!("Someone just asked what you felt. They {past} your {body} {count}. Tell them in first person exactly what contact you felt. State the number and where. One sentence."),
+                        format!("Someone just asked what you felt. They {past} your {body} {count}. Tell them what you felt. One short sentence. Use I felt and mention your {body} and how many {verb}s."),
                         format!("A visitor {past} your {body} {count}. Respond directly to that visitor: {}. Use my {body} and {count}. One short sentence, no interpretation.", json!(draft)),
                     ]
                 } else {

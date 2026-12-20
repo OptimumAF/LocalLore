@@ -756,6 +756,24 @@ impl Engine {
         })
     }
 
+    /// Literal, bounded contact with the addressee. No condition, barrier,
+    /// third party or additional action is implied by this reading.
+    pub fn direct_touch(clause: &str) -> Option<(String, String, String)> {
+        let literal = clause.trim().to_lowercase();
+        let terms = literal.split_whitespace().collect::<Vec<_>>();
+        let ["i", verb @ ("tap" | "pat" | "touch" | "squeeze"), "your", rest @ ..] = terms.as_slice() else { return None; };
+        let (body, count) = match rest {
+            [body, count] | ["free" | "left" | "right" | "open", body, count] => (*body, *count),
+            _ => return None,
+        };
+        if !matches!(count, "once" | "twice")
+            || !matches!(body, "palm" | "arm" | "hand" | "wrist" | "shoulder" | "elbow")
+        {
+            return None;
+        }
+        Some((verb.into(), body.into(), count.into()))
+    }
+
     /// Only the addressed listener is the target of "your" in a
     /// first-person action. Observers can remember seeing that attempt,
     /// not how it felt. An unrelated opinion is not evidence either way.
@@ -785,16 +803,8 @@ impl Engine {
                 continue;
             }
             let Some((start, _)) = record.original.split_once(['.', '!', ';', '\n']) else { continue; };
-            let action = start.trim().to_lowercase();
-            let terms = action.split_whitespace().collect::<Vec<_>>();
-            let ["i", verb @ ("tap" | "pat" | "touch" | "squeeze"), "your", rest @ ..] = terms.as_slice() else { continue; };
-            let (body, count) = match rest {
-                [body, count] | ["free" | "left" | "right" | "open", body, count] => (body, count),
-                _ => continue,
-            };
-            if *body != part[1] || !matches!(*count, "once" | "twice") {
-                continue;
-            }
+            let Some((verb, body, count)) = Self::direct_touch(start) else { continue; };
+            if body != part[1] { continue; }
             let Some(event) = receipt.events().iter().find(|e| matches!(e.outcome(),
                 Effect::CreatorDialogue(fx) if fx.gameplay.iter().any(|g| g.title == "Shared observation")))
             else { continue; };
@@ -1308,6 +1318,9 @@ pub(in crate::engine) fn accept(
             || args.as_object().is_none_or(|map| map.len() != 4)
             || !audience.contains(speaker) || line.len() > 200 || line.contains(['?', '\n'])
             || !tokens.iter().any(|w| w == body)
+            || tokens.windows(2).any(|p| p[0] == "i" && p[1].starts_with(verb))
+            || tokens.windows(2).any(|p| p[0] == "your" && p[1] == body)
+            || tokens.iter().any(|w| w.chars().any(|c| c.is_numeric()))
             || !tokens.iter().any(|w| count_pair.contains(&w.as_str()))
             || tokens.iter().any(|w| !count_pair.contains(&w.as_str()) && matches!(w.as_str(), "one" | "once" | "two" | "twice"))
             || tokens.iter().any(|w| matches!(w.as_str(), "three" | "thrice" | "agreed" | "promised"))

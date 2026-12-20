@@ -2233,11 +2233,20 @@ pub(super) fn pending_answer(
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
     if scene.check_paused_part {
-        let prompt = format!("You are {}. You had agreed to {} but I asked you to wait. Now I say {}. You have not started. Ask me one short question about whether to do your part now. Name your task. Speak as I.", scene.speaker, json!(task), json!(draft));
-        let line = utter(prompt, &mut generate)
-            .filter(|s| s.ends_with('?') && !s.contains(['.', '!']) && shares_subject(s, task)
-                && !scene.assigns_self_as_other(s))?;
-        return agreement_reply(draft, profile, &line, preview);
+        let prompt = format!("You are {}. {} You agreed to {}. I asked you to wait. Now I say {}. Ask me whether you should start your part now. One short question, first person, include your task.", scene.speaker, scene.disposition, json!(task), json!(draft));
+        let repair = format!("Change this statement into a question by replacing will with should. Statement: I will {task} now. Reply with the question only.");
+        for prompt in [prompt, repair] {
+            let Some(line) = utter(prompt, &mut generate) else { continue };
+            if line.ends_with('?') && !line[..line.len()-1].contains(['.', '!', '?', '\n'])
+                && line.split_whitespace().any(|w| w.eq_ignore_ascii_case("I"))
+                && shares_subject(&line, task) && !scene.assigns_self_as_other(&line)
+            {
+                if let Some(answer) = agreement_reply(draft, profile, &line, &preview) {
+                    return Some(answer);
+                }
+            }
+        }
+        return None;
     }
     if Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of

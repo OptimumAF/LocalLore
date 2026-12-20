@@ -880,7 +880,7 @@ pub(super) fn practical_advice(
         if let Some(details) = super::wayfinding::opening_pair(scene, draft)
             .filter(|_| companion_part.is_empty())
         {
-            return format!("You see this: {details}\nA friend asks you: {draft} Suggest one thing to look at. Explain why in a single sentence. Talk directly to your friend.");
+            return format!("Here is what we see: {details}\nMy questions: {draft} Give me an idea for a check using one thing we can see. Speak to me as you. One short sentence, under 15 words.");
         }
         if let Some(details) = context.filter(|_| companion_part.is_empty()) {
             if placement_question.split(|c: char| !c.is_alphabetic())
@@ -1084,6 +1084,7 @@ pub(super) fn practical_advice(
                 || limit.is_none_or(|source| alternative_uses_local_detail(line, source));
             addresses_trial
                 && !line.to_lowercase().contains("address the visitor")
+                && !line.trim_end_matches(['.', '!', '?']).trim_end().ends_with([',', ':', ';'])
                 && responds_to_limit
                 && names_source
                 && uses_local_detail

@@ -40,6 +40,7 @@ export function ReaderInventory({ history, onOpen }: Props) {
                                 <CreatorSource
                                     history={history}
                                     source={item.source}
+                                    context={`${item.name} · Held by ${item.holder}`}
                                     onOpen={onOpen}
                                 />
                             </li>
@@ -65,6 +66,7 @@ export function ReaderInventory({ history, onOpen }: Props) {
                                 <CreatorSource
                                     history={history}
                                     source={item.source}
+                                    context={`${item.name} · Condition: ${item.condition}`}
                                     onOpen={onOpen}
                                 />
                             </li>
@@ -85,6 +87,7 @@ export function ReaderInventory({ history, onOpen }: Props) {
                                 <CreatorSource
                                     history={history}
                                     source={stat.source}
+                                    context={`Tracked stat: ${stat.name}`}
                                     onOpen={onOpen}
                                 />
                             </li>
@@ -289,6 +292,7 @@ export function ReaderRelationships({
                                         <CreatorSource
                                             history={history}
                                             source={item.source}
+                                            context={`Current custody · ${item.name} · ${actor.name}`}
                                             onOpen={onOpen}
                                         />
                                     </li>
@@ -303,6 +307,7 @@ export function ReaderRelationships({
                                         <CreatorSource
                                             history={history}
                                             source={skill.source}
+                                            context={`Practiced with ${actor.name} · ${skill.name}`}
                                             onOpen={onOpen}
                                         />
                                     </li>

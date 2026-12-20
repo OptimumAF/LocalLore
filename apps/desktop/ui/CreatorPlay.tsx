@@ -876,6 +876,7 @@ function WorldDetails({
                                     history={history}
                                     source={source?.sequence}
                                     originalScope={source?.original_scope}
+                                    context={`Observed world information. ${text}`}
                                     onOpen={onOpenExchange}
                                 />
                             </li>
@@ -902,6 +903,7 @@ function WorldDetails({
                                     <CreatorSource
                                         history={history}
                                         source={source}
+                                        context={`Story stat: ${name}`}
                                         onOpen={onOpenExchange}
                                     />
                                 </dd>
@@ -924,6 +926,7 @@ function WorldDetails({
                                 <CreatorSource
                                     history={history}
                                     source={source}
+                                    context={`Discovered note: ${title}`}
                                     onOpen={onOpenExchange}
                                 />
                             </li>
@@ -949,10 +952,11 @@ function Abilities({
                 Techniques you learn from characters appear here.
             </p>
         );
-    const link = (source: number) => (
+    const link = (source: number, context: string) => (
         <CreatorSource
             history={history}
             source={source}
+            context={context}
             onOpen={onOpenExchange}
         />
     );
@@ -960,7 +964,7 @@ function Abilities({
         <section className="sheet-section" key={source}>
             <h3>{name}</h3>
             <p>
-                Learned from {teacher}. {link(source)}
+                Learned from {teacher}. {link(source, `${name} · Learned from ${teacher}`)}
             </p>
             {purpose && <p>{purpose}</p>}
             {!!activities.length && (
@@ -979,7 +983,7 @@ function Abilities({
                                     <br />
                                     {purpose}
                                 </span>
-                                {link(event)}
+                                {link(event, `${name} · ${kind} · ${actor} · ${purpose}`)}
                             </li>
                         ),
                     )}

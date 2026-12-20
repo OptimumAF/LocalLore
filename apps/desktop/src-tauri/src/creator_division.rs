@@ -58,13 +58,17 @@ pub(super) fn keeping(
                 format!("Speak directly to me. I gave you the {item}. Who gave you the {item}? Answer with just one short sentence starting with You, include the object.")
             }
         } else if mode == "view" {
+            // The host supplies only the location evidence the listeners
+            // share. Keep the actual scene together rather than quoting a
+            // single noun out of context.
+            let evidence = scene.opening_evidence.as_deref()
+                .and_then(|text| text.split_once(". ").map(|(_, body)| body))
+                .unwrap_or(&scene.here);
+            let scene_text: String = evidence.chars().take(430).collect();
             if retry == 0 {
-                // Only use the opening that the current listeners can share.
-                let evidence = scene.opening_evidence.as_deref().unwrap_or(&scene.here);
-                let scene_text: String = evidence.chars().take(430).collect();
                 format!("You are {}. {}\n{scene_text}\nVisitor: {draft}\nTell me why the {item} matters to you here in one brief sentence. Speak as yourself. Include the word {item}.", scene.speaker, scene.disposition)
             } else {
-                format!("You have been trusted to look after a {item}. Someone asks: {} How does this responsibility feel to you personally? Give a first person opinion about the {item} in one short sentence. Avoid guessing facts or claiming to have used it.",json!(draft))
+                format!("You are {}. {}\n{scene_text}\nYou have the {item} in your hands. Why do you care about this {item} in particular? Talk about one concrete detail from this scene. A single short personal reply, in character.",scene.speaker,scene.disposition)
             }
         } else if plan.refused {
             format!("A visitor asks what you did with the {item}. You could not move it. Your reason: {}. Explain why it is still in your hands. One short sentence.",json!(plan.recall))

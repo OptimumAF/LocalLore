@@ -59,7 +59,8 @@ impl Keeping {
                 || any(
                     &said,
                     &[
-                        "will", "shall", "ll", "returned", "opened", "sold", "bought",
+                        "will", "shall", "ll", "promise", "promises", "returned", "opened", "sold",
+                        "bought",
                     ],
                 )
             {
@@ -79,7 +80,7 @@ impl Keeping {
                         )
                 }
                 "view" => {
-                    any(&said, &["i", "my", "me"])
+                    any(&said, &["i", "my", "me", "our"])
                         && !any(&said, &["gave", "delivered", "read", "told"])
                 }
                 _ => false,

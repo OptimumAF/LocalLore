@@ -183,12 +183,6 @@ export function ReaderRelationships({
                 const custody = namesakes.length === 1 && actor.name !== history?.playerName
                     ? (history?.creator?.custody ?? []).filter((item) => item.holder === actor.name)
                     : [];
-                const involved = (history?.exchanges ?? [])
-                    .filter(
-                        (turn) =>
-                            turn.actor.id === actor.id ||
-                            turn.listenerIds?.includes(actor.id),
-                    );
                 const last = recentContact(history, actor);
                 // A player's promise can be broken out of the other party's
                 // earshot. This sheet explains the player's record. The
@@ -197,7 +191,17 @@ export function ReaderRelationships({
                     .flatMap((turn) =>
                         (turn.creator?.gameplay ?? [])
                             .filter((effect) => effect.trust?.observer === actor.id)
-                            .map((item) => ({ item, turn, present: involved.includes(turn) })),
+                            .map((item) => ({
+                                item,
+                                turn,
+                                present: item.testimony
+                                    ? item.testimony.observer === actor.id || item.testimony.listeners.includes(actor.id)
+                                    : item.event_witness_ids
+                                        ? item.event_witness_ids.includes(actor.id)
+                                        : turn.creator?.input_kind === "action"
+                                            ? undefined
+                                            : turn.actor.id === actor.id || !!turn.listenerIds?.includes(actor.id),
+                            })),
                     )
                     .reverse();
                 const practice = (history?.creator?.practice ?? []).filter(
@@ -245,10 +249,12 @@ export function ReaderRelationships({
                                             {item.trust?.kind === "confidence_given" && item.trust.subject
                                                 ? "You agreed to keep " + item.trust.subject + " private."
                                                 : item.detail}
-                                            {!present && (
+                                            {present !== true && (
                                                 <small className="sheet-dim">
                                                     <br />
-                                                    {actor.name} was outside this conversation.
+                                                    {present === false
+                                                        ? actor.name + " was not among the recorded participants for this change."
+                                                        : "The record does not establish whether " + actor.name + " witnessed this change."}
                                                 </small>
                                             )}
                                         </span>

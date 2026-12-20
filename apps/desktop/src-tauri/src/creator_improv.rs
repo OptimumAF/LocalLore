@@ -769,14 +769,24 @@ pub(in super::super) fn response_to_plan(
         schema:Some(json!({"type":"object","properties":{"intent":{"enum":["response","other"]}},"additionalProperties":false,"required":["intent"]})),
     }).ok()?;
     if serde_json::from_str::<Value>(&decision).ok()?["intent"]!="response" {return None}
-    let details=named_parties::tokens(setup);
+    // When the player defines a relationship, focus the repair on the
+    // consequence. An earlier signal is not necessarily the desired action.
+    let meaning = setup.split_whitespace().position(|w| matches!(w.to_ascii_lowercase().as_str(), "means" | "mean"))
+        .map(|at| setup.split_whitespace().skip(at+1).collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty());
+    let subject=meaning.as_deref().unwrap_or(setup);
+    let details=named_parties::tokens(subject);
     for prompt in [
         format!("As {}, {} A friend explains: {}. They ask: {}? Give one concrete action you might take in that situation. Refer to the person or object they named. One short sentence in your own voice.",scene.speaker,scene.own_persona,setup,question),
-        format!("Your friend explains: {setup}. They ask: {question}? Offer one way to respond, with a gesture or a line of dialogue. Mention the person or object involved. One sentence in the first person, conditional."),
-        format!("We are rehearsing. My explanation is: {}. I ask you: {}. Suggest your own response to the situation in my explanation. One short practical action, in your own voice. Use a specific detail from my explanation. Start with I would. JSON reply.",json!(setup),json!(format!("{question}?"))),
+        format!("A friend gives you a signal. What it means: {subject}. How would you respond? Say one practical thing you could do. Mention whom you're helping. Start with I would."),
+        format!("If {subject}, how can you help? Suggest one thing you would do or say. Use their words. Start with I could. One sentence only."),
+        format!("My idea: {setup}. {question}? Reply to me with one physical action you could take in response to my signal. Use one of my nouns. No new items. Start with I could."),
     ]{
         let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:80,schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false}))}).ok()?;
-        let Some(line)=spoken_line(&raw,draft,scene) else {continue};
+        let payload: Value=serde_json::from_str(&raw).ok()?;
+        let reply=payload["reply"].as_str()?.replace("**","");
+        let first=reply.split_inclusive(['.', '!', '?']).next()?.trim();
+        let Some(line)=spoken_line(&json!({"reply":first}).to_string(),draft,scene) else {continue};
         let words=named_parties::tokens(&line);
         if !words.windows(2).any(|w| w[0]=="i" && matches!(w[1].as_str(),"would"|"could"|"might"|"d")) ||
             !details.iter().any(|d|d.len()>3 && !matches!(d.as_str(),"that"|"this"|"would"|"could"|"mean"|"means"|"need"|"needs"|"want"|"have"|"with"|"some") && words.contains(d)) ||

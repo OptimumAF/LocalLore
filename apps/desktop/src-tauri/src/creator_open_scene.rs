@@ -330,11 +330,11 @@ fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String
             "responds with",
             "speaks directly",
             "specific shape",
-            "the visitor",
             "as an ai",
         ]
         .iter()
         .any(|marker| lower.contains(marker))
+        || (lower.contains("the visitor") && !draft.to_lowercase().contains("the visitor"))
         || lower.starts_with(&format!("{name} "))
         || lower.starts_with(&format!("{name}:"))
     {

@@ -1010,8 +1010,12 @@ pub(super) fn preference_reason(
     let prior = named_parties::tokens(reply);
     let words = named_parties::tokens(question);
     let topic = |w: &String| w.len() >= 4 && w != "prefer" && prior.contains(w);
-    let points_back = words.iter().any(|w| topic(w) || matches!(w.as_str(), "this" | "that" | "it"));
-    if !points_back && !question.eq_ignore_ascii_case("why") {
+    // A demonstrative can also introduce a completely new subject.
+    let related = |w: &String| topic(w)
+        || matches!(w.as_str(), "job" | "role" | "part" | "task" | "one" | "choice");
+    if !words.iter().any(related) && !question.eq_ignore_ascii_case("why")
+        && !words.last().is_some_and(|w| matches!(w.as_str(), "this" | "that" | "it"))
+    {
         return None;
     }
     if words.len() > 1 {
@@ -1021,7 +1025,9 @@ pub(super) fn preference_reason(
         )?;
         if intent != "reason" { return None; }
     }
-    let context = format!("You are {} at {}. {} You just told a visitor {}. They ask {}.", scene.speaker, scene.here, scene.own_persona, json!(reply), json!(draft));
+    let shared = format!("{offer} {reply} {draft}");
+    let aim = scene.speaker_aim.as_deref().unwrap_or_default();
+    let context = format!("You are {} at {}. {} {aim} A visitor offered you a choice of work. You answered {}. They ask {}.", scene.speaker, scene.here, scene.own_persona, json!(reply), json!(draft));
     for prompt in [
         format!("{context} Explain one practical reason that task suits you. Name the task in your answer. Give only a short spoken sentence in the first person. No promises or claims of action."),
         format!("{context} How would your preferred task help with what you care about? Mention {}. Answer in character, beginning with Because.", prior.iter().rev().find(|w| topic(w))?),
@@ -1035,7 +1041,7 @@ pub(super) fn preference_reason(
             && !line.contains('?')
             && !spoken_question::echoes_player(draft, &line)
             && !scene.assigns_self_as_other(&line)
-            && scene.unsupported_object(draft, &line).is_none()
+            && scene.unsupported_object(&shared, &line).is_none()
             && locallore::engine::Engine::nonbinding_answer(&line, draft)
         {
             return Some((line, *source));

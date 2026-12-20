@@ -94,7 +94,11 @@ fn withheld_action(lower: &str) -> Option<&str> {
 // separate clause can still name a replacement goal or a withdrawal.
 pub(super) fn negative_proposal(draft: &str) -> bool {
     let text = draft.trim().trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
-    !text.contains(['.', '?', ';', '!', '\n', ',']) && withheld_action(&text).is_some()
+    let negative_activity = text.strip_prefix("i'm not ").or_else(|| text.strip_prefix("i am not "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .is_some_and(|verb| verb.len() > 3 && verb.ends_with("ing"));
+    !text.contains(['.', '?', ';', '!', '\n', ','])
+        && (withheld_action(&text).is_some() || negative_activity)
 }
 
 // Check only the declined tactic with the physical parser. The affirmative
@@ -608,6 +612,19 @@ pub(super) fn volunteer_task(draft: &str) -> Option<&str> {
         return None;
     }
     Some(task)
+}
+
+/// A single first-person clause can contain several movements. Keep the
+/// player as their subject, even if the reader is already working with
+/// someone. Requests, quoted lines and changes of subject retain the full
+/// interpretation path.
+pub(super) fn first_person_activity(draft: &str) -> bool {
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    let Some((actor, rest)) = line.split_once(char::is_whitespace) else { return false };
+    matches!(actor.to_ascii_lowercase().as_str(), "i" | "i'm" | "i’m")
+        && !rest.contains(['?', '.', '!', ';', ',', '\n', '"', '“', '”'])
+        && !tokens(rest).iter().any(|w| matches!(w.as_str(),
+            "you" | "your" | "we" | "us" | "together" | "they"))
 }
 
 pub(super) fn grounded_route(

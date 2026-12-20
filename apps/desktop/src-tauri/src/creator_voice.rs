@@ -2551,7 +2551,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if direct.is_none() && speech_only && !invites_companion && !draft.contains('?')
-                && wayfinding::declined_movement(&draft)
+                && (wayfinding::declined_movement(&draft) || wayfinding::negative_proposal(&draft))
             {
                 if let Some(objective) = wayfinding::stated_goal(&draft) {
                     if let Some(answer) = wayfinding::read(&scene,
@@ -2595,6 +2595,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     let route = serde_json::from_str::<wayfinding::Route>(&raw).ok();
                     let reading = route.and_then(|route| {
                         let intent=wayfinding::grounded_route(&scene,&draft,&meaning,route.intent);
+                        // A general request classifier sometimes assumes that
+                        // every turn asks something of the listener. Let the
+                        // physical reading of a solo act take precedence.
+                        if intent == locallore::host::creator_voice::WayfindingIntent::Recruit
+                            && !invites_companion && wayfinding::first_person_activity(&draft)
+                            && (open_candidate.as_ref().is_some_and(|r| r.is_demonstration())
+                                || open_scene::present_action(&draft, &mut |r| attempt.generate(r)).is_some())
+                        {
+                            return None;
+                        }
                         if intent==locallore::host::creator_voice::WayfindingIntent::Talk && draft.contains('?') {
                             return Some(fallback(Fallback::Grounded));
                         }

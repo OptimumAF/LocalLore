@@ -2721,13 +2721,15 @@ pub(super) fn consider_aside(
             .map(|r| format!("Our plan: your part is to {}. My part is to {}.", r.helper_task, r.player_task));
         let prompts = [
             format!("You are {}. {} {} I ask you in confidence: {} Give me your advice and one reason. One short sentence. No promises.", scene.speaker, scene.own_persona, shared.unwrap_or_default(), question),
-            format!("In private I ask: {} Offer one specific suggestion about my question, in under fifteen words. Speak to me directly.", question),
+            format!("My private question is: {question} Give me your opinion and one reason. Include the choice I asked about. Speak directly to me."),
         ];
         return prompts.into_iter().find_map(|prompt| {
-            let line = utter(prompt, &mut generate)?;
+            let raw = utter(prompt, &mut generate)?;
+            let line = spoken_question::spoken_reply(
+                &json!({"text": raw}).to_string(), question, &scene.speaker,
+            )?;
             let lower = line.to_lowercase().replace('’', "'");
-            if !line.ends_with(['.', '?', '!']) || !shares_subject(&line, question)
-                || spoken_question::echoes_player(question, &line)
+            if !shares_subject(&line, question)
                 || scene.assigns_self_as_other(&line)
                 || scene.unsupported_object(draft, &line).is_some()
                 || lower.contains("i'll ") || lower.contains("i will ") || lower.contains("promise")

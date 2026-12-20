@@ -4843,7 +4843,32 @@ fn interpret_plan(
             _ => "Negotiate the division of work",
         };
         let text = format!("Open scene: {wire}");
-        if preview(&text, label).as_deref() == Some(title) {
+        let accepted = preview(&text, label).as_deref() == Some(title);
+        let repair = || {
+            // Keep the model's own invitation, but quote the agreed role
+            // instead of its paraphrase. This also drops invented context
+            // that was never authorized for a third listener.
+            if next != "carry" || plain || !line.ends_with('?') {
+                return None;
+            }
+            let role = Engine::delegated_role(own_task?, record?.recipient.as_deref()?)?;
+            let action = role.split_whitespace().next()?;
+            let at = line.split_whitespace().position(|w| w.eq_ignore_ascii_case(action))?;
+            let lead = line.split_whitespace().take(at).collect::<Vec<_>>();
+            if !(2..=5).contains(&at)
+                || !lead[1].eq_ignore_ascii_case("you")
+                || !lead.iter().all(|s| s.chars().all(char::is_alphabetic))
+                || lead.iter().any(|s| s.eq_ignore_ascii_case("not"))
+            {
+                return None;
+            }
+            let mut offer = wire.clone();
+            offer["line"] = json!(format!("{} {role}?", lead.join(" ")));
+            Some(format!("Open scene: {offer}"))
+        };
+        if let Some(text) = accepted.then_some(text).or_else(|| {
+            repair().filter(|fixed| preview(fixed, label).as_deref() == Some(title))
+        }) {
             return Some(CreatorInterpretation::LocalModel {
                 candidate: CreatorActionCandidate {
                     label: label.into(),

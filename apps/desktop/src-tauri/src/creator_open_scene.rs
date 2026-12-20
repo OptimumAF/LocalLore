@@ -1107,10 +1107,6 @@ pub(super) fn discuss_reported_plan(
     Some((format!("Open scene: {wire}"), "Discuss what to tell them"))
 }
 
-// Asking to talk, even with a following preference, does not perform an
-// observation. Leave actions and less explicit wording to ordinary planning.
-/// Keep an exploratory question in speech. No prop, goal, permission
-/// or undertaking may be attached to the model's answer here.
 /// A proposal about someone else's choice is not that person's reply.
 /// Answer the live request without granting a duty or speaking for them.
 pub(super) fn consider_request(
@@ -1120,23 +1116,32 @@ pub(super) fn consider_request(
 ) -> Option<String> {
     let (context, request) = super::division::separate_request(draft)?;
     let words = named_parties::tokens(request);
-    if !words.iter().any(|w| matches!(w.as_str(), "if" | "whether")) {
+    if !words.iter().any(|w| matches!(w.as_str(), "if" | "whether"))
+        || named_parties::tokens(context).iter().any(|w| matches!(w.as_str(), "unless" | "if" | "suppose" | "imagine"))
+    {
         return None;
     }
     let prompt = format!("You are {}. {}. A visitor explains the change: {}. They want your decision: would you {}? Answer this last question with your own preference and one reason. Name the subject of their request. Leave other people's answers open. One short sentence in first person.",scene.speaker,scene.own_persona,json!(context),request);
     let retry = format!("You are {}. Visitor: {}. What would you prefer about the proposal to {}? Start with your view, explain why. Nobody has acted yet. Speak directly to the visitor.",scene.speaker,json!(draft),request);
-    for prompt in [prompt,retry] {
-        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else {continue;};
+    let focused = format!("You are {}. Would you {request}? Give your opinion in the first person. Explain your reason in fewer than twenty words. No promises.", scene.speaker);
+    for prompt in [prompt, focused, retry] {
+        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else { continue; };
+        let spoken = named_parties::tokens(&line);
         if !scene.assigns_self_as_other(&line) && !commitment(&line, "accept")
             && scene.unsupported_object(draft, &line).is_none()
             && !spoken_question::echoes_player(draft,&line)
-            && words.iter().any(|w| w.len() >= 4 && line.to_lowercase().contains(w)) {
+            && words.iter().any(|w| w.len() >= 4 && spoken.contains(w))
+        {
             return Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})));
         }
     }
     None
 }
 
+// Asking to talk, even with a following preference, does not perform an
+// observation. Leave actions and less explicit wording to ordinary planning.
+/// Keep an exploratory question in speech. No prop, goal, permission
+/// or undertaking may be attached to the model's answer here.
 pub(super) fn discuss_terms(
     scene: &WayfindingScene,
     draft: &str,

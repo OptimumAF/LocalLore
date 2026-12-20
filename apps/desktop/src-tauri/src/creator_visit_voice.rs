@@ -8,116 +8,66 @@ pub(super) fn speak(
     brief: &Value,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Result<String, Fallback> {
-    // Generate only the words. The choice belongs to the committed invitation,
-    // and neither a new job nor the journey itself can start in this reply.
-    let boundary = if comes_along {
-        "You choose to go with them for ONE visit. Say that limit explicitly."
-    } else {
-        "You choose to stay here this time. Say that explicitly."
-    };
+    // The receipt tells the reader how many visits. The speaker can
+    // acknowledge that decision without reciting its exact wording.
     let speaker = brief["speaker"].as_str().unwrap_or_default();
     let invitation = &brief["invitation"];
-    let schema = json!({"type":"object","additionalProperties":false,"required":["decision","question"],
-        "properties":{"decision":{"type":"string","maxLength":134},
-            "question":{"type":"string","maxLength":125}}});
-    for context in [brief.clone(), json!({"speaker":speaker, "invitation":invitation})] {
+    let choice = if comes_along {
+        "Agree to accompany the visitor. This is for one visit only."
+    } else {
+        "Decline the invitation and tell the visitor you'll stay here."
+    };
+    let prompts = [
+        format!("You're {speaker}. {}. Your friend asks: {invitation}. {choice} Give your short answer in one first-person sentence. No travel yet and no other action.", brief["persona"]),
+        format!("Answer as {speaker}. Your friend asks {invitation}. {choice} Speak in one short sentence. Use I, not we. No other action."),
+    ];
+    for prompt in prompts {
         let raw = generate(Generation {
             role: Role::Narrator,
-            max_tokens: 105,
-            prompt: format!(
-                "You are {speaker}. {context}\nReply to the invitation {invitation}. {boundary} In decision give just your spoken answer in one short first-person sentence. Mention who or what the invitation concerns. Speak naturally. No one has moved yet. No other promise or action. In question optionally ask about the visit, otherwise leave it empty."
-            ),
-            schema: Some(schema.clone()),
+            max_tokens: 65,
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "required":["decision"],"properties":{"decision":{"type":"string","maxLength":125}}})),
         })?;
         let line: Value = serde_json::from_str(&raw).map_err(|_| Fallback::WordingRejected)?;
         let Some(decision) = line["decision"].as_str().map(str::trim) else { continue };
         if !bounded_decision(decision, comes_along) {
             continue;
         }
-        // Judge the proposed wording blind to the requested choice. Being
-        // asked, agreeing to go, and already having gone are distinct.
+        // Judge the proposed words without revealing what decision was
+        // wanted. Never apply a new action, movement or permission here.
         let check = generate(Generation {
             role: Role::Director,
             max_tokens: 20,
             prompt: format!(
-                "What does the speaker decide in {}? Choose accompany for agreeing to go once, stay for remaining here, or other for uncertainty, conditions, additional commitments or action already taken.",
+                "An invitation to accompany a friend. Reply: {}. Does this accept (join), decline (stay) or change the terms, make another promise or describe something already done (other)?",
                 json!(decision)
             ),
-            schema: Some(json!({"type":"object","properties":{"intent":{"enum":["accompany","stay","other"]}},
+            schema: Some(json!({"type":"object","properties":{"intent":{"enum":["join","stay","other"]}},
                 "required":["intent"],"additionalProperties":false})),
         })?;
         let answer: Value = serde_json::from_str(&check).map_err(|_| Fallback::WordingRejected)?;
-        if answer["intent"] != if comes_along { "accompany" } else { "stay" } {
-            continue;
+        if answer["intent"] == if comes_along { "join" } else { "stay" } {
+            return Ok(decision.to_owned());
         }
-        let question = line["question"].as_str().unwrap_or("").trim();
-        return if usable_question(question, brief) {
-            Ok(format!("{decision} {question}"))
-        } else {
-            Ok(decision.to_owned())
-        };
     }
     Err(Fallback::WordingRejected)
 }
 
 fn bounded_decision(text: &str, comes_along: bool) -> bool {
     let Some(body) = text.strip_suffix(['.', '!']) else { return false };
-    if body.chars().count() > 132 || body.contains(['.', '!', '?', ';', ':', '*', '"', '[', ']', '<', '>'])
-        || body.chars().any(char::is_control)
+    if body.chars().count() > 124 || body.contains(['.', '!', '?', ';', ':', '*', '"', '[', ']', '<', '>'])
+        || body.chars().any(|c| c.is_control() || c.is_numeric())
     {
         return false;
     }
     let lower = body.to_lowercase().replace('’', "'");
     let words = lower.split(|ch: char| !ch.is_alphabetic()).collect::<Vec<_>>();
     let has = |terms: &[&str]| words.iter().any(|w| terms.contains(w));
-    has(&["i", "me"]) && !has(&["if", "unless", "already", "did", "arrived"])
+    has(&["i", "me"]) && !has(&["if", "unless", "already", "arrived", "twice", "every", "always", "visits"])
         && if comes_along {
-            has(&["one", "once", "single"]) && !has(&["not", "stay", "never", "won", "t"])
+            !has(&["not", "stay", "never", "won", "t"])
         } else {
-            has(&["stay", "staying", "remain", "here"]) && !has(&["go", "join", "come"])
+            has(&["stay", "staying", "remain", "here"])
         }
-}
-
-fn usable_question(question: &str, brief: &Value) -> bool {
-    let Some(body) = question.strip_suffix('?') else {
-        return false;
-    };
-    if body.is_empty()
-        || body.chars().count() > 115
-        || !body
-            .chars()
-            .all(|c| c.is_alphabetic() || matches!(c, ' ' | ',' | '’' | '\'' | '-'))
-    {
-        return false;
-    }
-    let q = body.to_lowercase();
-    if ![
-        "what should i ",
-        "who should i ",
-        "which ",
-        "should i ",
-        "what would you like me to ",
-        "who would you like me to ",
-        "what do you want me to ",
-        "would you like me to ",
-    ]
-    .iter()
-    .any(|opening| q.starts_with(opening))
-    {
-        return false;
-    }
-    let context = [
-        brief["invitation"].as_str().unwrap_or(""),
-        brief["location"].as_str().unwrap_or(""),
-    ]
-    .join(" ")
-    .to_lowercase();
-    let known: Vec<_> = context
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect();
-    let common="what should i we who would you like want me to do first when there here listen speak ask say look bring back for about tell which us with by then them their the a an at on in and or";
-    q.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .all(|word| common.split_whitespace().any(|w| w == word) || known.contains(&word))
 }

@@ -269,9 +269,23 @@ export type CreatorSession = {
     scope: Scope;
     revision: number;
 };
+type CreatorHistoryParticipant = Pick<CreatorActor, "id" | "name"> & { home?: string };
+
+/** Keep namesake labels stable across travel and historical displays. */
+export function creatorParticipantLabels(participants: CreatorHistoryParticipant[]) {
+    return new Map(participants.map((person) => {
+        const namesakes = participants.filter(other => other.name === person.name);
+        if (namesakes.length === 1) return [person.id, person.name] as const;
+        const sameHome = namesakes.filter(other => other.home === person.home);
+        const home = person.home ? ` · ${person.home}` : "";
+        const suffix = sameHome.length > 1 ? ` (${sameHome.indexOf(person) + 1})` : "";
+        return [person.id, person.name + home + suffix] as const;
+    }));
+}
+
 export type CreatorHistory = {
     /** Original story location distinguishes namesakes even after they travel. */
-    participants?: (Pick<CreatorActor, "id" | "name"> & { home?: string })[];
+    participants?: CreatorHistoryParticipant[];
     exchanges: CreatorExchange[];
     citedExchanges?: CreatorExchange[];
     earlier: number;

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
     historyWords,
+    creatorParticipantLabels,
     creatorTurnVoiceKey,
     parseSavedCreatorTurnVoice,
     voicesDecision,
@@ -344,14 +345,7 @@ export function ReaderTimeline({
     const [addressed, setAddressed] = useState("");
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const participants = history?.participants ?? [];
-    const personLabels = new Map(participants.map((person) => {
-        const namesakes = participants.filter(other => other.name === person.name);
-        if (namesakes.length === 1) return [person.id, person.name] as const;
-        const sameHome = namesakes.filter(other => other.home === person.home);
-        const home = person.home ? ` · ${person.home}` : "";
-        const suffix = sameHome.length > 1 ? ` (${sameHome.indexOf(person) + 1})` : "";
-        return [person.id, person.name + home + suffix] as const;
-    }));
+    const personLabels = creatorParticipantLabels(participants);
     const actorLabel = (actor: CreatorActor) => personLabels.get(actor.id) ?? actor.name;
     const player = history?.playerId ?? "";
     const entries = (history?.exchanges ?? [])

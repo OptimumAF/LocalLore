@@ -416,16 +416,11 @@ fn terms(
     // whether this is a proposal, without asking it to retype both
     // sides, swap pronouns or shorten a timing condition.
     let v: Value = if let Some((helper, player)) = sequential {
-        if let Some((_, tail)) = draft.split_once('?').filter(|(_, tail)| !tail.trim().is_empty()) {
-            if Engine::short_work_roles(draft).is_some() {
-                // Resolve the addressee before asking whether a third party's
-                // option changes our instructions. Nothing here conscripts them.
-                let prompt = format!("You are {speaker}. Which person is this sentence about? Choose third for someone other than you and the visitor. Choose us if the visitor is changing your instructions, cancelling or commenting on either of you. Sentence: {}", json!(tail.trim()));
-                if ask_model(prompt, "about", &["third", "us"], 14, generate)? != "third" {
-                    return None;
-                }
-            }
-        }
+        // Read the direct question on its own. The subsequent decision
+        // still sees the complete message and can counter or decline.
+        let request = if Engine::short_work_roles(draft).is_some() {
+            draft.split_once('?')?.0.rsplit(['.', '!', ';', ',', '\n']).next()?.trim()
+        } else { draft };
         if action_first.is_some() {
             // Classify the request separately: the preceding action is
             // evidence about the player and can swamp a short question.
@@ -438,13 +433,13 @@ fn terms(
                 return None;
             }
         } else {
-            let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player));
+            let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(request), speaker, json!(helper), json!(player));
             if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
                 // Polite requests can be read as uncertain ability questions.
                 // Check the addressee's own part, without turning a direct
                 // request for help into an invitation to travel.
                 let (own, _) = Engine::short_work_roles(draft)?;
-                let purpose = format!("The visitor says {}. Are they asking you to do something ({}) or just asking for information? Choose help for a request, discuss for information or a hypothetical.", json!(draft), json!(own));
+                let purpose = format!("The visitor says {}. Are they asking you to do something ({}) or just asking for information? Choose help for a request, discuss for information or a hypothetical.", json!(request), json!(own));
                 if ask_model(purpose, "purpose", &["help", "discuss"], 14, generate)? != "help" {
                     return None;
                 }

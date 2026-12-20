@@ -286,10 +286,20 @@ impl Engine {
         // Only the direct question can supply jobs. Surrounding context
         // stays in the director's input, never in a third person's duty.
         let (question, tail) = original.trim().split_once('?')?;
-        if tail.contains(['?', '"', '“', '”'])
-            || words(tail).any(|w| matches!(w.as_str(), "not" | "unless" | "never" | "cancel" | "instead" | "forget" | "only"))
-        {
-            return None;
+        let tail = tail.trim().trim_end_matches(['.', '!']);
+        if !tail.is_empty() {
+            // A separate third-person possibility is context, not consent
+            // or a condition on either of the two participants.
+            let mut aside = words(tail);
+            let subject = aside.next()?;
+            if matches!(subject.as_str(), "i" | "you" | "we")
+                || !matches!(aside.next()?.as_str(), "can" | "may" | "might" | "could")
+                || aside.next().is_none()
+                || tail.contains(['?', '.', ';', '!', ',', '\n', '"', '“', '”'])
+                || words(tail).any(|w| matches!(w.as_str(), "i" | "you" | "we" | "not" | "unless" | "instead" | "only"))
+            {
+                return None;
+            }
         }
         let full = question.trim_end();
         // The visitor can set an alternative aside, then address a new

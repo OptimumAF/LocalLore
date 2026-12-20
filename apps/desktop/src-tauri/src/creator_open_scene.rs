@@ -1916,6 +1916,56 @@ pub(super) fn recommend(
 }
 
 // A first-person move followed by a question may be asking the
+// A visible move followed by an appeal to the listener has two different
+// owners. Keep the first clause as the player's contribution. A decision
+// belongs to the addressee only when their own words support it.
+fn answer_after_motion(
+    scene: &WayfindingScene,
+    draft: &str,
+    attempt: &str,
+    question: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question.trim();
+    let request = match question.split_once(',') {
+        Some((name, rest)) if scene.speaker.split_whitespace().next()?.eq_ignore_ascii_case(name.trim()) => rest.trim(),
+        _ => question,
+    };
+    let terms = named_parties::tokens(request);
+    if terms.len() < 4 || terms[1] != "you" || !matches!(terms[0].as_str(), "can" | "would" | "will" | "could")
+        || matches!(terms[2].as_str(), "see" | "hear" | "notice" | "feel" | "tell" | "sense" | "have" | "know" | "remember")
+    { return None; }
+    let task = &terms[2..];
+    for prompt in [
+        format!("You are {}. {} Your friend just did this: {}. Now they ask you: {}? Respond to the request. Say briefly what you personally will or won't do and why. Leave other decisions to them.",scene.speaker, scene.own_persona,json!(attempt),request),
+        format!("\"{request}?\" Reply to this request as yourself. Accept using I will, decline using I cannot, or propose an alternative. Repeat the task in your own words. One short sentence."),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 85,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let first = parsed["reply"].as_str()?.split_inclusive(['.', '?', '!']).next()?.trim();
+        let line = if let Some(start) = first.strip_suffix(',') { format!("{start}.") } else { first.to_owned() };
+        let Some(line) = spoken_line(&json!({"reply":line}).to_string(),draft,scene) else {continue;};
+        let reply = named_parties::tokens(&line);
+        if !reply.contains(&task[0]) || !task.iter().skip(1).any(|w| w.len() > 3 && reply.contains(w))
+            || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft,&line).is_some()
+            || super::spoken_question::echoes_player(request,&line)
+        {continue;}
+        let mut wire = json!({"act":Act::Delegate,"original":draft,"basis":request,"detail":attempt,"line":line});
+        if let Some((choice, quote)) = undertaking(Act::Delegate, &basis(scene), draft, &line, generate) {
+            wire["undertaking"] = json!(choice);
+            wire["undertaking_basis"] = json!(quote);
+        } else if commitment(&line,"accept") || commitment(&line,"decline") {
+            continue;
+        }
+        return Some((format!("Open scene: {wire}"), Act::Delegate.effect()));
+    }
+    None
+}
+
+
 // listener to judge a physical attempt, not to invent a line of fiction.
 pub(super) fn assess_attempt(
     scene: &WayfindingScene,
@@ -1927,6 +1977,7 @@ pub(super) fn assess_attempt(
     // A short lead-in can precede the action. Keep all clauses for
     // classification and the saved statement, and use the actual move
     // rather than the introduction when repairing an answer.
+    let lead = lead.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ';' | '!'));
     let attempt = lead.rsplit(['.', '!', ';', '\n']).next()?.trim();
     if !attempt.to_ascii_lowercase().starts_with("i ")
         || lead.contains(['?', '"', '“', '”']) || question.trim().is_empty()
@@ -1976,6 +2027,9 @@ pub(super) fn assess_attempt(
                 let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
                 return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
             }
+        }
+        if let Some(reply) = answer_after_motion(scene, draft, attempt, question, &mut generate) {
+            return Some(reply);
         }
         if let Some(line) = super::spoken_question::check_perception(scene, draft, attempt, &mut generate) {
             let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});

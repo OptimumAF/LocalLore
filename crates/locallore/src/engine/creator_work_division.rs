@@ -1743,19 +1743,7 @@ impl Engine {
             }
             // Politeness can qualify the cue itself as well as the action.
             let clause = if explicit { clause.strip_prefix("please ").unwrap_or(clause) } else { clause };
-            let instruction = [
-                "go ahead",
-                "your turn",
-                "over to you",
-                "take it from here",
-                "the floor is yours",
-            ]
-            .iter()
-            .find_map(|cue| {
-                clause
-                    .strip_prefix(cue)
-                    .filter(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
-            });
+            let instruction = Self::handoff_tail(clause);
             let instruction = match instruction {
                 Some(_) if !explicit => return true,
                 Some(tail) => match tail.trim() {
@@ -3262,6 +3250,71 @@ impl Engine {
                         effect.title == "Duty on hold" && effect.agreement == Some(role.source))))
     }
 
+    fn handoff_tail(clause: &str) -> Option<&str> {
+        [
+            "go ahead",
+            "your turn",
+            "over to you",
+            "take it from here",
+            "the floor is yours",
+        ]
+        .iter()
+        .find_map(|cue| {
+            clause
+                .strip_prefix(cue)
+                .filter(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+        })
+    }
+
+    // A loose single-task reading can otherwise take "your turn" out of a
+    // revision or condition later in the same message. Use this only during
+    // interpretation; archived turns keep their original validation policy.
+    pub fn multipart_handoff(role: &WorkDivisionView, draft: &str) -> bool {
+        let Some((action, rest)) = draft.split_once(['.', '!', ';', '\n']) else {
+            return false;
+        };
+        if !Self::simple_pair(role, action) || words(action).next().as_deref() != Some("i") {
+            return false;
+        }
+        rest.split([',', '.', '!', ';', '\n']).any(|part| {
+            let part = normalized(part.trim());
+            let part = part.strip_prefix("please ").unwrap_or(&part);
+            let part = part.strip_prefix("don't ").or_else(|| part.strip_prefix("do not ")).unwrap_or(part);
+            Self::handoff_tail(part).is_some()
+                || part == "go on" || part.starts_with("go on ")
+        })
+    }
+
+    // The player's completed share selects the job. A separate imperative
+    // can pass the turn to its helper, but cannot add a third task, change
+    // the audience or turn an unaccepted proposal into a performance.
+    fn verbal_handoff(&self, role: &WorkDivisionView, draft: &str) -> Option<String> {
+        let line = draft.trim().trim_end_matches(['.', '!']);
+        let (action, cue) = line.split_once(['.', '!', ';', '\n'])?;
+        let motion = Self::paired_motion(role, action.trim(), true)?;
+        let cue = cue.trim();
+        let is_helper = |address: &str| {
+            let mut matches = self.state.actors.iter().filter(|(id, actor)| {
+                **id != self.seed.player && (actor.name.eq_ignore_ascii_case(address)
+                    || actor.name.split_whitespace().next().is_some_and(|s| s.eq_ignore_ascii_case(address)))
+            });
+            matches.next().is_some_and(|(_, a)| a.name == role.helper) && matches.next().is_none()
+        };
+        let cue = match cue.split_once(',') {
+            Some((left, right)) if is_helper(left.trim()) => right.trim(),
+            Some((left, right)) if is_helper(right.trim()) => left.trim(),
+            Some(_) => return None,
+            None => cue,
+        };
+        let cue = normalized(cue);
+        let cue = cue.strip_prefix("please ").unwrap_or(&cue);
+        let cue = cue.strip_suffix(" now").unwrap_or(cue);
+        let tail = Self::handoff_tail(cue).or_else(|| {
+            cue.strip_prefix("go on").filter(|rest| rest.is_empty() || rest.starts_with(' '))
+        })?;
+        matches!(tail.trim(), "" | "with your part" | "with the agreed task").then_some(motion)
+    }
+
     /// The pair agreed on simultaneous timing. Only an immediate performance
     /// of the very action in that agreement can supply its own start signal.
     /// A pause, revision, separate job or intervening instruction still needs
@@ -3272,11 +3325,17 @@ impl Engine {
         draft: &str,
         audience: &BTreeSet<String>,
     ) -> Option<String> {
-        if !Self::simple_pair(role, draft) || draft.trim().trim_end_matches(['.', '!']).contains(['.', '!']) {
+        if !Self::simple_pair(role, draft) {
             return None;
         }
         let receipt = self.receipts().last()?;
         if !receipt.events().iter().any(|e| e.sequence() == role.source && audience.is_subset(e.witnesses())) {
+            return None;
+        }
+        if let Some(motion) = self.verbal_handoff(role, draft) {
+            return Some(motion);
+        }
+        if draft.trim().trim_end_matches(['.', '!']).contains(['.', '!']) {
             return None;
         }
         let line = receipt.events().iter().find_map(|event| match event.outcome() {

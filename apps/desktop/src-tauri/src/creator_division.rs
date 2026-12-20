@@ -178,6 +178,22 @@ fn repair_single_verb(
     (!line.strip_prefix("I ")?.trim_end_matches('.').eq_ignore_ascii_case(task)).then_some(line)
 }
 
+// A model may return only the infinitive, even after it decides to act.
+// Ask again with a first-person subject. The whole result must still match
+// the helper's task in the engine, including its object and qualifiers.
+fn repair_report(
+    task: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let schema = json!({"type":"object","additionalProperties":false,
+        "properties":{"reply":{"type":"string","pattern":r"^I [a-z]+ [^.!?\n]{2,130}[.]$"}},"required":["reply"]});
+    let raw = generate(Generation {
+        role: Role::Narrator, schema: Some(schema), max_tokens: 72,
+        prompt: format!("Rewrite this sentence in simple past tense: {}", json!(format!("I {task}."))),
+    }).ok()?;
+    spoken_with_minimum(&raw, 3)
+}
+
 fn repair_modifier(
     task: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
@@ -1176,14 +1192,15 @@ pub(super) fn follow_through(
     let mut alternative = None;
     // Attempt a final repair only after normal generation and retry failed.
     let single = !role.helper_task.is_empty() && role.helper_task.chars().all(|c| c.is_ascii_alphabetic());
-    let repair = (coordinated || scene.confirmed_restart) && step == "perform"
-        && (single || Engine::short_adverbial_task(&role.helper_task));
+    let repair = (coordinated || scene.confirmed_restart) && step == "perform";
     for prompt in prompts.into_iter().map(Some).chain(repair.then_some(None)) {
         let candidate = match prompt {
             Some(prompt) => utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate),
             None if single => repair_single_verb(&role.helper_task, &mut generate),
-            None => repair_modifier(&role.helper_task, &mut generate)
-                .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
+            None if Engine::short_adverbial_task(&role.helper_task) =>
+                repair_modifier(&role.helper_task, &mut generate)
+                    .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
+            None => repair_report(&role.helper_task, &mut generate),
         };
         let Some(line) = candidate else {
             continue;
@@ -3994,6 +4011,52 @@ fn interpret_plan(
             });
         }
         return None;
+    }
+    // A checked paired performance has already had its chance. If the
+    // helper, action or timing no longer matches, never perform the old duty
+    // merely because one clause, considered in isolation, sounds like a cue.
+    if let Some(role) = record.filter(|role| role.helper == scene.speaker
+        && Engine::multipart_handoff(role, draft))
+    {
+        let prompt = format!(
+            "You are {}. You agreed to {} while the visitor would {}. They now say {}. You have not done your part. Check what they want you to do now. Ask one brief practical question about the mismatch in first person, no claims or promises. JSON reply.",
+            scene.speaker, json!(role.helper_task), json!(role.player_task), json!(draft)
+        );
+        let concrete = |s: &String| {
+            super::free_voice::question(s)
+                && !scene.assigns_self_as_other(s)
+                && scene.unsupported_object(draft, s).is_none()
+                && !super::spoken_question::echoes_player(draft, s)
+        };
+        let question = utter(prompt, &mut generate).filter(&concrete).or_else(|| {
+            let prompt = format!(
+                "You agreed to {}. They changed the plan. They say: {}. In a few words, ask if they still want you to {} or do something different. No other actions.",
+                role.helper_task, json!(draft), role.helper_task
+            );
+            let schema = json!({"type":"object","properties":{"reply":{"type":"string",
+                "pattern":r"^(Should|Shall|Could|Can) I [^.!?\n]{7,95}[?]$"}},
+                "required":["reply"],"additionalProperties":false});
+            let raw = generate(Generation {
+                role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 94,
+            }).ok()?;
+            spoken(&raw).filter(concrete)
+        });
+        if let Some(line) = question
+        {
+            let label = "Check the revised handoff";
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            let text = format!("Open scene: {wire}");
+            if preview(&text, label).as_deref() == Some("Scene conversation") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
+        }
+        return Some(CreatorInterpretation::Clarification {
+            candidates: vec![],
+            model_profile: Some(profile.into()),
+        });
     }
     let checked_execution = record.filter(|role| {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);

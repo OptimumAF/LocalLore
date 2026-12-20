@@ -1025,14 +1025,17 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if listeners.is_empty() && original.as_ref().is_some_and(|p| !p.earns_ending
                 && !p.practical && !p.runs_trial && !p.witnessed_reply && p.last_effect.is_none())
             {
-                if let Some(answer) = division::job_status(&scene, &draft, &profile,
-                    |r| attempt.generate(r), |text,label| {
-                        let reading = locallore::contracts::DialogueInterpretation {
-                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
-                        };
-                        host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,
-                            text,Some(reading))
-                    }) {
+                let check = |text: &str, label: &str| {
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,
+                        text,Some(reading))
+                };
+                if let Some(answer) = division::another_route(&scene, &draft, &profile,
+                    |r| attempt.generate(r), check)
+                    .or_else(|| division::job_status(&scene, &draft, &profile, |r| attempt.generate(r), check))
+                {
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }
             }

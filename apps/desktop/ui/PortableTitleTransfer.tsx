@@ -315,7 +315,12 @@ function EditionComparison({ selection, latest }: {
     const installed = relatedTitles(selection).sort((a,b) => b.publication!.edition - a.publication!.edition);
     const preferred = selection.separateCopy ? edition : latest;
     const candidates = installed.filter(t => t.publication?.edition === preferred);
-    const existing = installed.find(t => t.id === comparedId) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    // A pending publication can reserve this edition without an installed
+    // copy. Compare the sole installed title or let the player choose among them.
+    const existing = installed.find(t => t.id === comparedId) ?? (
+        candidates.length === 1 ? candidates[0] :
+        installed.length === 1 ? installed[0] : undefined
+    );
     const catalog = creatorLibrary.get().titles;
     return (
         <section className="edition-comparison" aria-label="Edition comparison">
@@ -332,7 +337,7 @@ function EditionComparison({ selection, latest }: {
             )}
             {existing
                 ? <EditionDifferences key={existing.id} incoming={incoming} existing={existing} />
-                : <p>Several copies share an edition number. Select your copy to check the changes before adding this file.</p>}
+                : <p>{candidates.length > 1 && "Several copies share an edition number. "}Select your copy to check the changes before adding this file.</p>}
         </section>
     );
 }

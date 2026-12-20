@@ -1047,10 +1047,13 @@ pub(super) fn explore_question(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     preview: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
+    let (_, _, question) = scene.addressed_question.as_ref()?;
     let line = scene.shared_previous_reply.as_deref()?;
-    let (_, quoted) = line.split_once('“')?;
-    let (_, subject) = quoted.split_once(',')?;
-    let subject = subject.trim().strip_suffix("?”")?;
+    if !line.contains(question.as_str()) {
+        return None;
+    }
+    let (_, subject) = question.split_once(',')?;
+    let subject = subject.trim().strip_suffix('?')?;
     let body = draft.trim().strip_suffix('?')?;
     let words = named_parties::tokens(body);
     if body.contains(['.', '?', '!', ';', '\n'])
@@ -1060,11 +1063,20 @@ pub(super) fn explore_question(
     {
         return None;
     }
-    let classify = format!(
-        "Our open question is {}. The visitor asks {}. Choose idea if they want another clue or method for the same subject. Choose other for a new topic, a factual question, permission or an instruction.",
-        json!(subject), json!(draft),
-    );
-    if ask_model(classify, "intent", &["idea", "other"], 14, &mut generate)? != "idea" {
+    // Extract a possible *new* topic from the player's words alone. An
+    // example repeated by the model isn't a topic the player introduced.
+    let focus = utter_with_minimum(
+        format!(
+            r#"Pick the focus of the user's question. "How can we help the painter?" => painter. "What else might help?" => same. "What should we ask the teacher?" => teacher. "How could we check?" => same. {} =>"#,
+            json!(draft)
+        ),
+        1,
+        &mut generate,
+    )?;
+    let topic = named_parties::tokens(subject);
+    if named_parties::tokens(&focus).iter().any(|w| {
+        words.contains(w) && !topic.contains(w) && w != "same"
+    }) {
         return None;
     }
     let raw = generate(Generation {
@@ -1079,8 +1091,12 @@ pub(super) fn explore_question(
     {
         return None;
     }
-    let verify = format!("Does {} suggest what to look for (idea), or claim something already happened (report)?", json!(reply));
-    if ask_model(verify, "speech", &["idea", "report"], 14, &mut generate)? != "idea" {
+    // Never turn a proposal into a claim of a result or an agreement.
+    let intent = ask_model(
+        format!("Is this a suggestion for the future or a record of a result? {}", json!(reply)),
+        "speech", &["suggestion", "result"], 14, &mut generate,
+    )?;
+    if intent != "suggestion" {
         return None;
     }
     agreement_reply(draft, profile, &reply, preview)

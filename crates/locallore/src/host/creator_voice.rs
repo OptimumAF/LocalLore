@@ -715,6 +715,14 @@ impl CreatorVoiceContext {
         ))
     }
 
+    /// Restrict a follow-up about a new handover to the actual transfer,
+    /// without turning an offered item into evidence of possession.
+    pub fn new_handover(&self) -> Option<&str> {
+        self.accepted_outcomes.iter()
+            .find(|outcome| outcome.kind == CreatorGameplayKind::Entrusted)
+            .map(|outcome| outcome.detail.as_str())
+    }
+
     pub fn reaction_only(&self) -> bool {
         self.protected
     }

@@ -3170,6 +3170,26 @@ fn move_generation(proposal: &ConversationMove<'_>, context: &CreatorVoiceContex
     } else {
         "If the player is declining, changing the subject, or making a personal remark, set lead to 0 and reply to them naturally instead."
     };
+    if let Some(transfer) = context.new_handover() {
+        if let Some(index) = data["leads"].as_array()
+            .and_then(|leads| leads.iter().position(|lead| lead.as_str() == Some(transfer)))
+            .map(|n| n + 1)
+        {
+            return Generation {
+                role: Role::Narrator,
+                prompt: format!(
+                    "You are {}. {} This just happened: {}. The person who gave it to you is still here. Ask them one short practical question about keeping or returning this object. Name it. Leave the choice open. No past events, explanations, agreements or new people. Return JSON with lead {index} and question.",
+                    context.speaker(), context.example_voice_direction(""), json!(transfer)
+                ),
+                schema: Some(json!({
+                    "type":"object","additionalProperties":false,
+                    "properties":{"lead":{"const":index},"question":{"type":"string","minLength":12,"maxLength":160}},
+                    "required":["lead","question"]
+                })),
+                max_tokens: 75,
+            };
+        }
+    }
     let min_lead = i32::from(proposal.requires_lead());
     let style = context.example_voice_direction("");
     Generation {

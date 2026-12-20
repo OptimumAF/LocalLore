@@ -1270,6 +1270,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if scene.division.is_none() && scene.inquiry.is_none() && scene.surface_contact.is_none()
+                && scene.report_reply.is_none() && scene.position_question.is_none()
+                && original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply)
+            {
+                if let Some(text) = open_scene::consider_request(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Consider the new request";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             // Asking someone to consult the keeper doesn't borrow their tool.
             // Preview the request itself before a legacy equipment or improv reading.
             let revision_offer = scene.division.as_ref().and_then(|role|

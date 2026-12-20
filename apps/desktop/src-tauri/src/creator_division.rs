@@ -308,6 +308,19 @@ fn addressed(clause: &str) -> Option<&'static str> {
         .find(|prefix| lower.starts_with(prefix))
 }
 
+// A change of direction and a new request can share the same Send.
+// Expose the two spans for interpretation, never for a second commit.
+pub(super) fn separate_request(draft: &str) -> Option<(&str, &str)> {
+    let (before, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    if before.trim().is_empty() || before.contains(['?', '"', '“', '”'])
+        || question.contains(['?', '"', '“', '”']) {
+        return None;
+    }
+    let question = question.trim();
+    let request = question.get(addressed(question)?.len()..)?.trim();
+    (request.split_whitespace().count() >= 2).then_some((before.trim(), request))
+}
+
 // A player can state their part before or after the question. Preserve
 // the original span and use the same boundaries in either order.
 fn offered_part(clause: &str) -> Option<&str> {
@@ -341,6 +354,10 @@ pub(super) fn action_and_request(draft: &str) -> Option<(&str, &str)> {
         .filter(|task| task.split_whitespace().count() >= 2)
         .unwrap_or(request);
     let player = offered_part(action)
+        .or_else(|| Engine::simultaneous_work(request).and_then(|(_,part)| {
+            let words = named_parties::tokens(action);
+            (words.first().is_some_and(|w| w == "i") && !words.iter().any(|w| matches!(w.as_str(), "if" | "unless" | "never" | "not"))).then_some(part)
+        }))
         .or_else(|| action.strip_prefix("I "))
         .or_else(|| action.strip_prefix("i "))?;
     // When the question supplies both roles, the preceding action

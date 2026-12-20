@@ -943,7 +943,8 @@ fn uses_instrument(name: &str, line: &str) -> bool {
 fn visible_feature(
     context: &str,
     name: &str,
-    scene: &WayfindingScene,
+    speaker: &str,
+    persona: &str,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
@@ -966,12 +967,48 @@ fn visible_feature(
             "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,124}[.]$"}
         },"required":["text"]})),
     }).ok()?;
-    let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    let line = spoken_question::spoken_reply(&raw, draft, speaker)?;
     let reply = named_parties::tokens(&line);
     let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
     (anchors.take(2).count() == 2
-        && spoken_question::displayable_speech(&line, &scene.own_persona))
+        && spoken_question::displayable_speech(&line, persona))
         .then_some(line)
+}
+
+/// A plain question may already be saved when its voice is retried.
+/// Derive advice from the same opening without resubmitting the turn.
+pub(super) fn opening_advice(
+    context: &str,
+    speaker: &str,
+    persona: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = draft.trim_end().strip_suffix('?')?;
+    if question.contains(['?', '.', ';', '!', '"', '“', '”']) {
+        return None;
+    }
+    let setting = context.split('“').next()?;
+    let question_words = named_parties::tokens(question);
+    let opening_words = named_parties::tokens(setting);
+    // Exclude modal questions about taking, spending or receiving
+    // permission. Only offer a suggestion when the goal is a choice.
+    let mut terms = question_words.iter().map(String::as_str);
+    let purpose = terms.any(|word| matches!(word, "choice" | "choose" | "decide"));
+    if !purpose {
+        return None;
+    }
+    let at = question_words.iter().position(|word| word == "use")?;
+    let name = question_words[at+1..].iter().find(|word|
+        word.len() > 3 && opening_words.contains(word))?;
+    let intent = division::ask_model(
+        format!("Question: {}. What does the visitor want? advice = an idea for how to use a visible object to help someone choose. permission = authority to take or spend something. other = anything else.", json!(draft)),
+        "intent", &["advice", "permission", "other"], 16, &mut generate,
+    )?;
+    if intent != "advice" {
+        return None;
+    }
+    visible_feature(setting, name, speaker, persona, draft, &mut generate)
 }
 
 /// A suggestion about evidence needs the clue as well as the object's
@@ -1460,7 +1497,7 @@ pub(super) fn answer(
         // answer an entirely different problem in the same opening.
         let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
         let suggestion = if let (Some(name), Some(setting)) = (instrument, shared_setting.as_deref()) {
-            visible_feature(setting, name, scene, draft, &mut generate)
+            visible_feature(setting, name, &scene.speaker, &scene.own_persona, draft, &mut generate)
         } else if grounded && advice && alternatives.is_none()
             && instrument.is_none() && applied && (has("choose") || has("decide"))
         {

@@ -431,6 +431,26 @@ pub(crate) async fn creator_turn_voice_for_player(
             }
             return fallback(Fallback::WordingRejected);
         }
+        if let (Some(opening), Some(profile)) = (context.first_turn_opening().filter(|_| direction.is_none()), attempt.profile()) {
+            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+            let suggestion = choice_question::opening_advice(
+                opening, context.speaker(), &context.speaking_style(), context.player_words(),
+                |request| attempt.generate(request),
+            );
+            if let Some(text) = suggestion.filter(|line| context.ungrounded_prop(line).is_none()
+                && !context.addresses_self(line) && context.blocks_proposal(line).is_none())
+                .and_then(|line| read_reply(&json!({"text":line}).to_string(), &context))
+            {
+                if !lease.valid(epoch) || !attempt.current()
+                    || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                    return fallback(Fallback::Stale, None);
+                }
+                return CreatorVoice::LocalModel {
+                    text, model_profile: profile, presentation: None,
+                    suggested_lead: None, witnessed_event: None,
+                };
+            }
+        }
         if let Some(place) = context.first_turn_opening().filter(|_| two_part_question::question_for_someone(context.player_words()).is_some()) {
             if let Some(profile) = attempt.profile() {
                 let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };

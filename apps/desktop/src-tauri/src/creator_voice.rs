@@ -849,7 +849,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 p.last_effect.as_ref().is_none_or(|(e, checked)| !checked &&
                     matches!(e.title.as_str(), "Known custody" | "Shared observation" | "Scene conversation")))
             {
-                if let Some((text, label, source)) = division::keeping(&scene, &draft, |r| attempt.generate(r)) {
+                if let Some((text, label, source)) = division::keeping(&scene, &draft, &mut |r| attempt.generate(r)) {
                     let reading = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };

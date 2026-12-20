@@ -114,6 +114,48 @@ pub(crate) fn player_visible_receipts(engine: &Engine) -> Result<Vec<&Receipt>, 
         .collect())
 }
 
+// Retain the latest evidence for a private personal check-in with each actor.
+// As in creator voice retrieval, the player and that actor must both have
+// witnessed the response and its basis. Selection of a source is independent
+// of the display window; only whole player-visible receipts can be cited.
+fn personal_history_sources(engine: &Engine) -> BTreeSet<u64> {
+    let player = &engine.seed().player;
+    let witnessed = engine
+        .canonical_records()
+        .iter()
+        .filter_map(|record| record.receipt())
+        .flat_map(|receipt| receipt.events())
+        .filter(|event| event.witnesses().contains(player))
+        .map(|event| (event.sequence(), event))
+        .collect::<BTreeMap<_, _>>();
+    let mut observers = BTreeSet::new();
+    let mut sources = BTreeSet::new();
+    for event in witnessed.values().rev() {
+        let Effect::CreatorDialogue(turn) = event.outcome() else {
+            continue;
+        };
+        for effect in turn.gameplay.iter().rev() {
+            let Some(trust) = &effect.trust else {
+                continue;
+            };
+            if effect.source != event.sequence()
+                || &trust.observer == player
+                || !event.witnesses().contains(&trust.observer)
+                || trust.voice_stance().is_none()
+                || trust.basis.is_some_and(|basis| {
+                    !witnessed.get(&basis)
+                        .is_some_and(|prior| prior.witnesses().contains(&trust.observer))
+                })
+                || !observers.insert(trust.observer.as_str())
+            {
+                continue;
+            }
+            sources.insert(effect.source);
+        }
+    }
+    sources
+}
+
 fn timed_arrival(events: &[AcceptedEvent]) -> Option<(&str, &str, u64)> {
     events.windows(2).find_map(|pair| {
         if !crate::engine::creator_timed_arrival::is_witnessed_arrival(&pair[0], &pair[1]) {
@@ -559,6 +601,25 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                 receipt.complete() && receipt.events.iter().any(|e| e.sequence() == source)
             }) {
                 selected.insert(index);
+            }
+        }
+        // A later voice reply can recall a witnessed personal decision even
+        // after its exchange leaves the transcript. Use only spare citation
+        // slots, and never substitute an older stance for the latest one.
+        if !earlier.is_empty() && selected.len() < MAX_CITED_TURNS {
+            let personal_sources = personal_history_sources(engine);
+            for (index, receipt) in earlier.iter().enumerate().rev() {
+                if selected.len() >= MAX_CITED_TURNS {
+                    break;
+                }
+                if receipt.complete()
+                    && receipt
+                        .events
+                        .iter()
+                        .any(|event| personal_sources.contains(&event.sequence()))
+                {
+                    selected.insert(index);
+                }
             }
         }
         let older = selected

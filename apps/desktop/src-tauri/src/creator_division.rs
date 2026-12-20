@@ -375,7 +375,7 @@ pub(super) fn reconsidered(
             [(scene.disposition.as_str(), context), ("", "The visitor decided against their plan.".to_owned())]
                 .into_iter().find_map(|(style, context)| {
                     free_voice::follow(&scene.speaker, style, &context,
-                        "Ask what they want to try next. Address them as you. Leave out the old idea.",
+                        "Ask me directly for my next idea. Use you for me. No mention of the cancelled activity or other people.",
                         generate,
                     ).filter(|line| !spoken_question::echoes_player(draft, line)
                         && !scene.assigns_self_as_other(line))
@@ -3597,8 +3597,23 @@ fn interpret_plan(
         } else if next == "accept" {
             confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
         } else if next == "perform" && Engine::short_adverbial_task(own_task?) {
-            utter_with_minimum(prompt, 3, &mut generate)
-                .filter(|line| own_task.is_some_and(|task| Engine::complete_short_report(task, line)))
+            let task = own_task?;
+            let (verb, adverb) = task.split_once(char::is_whitespace)?;
+            let answer = if retry < 2 || !adverb.chars().all(|c| c.is_ascii_alphabetic()) {
+                utter_with_minimum(prompt, 3, &mut generate)
+            } else {
+                // The small model sometimes describes the speaker instead of
+                // the act. Preserve the modifier and let it inflect the verb.
+                let pattern = format!("^I [A-Za-z-]{{2,24}} {adverb}[.!]$");
+                let schema = json!({"type":"object","additionalProperties":false,
+                    "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+                let raw = generate(Generation {
+                    role: Role::Narrator, schema: Some(schema), max_tokens: 36,
+                    prompt: format!("Use the verb {verb} in the simple past tense. Describe how you did it: {adverb}."),
+                }).ok()?;
+                spoken_with_minimum(&raw, 3)
+            };
+            answer.filter(|line| Engine::complete_short_report(task, line))
         } else if next == "perform" && own_task?.split_whitespace().count() == 1 {
             // A complete report of an intransitive action can be just
             // pronoun and verb. It must still pass the agreed-work check.

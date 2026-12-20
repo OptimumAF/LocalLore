@@ -19,6 +19,16 @@ fn request(role: Role, prompt: String, properties: Value, fields: &[&str]) -> Ge
 /// with a predicate, location or further instruction attached.
 fn physical_claims(line: &str) -> &str {
     let Some((before, topic)) = line.rsplit_once(" about ") else { return line };
+    // A report about a subject can still be a claim. Only questions
+    // someone proposes asking and expressions of curiosity qualify.
+    let stem = before.to_lowercase();
+    let terms: Vec<_> = stem.split_whitespace().collect();
+    if !matches!(terms.last().copied(), Some("curiosity" | "curious"))
+        && !(terms.iter().any(|w| matches!(*w, "could" | "might" | "would" | "i'd" | "i’d"))
+            && terms.iter().rev().take(2).any(|w| matches!(*w, "ask" | "asking")))
+    {
+        return line;
+    }
     let mut words = topic.trim_end_matches(['.', '!']).split_whitespace();
     let mut next = words.next();
     while next == Some("the") {
@@ -1885,6 +1895,16 @@ pub(super) fn possible_gesture(
     Some(line.to_owned())
 }
 
+/// A single quotation can be the visitor's actual question, with no
+/// instruction to perform it. A separate physical clause stays intact.
+pub(super) fn quoted_conditional(draft: &str) -> bool {
+    let text = draft.trim();
+    let Some(question) = text.strip_prefix('“').and_then(|s| s.strip_suffix('”'))
+        .or_else(|| text.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+    else { return false };
+    !question.contains(['“', '”', '"']) && hypothetical_question(question)
+}
+
 /// An explicit hypothetical cannot supply a role, consent, or a performed clause.
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
@@ -2739,7 +2759,7 @@ pub(super) fn respond_to_motion(
             format!("Read this roleplay turn: {}. Are the physical actions narrated as happening now (performed), or only discussed, imagined or planned (other)?", json!(draft))
         } else if let Some(statement) = draft.split_inclusive(['.', '!', ';']).find(|sentence|
             locallore::engine::Engine::proposed_bounded_motion(sentence).as_deref() == Some(motion)
-        ).filter(|s| s.len() < draft.len() && draft.ends_with('?')) {
+        ).filter(|s| s.len() < draft.len() && draft.trim_end_matches(['”', '"', '’']).ends_with('?')) {
             format!("Classify this first action: {}. Is the visitor narrating a movement now ({motion}) or only discussing it? The later question in {} isn't part of the movement. A gesture they make now is performed. A plan or an imagined action is other.", json!(statement), json!(draft))
         } else {
             format!("Did the player actually make a simple, immediately visible movement with their own body or clothing? Full message: {}. Proposed physical observation: {}. Choose performed only for a harmless gesture the player actually performs; choose other for a hypothesis, a recollection, pretend dialogue, a plan, an inability, injury or a change that requires equipment or permission.",json!(draft),json!(motion))
@@ -2978,7 +2998,10 @@ pub(super) fn respond_to_motion(
             }
         }
     }
-    let mut prompt = if follow_through {
+    let mut prompt = if follow_through && speech.contains('?') && speech != draft {
+        let aim = scene.speaker_aim.as_ref().unwrap_or(&scene.own_persona);
+        format!("Goal: {aim}. You see a visitor making a gesture. Their movement: {motion}. They ask you: {}. Answer the question in a short spoken sentence. Refer to the gesture and say how it could help or why you doubt it. Speak only for yourself.", json!(speech))
+    } else if follow_through {
         // Keep the instruction and the visitor's movement in distinct roles.
         // Only the immediately shared line can complete an elliptical answer.
         let earlier = scene.shared_previous_reply.as_ref().map_or_else(String::new, |reply| {

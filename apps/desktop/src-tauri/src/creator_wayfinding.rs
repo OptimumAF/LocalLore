@@ -42,8 +42,7 @@ pub(super) fn opening_pair(scene: &WayfindingScene, draft: &str) -> Option<Strin
     }
     let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
     let seen = place.split(['“', '"']).next()?.trim();
-    let setup = seen.split_inclusive(['.', '!', '?']).take(2);
-    (!seen.is_empty()).then(|| setup.flat_map(str::chars).take(350).collect())
+    (!seen.is_empty()).then(|| seen.chars().take(350).collect())
 }
 
 pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) -> Generation {

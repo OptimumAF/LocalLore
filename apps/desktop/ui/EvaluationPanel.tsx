@@ -20,9 +20,9 @@ export function EvaluationPanel({
     const s = useSyncExternalStore(c.subscribe, c.get, c.get),
         selected = c.selected(),
         turn = selected?.turns.find((t) => t.id === s.selectedTurn);
-    const [copyNotice, setCopyNotice] = useState("");
+    const [copyNotice, setCopyNotice] = useState<{ version: number; message: string } | null>(null);
     useEffect(() => c.contextChanged(context, allowed), [c, context, allowed]);
-    useEffect(() => setCopyNotice(""), [context]);
+    useEffect(() => setCopyNotice(null), [context]);
     if (!allowed || !c.matchesContext(context)) return null;
     return (
         <section
@@ -113,9 +113,10 @@ export function EvaluationPanel({
                                                     version ===
                                                         c.presentationVersion()
                                                 )
-                                                    setCopyNotice(
-                                                        "Private synthetic report JSON copied.",
-                                                    );
+                                                    setCopyNotice({
+                                                        version,
+                                                        message: "Private synthetic report JSON copied.",
+                                                    });
                                             },
                                             () => {
                                                 if (
@@ -123,9 +124,10 @@ export function EvaluationPanel({
                                                     version ===
                                                         c.presentationVersion()
                                                 )
-                                                    setCopyNotice(
-                                                        "Clipboard unavailable; report JSON remains in local evaluation storage.",
-                                                    );
+                                                    setCopyNotice({
+                                                        version,
+                                                        message: "Clipboard unavailable; report JSON remains in local evaluation storage.",
+                                                    });
                                             },
                                         );
                             }}
@@ -133,7 +135,9 @@ export function EvaluationPanel({
                             Copy synthetic report JSON
                         </button>
                     </div>
-                    {copyNotice && <p role="status">{copyNotice}</p>}
+                    {copyNotice && copyNotice.version === c.presentationVersion() && (
+                        <p role="status">{copyNotice.message}</p>
+                    )}
                     <p role="status">
                         {s.busy
                             ? "Working in an isolated evaluation. Cancellation waits for the current scenario boundary."

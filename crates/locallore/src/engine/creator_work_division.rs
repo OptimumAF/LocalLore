@@ -2578,6 +2578,35 @@ impl Engine {
             .collect()
     }
 
+    /// A short follow-up about asking someone needs evidence of speech,
+    /// not an invitation or a promise. Require the named person among the
+    /// actual listeners, and every current listener among the witnesses.
+    pub(crate) fn last_addressed_question(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+    ) -> Option<(u64, String, String)> {
+        let event = self.receipts().last()?.events().last()?;
+        let Effect::Said(line) = event.outcome() else { return None };
+        if line.speaker != speaker || !audience.is_subset(event.witnesses())
+            || !event.witnesses().contains(&self.seed.player)
+            || !line.text.ends_with('?') || line.text.chars().count() > 170
+        {
+            return None;
+        }
+        let address = line.text.split_once(',')?.0.trim();
+        let mut matches = line.audience.iter()
+            .filter(|id| *id != &self.seed.player && event.witnesses().contains(*id))
+            .filter_map(|id| self.state.actors.get(id))
+            .filter(|a| address.eq_ignore_ascii_case(&a.name)
+                || a.name.split_whitespace().next().is_some_and(|n| address.eq_ignore_ascii_case(n)));
+        let name = &matches.next()?.name;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some((event.sequence(), name.clone(), line.text.clone()))
+    }
+
     pub fn witnessed_division(
         &self,
         speaker: &str,
@@ -5875,6 +5904,8 @@ fn recall(
     let visible = engine.witnessed_division(speaker, audience);
     let l = normalized(line);
     let valid = match (&visible, r.source) {
+        (_, Some(id)) if engine.last_addressed_question(speaker, audience)
+            .is_some_and(|(at, _, question)| at == id && line == format!("I asked, “{question}”")) => true,
         (None, Some(id)) => engine.direct_questions(speaker, audience).iter()
             .any(|(source, _, options)| *source == id && options.iter().any(|s| s == line)),
         (None, None) => unknown_account(line),

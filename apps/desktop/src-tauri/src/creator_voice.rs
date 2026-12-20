@@ -3178,7 +3178,7 @@ fn move_generation(proposal: &ConversationMove<'_>, context: &CreatorVoiceContex
             return Generation {
                 role: Role::Narrator,
                 prompt: format!(
-                    "You are {}. {} This just happened: {}. The person who gave it to you is still here. Ask them one short practical question about keeping or returning this object. Name it. Leave the choice open. No past events, explanations, agreements or new people. Return JSON with lead {index} and question.",
+                    "You are {}. {} This just happened: {}. The person who gave it to you is still here. Ask them where you should keep the object or when you should return it. Use one short question. Name the object. Leave the choice open. No past events, explanations, agreements or new people. Return JSON with lead {index} and question.",
                     context.speaker(), context.example_voice_direction(""), json!(transfer)
                 ),
                 schema: Some(json!({

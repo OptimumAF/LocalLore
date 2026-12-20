@@ -2020,12 +2020,16 @@ pub(super) fn assess_attempt(
         // Keep the actual experiment in the repair. Recasting the
         // question as a request for advice made the model report what
         // a third party wanted to know instead of judging the effect.
-        let action = attempt.split_whitespace().skip(1)
-            .map(|word| if word.eq_ignore_ascii_case("my") { "the" } else { word })
-            .collect::<Vec<_>>().join(" ");
+        let shared = scene.shared_previous_reply.as_deref()
+            .map(|prior| format!(" Your last reply here was {}.", json!(prior)))
+            .unwrap_or_default();
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("I {action}. {}? Help me test this without assuming the result. Suggest one practical change in a brief spoken sentence.", question.trim()),
+            prompt: format!(
+                "You are {} at {}. {}{shared} A visitor shows you this movement: {}. They ask you: {} Respond as yourself in one short sentence about their movement. Give your own judgment, not instructions to the writer.",
+                scene.speaker, scene.here, scene.disposition, json!(lead),
+                json!(format!("{}?", question.trim())),
+            ),
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

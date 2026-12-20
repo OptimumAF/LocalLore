@@ -1150,8 +1150,8 @@ pub(super) fn explore_question(
         // Advice must remain a proposal. A readback gives us the subject
         // of a conversation, not authority to act or to speak for someone.
         let prompts = [
-            format!("Give a practical suggestion about {question} Context: {line}. The player asks: {draft} Begin with We could. Mention the object. Describe where to put it to let them choose. One short sentence."),
-            format!("Earlier I asked: {question} {draft} Offer one practical option. Mention the object of the question. Begin with We could. Keep it short and leave them free to decline."),
+            format!("Give a practical suggestion about {question} Context: {line}. The player asks: {draft} Mention the object and leave them free to decline. Suggest a reversible next step. One short sentence."),
+            format!("Earlier I asked: {question} {draft} Offer one practical option. Mention the object of the question. Describe where we could put it to let them choose. One short sentence."),
         ];
         for prompt in prompts {
             let Some(reply) = utter(prompt, &mut generate) else { continue; };
@@ -1159,8 +1159,14 @@ pub(super) fn explore_question(
                 || spoken_question::echoes_player(draft, &reply)
                 || scene.assigns_self_as_other(&reply)
                 || !reply.ends_with('.') || reply[..reply.len()-1].contains(['.', '!', '?'])
-                || !reply.to_lowercase().starts_with("we could ")
+                || reply.contains(['*', '“', '”'])
             {
+                continue;
+            }
+            if ask_model(
+                format!("Is this a suggestion for the future or a record of a result? {}", json!(reply)),
+                "speech", &["suggestion", "result"], 14, &mut generate,
+            )? != "suggestion" {
                 continue;
             }
             let label = "Discuss options after a question";

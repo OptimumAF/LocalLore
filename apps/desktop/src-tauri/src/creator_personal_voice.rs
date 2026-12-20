@@ -1237,6 +1237,18 @@ pub(super) fn trip_account(
     } else {
         return None;
     };
+    let direct = if scene.shared_trip_from.is_some() && words.first() == Some(&"did") {
+        format!(
+            "You are {}. Your companion asks {}. Confirm the shared trip in the past tense in one short sentence. Speak directly as one of the two travelers.",
+            scene.speaker,
+            json!(draft)
+        )
+    } else {
+        format!(
+            "In the voice of {}, describe your own whereabouts in a short sentence. Stay in character. {fact}",
+            scene.speaker
+        )
+    };
     for prompt in [
         format!(
             "You are {} at {}. {} I ask you: {} Answer me directly in one short past-tense sentence. Fact: {fact}",
@@ -1250,10 +1262,7 @@ pub(super) fn trip_account(
             json!(draft),
             scene.speaker
         ),
-        format!(
-            "In the voice of {}, describe your own whereabouts in a short sentence. Stay in character. {fact}",
-            scene.speaker
-        ),
+        direct,
     ] {
         let Some(answer) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
         else {
@@ -1269,12 +1278,19 @@ pub(super) fn trip_account(
             continue;
         }
         if let Some(from) = &scene.shared_trip_from {
+            let origin = has("from") && line.to_lowercase().contains(&from.to_lowercase());
+            // A direct confirmation needn't repeat the name of the place.
+            // A different departure point still cannot be volunteered.
+            let confirms = words.first() == Some(&"did")
+                && !has("from")
+                && (has("together") || has("yes") || has("did"));
             if !(has("we") || has("you") && has("i"))
-                || !line.to_lowercase().contains(&from.to_lowercase())
-                || !has("from")
+                || !(origin || confirms)
+                || has("no")
+                || has("never")
+                || has("alone")
                 || has("not")
                 || has("t")
-                || has("never")
             {
                 continue;
             }

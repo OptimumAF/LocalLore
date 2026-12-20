@@ -36,6 +36,45 @@ fn any(t: &[String], alternatives: &[&str]) -> bool {
     t.iter().any(|word| alternatives.contains(&word.as_str()))
 }
 
+impl Keeping {
+    // A question, future commitment, or assertion about a different place
+    // cannot stand in for the completed act. The model may retry the voice.
+    pub fn accepts_words(&self, mode: &str, line: &str) -> bool {
+        let said = tokens(line);
+        if line.is_empty()
+            || line.len() > 360
+            || line.chars().any(char::is_control)
+            || line.ends_with('?')
+            || any(&said, &["promised", "agreed", "agreement"])
+        {
+            return false;
+        }
+        let object = line.to_lowercase().contains(&self.item.to_lowercase());
+        if self.refused {
+            return mode == "recall"
+                && (said.contains(&self.anchor) || object)
+                && !line.to_lowercase().contains(&self.position);
+        }
+        if !said.contains(&self.anchor) {
+            return false;
+        }
+        if mode == "decline" {
+            return self.limit.as_ref().is_none_or(|s| {
+                tokens(s).iter().any(|w| {
+                    matches!(
+                        w.as_str(),
+                        "locked" | "sealed" | "closed" | "shut" | "inaccessible"
+                    ) && said.contains(w)
+                })
+            });
+        }
+        object
+            && line.to_lowercase().contains(&self.position)
+            && !future_or_conditional(&said)
+            && !any(&said, &["not", "never", "cannot", "instead"])
+    }
+}
+
 impl Engine {
     pub fn keeping_request(
         &self,
@@ -54,15 +93,17 @@ impl Engine {
             return None;
         }
         let input = tokens(draft);
-        let mut held =
-            state.custody.iter().filter(|item| {
-                item.holder_id == speaker && item.quantity > 0 &&
+        let mut held = state.custody.iter().filter(|item| {
+            if item.holder_id != speaker || item.quantity == 0 { return false; }
             self.records.iter().rev().filter_map(CanonicalRecord::receipt)
-                .flat_map(|r| r.events()).find(|e| e.sequence() == item.source)
-                .is_some_and(|e| audience.is_subset(e.witnesses()) &&
+                .flat_map(|r| r.events())
+                .find(|e| e.sequence() == item.source)
+                .is_some_and(|e| {
+                    audience.is_subset(e.witnesses()) &&
                     matches!(e.outcome(), Effect::CreatorDialogue(d) if d.gameplay.iter()
-                        .any(|g| g.kind == CreatorGameplayKind::Entrusted)))
-            });
+                        .any(|g| g.kind == CreatorGameplayKind::Entrusted && g.source == item.source))
+                })
+        });
         let first = held.next()?;
         let item = if let Some(second) = held.next() {
             let mut named = [first, second]
@@ -137,7 +178,18 @@ impl Engine {
             )
             || matches!(
                 input[0].as_str(),
-                "i" | "we" | "he" | "she" | "they" | "why" | "who" | "where" | "what"
+                "i" | "we"
+                    | "he"
+                    | "she"
+                    | "they"
+                    | "why"
+                    | "who"
+                    | "where"
+                    | "what"
+                    | "did"
+                    | "have"
+                    | "was"
+                    | "is"
             )
             || original.ends_with('?') && !any(&input, &["you"])
         {
@@ -268,50 +320,30 @@ pub(super) fn accept(
         .keeping_request(speaker, audience, &req.original)
         .ok_or(Error::Rule)?;
     let line = req.line.trim();
-    let spoken = tokens(line);
     if req.act != Act::Respond
         || req.holding_source != plan.basis
         || req.holding_position != plan.position
-        || line.is_empty()
-        || line.len() > 360
-        || line.chars().any(char::is_control)
-        || (!spoken.contains(&plan.anchor)
-            && !(plan.refused && spoken.contains(&plan.item.to_lowercase())))
+        || !plan.accepts_words(&req.keeping, line)
     {
         return Err(Error::Rule);
     }
     let name = &engine.state.actors[speaker].name;
     let (kind, title, detail) = match req.keeping.as_str() {
-        "recall"
-            if plan.recall.is_some()
-                && (plan.refused || line.to_lowercase().contains(&plan.position)) =>
-        {
-            (
-                CreatorGameplayKind::Lead,
-                if plan.refused { "Refusal recalled" } else { ACCOUNT },
-                format!("{name} previously said: {}", plan.recall.unwrap()),
-            )
-        }
-        "place"
-            if plan.limit.is_none()
-                && plan.recall.is_none()
-                && line.to_lowercase().contains(&plan.position)
-                && !line.ends_with('?')
-                && !any(
-                    &spoken,
-                    &[
-                        "will", "would", "could", "if", "not", "never", "can", "cannot", "should",
-                        "maybe", "might", "ll",
-                    ],
-                ) =>
-        {
-            (
-                CreatorGameplayKind::Performed,
-                PLACED,
-                format!("{name} held the {} {}.", plan.item, plan.position),
-            )
-        }
-        "decline" if plan.recall.is_none() && !line.ends_with('?') => (
+        "recall" if plan.recall.is_some() => (
+            CreatorGameplayKind::Lead,
+            if plan.refused {
+                "Refusal recalled"
+            } else {
+                ACCOUNT
+            },
+            format!("{name} previously said: {}", plan.recall.unwrap()),
+        ),
+        "place" if plan.limit.is_none() && plan.recall.is_none() => (
+            CreatorGameplayKind::Performed,
+            PLACED,
+            format!("{name} held the {} {}.", plan.item, plan.position),
+        ),
+        "decline" if plan.recall.is_none() => (
             CreatorGameplayKind::Declined,
             DECLINED,
             format!("{name} kept the {} in hand. {line}", plan.item),

@@ -19,6 +19,7 @@ import {
 import {
     creatorLibrary,
     creatorDraftLocked,
+    pendingCreatorPublications,
     creatorDraftDefaults as defaultsFor,
     currentCreatorDraft,
     discardCreatorDraft,
@@ -37,7 +38,7 @@ import {
     rehearseCreatorDraft,
     publishCreatorTitle,
     recoverCreatorTitles,
-    retryPendingStudioPublication,
+    retryPendingCreatorPublication,
     saveCreatorDraft,
     type CreatorDraft,
     type CreatorKind,
@@ -98,6 +99,7 @@ function authorError(error: unknown) {
         Stale: "The preview has changed. Preview your draft again.",
         EditionChanged: "A newer edition of this title is in My Titles. Preview your draft again to review its new edition number.",
         DraftPublicationPending: "Retry the earlier publication before publishing different edits to this draft.",
+        PendingPublicationCapacity: "Finish an earlier title creation before starting another. Your draft and earlier publication records are still saved.",
         SessionLimit: "Close another open title before publishing this one.",
         Transport: "The local story store could not be reached. Try again.",
         Wire: "The local story store returned an incomplete reply. Try again.",
@@ -1471,7 +1473,12 @@ export function CreatorStudio({
     const focusStep = useRef(false);
     const catalog = useSyncExternalStore(creatorLibrary.subscribe, creatorLibrary.get);
     const draftLocked = useSyncExternalStore(creatorLibrary.subscribe, () => creatorDraftLocked(draft.id));
-    const pendingPublication = catalog.pending?.title.id === draft.id;
+    const pendingPublications = pendingCreatorPublications(catalog);
+    const pendingPublication = pendingPublications.some(entry => entry.title.id === draft.id);
+    const otherPublications = pendingPublications.filter(entry => entry.title.id !== draft.id);
+    const lockedPendingIds = useSyncExternalStore(creatorLibrary.subscribe, () =>
+        pendingCreatorPublications(creatorLibrary.get()).filter(entry => creatorDraftLocked(entry.title.id))
+            .map(entry => entry.title.id).join("\n"));
 
     // A different Studio mount may have been waiting for the earlier publication.
     // Reconcile its editor when the accepted title and draft appear in the catalog.
@@ -1762,14 +1769,14 @@ export function CreatorStudio({
         }
     }
 
-    async function retryPublication() {
-        if (busy || draftLocked) return;
+    async function retryPublication(id = draft.id) {
+        if (busy || draftLocked || creatorDraftLocked(id)) return;
         setBusy(true);
         setError("");
         setNotice("Checking the earlier publication.");
         try {
-            await retryPendingStudioPublication(draft.id);
-            setNotice("The earlier publication was completed.");
+            await retryPendingCreatorPublication(id);
+            setNotice("The earlier title creation was confirmed.");
         } catch (failure) {
             setNotice("");
             setError(authorError(failure));
@@ -1836,6 +1843,23 @@ export function CreatorStudio({
                     My Titles
                 </button>
             </StudioHeader>
+            {!!otherPublications.length && (
+                <section className="creator-panel" aria-label="Unconfirmed title creations">
+                    <h2>Unconfirmed title creations</h2>
+                    <p>These earlier title creations are still waiting for confirmation. You can keep working on this draft or retry an earlier request.</p>
+                    {otherPublications.map(({ title, creationId }) => (
+                        <div key={creationId} className="creator-actions">
+                            <strong>{titleWithEdition(title)} · Copy {title.id.slice(-8)}{title.rehearsalFor && " · Private playtest"}</strong>
+                            <button type="button" className="creator-button"
+                                aria-label={`${title.rehearsalFor ? "Retry private playtest" : "Retry earlier publication"} · ${titleWithEdition(title)} · Copy ${title.id.slice(-8)}`}
+                                disabled={busy || draftLocked || lockedPendingIds.split("\n").includes(title.id)}
+                                onClick={() => void retryPublication(title.id)}>
+                                {title.rehearsalFor ? "Retry private playtest" : "Retry earlier publication"}
+                            </button>
+                        </div>
+                    ))}
+                </section>
+            )}
             {published ? (
                 <div className="creator-published creator-panel">
                     <Portrait

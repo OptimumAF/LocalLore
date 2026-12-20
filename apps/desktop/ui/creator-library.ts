@@ -122,6 +122,7 @@ type CreatorCatalog = {
     titles: CreatorTitle[];
     draft: CreatorDraft | null;
     pending: Publication | null;
+    deferredPublications?: Publication[];
 };
 
 const empty: CreatorCatalog = {
@@ -131,6 +132,8 @@ const empty: CreatorCatalog = {
     pending: null,
 };
 const listeners = new Set<() => void>();
+const maxPendingPublications = 8;
+const maxPendingPublicationBytes = 4 * 1024 * 1024;
 const safePortrait =
     /^(?:data:image\/webp;base64,[a-zA-Z0-9+/]+=*|\/?media\/[a-z0-9_-]+\.webp)$/;
 const sceneImageId = /^[a-zA-Z0-9_-]{1,32}$/;
@@ -415,25 +418,73 @@ function catalogEntry(title: CreatorTitle): CreatorTitle {
     };
 }
 
+function validPublication(value: Publication | null | undefined): value is Publication {
+    try {
+        return !!value && !!value.title && validTitle(value.title)
+            && /^[0-9a-f]{32}$/.test(value.creationId)
+            && value.title.scope.story === `original-${value.creationId}`
+            && typeof value.review?.job === "string"
+            && /^[0-9a-f]{64}$/.test(value.review.review_sha256);
+    } catch {
+        return false;
+    }
+}
+
+export function pendingCreatorPublications(current: CreatorCatalog) {
+    return [current.pending, ...(current.deferredPublications ?? [])]
+        .filter((entry): entry is Publication => !!entry);
+}
+
+function withPendingPublications(current: CreatorCatalog, records: Publication[]): CreatorCatalog {
+    return {
+        ...current,
+        pending: records[0] ?? null,
+        deferredPublications: records.length > 1 ? records.slice(1) : undefined,
+    };
+}
+
+function stagePublication(current: CreatorCatalog, publication: Publication): CreatorCatalog {
+    const existing = pendingCreatorPublications(current);
+    if (existing.some(entry => entry.title.id === publication.title.id && entry.creationId !== publication.creationId))
+        throw Error("Conflict");
+    const records = [publication, ...existing.filter(entry => entry.creationId !== publication.creationId)];
+    const bytes = new TextEncoder().encode(JSON.stringify(records)).length;
+    if (records.length > maxPendingPublications || bytes > maxPendingPublicationBytes) {
+        // Retain any valid older catalog records, but never grow an over-cap queue.
+        // An exact retry that does not increase storage can still resolve it.
+        const retry = existing.some(entry => entry.creationId === publication.creationId);
+        if (!retry || bytes > new TextEncoder().encode(JSON.stringify(existing)).length)
+            throw Error("PendingPublicationCapacity");
+    }
+    return withPendingPublications(current, records);
+}
+
+function removePublication(current: CreatorCatalog, creationId: string): CreatorCatalog {
+    return withPendingPublications(current, pendingCreatorPublications(current)
+        .filter(entry => entry.creationId !== creationId));
+}
+
 function load(): CreatorCatalog {
     try {
         const value = JSON.parse(
             getPlayerPreference(creatorStorageKey) ?? "null",
         ) as CreatorCatalog | null;
         if (value?.version === 1 && Array.isArray(value.titles)) {
+            const pending = validPublication(value.pending) ? value.pending : null;
+            const seen = new Set(pending ? [pending.creationId] : []);
+            const deferredPublications = Array.isArray(value.deferredPublications)
+                ? value.deferredPublications.filter(entry => {
+                    if (!validPublication(entry) || seen.has(entry.creationId)) return false;
+                    seen.add(entry.creationId);
+                    return true;
+                }) : [];
             return {
                 version: 1,
                 localPublicCreatorId: /^[0-9a-f]{32}$/.test(value.localPublicCreatorId ?? "") ? value.localPublicCreatorId : undefined,
                 titles: value.titles.filter(validTitle).map(restoreCastArt),
                 draft: validDraft(value.draft) ? value.draft : null,
-                pending:
-                    value.pending &&
-                    validTitle(value.pending.title) &&
-                    /^[0-9a-f]{32}$/.test(value.pending.creationId) &&
-                    typeof value.pending.review?.job === "string" &&
-                    /^[0-9a-f]{64}$/.test(value.pending.review.review_sha256)
-                        ? value.pending
-                        : null,
+                pending,
+                deferredPublications: deferredPublications.length ? deferredPublications : undefined,
             };
         }
     } catch {
@@ -859,6 +910,11 @@ function equalPublicationDefinition(left: CreatorDraft, right: CreatorDraft) {
     return canonical(left) === canonical(right);
 }
 
+function sameAcceptedPublication(existing: CreatorTitle, pending: CreatorTitle) {
+    return sameScope(existing.scope, pending.scope)
+        && equalPublicationDefinition(publicationDefinition(existing), publicationDefinition(pending));
+}
+
 function draftAfterPublication(draft: CreatorDraft | null, title: CreatorTitle): CreatorDraft | null {
     if (draft?.id !== title.id) return draft;
     try {
@@ -1041,7 +1097,9 @@ async function creationId(id: string): Promise<string> {
 }
 
 async function acceptPublication(title: CreatorTitle, recovered?: Publication) {
-    if (title.supportingCharacter?.portrait) {
+    if (recovered && (!pendingCreatorPublications(catalog).includes(recovered) || publishInFlight)) return;
+    const existing = catalog.titles.find(entry => entry.id === title.id);
+    if (!existing && title.supportingCharacter?.portrait) {
         await writePlayerPreference(
             castArtworkPrefix + title.scope.story,
             JSON.stringify({
@@ -1051,18 +1109,18 @@ async function acceptPublication(title: CreatorTitle, recovered?: Publication) {
         );
     }
     return save((current) => {
-        if (recovered && (current.pending !== recovered || publishInFlight))
+        const records = pendingCreatorPublications(current);
+        if (recovered && (!records.includes(recovered) || publishInFlight)) return current;
+        const already = current.titles.find(entry => entry.id === title.id);
+        if (already && !sameAcceptedPublication(already, recovered?.title ?? title))
             return current;
+        const record = recovered ?? records.find(entry => entry.title.id === title.id);
+        const next = record ? removePublication(current, record.creationId) : current;
+        const accepted = already ?? title;
         return {
-            ...current,
-            titles: [
-                title,
-                ...current.titles.filter(
-                    (existing) => existing.id !== title.id,
-                ),
-            ],
-            draft: draftAfterPublication(current.draft, title),
-            pending: null,
+            ...next,
+            titles: already ? current.titles : [title, ...current.titles],
+            draft: draftAfterPublication(current.draft, accepted),
         };
     });
 }
@@ -1111,8 +1169,8 @@ export async function appendCreatorAssignment(title: CreatorTitle, assignment: L
 
 export async function recoverCreatorTitles() {
     if (publishInFlight) return;
-    const pending = catalog.pending;
-    if (!pending) {
+    const pending = pendingCreatorPublications(catalog);
+    if (!pending.length) {
         const draft = currentCreatorDraft();
         const accepted = catalog.titles.find(title => title.id === draft?.id && !title.rehearsalFor);
         if (accepted) {
@@ -1127,37 +1185,63 @@ export async function recoverCreatorTitles() {
         }
         return;
     }
-    const release = lockCreatorDraft(pending.title.id);
+    const releases = pending.map(entry => lockCreatorDraft(entry.title.id));
     try {
+        // A catalog entry already accepted must win over a preserved older attempt.
+        for (const entry of pending) {
+            const existing = catalog.titles.find(title => title.id === entry.title.id);
+            if (existing && sameAcceptedPublication(existing, entry.title))
+                await acceptPublication(existing, entry);
+        }
+        const unresolved = pending.filter(entry => pendingCreatorPublications(catalog).includes(entry));
+        if (!unresolved.length || publishInFlight) return;
         const workspace = (await creatorHost.call({ op: "workspace" })) as {
             stories?: { scope: Scope; title: string; revision: number }[];
         };
-        if (catalog.pending !== pending || publishInFlight) return;
-        const saved = workspace.stories?.find(
-            (story) => sameScope(story.scope, pending.title.scope) && story.title === pending.title.title,
-        );
-        if (saved && Number.isSafeInteger(saved.revision))
-            await acceptPublication({ ...pending.title, revision: saved.revision }, pending);
+        for (const entry of unresolved) {
+            if (publishInFlight) return;
+            if (!pendingCreatorPublications(catalog).includes(entry)) continue;
+            const saved = workspace.stories?.find(
+                story => sameScope(story.scope, entry.title.scope) && story.title === entry.title.title,
+            );
+            if (saved && Number.isSafeInteger(saved.revision))
+                await acceptPublication({ ...entry.title, revision: saved.revision }, entry);
+        }
     } finally {
-        release();
+        releases.forEach(release => release());
     }
 }
 
-export async function retryPendingStudioPublication(draftId: string): Promise<CreatorTitle> {
-    const pending = catalog.pending;
-    if (!pending || pending.title.id !== draftId || pending.title.rehearsalFor)
-        throw Error("DraftPublicationPending");
+export async function recoverCreatorTitlesForCreation(id: string) {
+    try {
+        await recoverCreatorTitles();
+    } catch (failure) {
+        const records = pendingCreatorPublications(catalog);
+        if (!records.length || records.some(entry => entry.title.id === id)) throw failure;
+    }
+}
+
+export async function retryPendingCreatorPublication(draftId: string): Promise<CreatorTitle> {
+    const pending = pendingCreatorPublications(catalog).find(entry => entry.title.id === draftId);
+    if (!pending) throw Error("DraftPublicationPending");
     const release = lockCreatorDraft(draftId);
     try {
         await recoverCreatorTitles();
         const existing = catalog.titles.find(title => title.id === draftId);
-        if (existing) return existing;
-        if (catalog.pending !== pending) throw Error("DraftPublicationPending");
+        if (existing) {
+            if (!sameAcceptedPublication(existing, pending.title))
+                throw Error("Conflict");
+            return existing;
+        }
+        if (!pendingCreatorPublications(catalog).includes(pending)) throw Error("DraftPublicationPending");
         // Retry the reviewed title, never a changed draft using its creation ID.
         const definition = publicationDefinition(pending.title);
         const review = await previewCreatorDraft(definition);
-        if (catalog.pending !== pending) throw Error("DraftPublicationPending");
-        return await publishCreatorTitle(definition, review, { source: "studio" });
+        if (!pendingCreatorPublications(catalog).includes(pending)) throw Error("DraftPublicationPending");
+        const options = pending.title.rehearsalFor
+            ? { source: "rehearsal" as const, draftId: pending.title.rehearsalFor }
+            : { source: "studio" as const };
+        return await publishCreatorTitle(definition, review, options);
     } finally {
         release();
     }
@@ -1167,7 +1251,7 @@ export async function recoverMissingCreatorTitles(
     stories: readonly { scope: Scope }[],
 ) {
     const known = new Set(catalog.titles.map(({ scope }) => scope.story));
-    if (catalog.pending) known.add(catalog.pending.title.scope.story);
+    pendingCreatorPublications(catalog).forEach(entry => known.add(entry.title.scope.story));
     const missing = stories
         .map(({ scope }) => scope)
         .filter(
@@ -1188,7 +1272,7 @@ export async function recoverMissingCreatorTitles(
         const existing = new Set(
             current.titles.map(({ scope }) => scope.story),
         );
-        if (current.pending) existing.add(current.pending.title.scope.story);
+        pendingCreatorPublications(current).forEach(entry => existing.add(entry.title.scope.story));
         const titles = recovered.filter((title) => {
             if (
                 !validTitle(title) ||
@@ -1263,8 +1347,9 @@ async function publishCreatorTitleInternal(
     options?: PublicationOptions,
 ): Promise<CreatorTitle> {
     if (publishInFlight) throw new Error("A title is already being published.");
-    // Reconcile any acknowledged native creation before replacing its pending entry.
-    await recoverCreatorTitles();
+    // Reconcile acknowledged creations when possible. An unrelated, still
+    // unconfirmed record stays in the catalog even if its status cannot be read.
+    await recoverCreatorTitlesForCreation(draft.id);
     const existing = catalog.titles.find((title) => title.id === draft.id);
     if (existing) return existing;
     if (publishInFlight) throw new Error("A title is already being published.");
@@ -1272,7 +1357,7 @@ async function publishCreatorTitleInternal(
     try {
         const checked = normalizedDraft(draft);
         const publication = checked.publication;
-        const pending = catalog.pending?.title.id === checked.id ? catalog.pending : undefined;
+        const pending = pendingCreatorPublications(catalog).find(entry => entry.title.id === checked.id);
         const exactRetry = pending && equalPublicationDefinition(checked, publicationDefinition(pending.title));
         if (pending && !exactRetry) throw Error("DraftPublicationPending");
         if (options?.source === "studio" && publication && !exactRetry
@@ -1287,10 +1372,7 @@ async function publishCreatorTitleInternal(
             ...reviewedCast(checked, review),
             revision: 0,
         };
-        await save((current) => ({
-            ...current,
-            pending: { title, creationId: id, review },
-        }));
+        await save(current => stagePublication(current, { title, creationId: id, review }));
         const created = (await creatorHost.call({
             op: "authoring_create",
             job: review.job,

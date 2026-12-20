@@ -1925,7 +1925,7 @@ pub(super) fn recall_continuation(
     let (_, evidence, underway) = scene.work_evidence.as_ref()?;
     let source = named_parties::tokens(evidence);
     let own = named_parties::tokens(draft).iter().any(|w| w=="you");
-    let prompts = if own && !underway {
+    let prompts = if !underway {
         [
             format!("You promised {} They ask {} All you can confirm is your promise. Restate it beginning I agreed to. Do not say the work was done.",json!(evidence),json!(draft)),
             format!("You said {}. Repeat only what you offered, beginning I promised to. No result.",json!(evidence)),
@@ -1949,7 +1949,7 @@ pub(super) fn recall_continuation(
         let answer = named_parties::tokens(&line);
         if answer.first().is_none_or(|w|w!="i") || line.contains('?') || scene.assigns_self_as_other(&line)
             || scene.unsupported_object(evidence,&line).is_some() {continue;}
-        if own && !underway {
+        if !underway {
             if !matches!(answer.get(1).map(String::as_str), Some("agreed" | "promised")) ||
                 answer.get(2).is_none_or(|w| w!="to") || source.len()<4 || source[2..] != answer[3..] {continue;}
         } else if own {

@@ -273,14 +273,33 @@ impl Engine {
                 true
             }
             (false, true) => false,
-            (false, false)
-                if answer.len() == 1
-                    && words(&question.line).any(|w| w == "before")
-                    && !words(&question.line).any(|w| w == "or") =>
-            {
+            (false, false) if answer.len() == 1 => {
+                // A polar answer follows the order the character spoke, not
+                // the order of the jobs in storage. Do not infer a switch
+                // from a negative or disjunctive question.
+                let spoken: Vec<_> = words(&question.line).collect();
+                let mut clauses = spoken.split(|w| w == "before");
+                let first = clauses.next()?;
+                let last = clauses.next()?;
+                if clauses.next().is_some() || spoken.iter().any(|w| {
+                    matches!(w.as_str(), "or" | "not" | "never" | "t" | "instead" | "unless")
+                }) {
+                    return None;
+                }
+                let points_to = |part: &[String], target: &[String], other: &[String]| {
+                    part.iter().any(|w| w.len() > 3 && target.contains(w) && !other.contains(w))
+                };
+                let new_first = points_to(first, &after, &before);
+                let old_first = points_to(first, &before, &after);
+                if new_first == old_first
+                    || old_first != points_to(last, &after, &before)
+                    || new_first != points_to(last, &before, &after)
+                {
+                    return None;
+                }
                 match answer[0].as_str() {
-                    "yes" => true,
-                    "no" => false,
+                    "yes" => new_first,
+                    "no" if new_first => false,
                     _ => return None,
                 }
             }

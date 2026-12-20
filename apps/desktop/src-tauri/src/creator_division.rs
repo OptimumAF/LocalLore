@@ -1790,14 +1790,12 @@ pub(super) fn pending_answer(
                 .filter(|line| !scene.assigns_self_as_other(line))?;
             return agreement_reply(draft, profile, &line, preview);
         }
-        if intent != "remove" && action != "remove" {
-            return None;
-        }
-        for instruction in [
-            "Agree to leave out your part. Tell me what you won't do, one short sentence.",
-            "Cancel just your job. Start with I won't and end with your exact action. Nothing else.",
+        for prompt in [
+            format!("You are {}. {} The plan to {} is cancelled. I say {}. Agree to leave out your part. Tell me what you won't do, one short sentence.", scene.speaker, scene.disposition, json!(task), json!(draft)),
+            // Repair only the previously agreed act. Replaying a persona
+            // here led to an extra promise about the whole performance.
+            format!("Turn this statement into a negative promise. Preserve the verb. Use I won’t. No explanation. {}", json!(format!("I will {task}."))),
         ] {
-            let prompt = format!("You are {}. {} The plan to {} is cancelled. I say {}. {instruction}", scene.speaker, scene.disposition, json!(task), json!(draft));
             let Some(line) = utter_with_minimum(prompt, 3, &mut generate)
                 .filter(|line| Engine::stands_down_from_activity(role, draft, line)) else { continue };
             let label = "Call off the agreed task";

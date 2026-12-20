@@ -117,7 +117,10 @@ export function creatorWrittenDestination(
     // person here too so "Cora and I" can never imply her consent.
     const pair = /^([^,;!?]+?)\s+and\s+I\s+(.+)$/iu.exec(travel);
     const alongside = /^(?:i\s+)?(go|walk|head|move|travel|return|come)\s+with\s+(.+?)\s+(to|into)\s+(.+)$/iu.exec(travel);
-    const depart = alongside ? [alongside[1], alongside[3], alongside[4]].join(" ") : pair ? pair[2] : travel;
+    // A plural departure needs the same witnessed invitation as “there”.
+    // Treat “together” as a modifier only after checking the full place name.
+    const shared = /^we\s+(.+)$/iu.exec(travel);
+    const depart = alongside ? [alongside[1], alongside[3], alongside[4]].join(" ") : pair ? pair[2] : shared?.[1] ?? travel;
     const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come|make my way|make our way)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:head for|visit|approach|go see|go find)\s+)(.+)$/iu.exec(depart);
     const target = intent?.[1];
     if (target && /^(?:if|unless|when)\b/iu.test(target)) return;
@@ -148,12 +151,13 @@ export function creatorWrittenDestination(
             [bare(p.name), called(p)].some(n => subject === n || subject.startsWith(n + " ")));
         return new Set(named.map(p => p.placeId)).size === 1 ? named[0] : undefined;
     };
-    if (!target) {
+    if (!target || shared) {
         // Resolve "there" only against a witnessed, still-active invitation.
         // A route in a suggestion, a resident's private task, or a second
         // outstanding trip cannot supply consent or choose the destination.
-        if (!visit || pair || alongside || following ||
-            !/^(?:(?:okay|ok|yes|right|now)[,\s]+)?(?:let['’]s\s+|we\s+|i\s+)?(?:go|head|walk|travel|move|make our way)(?:\s+over)?\s+there(?:\s+(?:now|together|then))*$/iu.test(travel)) return;
+        if (!visit || pair || alongside) return;
+        if (!target && (following ||
+            !/^(?:(?:okay|ok|yes|right|now)[,\s]+)?(?:let['’]s\s+|we\s+|i\s+)?(?:go|head|walk|travel|move|make our way)(?:\s+over)?\s+there(?:\s+(?:now|together|then))*$/iu.test(travel))) return;
         const { speaker, exchanges } = visit;
         const agreement = partners[speaker.id];
         if (agreement?.role !== "companion" || agreement.location !== speaker.placeId ||
@@ -167,9 +171,13 @@ export function creatorWrittenDestination(
         if (/\b(?:if|unless|until|before|after|or|instead|except|without|not)\b/iu.test(terms)) return;
         const route = /\b(?:to|into|towards?|visit|meet|see)\s+([^.,;!?]+?)(?=\s+(?:so|to|and|with|for|while)\b|[.,;!?]|$)/giu;
         const places = [...terms.matchAll(route)].map(part => matchPlace(part[1])).filter(Boolean);
-        if (places.length && new Set(places.map(p => p?.placeId)).size === 1 && places[0])
-            return { ...places[0], purpose: "" };
-        return;
+        const [agreed] = places;
+        if (!agreed || places.some(place => place?.placeId !== agreed.placeId)) return;
+        if (target) {
+            const named = matchPlace(target) ?? matchPlace(target.replace(/\s+together$/iu, ""));
+            if (named?.placeId !== agreed.placeId) return;
+        }
+        return { ...agreed, purpose: following };
     }
     const full = matchPlace(target);
     if (full && !pair && !alongside) return { ...full, purpose: following };

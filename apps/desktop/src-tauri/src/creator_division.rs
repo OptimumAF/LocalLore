@@ -115,7 +115,7 @@ fn spoken(raw: &str) -> Option<String> {
     spoken_with_minimum(raw, 4)
 }
 
-fn ask_model(
+pub(super) fn ask_model(
     prompt: String,
     field: &str,
     choices: &[&str],
@@ -143,7 +143,7 @@ fn utter(
     utter_with_minimum(prompt, 4, generate)
 }
 
-fn utter_with_minimum(
+pub(super) fn utter_with_minimum(
     prompt: String,
     minimum: usize,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,

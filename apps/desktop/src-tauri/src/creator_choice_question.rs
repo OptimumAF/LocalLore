@@ -721,6 +721,80 @@ pub(super) fn offered_preference(
     record_preference(draft, &line, profile, checked)
 }
 
+/// A direct choice can overlap an opening keyword ("which side ...").
+/// A factual question about those alternatives still belongs to the evidence
+/// path. A recipient answering a delivered question needs its source instead.
+pub(super) fn personal_options(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    if scene.carried_job || scene.report_reply.is_some() {
+        return None;
+    }
+    let folded = draft.split_whitespace().collect::<Vec<_>>().join(" ");
+    let question = opening_question::question_for_speaker(&scene.speaker, &folded)?;
+    if question.contains(['"', '“', '”', ';']) {
+        return None;
+    }
+    let words = named_parties::tokens(question);
+    if !words.iter().any(|w| w == "or")
+        || !words.iter().any(|w| matches!(w.as_str(), "you" | "your"))
+        || !words.first().is_some_and(|w| matches!(w.as_str(), "which" | "what" | "where" | "how"))
+        || words.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "i" | "we" | "can" | "saw" | "know" | "heard"))
+    {
+        return None;
+    }
+    let intent = division::ask_model(
+        format!("What does the visitor want from the person addressed? {} preference = their own personal taste or choice between options. fact = knowledge, observation, ability, evidence or someone else's choice. task = a request for help or action.", json!(question)),
+        "intent", &["preference", "fact", "task"], 16, &mut generate,
+    )?;
+    if intent != "preference" {
+        return None;
+    }
+    let options = question.rsplit([',', ':']).next()?;
+    let topics = if named_parties::tokens(options).iter().any(|w| w == "or") {
+        options
+    } else {
+        question
+    };
+    let anchors = named_parties::tokens(topics);
+    let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
+    for prompt in [
+        format!("Please answer in the first person in about ten words. Choose your favourite and mention it by name. Visitor: {}. {context}", json!(draft)),
+        format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
+        format!("Your visitor offers two options: {}. In one short sentence say which you like better and why. Mention your favourite by name. Speak only for yourself.", json!(topics.trim())),
+    ] {
+        let Some(line) = division::utter_with_minimum(prompt, 2, &mut generate) else {
+            continue;
+        };
+        let mut parts = line.split_inclusive(['.', '!', '?']);
+        let first = parts.next()?;
+        // A short hesitation can precede the actual answer. Keep it
+        // together with the choice, never a dangling extra fragment.
+        let line = if first.split_whitespace().count() < 5 && !first.ends_with('?') {
+            parts.next().map_or(first, |next| line[..first.len() + next.len()].trim())
+        } else {
+            first
+        };
+        let spoken = named_parties::tokens(line);
+        if line.ends_with([',', ':', ';']) || line.contains('?') || scene.assigns_self_as_other(line)
+            || !locallore::engine::Engine::nonbinding_answer(line, question)
+            || !spoken.iter().any(|word| word.len() >= 3 && !matches!(
+                word.as_str(), "the" | "your" | "you" | "and" | "would" | "which" | "what"
+            ) && anchors.contains(word))
+        {
+            continue;
+        }
+        if let Some(reply) = record_preference(draft, line, profile, &checked) {
+            return Some(reply);
+        }
+    }
+    None
+}
+
 fn record_preference(
     draft: &str,
     line: &str,
@@ -872,6 +946,22 @@ pub(super) fn earlier_preference(
     if let Some((source, owner, reply)) = &scene.personal_words {
         let words = named_parties::tokens(question);
         let keys = words.iter().map(String::as_str).collect::<Vec<_>>();
+        // A short question about my last choice is not an invitation
+        // to make up something I did. Reuse only my own shared words.
+        if owner == &scene.speaker && !reply.ends_with('?')
+            && question.trim() == draft.trim().strip_suffix('?')?
+            && matches!(keys.as_slice(),
+                ["which" | "what", "did", "you", "choose" | "pick" | "prefer"]
+                | ["which", "one", "did", "you", "choose" | "pick" | "prefer"])
+        {
+            let kind = division::ask_model(
+                format!("Are these words a personal preference between options? {} Choose preference for a speaker's own choice, doubt for an undecided speaker or other for a report or offer.", json!(reply)),
+                "kind", &["preference", "doubt", "other"], 16, &mut generate,
+            );
+            if matches!(kind.as_deref(), Some("preference" | "doubt")) {
+                return Some((reply.clone(), Some(*source)));
+            }
+        }
         if owner == &scene.speaker && question.trim() == draft.trim().strip_suffix('?')?
             && matches!(keys.as_slice(), ["what", "did", "you", "say" | "suggest" | "want" | "propose", ..])
             && !has("or") && !has("and") && !has("why")

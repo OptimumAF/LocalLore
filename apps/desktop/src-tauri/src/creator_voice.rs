@@ -1985,6 +1985,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         answer.unwrap_or(CreatorInterpretation::Clarification { candidates: Vec::new(), model_profile: None })
                     } else { fallback(Fallback::Stale) };
                 }
+                if inspection.is_none() {
+                    if let Some(answer) = choice_question::personal_options(
+                        &scene, &draft, &profile, |r| attempt.generate(r), &checked,
+                    ) {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                }
                 if let Some(answer) = scoped_question::decision_answer(
                     &scene, &draft, inspection, &profile, |request| attempt.generate(request), checked,
                 ) {
@@ -2521,6 +2528,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if current_record.as_ref().is_none_or(|r| matches!(r.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed)) {
                 if let Some(answer) = choice_question::answer(&scene, &draft, &profile, |r| attempt.generate(r), checked_work) {
                     return if current() {answer} else {fallback(Fallback::Stale)};
+                }
+                // A new personal choice is not a request to repeat a prior
+                // statement even when this speaker has an active role.
+                if speech_only && scene.inquiry.is_none() && scene.position_question.is_none() {
+                    if let Some(answer) = choice_question::personal_options(
+                        &scene, &draft, &profile, |r| attempt.generate(r), checked_work,
+                    ) {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
                 }
                 if let Some((text,label)) = spoken_question::own_statement(&scene, &draft, |r| attempt.generate(r)) {
                     if checked_work(&text,label).as_deref() == Some("Scene conversation") {

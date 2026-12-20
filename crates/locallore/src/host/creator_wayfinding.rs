@@ -77,7 +77,7 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub contact_report: Option<(u64, u8)>,
     #[serde(skip)]
-    pub witnessed_contact: Option<(u64, String, String, String, bool)>,
+    pub witnessed_contact: Option<crate::engine::ContactWitness>,
     #[serde(skip)]
     pub observation_attempt: Option<(u64, String)>,
     #[serde(skip)]

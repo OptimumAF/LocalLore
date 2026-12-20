@@ -742,6 +742,16 @@ pub(super) fn has_recorded_motion(wire: &str) -> bool {
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactWitness {
+    pub source: u64,
+    pub target: String,
+    pub verb: String,
+    pub body: String,
+    pub count: String,
+    pub recipient: bool,
+}
+
 const OWN_SUGGESTION: &str = "Own suggestion recalled";
 
 impl Engine {
@@ -782,7 +792,12 @@ impl Engine {
         speaker: &str,
         audience: &BTreeSet<String>,
         draft: &str,
-    ) -> Option<(u64, String, String, String, bool)> {
+    ) -> Option<ContactWitness> {
+        let queried = Self::contact_question(draft)?;
+        self.recent_touch(speaker, audience, &queried)
+    }
+
+    pub fn contact_question(draft: &str) -> Option<String> {
         let question = draft.trim().strip_suffix('?')?;
         if question.contains(['?', '.', '!', ';', '"', '“', '”']) {
             return None;
@@ -796,6 +811,15 @@ impl Engine {
         }
         let part = query.windows(2).find(|w| w[0] == "your"
             && matches!(w[1].as_str(), "palm" | "arm" | "hand" | "wrist" | "shoulder" | "elbow"))?;
+        Some(part[1].clone())
+    }
+
+    fn recent_touch(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        queried: &str,
+    ) -> Option<ContactWitness> {
         for receipt in self.receipts().iter().rev() {
             let Some((wire, target, _)) = receipt.request().intent.addressed_dialogue() else { continue; };
             let Ok(record) = parse(wire) else { continue; };
@@ -804,7 +828,7 @@ impl Engine {
             }
             let Some((start, _)) = record.original.split_once(['.', '!', ';', '\n']) else { continue; };
             let Some((verb, body, count)) = Self::direct_touch(start) else { continue; };
-            if body != part[1] { continue; }
+            if body != queried { continue; }
             let Some(event) = receipt.events().iter().find(|e| matches!(e.outcome(),
                 Effect::CreatorDialogue(fx) if fx.gameplay.iter().any(|g| g.title == "Shared observation")))
             else { continue; };
@@ -814,8 +838,14 @@ impl Engine {
             if !audience.is_subset(event.witnesses()) || !event.witnesses().contains(target) {
                 return None;
             }
-            return Some((event.sequence(), self.state.actors.get(target)?.name.clone(),
-                format!("{verb} {body}"), count.to_string(), speaker == target));
+            return Some(ContactWitness {
+                source: event.sequence(),
+                target: self.state.actors.get(target)?.name.clone(),
+                verb,
+                body,
+                count,
+                recipient: speaker == target,
+            });
         }
         None
     }
@@ -1308,9 +1338,9 @@ pub(in crate::engine) fn accept(
         let args = serde_json::from_str::<serde_json::Value>(
             text.strip_prefix(PREFIX).ok_or(Error::Rule)?,
         ).map_err(|_| Error::Rule)?;
-        let (prior, target, motion, count, mine) = engine
+        let ContactWitness { source: prior, target, verb, body, count, recipient: mine } = engine
             .witnessed_contact(speaker, audience, &p.original).ok_or(Error::Rule)?;
-        let (verb, body) = motion.split_once(' ').ok_or(Error::Rule)?;
+        let (verb, body) = (verb.as_str(), body.as_str());
         let tokens = crate::story_authoring::words(line).collect::<Vec<_>>();
         let first = target.split_whitespace().next().ok_or(Error::Rule)?.to_lowercase();
         let count_pair = if count == "twice" { ["twice", "two"] } else { ["once", "one"] };
@@ -1318,10 +1348,10 @@ pub(in crate::engine) fn accept(
             || args.as_object().is_none_or(|map| map.len() != 4)
             || !audience.contains(speaker) || line.len() > 200 || line.contains(['?', '\n'])
             || !tokens.iter().any(|w| w == body)
-            || tokens.windows(2).any(|p| p[0] == "i" && p[1].starts_with(verb))
+            || tokens.iter().any(|w| w == &format!("{verb}ping") || w == &format!("{verb}ped")) && !tokens.iter().any(|w| w == "you" || w == "was" || w == "visitor")
             || tokens.windows(2).any(|p| p[0] == "your" && p[1] == body)
             || tokens.iter().any(|w| w.chars().any(|c| c.is_numeric()))
-            || !tokens.iter().any(|w| w.starts_with(verb))
+            || !tokens.iter().any(|w| w.starts_with(verb.trim_end_matches('e')))
             || !tokens.iter().any(|w| count_pair.contains(&w.as_str()))
             || tokens.iter().any(|w| !count_pair.contains(&w.as_str()) && matches!(w.as_str(), "one" | "once" | "two" | "twice"))
             || tokens.iter().any(|w| matches!(w.as_str(), "three" | "thrice" | "agreed" | "promised"))

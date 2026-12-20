@@ -1010,29 +1010,29 @@ pub(super) fn earlier_preference(
     if let Some((source, owner, reply)) = &scene.personal_words {
         let words = named_parties::tokens(question);
         let keys = words.iter().map(String::as_str).collect::<Vec<_>>();
-        // Resolve a short follow-up against the immediately preceding
-        // shared choice. Motives are not a record of what was chosen.
-        if owner == &scene.speaker
-            && scene.shared_previous_reply.as_ref() == Some(reply)
-            && scene.shared_cue_context.first().is_some_and(|q| role_choice(q).is_some())
-            && question.trim() == draft.trim().strip_suffix('?')?
-            && words.len() <= 8 && !has("or") && !has("and")
-            && matches!(keys.first(), Some(&"why" | &"what" | &"which"))
-            && !keys.iter().any(|w| matches!(*w, "she" | "he" | "they" | "we" | "i"))
-        {
-            let mut short = keys.clone();
-            short.retain(|word| !matches!(*word, "just" | "earlier" | "again"));
-            if matches!(short.as_slice(),
-                ["what" | "which", "did", "you", "choose" | "prefer" | "pick"]
-                | ["which", "one", "did", "you", "choose" | "prefer" | "pick"])
-            {
+        let own_choice = owner == &scene.speaker && !reply.ends_with('?')
+            && question.trim() == draft.trim().strip_suffix('?')?;
+        // The speaker and everyone listening must have shared both
+        // halves of the immediately preceding exchange.
+        let recent = own_choice && scene.shared_previous_reply.as_ref() == Some(reply)
+            && scene.shared_cue_context.first().is_some_and(|q| role_choice(q).is_some());
+        let mut short = keys.clone();
+        if recent {
+            short.retain(|w| !matches!(*w, "just" | "earlier" | "again" | "now"));
+            if matches!(short.as_slice(), ["what", "did", "you", "do"]) {
+                // The only event was stating a preference. Quote that
+                // speaker's words instead of inventing a performance.
                 return Some((reply.clone(), Some(*source)));
             }
-            if has("why") && (words.len() == 1 || has("that") || has("this")) {
+            if matches!(short.as_slice(), ["why"] | ["why", "that" | "this", ..])
+                && short.len() <= 3
+            {
                 let previous = named_parties::tokens(reply);
                 let prompt = format!("You are {}. {}. You just said: {}. Your friend asks: {}. Give one personal reason for your preference. Name the task. No action has happened.",scene.speaker,scene.own_persona,json!(reply),json!(draft));
-                let retry = format!("Explain your reason for this choice: {}. Start with Because. Give one short reason linked to the chosen task, in first person. {}", json!(reply), scene.own_persona);
-                for prompt in [prompt, retry] {
+                let retry = format!("Someone prefers this job: {}. Why would they choose that job? Speak as them. Name the work and explain the benefit in one sentence, beginning with Because.", json!(reply));
+                let topic = previous.iter().rev().find(|w| w.len() >= 4 && *w != "prefer")?;
+                let direct = format!("You say {}. Explain why in one sentence. Include the word {}. What matters to you: {}. Begin with Because.",json!(reply),topic,scene.own_persona);
+                for prompt in [direct, prompt, retry] {
                     let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else {continue};
                     if named_parties::tokens(&line).iter().any(|w| w.len() >= 4 && w != "prefer" && previous.contains(w))
                         && !spoken_question::echoes_player(reply, &line)
@@ -1045,14 +1045,13 @@ pub(super) fn earlier_preference(
                 }
             }
         }
-        // A short question about my last choice is not an invitation
-        // to make up something I did. Reuse only my own shared words.
-        if owner == &scene.speaker && !reply.ends_with('?')
-            && question.trim() == draft.trim().strip_suffix('?')?
-            && matches!(keys.as_slice(),
-                ["which" | "what", "did", "you", "choose" | "pick" | "prefer"]
-                | ["which", "one", "did", "you", "choose" | "pick" | "prefer"])
+        if own_choice && matches!(short.as_slice(),
+            ["which" | "what", "did", "you", "choose" | "pick" | "prefer"]
+            | ["which", "one", "did", "you", "choose" | "pick" | "prefer"])
         {
+            if recent {
+                return Some((reply.clone(), Some(*source)));
+            }
             let kind = division::ask_model(
                 format!("Are these words a personal preference between options? {} Choose preference for a speaker's own choice, doubt for an undecided speaker or other for a report or offer.", json!(reply)),
                 "kind", &["preference", "doubt", "other"], 16, &mut generate,

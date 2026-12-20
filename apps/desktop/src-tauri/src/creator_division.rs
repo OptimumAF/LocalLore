@@ -1892,7 +1892,7 @@ pub(super) fn answer_record(
     Some((format!("Open scene: {wire}"), role.source))
 }
 
-pub(super) fn private_choice_account(
+pub(super) fn private_work_account(
     scene: &WayfindingScene,
     draft: &str,
     profile: &str,
@@ -1913,17 +1913,25 @@ pub(super) fn private_choice_account(
     let request = ask_model(format!(
         "After a private answer the visitor asks {}. What do they want? repeat = recall what you just said to this visitor. audience = what another person heard. other = change of subject, a new request or a question about other events.",
         json!(q)), "intent", &["repeat", "audience", "other"], 16, &mut generate)?;
-    if !named && request == "repeat" {
+    if role.step == "choose" && !named && request == "repeat" {
         // Use the original words and source, through the same receipt
         // validation as a longer question about the agreement.
         return interpret(scene, draft, profile, None, generate, preview);
     }
-    if !named || request == "other" || !work_question(draft) {
+    // The speaker of a new agreement can be the helper. Resolve
+    // the alleged listener independently of that role. No quote
+    // from the private exchange is part of this answer.
+    if !named || !work_question(draft) {
         return None;
     }
-    let name = role.helper.split_whitespace().next()?;
-    if !terms.windows(2).any(|pair| pair[1].eq_ignore_ascii_case(name)
-        && matches!(pair[0].as_str(), "to" | "tell" | "told")) {
+    let mut targets = scene.present_helpers.iter()
+        .chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+        .filter_map(|actor| actor.split_whitespace().next())
+        .filter(|name| terms.windows(2).any(|pair|
+            pair[1].eq_ignore_ascii_case(name)
+                && matches!(pair[0].as_str(), "to" | "tell" | "told")));
+    let name = targets.next()?;
+    if targets.next().is_some() || request == "other" {
         return None;
     }
     let label = "Recall the private audience";

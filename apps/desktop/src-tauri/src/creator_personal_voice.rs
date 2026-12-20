@@ -1233,7 +1233,7 @@ pub(super) fn trip_account(
     let fact = if let Some(from) = &scene.shared_trip_from {
         format!("You and I came here together from {from}. Tell me where we came from. Use we.")
     } else if scene.here_since_opening {
-        "You were already here when we met. You have stayed here the whole time.".into()
+        "You were already here before this conversation. You have stayed in this place all along. Speak about yourself alone.".into()
     } else {
         return None;
     };
@@ -1281,13 +1281,19 @@ pub(super) fn trip_account(
         } else if !has("i")
             || !(has("already") || has("stayed") || has("been") || has("was"))
             || !(has("here") || line.to_lowercase().contains(&scene.here.to_lowercase()))
-            || has("we")
             || has("together")
-            || has("came")
-            || has("arrived")
+            || tokens.windows(2).any(|pair| {
+                matches!(pair[0].as_str(), "i" | "we")
+                    && matches!(
+                        pair[1].as_str(),
+                        "came" | "arrived" | "walked" | "traveled" | "travelled"
+                    )
+            })
             || has("scene")
-            || has("not")
-            || has("t")
+            || tokens.windows(2).any(|pair| {
+                matches!(pair[0].as_str(), "was" | "wasn" | "been")
+                    && matches!(pair[1].as_str(), "not" | "t")
+            })
         {
             continue;
         }

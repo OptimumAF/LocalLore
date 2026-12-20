@@ -1768,6 +1768,33 @@ pub(super) fn pending_answer(
             });
         }
     }
+    if Engine::named_work_activity(role, draft) {
+        let intent = ask_model(
+            format!("You agreed to {}. I say {}. What am I asking you to do with that agreement? Choose cancel only if I clearly want you to abandon your job completely. Otherwise choose keep, including if I praise the plan, postpone it, discuss it or mention what I did.", json!(task), json!(draft)),
+            "decision", &["keep", "cancel"], 16, &mut generate,
+        )?;
+        if intent != "cancel" {
+            return None;
+        }
+        for instruction in [
+            "Agree to leave out your part. Tell me what you won't do, one short sentence.",
+            "Cancel just your job. Start with I won't and end with your exact action. Nothing else.",
+        ] {
+            let prompt = format!("You are {}. {} Your part is to {}. I say {}. {instruction}", scene.speaker, scene.disposition, json!(task), json!(draft));
+            let Some(line) = utter(prompt, &mut generate)
+                .filter(|line| Engine::stands_down_from_activity(role, draft, line)) else { continue };
+            let label = "Call off the agreed task";
+            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"source":role.source,"step":"decline"}}));
+            if preview(&text, label).as_deref() == Some("Task called off") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
+        }
+        return None;
+    }
     let withdrawn = Engine::stand_down_reply(role, draft);
     let releasing = withdrawn.is_some();
     if let Some((step, lines)) = withdrawn

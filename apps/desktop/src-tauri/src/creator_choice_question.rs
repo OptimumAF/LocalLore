@@ -1020,18 +1020,22 @@ pub(super) fn earlier_preference(
             && matches!(keys.first(), Some(&"why" | &"what" | &"which"))
             && !keys.iter().any(|w| matches!(*w, "she" | "he" | "they" | "we" | "i"))
         {
-            let intent = division::ask_model(
-                format!("Last answer: {}. Follow-up: {}. Is the visitor asking you to recall that choice (repeat), explain that preference (reason), or asking something else such as what happened (other)?",json!(reply),json!(draft)),
-                "intent", &["repeat", "reason", "other"], 16, &mut generate,
-            );
-            if intent.as_deref() == Some("repeat") && has("you") && !has("why") {
+            let mut short = keys.clone();
+            short.retain(|word| !matches!(*word, "just" | "earlier" | "again"));
+            if matches!(short.as_slice(),
+                ["what" | "which", "did", "you", "choose" | "prefer" | "pick"]
+                | ["which", "one", "did", "you", "choose" | "prefer" | "pick"])
+            {
                 return Some((reply.clone(), Some(*source)));
             }
-            if intent.as_deref() == Some("reason") && has("why") {
+            if has("why") && (words.len() == 1 || has("that") || has("this")) {
+                let previous = named_parties::tokens(reply);
                 let prompt = format!("You are {}. {}. You just said: {}. Your friend asks: {}. Give one personal reason for your preference. Name the task. No action has happened.",scene.speaker,scene.own_persona,json!(reply),json!(draft));
-                if let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) {
-                    let previous = named_parties::tokens(reply);
+                let retry = format!("Explain your reason for this choice: {}. Start with Because. Give one short reason linked to the chosen task, in first person. {}", json!(reply), scene.own_persona);
+                for prompt in [prompt, retry] {
+                    let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else {continue};
                     if named_parties::tokens(&line).iter().any(|w| w.len() >= 4 && w != "prefer" && previous.contains(w))
+                        && !spoken_question::echoes_player(reply, &line)
                         && !scene.assigns_self_as_other(&line)
                         && scene.unsupported_object(draft, &line).is_none()
                         && locallore::engine::Engine::nonbinding_answer(&line, draft)

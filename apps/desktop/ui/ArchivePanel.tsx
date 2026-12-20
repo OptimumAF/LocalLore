@@ -418,7 +418,7 @@ export function ArchivePanel({
                 <p role="status">File selection cancelled.</p>
             )}
             {player && !s.error && s.result?.status === "imported" && (
-                <p role="status">Story added to your library.</p>
+                <p role="status">{s.notice}</p>
             )}
             {s.result?.status === "exported" && s.result.location && (
                 <p className="storage-path">

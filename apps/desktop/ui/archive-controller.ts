@@ -226,8 +226,20 @@ export class ArchiveController {
                                 ? "Native file selection cancelled. No transfer occurred."
                                 : "Transfer failed. Check cleanup status; no automatic retry.",
                 });
-                if (result.status === "imported" && epoch === this.epoch)
-                    await this.refreshLibrary();
+                if (result.status === "imported" && epoch === this.epoch) {
+                    // The native receipt confirms the commit. A stale list
+                    // cannot invalidate it or justify a second import.
+                    try {
+                        await this.refreshLibrary();
+                    } catch {
+                        if (epoch !== this.epoch) return;
+                        this.patch({
+                            notice: wordingLoaded
+                                ? "Adventure imported. Library couldn't refresh. Open the imported story below or restart LocalLore to refresh the list."
+                                : "Adventure imported. Library couldn't refresh. Restart LocalLore to see the story and its saved dialogue.",
+                        });
+                    }
+                }
             }
         } catch (e) {
             if (epoch === this.epoch)

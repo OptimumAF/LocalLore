@@ -793,6 +793,15 @@ pub(super) fn surface_answer(
 /// A suggestion about evidence needs the clue as well as the object's
 /// name. Keep a shared adjacent observation, not later
 /// instructions or unshared facts. Ask for a check, never a result.
+fn uses_instrument(name: &str, line: &str) -> bool {
+    let Some(noun) = name.split_whitespace().last() else { return false; };
+    // Permit ordinary singular/plural shifts and omitted adjectives.
+    let head = noun.trim_end_matches('s');
+    named_parties::tokens(line).iter().any(|term| {
+        term == noun || head.len() >= 3 && term.trim_end_matches('s') == head
+    })
+}
+
 fn witness_suggestion(
     scene: &WayfindingScene,
     question: &str,
@@ -1177,10 +1186,32 @@ pub(super) fn answer(
         } else {
             r"^(You could |Try |Let |We could |Show |I would |Use |Have )[^.!?\n]{14,162}[.]$"
         };
-        let suggestion = (grounded && advice && alternatives.is_none()
-            && (applied || subject.is_some()) && (has("choose") || has("decide")))
-            .then(|| witness_suggestion(scene, draft, &mut generate)).flatten();
+        // If the question supplies an instrument, the player is asking
+        // what to do with it. A generic request to question a witness can
+        // answer an entirely different problem in the same opening.
+        let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
+        let suggestion = if let Some(name) = instrument {
+            let retry = format!("{} The {name} is already here. What specific thing could someone try with it? Mention the {name} in one brief suggestion and leave the outcome open.", focus);
+            [prompt.clone(), retry].into_iter().find_map(|prompt| {
+                let raw = generate(Generation {
+                    role: Role::Narrator,
+                    prompt,
+                    max_tokens: 90,
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"text":{"type":"string","maxLength":195}},"required":["text"]})),
+                }).ok()?;
+                spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+                    .filter(|line| uses_instrument(name, line)
+                        && spoken_question::displayable_speech(line, &scene.own_persona))
+            })
+        } else if grounded && advice && alternatives.is_none() && applied
+            && (has("choose") || has("decide")) {
+            witness_suggestion(scene, draft, &mut generate)
+        } else {
+            None
+        };
         let line = suggestion.or_else(|| {
+            if instrument.is_some() { return None; }
             let raw = generate(Generation {
                 role: Role::Narrator,
                 prompt,

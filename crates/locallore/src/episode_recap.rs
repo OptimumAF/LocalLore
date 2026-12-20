@@ -135,6 +135,21 @@ impl<'a> OriginalWorkProposal<'a> {
     }
 }
 
+// A helper's task is stored in the player's original voice. Library
+// addresses the player, not the helper. Project only direct task phrases
+// that can change perspective safely. Never rewrite quoted dialogue.
+fn helper_task_for_reader(task: &str) -> Option<String> {
+    Engine::reciprocal_task(task)?;
+    Some(task.split_whitespace().map(|word| match word.to_ascii_lowercase().as_str() {
+        "my" => "your",
+        "me" => "you",
+        "mine" => "yours",
+        "your" => "their",
+        "yours" => "theirs",
+        _ => word,
+    }).collect::<Vec<_>>().join(" "))
+}
+
 fn comparison_progress(
     open: &mut Option<EpisodeProgress>,
     speaker: &str,
@@ -1615,11 +1630,17 @@ pub fn project_with_suggestion(
                 _ => return None,
             })
         });
+        let helper_job = helper_task_for_reader(&work.helper_task);
+        let player_job = Engine::reciprocal_task(&work.player_task);
         let open = match (work.step.as_str(), work.recipient.as_ref()) {
             ("accept", _) => {
                 let terms = original_proposal.clone()
                     .unwrap_or_else(|| format!("Your part is “{}”.", work.player_task));
-                Some(format!("{} agreed to “{}”. {terms}", work.helper, work.helper_task))
+                Some(if let Some(job) = &helper_job {
+                    format!("{} agreed to {job}. {terms}", work.helper)
+                } else {
+                    format!("{} agreed to “{}”. {terms}", work.helper, work.helper_task)
+                })
             }
             ("counter", _) => Some(format!(
                 "{} is waiting to hear whether their terms work for you.",
@@ -1638,7 +1659,19 @@ pub fn project_with_suggestion(
             )),
             _ => None,
         };
-        if work.step == "accept" && work.helper_task.ends_with(" for yourself") {
+        if work.step == "accept" && work.recipient.is_none()
+            && !work.helper_task.ends_with(" for yourself")
+            && (helper_job.is_some() || player_job.is_some())
+        {
+            if let Some((_, summary)) = lead.as_mut().filter(|(source, _)| *source == work.source) {
+                let job = helper_job.as_deref().unwrap_or(&work.helper_task);
+                *summary = format!("{} agreed to {job}.", work.helper);
+                if original_proposal.is_none() && !work.player_task.is_empty() {
+                    let part = player_job.as_deref().unwrap_or(&work.player_task);
+                    summary.push_str(&format!(" Your part: {part}."));
+                }
+            }
+        } else if work.step == "accept" && work.helper_task.ends_with(" for yourself") {
             if let Some((_, summary)) = lead.as_mut().filter(|(source, _)| *source == work.source) {
                 let helper = work.helper_task.trim_end_matches(" for yourself");
                 *summary = if original_proposal.is_some() {
@@ -1772,6 +1805,8 @@ pub fn project_with_suggestion(
                 && witnessed_change.as_ref().is_none_or(|(source, _)| *source <= effect.source)
         }) {
             let task = Engine::work_action_for_helper(&work.helper_task, &work.helper);
+            let job = helper_task_for_reader(task);
+            let task = job.as_deref().unwrap_or(task);
             let next = match engine.duty_event_for_player(work.source, &work.helper) {
                 Some((condition, false)) => {
                     last_change = Some(format!("{} agreed to wait until {condition}.", work.helper));

@@ -886,6 +886,26 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply)
+                && locallore::engine::Engine::visible_player_action(&draft).is_none()
+                && locallore::engine::Engine::proposed_player_pose(&draft).is_none()
+            {
+                if let Some((line, source)) = choice_question::preference_reason(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Recall a preference";
+                    let wire = json!({"act":"respond","original":draft,"line":line,"personal_words":{"answering":source}});
+                    let text = format!("Open scene: {wire}");
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some("Answered a witnessed choice") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate { text, label: label.into() }, model_profile:profile,
+                        };
+                    }
+                }
+            }
             if listeners.is_empty() && original.as_ref().is_none_or(|p|
                 !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply)
             {

@@ -1229,6 +1229,7 @@ function CreatorConversation({
     // can change this turn alone. Don't label that draft with the defaults.
     const defaultAudience = `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`;
     const effectiveAudience = savedAudience ?? asideLabel ?? handoffLabel ?? namedAudience.label ?? defaultAudience;
+    const retryAudience = namedAudience.retry;
     const showTurnAudience = !direct && !aloneHere && effectiveAudience !== defaultAudience;
     const selectedOpening = creatorSessionOpening(title, branch);
     const openingArt = title.sceneImages?.find(
@@ -2672,7 +2673,7 @@ function CreatorConversation({
                         onEscape={interpreting ? editWording : undefined}
                         invalid={invalid}
                         disabled={composerLocked}
-                        sendDisabled={waitingForModel && !pending}
+                        sendDisabled={(waitingForModel && !pending) || !!retryAudience}
                         maxLength={characterLimit}
                         placeholder={
                             direct
@@ -2690,6 +2691,12 @@ function CreatorConversation({
                         }
                         status={
                             <>
+                                {retryAudience && (
+                                    <button type="button" onClick={() => {
+                                        retryAudience();
+                                        composer.current?.focus({preventScroll:true});
+                                    }}>Check audience again</button>
+                                )}
                                 {outwardRecipient && <small className="reader-status">
                                     {outwardRecipient.name} will hear {actor.name}’s question if you give the go-ahead.
                                 </small>}

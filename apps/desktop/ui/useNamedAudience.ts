@@ -76,7 +76,8 @@ export function useNamedAudience(session: CreatorSession | undefined | null,
         speaker: speaker.id, listeners, people: present.map(({id,name}) => ({id,name})), draft,
     }) : "";
     const active = useRef<{args:string; result:Promise<Parties | null>} | null>(null);
-    const [shown, setShown] = useState<{args:string; parties:Parties | null}>();
+    const [shown, setShown] = useState<{args:string; parties:Parties | null; failed?:boolean}>();
+    const [attempt, setAttempt] = useState(0);
     function resolve() {
         if (!args) return Promise.resolve(null);
         if (active.current?.args === args) return active.current.result;
@@ -91,12 +92,22 @@ export function useNamedAudience(session: CreatorSession | undefined | null,
         const timer = window.setTimeout(() => {
             void resolve().then(parties => {
                 if (current) setShown({args, parties});
-            }).catch(() => { /* Send can retry a transient host failure. */ });
+            }).catch(() => {
+                if (current) setShown({args, parties:null, failed:true});
+            });
         }, 450);
         return () => { current = false; window.clearTimeout(timer); };
-    }, [args]);
+    }, [args, attempt]);
     if (named && loading) return {resolve, label: "Checking who will hear this when local dialogue is ready…"};
     if (args && shown?.args !== args) return { resolve, label: "Checking the names in your draft…" };
+    if (args && shown?.args === args && shown.failed) return {
+        resolve,
+        label: "Couldn’t check who will hear this.",
+        retry: () => {
+            setShown(undefined);
+            setAttempt(n => n + 1);
+        },
+    };
     const parties = args && shown?.args === args && shown.parties;
     if (!parties) return {resolve, label: undefined};
     const addressed = present.find(person => person.id === parties.speaker);

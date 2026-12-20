@@ -94,8 +94,13 @@ impl Engine {
         }
         let input = tokens(draft);
         let mut held = state.custody.iter().filter(|item| {
-            if item.holder_id != speaker || item.quantity == 0 { return false; }
-            self.records.iter().rev().filter_map(CanonicalRecord::receipt)
+            if item.holder_id != speaker || item.quantity == 0 {
+                return false;
+            }
+            self.records
+                .iter()
+                .rev()
+                .filter_map(CanonicalRecord::receipt)
                 .flat_map(|r| r.events())
                 .find(|e| e.sequence() == item.source)
                 .is_some_and(|e| {
@@ -122,9 +127,24 @@ impl Engine {
         let explicit = input.iter().any(|w| noun_key(w) == item.subject);
         let pronoun = any(&input, &["it", "them"]);
         let original = draft.trim();
-        let inquiry = any(&input, &["where", "what"])
-            && (explicit || pronoun)
-            && any(&input, &["where", "put", "placed", "kept", "do", "done"]);
+        // An item can also be the subject of questions about its origin,
+        // value or a proposed use. Only recall a location when the question
+        // asks for that information or for the holder's completed action.
+        let location = input.iter().position(|w| w == "where").is_some_and(|i| {
+            let clause = &input[i + 1..];
+            clause
+                .first()
+                .is_some_and(|w| matches!(w.as_str(), "is" | "are" | "s"))
+                || any(
+                    clause,
+                    &["put", "placed", "kept", "left", "leave", "keeping"],
+                )
+        });
+        let handling = input.iter().any(|w| w == "what")
+            && input
+                .windows(2)
+                .any(|pair| matches!(pair[0].as_str(), "do" | "done" | "did") && pair[1] == "with");
+        let inquiry = (explicit || pronoun) && (location || handling);
         if inquiry && !any(&input, &["if", "could", "would", "should", "might", "can"]) {
             // A private revision cannot turn into public knowledge. Neither
             // should it expose a previous position as the current one.

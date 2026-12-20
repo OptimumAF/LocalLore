@@ -68,6 +68,23 @@ fn utter_with_minimum(
     )
 }
 
+// On very short tasks a narrator can return just the inflected verb.
+// Recover the speaker without manufacturing a completed-action sentence.
+// The role and verb still have to pass the engine's normal preview.
+fn repair_single_verb(
+    task: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let schema = json!({"type":"object","additionalProperties":false,
+        "properties":{"reply":{"type":"string","pattern":r"^I [a-zA-Z]{2,30}[.]$"}},"required":["reply"]});
+    let raw = generate(Generation {
+        role: Role::Narrator, schema: Some(schema), max_tokens: 32,
+        prompt: format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply."),
+    }).ok()?;
+    let line = spoken_with_minimum(&raw, 2)?;
+    (!line.strip_prefix("I ")?.trim_end_matches('.').eq_ignore_ascii_case(task)).then_some(line)
+}
+
 fn repair_modifier(
     task: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
@@ -1030,12 +1047,14 @@ pub(super) fn follow_through(
         ])
     };
     let mut alternative = None;
-    // Reuse the same voice repair as an explicit cue only when both
-    // unrestricted replies lost an agreed modifier or failed validation.
-    let repair = (coordinated || scene.confirmed_restart) && step == "perform" && Engine::short_adverbial_task(&role.helper_task);
+    // Attempt a final repair only after normal generation and retry failed.
+    let single = !role.helper_task.is_empty() && role.helper_task.chars().all(|c| c.is_ascii_alphabetic());
+    let repair = (coordinated || scene.confirmed_restart) && step == "perform"
+        && (single || Engine::short_adverbial_task(&role.helper_task));
     for prompt in prompts.into_iter().map(Some).chain(repair.then_some(None)) {
         let candidate = match prompt {
             Some(prompt) => utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate),
+            None if single => repair_single_verb(&role.helper_task, &mut generate),
             None => repair_modifier(&role.helper_task, &mut generate)
                 .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
         };

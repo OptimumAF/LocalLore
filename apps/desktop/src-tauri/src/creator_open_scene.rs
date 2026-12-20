@@ -1928,7 +1928,7 @@ pub(super) fn recall_continuation(
     let prompts = if !underway {
         [
             format!("You promised {} They ask {} All you can confirm is your promise. Restate it beginning I agreed to. Do not say the work was done.",json!(evidence),json!(draft)),
-            format!("You said {}. Repeat only what you offered, beginning I promised to. No result.",json!(evidence)),
+            format!("You said: {} What did you promise? Change only I will to I agreed to. Please keep the rest exactly as written.",json!(evidence)),
         ]
     } else if own {
         [
@@ -1981,7 +1981,7 @@ pub(super) fn answer_priority(
     let asked = scene.shared_previous_reply.as_deref()?;
     for prompt in [
         format!("You are {}. {} You asked {}. They said {}. You are being asked to {}. Give your own short first-person answer. If willing, begin I will and restate that exact task. Otherwise give a reason to decline or ask a question. Nobody has acted yet.", scene.speaker, scene.own_persona, json!(asked), json!(draft), task),
-        format!("Your friend chose: {}. What will you do? Speak in first person, using I will or I cannot. One plain sentence only.", json!(task)),
+        format!("Your friend asks: {task}? Give your decision in first person, using 'I will' or 'I cannot' with the verb {}. One plain sentence only.", task.split_whitespace().next()?),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, max_tokens: 80,

@@ -325,7 +325,7 @@ impl CreatorState {
         let question = draft.trim().strip_suffix('?')?;
         if question.contains(['.', ';', '!', '?', '"', '“']) {return None;}
         let q = words(question).collect::<Vec<_>>();
-        if !q.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "have" | "has" | "won"))
+        if !q.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "have" | "has" | "won" | "happened"))
             || !q.iter().any(|w| matches!(w.as_str(), "what" | "which" | "how" | "who"))
             || q.iter().any(|w| matches!(w.as_str(), "i" | "we" | "if" | "would" | "could"))
         {return None;}

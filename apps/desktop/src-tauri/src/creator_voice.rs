@@ -961,6 +961,66 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if let Some(locallore::engine::ContactWitness {
+                source, target, verb, body, count, recipient,
+            }) = &scene.witnessed_contact {
+                let verb = verb.as_str();
+                let past = locallore::engine::Engine::touch_past(verb).unwrap_or(verb);
+                let poses = if *recipient {
+                    let amount = match (count.as_str(), verb) {
+                        ("twice", "touch") => "two touches".into(),
+                        ("twice", _) => format!("two {verb}s"),
+                        _ => format!("one {verb}"),
+                    };
+                    [
+                        format!("Describe what you felt on your {body} using the phrase {amount}. Only one short sentence, first person."),
+                        format!("Someone just asked what you felt. They {past} your {body} {count}. Tell them in first person exactly what contact you felt. State the number and where. One sentence."),
+                    ]
+                } else {
+                    [
+                        format!("You watched the visitor {verb} {target}'s {body} {count}. Tell the visitor what you saw, in first person. Mention the recipient and the count. One sentence."),
+                        format!("Who did the visitor {verb} and how often? Answer in a short sentence using this evidence: the visitor {past} {target}'s {body} {count}."),
+                    ]
+                };
+                for prompt in poses {
+                    let Some(line) = division::utter_with_minimum(prompt, 3, &mut |r| attempt.generate(r)) else { continue; };
+                    let label = "Recall a witnessed touch";
+                    let wire = json!({"act":"respond","line":line,"original":draft,"touch_source":source});
+                    let text = format!("Open scene: {wire}");
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading),
+                    ).is_some_and(|g| g.title == "Contact recalled" && g.agreement == Some(*source)) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text, label:label.into()}, model_profile:profile,
+                        };
+                    }
+                }
+            } else if let Some(part) = locallore::engine::Engine::contact_question(&draft) {
+                let prompt = format!("Someone asks you what you felt on your {part}. There is no evidence you were touched. Tell them in character you can't recall feeling anything there. One short sentence.");
+                if let Some(line) = division::utter_with_minimum(prompt, 3, &mut |r| attempt.generate(r))
+                    .filter(|line| {
+                        let lower = line.to_lowercase().replace('’', "'");
+                        lower.contains(&part) && (lower.contains("n't") || lower.contains("cannot"))
+                            && !line.contains('?') && !scene.assigns_self_as_other(line)
+                    })
+                {
+                    let label = "No shared contact to recall";
+                    let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading),
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text, label:label.into()}, model_profile:profile,
+                        };
+                    }
+                }
+            }
             if let Some(text) = division::recall_aside(&scene, &draft, listeners.is_empty(), |r| attempt.generate(r)) {
                 let label = "Recall the aside";
                 let reading = locallore::contracts::DialogueInterpretation {

@@ -910,6 +910,10 @@ impl CreatorVoiceContext {
         (!question.immediate()).then(|| question.subject())
     }
 
+    pub fn missing_account(&self) -> bool {
+        self.directed_work && self.observation_gap.is_some() && !self.protected
+    }
+
     pub fn observation_gap(&self) -> Option<&str> {
         self.observation_gap.as_deref()
     }
@@ -917,6 +921,12 @@ impl CreatorVoiceContext {
     pub fn supports_reply(&self, reply: &str) -> bool {
         if let Some(limit) = self.observation_gap() {
             let line = reply.to_lowercase().replace('’', "'");
+            let missing = self.missing_account();
+            // The speaker lacks a view of the visitor, not vice versa.
+            if missing && (line.contains("you saw") || line.contains("you see me")
+                || line.contains("you heard") || line.contains("i saw ")) {
+                return false;
+            }
             let uncertain = [
                 "i don't know",
                 "i do not know",
@@ -933,6 +943,7 @@ impl CreatorVoiceContext {
             ]
             .iter()
             .any(|start| line.starts_with(start))
+                || missing && (line.starts_with("i didn't see ") || line.starts_with("i did not see "))
                 || self.character.action_question && self.shared_audience()
                     && line.strip_prefix("i ").and_then(|s| s.split_once(' '))
                         .is_some_and(|(modal, rest)| matches!(modal, "can't" | "cannot" | "couldn't")
@@ -948,6 +959,7 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
+                        || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened" | "action" | "actions")
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")
                             || words(&self.player_words).any(|asked| asked == w)))
@@ -2825,11 +2837,20 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     CreatorGameplayKind::GoalStarted | CreatorGameplayKind::GoalAbandoned
                 )
             });
-            protected |= scene_answer || directed_work;
+            // With no previous account this lead only describes an evidence
+            // gap. The actor should voice the gap itself, rather than add a
+            // reaction to a sentence already attributed to them.
+            let missing_account = matches!(effects.gameplay.as_slice(), [g]
+                if g.title == "Asked for an account" && g.agreement.is_none()
+                    && g.kind == CreatorGameplayKind::Lead);
+            protected |= scene_answer || (directed_work && !missing_account);
             if let Some(effect) = effects
                 .gameplay
                 .iter()
-                .find(|g| g.title == "Observation still needed")
+                .find(|g| g.title == "Observation still needed"
+                    // A direction can also ask for a firsthand account.
+                    // No source means this actor has no evidence to report.
+                    || missing_account)
             {
                 observation_gap = Some(effect.detail.clone());
             }
@@ -3008,7 +3029,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         && accepted_outcomes.is_empty() {
         observation_gap = Some("I can’t tell what you did from what I heard.".into());
     }
-    let use_original = learned_skill.is_some() || trial_setup.is_some() || indirect_observer.is_some()
+    let use_original = (directed_work && observation_gap.is_some()) || learned_skill.is_some() || trial_setup.is_some() || indirect_observer.is_some()
         || matches!(accepted_outcomes.as_slice(), [goal] if goal.kind == CreatorGameplayKind::GoalStarted);
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),

@@ -1,7 +1,11 @@
 import type { ReactNode } from "react";
 import type { Controller } from "./controller";
 import { sameScope, type State } from "./model";
-import type { V2PlayState } from "./v2-play-controller";
+import type {
+    V2BoundPage,
+    V2PlayController,
+    V2PlayState,
+} from "./v2-play-controller";
 import { attemptKey, traceStages, type TraceAttempt } from "./trace-model";
 import { RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
 import { fixtureActorLenses } from "./inspection-lenses";
@@ -55,10 +59,12 @@ export function TurnDebugger({
     state: s,
     memoryStatus,
     v2State,
+    v2,
 }: {
     controller: Controller;
     state: State;
     memoryStatus?: ReactNode;
+    v2?: V2PlayController;
     v2State?: V2PlayState | null;
 }) {
     if (!s.trace.shown) return null;
@@ -101,12 +107,12 @@ export function TurnDebugger({
             (privateLens && diagnostic.error === "Stale"),
         result = privateLens && !stale && query ? diagnostic.reply : null,
         validation = result?.status === "recorded" ? result.decision : null;
-    // Compare only the native receipt already visible in this same player lens.
+    // Compare only native evidence already visible in this same player lens.
     // Candidate stages and replies from another session are not accepted history.
     const v2Context = v2State?.context,
         v2Candidate = v2State?.receipt,
         v2End = v2Candidate?.events.at(-1)?.sequence,
-        v2Receipt =
+        matched =
             !stale &&
             currentState &&
             s.playV2 &&
@@ -133,16 +139,62 @@ export function TurnDebugger({
             v2State?.snapshot &&
             sameScope(v2State.snapshot.scope, play.scope) &&
             v2State.snapshot.revision === play.revision &&
-            v2State.snapshot.player.observer === play.player.observer &&
+            v2State.snapshot.player.observer === play.player.observer,
+        v2Receipt =
+            matched &&
+            play &&
+            selected &&
             v2Candidate &&
             sameScope(v2Candidate.request.scope, play.scope) &&
             v2Candidate.request.turn === selected.identity.turn &&
-            v2Candidate.request.expected_revision === selected.identity.base_revision &&
+            v2Candidate.request.expected_revision ===
+                selected.identity.base_revision &&
             v2End !== undefined &&
             v2End > selected.identity.base_revision &&
             v2End <= play.revision
                 ? v2Candidate
                 : null;
+    // A later turn may have replaced the live receipt. Only link a whole
+    // recorded narration from this branch, never infer a commit from a trace.
+    function matchRecorded(bound?: V2BoundPage | null) {
+        if (
+            !matched ||
+            !play ||
+            !selected ||
+            v2Receipt ||
+            !bound ||
+            bound.query.view !== "history" ||
+            bound.page.view !== "history" ||
+            bound.query.observer.kind !== "player" ||
+            bound.page.privacy !== "player_visible" ||
+            !sameScope(bound.query.scope, play.scope) ||
+            bound.query.expected_head !== play.revision
+        )
+            return null;
+        const row = bound.page.rows.find(
+            (r) =>
+                r.kind === "scoped_message" &&
+                r.message_kind === "narration" &&
+                r.origin === "recorded_message" &&
+                r.turn === selected.identity.turn &&
+                sameScope(r.original_scope, selected.identity.scope) &&
+                r.event_ids.length > 0 &&
+                r.event_ids.every(
+                    (id, index) =>
+                        Number.isSafeInteger(id) &&
+                        id > 0 &&
+                        id === selected.identity.base_revision + 1 + index &&
+                        id <= bound.page.revision &&
+                        id <= play.revision,
+                ),
+        );
+        return row?.kind === "scoped_message" ? { row, bound } : null;
+    }
+    const recorded =
+        v2 && v2State && v2.get() === v2State
+            ? (matchRecorded(v2State.inspection) ??
+              matchRecorded(v2State.history))
+            : null;
     const lens = !currentState
         ? "Unavailable"
         : s.view === "play"
@@ -563,9 +615,52 @@ export function TurnDebugger({
                                     </details>
                                     <p>
                                         Use Inspect accepted turn changes in the
-                                        native receipt panel to view the permitted
-                                        state diff.
+                                        native receipt panel to view the
+                                        permitted state diff.
                                     </p>
+                                </div>
+                            ) : recorded && v2 && v2State ? (
+                                <div>
+                                    <h3>Recorded changes</h3>
+                                    <p>
+                                        Player history through r
+                                        {recorded.row.event_ids.at(-1)}. The
+                                        original receipt is no longer in view.
+                                    </p>
+                                    <button
+                                        disabled={
+                                            v2State.queryBusy ||
+                                            v2State.readBusy
+                                        }
+                                        onClick={async () => {
+                                            if (
+                                                c.get() !== s ||
+                                                c.traceAttempt() !== selected ||
+                                                v2.get() !== v2State ||
+                                                matchRecorded(recorded.bound)
+                                                    ?.row !== recorded.row
+                                            )
+                                                return;
+                                            const result =
+                                                await v2.traceRecordedTurn(
+                                                    recorded.row,
+                                                    recorded.bound,
+                                                );
+                                            if (
+                                                result &&
+                                                c.get() === s &&
+                                                c.traceAttempt() === selected &&
+                                                v2.get().inspection === result
+                                            )
+                                                document
+                                                    .getElementById(
+                                                        "v2-turn-inspector",
+                                                    )
+                                                    ?.focus();
+                                        }}
+                                    >
+                                        Inspect this recorded turn
+                                    </button>
                                 </div>
                             ) : receipt ? (
                                 <div>

@@ -1941,7 +1941,7 @@ pub(super) fn another_route(
     preview: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let role = scene.division.as_ref()?;
-    if role.step != "perform" || role.helper != scene.speaker
+    if !matches!(role.step.as_str(), "perform" | "accept") || role.helper != scene.speaker
         || role.speaker != scene.speaker || role.recipient.is_some()
         || role.player_task.is_empty() || role.relay.is_some()
         || scene.inquiry.is_some() || scene.position_question.is_some()
@@ -1956,6 +1956,19 @@ pub(super) fn another_route(
     {
         return None;
     }
+    // A question recalled during a visit can be the new subject, even
+    // while a different task remains open. Only use words heard by this
+    // audience. A suggestion does not carry out either person's job.
+    let discussion = if role.step == "accept" {
+        if !words.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "which"))
+            || !words.iter().any(|w| matches!(w.as_str(), "should" | "could" | "might"))
+        {
+            return None;
+        }
+        Some(scene.shared_previous_reply.as_deref().filter(|s| s.contains('?'))?)
+    } else {
+        None
+    };
     let prompt = format!(
         "Visitor: {}. Do they want you to suggest a different approach to a shared problem? Choose idea to ask for a new method, other for specific instructions, permission, invitations, facts or conversation.",
         json!(draft)
@@ -1964,14 +1977,20 @@ pub(super) fn another_route(
         return None;
     }
     let setting = scene.current_place.as_deref().unwrap_or(&scene.here);
-    let roles = format!("Your task was to {}. My part was to {}.", role.helper_task, role.player_task);
+    let roles = match discussion {
+        Some(line) => format!("You just raised this question: {}. It's still open. Suggest what to check next.", json!(line)),
+        None => format!("Your task was to {}. My part was to {}.", role.helper_task, role.player_task),
+    };
     // If the full opening pulls the response back to another speaker's
     // agenda, retry from the visible room before the opening dialogue.
     let room = setting.split(['“', '"']).next()?.trim();
     let props = room.strip_prefix(&scene.here).unwrap_or(room)
         .trim_start_matches(['.', ' ']).split(". ").take(2)
         .collect::<Vec<_>>().join(". ");
-    let anchor = format!("{} {} {room}", role.helper_task, role.player_task);
+    let anchor = match discussion {
+        Some(line) => format!("{line} {room}"),
+        None => format!("{} {} {room}", role.helper_task, role.player_task),
+    };
     for prompt in [
         format!("You are {}. {} Place: {setting}. {roles} I ask you: {} Suggest a new way we could use something already here. Speak directly, in a single short sentence. An idea only, no results.", scene.speaker,scene.own_persona,json!(draft)),
         format!("{}. {draft} Suggest one practical thing we could do with these objects. Say it simply.", props.trim_end_matches('.')),

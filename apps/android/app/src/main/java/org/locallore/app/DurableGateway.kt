@@ -710,9 +710,20 @@ internal class DurableGateway(
         return snapshot()
     }
     override suspend fun resumeSaved(story: SavedStory): SavedSnapshot {
+        val requested = PlayDraftScope(story.story, story.branch)
         val currentAttachment = synchronized(playerMetadataLock) { playerAttachment }
         val attachment = release(expectedAttachment = currentAttachment) ?: throw WorkspaceFailure("Stale")
-        resumeSelection(PlayDraftScope(story.story, story.branch), attachment, clearSelectionHint = true)
+        synchronized(playerMetadataLock) {
+            if (closed.get()) throw WorkspaceFailure("Closed")
+            if (playerAttachment !== attachment) throw WorkspaceFailure("Stale")
+            // Release can succeed before Resume does. Retain only the requested
+            // scope for an explicit recovery through the validated Library.
+            pendingSelectionHint = requested
+            pendingReconcileScope = null
+            selectionHintUnavailable = false
+            startupNavigationRead = true
+        }
+        resumeSelection(requested, attachment, clearSelectionHint = true)
         return snapshot()
     }
     override fun close() {

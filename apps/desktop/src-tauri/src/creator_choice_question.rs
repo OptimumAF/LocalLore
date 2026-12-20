@@ -1163,7 +1163,7 @@ pub(super) fn answer(
                     relevant.trim()
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
-                    format!("{} My question: {} Give me a practical suggestion using the {name} we already have. Explain how that helps with the decision. One short sentence.", json!(context), json!(draft))
+                    format!("{} My question: {} We already have the {name}. As my partner, propose one physical action we could take with the {name} to help them choose. Speak directly to me in one short line of dialogue. Leave the decision to them.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
                     if !recent.is_empty() {
@@ -1191,7 +1191,7 @@ pub(super) fn answer(
         // answer an entirely different problem in the same opening.
         let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
         let suggestion = if let Some(name) = instrument {
-            let retry = format!("{} The {name} is already here. What specific thing could someone try with it? Mention the {name} in one brief suggestion and leave the outcome open.", focus);
+            let retry = format!("I ask {}. You have the {name} right here. Mention it in one brief instruction to me. Describe a concrete move that would help with the choice.", json!(draft));
             [prompt.clone(), retry].into_iter().find_map(|prompt| {
                 let raw = generate(Generation {
                     role: Role::Narrator,

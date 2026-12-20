@@ -78,7 +78,7 @@ export function CreatorSource({
     const excerpt = words.slice(0, 18).join(" ");
     const accessibleLabel = excerpt
         ? `${label}. ${excerpt}${words.length > 18 ? "…" : ""} (source event ${source})`
-        : undefined;
+        : `${label} (source event ${source})`;
     return exchange ? (
         <button
             type="button"
@@ -527,10 +527,11 @@ export function AuthoredStoryRecord({
         );
         return [{ id: ending.id, hint, stat }];
     });
-    const link = (source: number) => (
+    const link = (source: number, context: string) => (
         <CreatorSource
             history={history}
             source={source}
+            context={context}
             onOpen={onOpenExchange}
         />
     );
@@ -548,7 +549,7 @@ export function AuthoredStoryRecord({
                                     ? "Completed"
                                     : "Active"}
                             </span>
-                            {link(goal.source)}
+                            {link(goal.source, `Goal: ${goal.title}`)}
                         </li>
                     </ul>
                 ) : (
@@ -607,7 +608,7 @@ export function AuthoredStoryRecord({
                                         <br />
                                         {allocation}
                                     </span>
-                                    {link(source)}
+                                    {link(source, `${name} · Held by ${holder}`)}
                                 </li>
                             ),
                         )}
@@ -623,7 +624,7 @@ export function AuthoredStoryRecord({
                                 <span>
                                     <strong>{name}</strong> · {condition}
                                 </span>
-                                {link(source)}
+                                {link(source, `${name} · Condition: ${condition}`)}
                             </li>
                         ))}
                     </ul>
@@ -649,7 +650,7 @@ export function AuthoredStoryRecord({
                                     )}
                                 </span>
                                 {stat?.source !== undefined &&
-                                    link(stat.source)}
+                                    link(stat.source, `Ending clue: ${stat.name}`)}
                             </li>
                         ))}
                     </ul>
@@ -662,7 +663,7 @@ export function AuthoredStoryRecord({
                         {scenes?.map(({ id, title, source }) => (
                             <li key={id}>
                                 <span>{title}</span>
-                                {link(source)}
+                                {link(source, `Story milestone: ${title}`)}
                             </li>
                         ))}
                         {ending && (
@@ -672,7 +673,7 @@ export function AuthoredStoryRecord({
                                     <br />
                                     {ending.epilogue}
                                 </span>
-                                {link(ending.source)}
+                                {link(ending.source, `Ending: ${ending.title}`)}
                             </li>
                         )}
                     </ul>
@@ -693,7 +694,7 @@ export function AuthoredStoryRecord({
                                         </strong>
                                         <GameplayRows exchange={exchange} />
                                     </div>
-                                    {link(exchange.after)}
+                                    {link(exchange.after, `Turn receipt. ${historyWords(scope, history.playerId, exchange)}`)}
                                 </li>
                             ))}
                     </ul>

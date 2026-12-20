@@ -789,17 +789,20 @@ pub(in super::super) fn response_to_plan(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     if let Some(answer) = explained_cue(scene,draft,&mut generate) {return Some(answer)}
-    let (setup, tail) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
-    let setup = setup.trim();
+    // Wrapping the question in the composer must not turn the punctuation
+    // before it into part of the subject. Keep the original bytes for wire().
+    let (before, tail) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    let setup = before.trim_end_matches(|c:char| c.is_whitespace() || matches!(c,'.'|'!'|';')).trim_start();
     let question = tail.trim();
     if setup.is_empty() || setup.contains(['?', '"', '“']) {return None;}
     let ask = named_parties::tokens(question);
     if !ask.first().is_some_and(|s| matches!(s.as_str(), "what"|"how"|"where"|"which"))
         || !ask.windows(2).any(|w| matches!(w[0].as_str(),"would"|"could"|"might") && w[1]=="you")
     {return None;}
+    let request = format!("{setup}. {question}?");
     let decision=generate(Generation {
         role:Role::Director,max_tokens:20,
-        prompt:format!("Read the whole message {}. Choose response when the visitor gives a situation or explains a plan and asks what YOU might do in that situation. Choose other for memory, a separate question, an action taken now, instructions to perform work or a decision between options.",json!(draft)),
+        prompt:format!("Read the whole message {}. Choose response when the visitor gives a situation or explains a plan and asks what YOU might do in that situation. Choose other for memory, a separate question, an action taken now, instructions to perform work or a decision between options.",json!(request)),
         schema:Some(json!({"type":"object","properties":{"intent":{"enum":["response","other"]}},"additionalProperties":false,"required":["intent"]})),
     }).ok()?;
     if serde_json::from_str::<Value>(&decision).ok()?["intent"]!="response" {return None}
@@ -813,7 +816,7 @@ pub(in super::super) fn response_to_plan(
     let cue=meaning.is_some();
     for prompt in [
         format!("As {}, {} A friend explains: {}. They ask: {}? Give one concrete action you might take in that situation. Refer to the person or object they named. One short sentence in your own voice.",scene.speaker,scene.own_persona,setup,question),
-        if !cue {format!("Your friend asks: {draft} Suggest your own answer, respecting the restriction. Say only what you could do personally.")} else {format!("A friend gives you a signal. What it means: {subject}. How would you respond? Say one practical thing you could do. Mention whom you're helping. Start with I would.")},
+        if !cue {format!("Your friend asks: {request} Suggest your own answer, respecting the restriction. Say only what you could do personally.")} else {format!("A friend gives you a signal. What it means: {subject}. How would you respond? Say one practical thing you could do. Mention whom you're helping. Start with I would.")},
         format!("If {subject}, how can you help? Suggest one thing you would do or say. Use their words. Start with I could. One sentence only."),
         format!("My idea: {setup}. {question}? Reply to me with one physical action you could take in response to my suggestion. Use one of my nouns. No new items. Start with I could."),
     ]{

@@ -1123,8 +1123,8 @@ pub(super) fn consider_request(
     }
     let prompt = format!("You are {}. {}. A visitor explains the change: {}. They want your decision: would you {}? Answer this last question with your own preference and one reason. Name the subject of their request. Leave other people's answers open. One short sentence in first person.",scene.speaker,scene.own_persona,json!(context),request);
     let retry = format!("You are {}. Visitor: {}. What would you prefer about the proposal to {}? Start with your view, explain why. Nobody has acted yet. Speak directly to the visitor.",scene.speaker,json!(draft),request);
-    let focused = format!("You are {}. Would you {request}? Give your opinion in the first person. Keep the same owners for every object. Explain your reason in fewer than twenty words. No promises.", scene.speaker);
-    for prompt in [prompt, retry, focused] {
+    let focused = format!("You are {}. Would you {request}? Give your opinion in the first person. Explain your reason in fewer than twenty words. No promises.", scene.speaker);
+    for prompt in [prompt, focused, retry] {
         let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else { continue; };
         let spoken = named_parties::tokens(&line);
         if !scene.assigns_self_as_other(&line) && !commitment(&line, "accept")

@@ -3595,7 +3595,14 @@ fn interpret_plan(
                 .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
                 .or_else(|| confirm_own_task(speaker, &scene.disposition, task, &mut generate))
         } else if next == "accept" {
-            confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
+            let task = own_task?;
+            if retry < 2 && (task.split_whitespace().count() == 1 || Engine::short_adverbial_task(task)) {
+                let prompt = format!("You are {speaker}. {} Your decision is to {}. Say yes in your own voice in the first person. Include that exact task at the end. Just your part, one short sentence.", scene.disposition, json!(task));
+                utter_with_minimum(prompt, 2, &mut generate)
+                    .filter(|line| line.to_lowercase().trim_end_matches(['.', '!']).ends_with(&task.to_lowercase()))
+            } else {
+                confirm_own_task(speaker, &scene.disposition, task, &mut generate)
+            }
         } else if next == "perform" && Engine::short_adverbial_task(own_task?) {
             let task = own_task?;
             let (verb, adverb) = task.split_once(char::is_whitespace)?;
@@ -3604,12 +3611,15 @@ fn interpret_plan(
             } else {
                 // The small model sometimes describes the speaker instead of
                 // the act. Preserve the modifier and let it inflect the verb.
-                let pattern = format!("^I [A-Za-z-]{{2,24}} {adverb}[.!]$");
+                // Constrain only the start of the word on the last repair.
+                let stem = verb.chars().take(2).filter(char::is_ascii_alphabetic)
+                    .collect::<String>().to_ascii_lowercase();
+                let pattern = format!("^I {stem}[a-z]{{1,24}} {adverb}[.!]$");
                 let schema = json!({"type":"object","additionalProperties":false,
                     "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
                 let raw = generate(Generation {
                     role: Role::Narrator, schema: Some(schema), max_tokens: 36,
-                    prompt: format!("Use the verb {verb} in the simple past tense. Describe how you did it: {adverb}."),
+                    prompt: format!("Yesterday, I had to {task}. I finished. Put '{task}' in the past tense after I."),
                 }).ok()?;
                 spoken_with_minimum(&raw, 3)
             };

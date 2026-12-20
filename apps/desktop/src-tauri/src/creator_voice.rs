@@ -2667,7 +2667,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         return if current() { answer } else { fallback(Fallback::Stale) };
                     }
                 }
-                if let Some((text,label)) = spoken_question::own_statement(&scene, &draft, |r| attempt.generate(r)) {
+                let discussion = (conversational && scene.inquiry.is_none() && !recruit
+                    && scene.position_question.is_none() && scene.surface_contact.is_none())
+                    .then(|| spoken_question::perspective(&scene, &draft, |r| attempt.generate(r)))
+                    .flatten()
+                    .or_else(|| spoken_question::own_statement(&scene, &draft, |r| attempt.generate(r)));
+                if let Some((text,label)) = discussion {
                     if checked_work(&text,label).as_deref() == Some("Scene conversation") {
                         return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{label:label.into(), text}, model_profile:profile };
                     }

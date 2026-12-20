@@ -14,6 +14,58 @@ fn request(role: Role, prompt: String, properties: Value, fields: &[&str]) -> Ge
     }
 }
 
+/// A question about the stakes or a possible next step asks this speaker
+/// for judgment. A relative clause can name a choice without asking the
+/// speaker to repeat an old line about who or which one it was.
+pub(super) fn perspective(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let normalized = question.to_lowercase();
+    let words: Vec<_> = normalized.split_whitespace().collect();
+    let advice = match words.as_slice() {
+        ["why", "does" | "do" | "is" | "are" | "should", ..] => false,
+        ["what" | "how" | "which", "would" | "might", "you", ..] => true,
+        _ => return None,
+    };
+    let opening = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker);
+    let evidence = json!({
+        "place": scene.current_place.as_ref().unwrap_or(&scene.here),
+        "opening": opening,
+        "local": scene.evidence.iter().take(3).collect::<Vec<_>>(),
+        "conversation": scene.recent,
+    });
+    let task = if advice {
+        "Give your own suggestion. Say what you would do and why. Resolve pronouns from your conversation. A suggestion only, no promise or report of work."
+    } else {
+        "Explain the reason in plain language. Tell them the difference it could make for someone here. Distinguish a risk from a known result."
+    };
+    for attempt in 0..2 {
+        let hint = if attempt == 0 { "" } else { "Answer directly in one short sentence. Use a concrete detail from this scene." };
+        let raw = generate(request(
+            Role::Narrator,
+            format!("You are {}. Your priorities: {}. Your situation and shared conversation: {evidence}. They ask: {}. {task} Speak naturally to them in at most two short sentences. Do not quote the story or invent what others said or did. {hint}",
+                scene.speaker, scene.disposition, json!(draft)),
+            json!({"text":{"type":"string","maxLength":200}}),
+            &["text"],
+        )).ok()?;
+        let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue };
+        if line.ends_with('?') || names_another_place(scene, draft, &line)
+            || !displayable_speech(&line, &scene.disposition)
+            || scene.unsupported_object(draft, &line).is_some()
+            || scene.recent.iter().any(|s| s.ends_with(&line))
+            || opening.is_some_and(|s| s.contains(&line))
+        {
+            continue;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), "Ask for their perspective"));
+    }
+    None
+}
+
 /// Answer a factual identity question from this resident's own visible speech.
 pub(super) fn own_statement(
     scene: &WayfindingScene,
@@ -31,7 +83,10 @@ pub(super) fn own_statement(
     {
         return None;
     }
-    let question = draft.to_lowercase();
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if question.starts_with("why ") {
+        return None;
+    }
     let words: Vec<_> = question.split(|c: char| !c.is_alphanumeric()).collect();
     if !words
         .iter()

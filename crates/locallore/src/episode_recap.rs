@@ -1018,6 +1018,16 @@ pub fn project_with_suggestion(
                     effect,
                 );
                 match effect.kind {
+                    // Keep the holder's latest decision on the card. A refusal
+                    // leaves the item with them. Neither outcome is a new task
+                    // to ask the holder what the player just witnessed.
+                    CreatorGameplayKind::Declined | CreatorGameplayKind::Performed
+                        if matches!(effect.title.as_str(), "Placement declined" | "Item positioned")
+                            && observed.contains(&effect.source)
+                            && effect.agreement.is_some_and(|basis| observed.contains(&basis)) =>
+                    {
+                        lead = Some((effect.source, effect.detail.clone()))
+                    }
                     CreatorGameplayKind::GoalStarted
                     | CreatorGameplayKind::GoalCompleted
                     | CreatorGameplayKind::GoalAbandoned => lead = None,

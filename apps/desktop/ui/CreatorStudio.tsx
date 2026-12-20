@@ -1471,6 +1471,11 @@ export function CreatorStudio({
     const form = useRef<HTMLFormElement>(null);
     const stepHeading = useRef<HTMLHeadingElement>(null);
     const focusStep = useRef(false);
+    const retryPreviewFocus = useRef<{
+        button: HTMLButtonElement;
+        draftId: string;
+        step: Step;
+    } | null>(null);
     const catalog = useSyncExternalStore(creatorLibrary.subscribe, creatorLibrary.get);
     const draftLocked = useSyncExternalStore(creatorLibrary.subscribe, () => creatorDraftLocked(draft.id));
     const pendingPublications = pendingCreatorPublications(catalog);
@@ -1508,7 +1513,9 @@ export function CreatorStudio({
     }, []);
 
     useEffect(() => {
-        if (busy) return;
+        if (busy || draftLocked) return;
+        const retry = retryPreviewFocus.current;
+        retryPreviewFocus.current = null;
         if (step === fieldError?.step) {
             const input = fieldError.step === "opening"
                 ? form.current?.elements.namedItem(fieldError.issue.name)
@@ -1524,8 +1531,21 @@ export function CreatorStudio({
         if (focusStep.current) {
             focusStep.current = false;
             stepHeading.current?.focus();
+            return;
         }
-    }, [step, published, fieldError, busy, draft.id]);
+        if (
+            retry?.draftId === draft.id &&
+            retry.step === step &&
+            retry.button.isConnected &&
+            !retry.button.matches(":disabled")
+        ) {
+            const document = retry.button.ownerDocument;
+            const active = document.activeElement;
+            // Disabling the fieldset during review can send focus to the body.
+            // Leave a different focused control alone if the writer moved there.
+            if (!active || active === document.body) retry.button.focus();
+        }
+    }, [step, published, fieldError, busy, draftLocked, draft.id]);
 
     useEffect(() => {
         if (confirmDiscard) keepDraftButton.current?.focus();
@@ -1686,6 +1706,12 @@ export function CreatorStudio({
         }
         setFieldError(null);
 
+        const submitter = (event.nativeEvent as SubmitEvent).submitter;
+        const focusedSubmitter =
+            submitter instanceof HTMLButtonElement &&
+            submitter.ownerDocument.activeElement === submitter
+                ? submitter
+                : null;
         setBusy(true);
         setNotice("Preparing preview.");
         try {
@@ -1709,6 +1735,9 @@ export function CreatorStudio({
                 show("details");
             } else {
                 setError(authorError(failure));
+                retryPreviewFocus.current = focusedSubmitter
+                    ? { button: focusedSubmitter, draftId: draft.id, step }
+                    : null;
             }
         } finally {
             setBusy(false);

@@ -281,6 +281,7 @@ export function scopedReplyKind(
     receipt: Pick<Receipt, "play">,
 ): "dialogue" | "after-action" | undefined {
     switch (receipt.play?.policy) {
+        case "private-action-question-v1":
         case "returning-lead-question-v1":
         case "scoped-authored-dialogue-v1":
         case "scoped-reported-account-v1":

@@ -98,10 +98,10 @@ fn uncertain_object(lead: &Lead<'_>, request: &Request) -> Option<String> {
         && !matches!(w.as_str(), "the" | "this" | "that" | "your" | "our")).cloned()
 }
 
-fn inquiry<'a>(mut lead: Lead<'a>, request: &Request) -> Option<Lead<'a>> {
-    lead.topic = uncertain_object(&lead, request)?;
+fn inquiry(lead: &mut Lead<'_>, request: &Request) -> Option<()> {
+    lead.topic = uncertain_object(lead, request)?;
     lead.view = View::AskPurpose;
-    Some(lead)
+    Some(())
 }
 
 // A later question can cross a visit or an interruption. Only consult
@@ -182,7 +182,7 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
         {
             return None;
         }
-        if play.policy == REPORTED_ACCOUNT_POLICY {
+        if play.policy == REPORTED_ACCOUNT_POLICY || play.policy == ACTION_QUESTION {
             continue;
         }
         if play.policy != POLICY_ID {
@@ -509,10 +509,7 @@ pub(crate) fn execute(
         return Ok(saved);
     }
     let mut lead = context(engine, request).ok_or(Error::Agency)?;
-    if let Some(topic) = uncertain_object(&lead, request) {
-        lead.topic = topic;
-        lead.view = View::AskPurpose;
-    }
+    let _ = inquiry(&mut lead, request);
     let mut receipt = engine.preview(request, &Engine::proposal(request)?)?;
     let event_ids = private_say(engine, &receipt, lead.speaker, ReplyKind::Dialogue)?;
     profile.validate()?;
@@ -609,12 +606,12 @@ pub(super) fn validate(
     approved: &Receipt,
     record: &PlayRecord,
 ) -> Result<(), Error> {
-    let lead = context(engine, approved.request()).ok_or(Error::Agency)?;
+    let mut lead = context(engine, approved.request()).ok_or(Error::Agency)?;
     // Validate earlier records with the meaning recorded at the time.
     // An inquiry is never eligible as a sketch in subsequent recall.
-    let lead = match record.policy.as_str() {
-        POLICY_ID => lead,
-        ACTION_QUESTION => inquiry(lead, approved.request()).ok_or(Error::Agency)?,
+    match record.policy.as_str() {
+        POLICY_ID => (),
+        ACTION_QUESTION => inquiry(&mut lead, approved.request()).ok_or(Error::Agency)?,
         _ => return Err(Error::Narration),
     };
     record.profile.validate()?;

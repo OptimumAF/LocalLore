@@ -19,7 +19,7 @@ pub(super) fn speak(
     };
     let prompts = [
         format!("You're {speaker}. {}. Your friend asks: {invitation}. {choice} Give your short answer in one first-person sentence. No travel yet and no other action.", brief["persona"]),
-        format!("Answer as {speaker}. Your friend asks {invitation}. {choice} Speak in one short sentence. Use I, not we. No other action."),
+        format!("Answer as {speaker}. Your friend asks: {invitation}? {choice} Speak in the first person with an intention, using ten words or less. Mention the topic. No other action."),
     ];
     for prompt in prompts {
         let raw = generate(Generation {
@@ -40,7 +40,7 @@ pub(super) fn speak(
             role: Role::Director,
             max_tokens: 20,
             prompt: format!(
-                "An invitation to accompany a friend. Reply: {}. Does this accept (join), decline (stay) or change the terms, make another promise or describe something already done (other)?",
+                "Classify this reply to an invitation: {}. Pick join if the reply agrees to come along. Pick stay if it chooses to remain here. Otherwise other.",
                 json!(decision)
             ),
             schema: Some(json!({"type":"object","properties":{"intent":{"enum":["join","stay","other"]}},
@@ -66,8 +66,9 @@ fn bounded_decision(text: &str, comes_along: bool) -> bool {
     let has = |terms: &[&str]| words.iter().any(|w| terms.contains(w));
     has(&["i", "me"]) && !has(&["if", "unless", "already", "arrived", "twice", "every", "always", "visits"])
         && if comes_along {
-            !has(&["not", "stay", "never", "won", "t"])
+            !has(&["not", "stay", "never", "won", "t", "went", "came", "was"])
+                && has(&["come", "go", "join", "walk", "accompany", "follow", "visit", "along", "there"])
         } else {
-            has(&["stay", "staying", "remain", "here"])
+            has(&["stay", "staying", "remain", "here"]) && !has(&["go", "come", "join", "not"])
         }
 }

@@ -2474,6 +2474,7 @@ pub(super) fn check_perception(
                     || details.get(1).is_some_and(|verb| line.to_lowercase().replace('’', "'").contains(&format!("the {verb}'s ")))
                     || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite"))
                     || words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already" | "confirmed" | "agreed"))
+                    || words.iter().any(|w| w == "my" || w == "mine")
                     || line.contains('…') || scene.assigns_self_as_other(&line)
                     || scene.unsupported_object(draft, &line).is_some()
                 {

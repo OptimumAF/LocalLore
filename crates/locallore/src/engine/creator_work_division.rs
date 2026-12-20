@@ -5035,6 +5035,7 @@ impl Engine {
         terms.len() >= 5 && line.ends_with('.') && line.matches(['.', '!', '?', ';']).count() == 1
             && ["i cannot ", "i can't ", "i couldn't ", "i could not ", "i'm unsure "]
                 .iter().any(|prefix| claim.starts_with(prefix))
+            && terms.iter().any(|w| matches!(w.as_str(), "sound" | "noise" | "hear" | "heard" | "sounds" | "hearing"))
             && !claim.contains("you heard")
             && !claim.contains("i heard")
             && !claim.contains("your hearing")
@@ -6877,7 +6878,7 @@ pub(super) fn accept(
     }
     let observation_motion = if let Some(choice) = r.observation.as_deref() {
         let (basis, motion) = if choice == "attend_motion" {
-            if !recipe.plural_hand_recall() || r.step != "perform" || r.source != Some(rec.source)
+            if !recipe.qualified_motion_recall() || r.step != "perform" || r.source != Some(rec.source)
                 || r.observation_prompt || r.helper_observation || r.paired_gesture || r.coordinated_cue
                 || r.reference_from.is_some() || r.reference_trial.is_some() || r.comparison_details
                 || !r.records_player_motion || !Engine::uncertain_listening_report(line)

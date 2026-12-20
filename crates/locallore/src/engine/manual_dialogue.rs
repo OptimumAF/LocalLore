@@ -222,7 +222,7 @@ pub(super) enum CreatorRecipe {
     GroundedReport(u8),
     PreparedComparison(u8),
     ScopedTrial(u16),
-    CompoundPlacement(u8),
+    CompoundPlacement(u16),
     TrialObjectName(u8),
     DirectedDelay(u8),
     PendingDuty(u8),
@@ -504,14 +504,14 @@ impl CreatorRecipe {
     // Only titles with an advancement course need the new interpretation.
     // Each recipe block reserves the same eleven equipment/assignment variants.
     pub(super) fn course_closure(self) -> bool {
-        matches!(self, Self::ScopedTrial(627..=637 | 649..=659 | 671..=681 | 693..) | Self::CompoundPlacement(176..=186 | 198..=208 | 220..=230 | 242..))
+        matches!(self, Self::ScopedTrial(627..=637 | 649..=659 | 671..=681 | 693..=703 | 715..) | Self::CompoundPlacement(176..=186 | 198..=208 | 220..=230 | 242..=252 | 264..))
     }
 
     // A spoken confidence does not require a title to have physical tools.
     // These variants cover titles without follow-on assignments. Keep historical unrecorded
     // promises inert, including on a branch containing both generations.
     pub(super) fn spoken_confidences(self) -> bool {
-        matches!(self, Self::ScopedTrial(638 | 639 | 649 | 650 | 660 | 661 | 671 | 672 | 682 | 683 | 693 | 694) | Self::CompoundPlacement(187 | 188 | 198 | 199 | 209 | 210 | 220 | 221 | 231 | 232 | 242 | 243))
+        matches!(self, Self::ScopedTrial(638 | 639 | 649 | 650 | 660 | 661 | 671 | 672 | 682 | 683 | 693 | 694 | 704 | 705 | 715 | 716) | Self::CompoundPlacement(187 | 188 | 198 | 199 | 209 | 210 | 220 | 221 | 231 | 232 | 242 | 243 | 253 | 254 | 264 | 265))
     }
 
     // A listener can quote a declined invitation, even if the answer does
@@ -524,6 +524,12 @@ impl CreatorRecipe {
     // Keep the exact source (including an absence) on an earlier replay.
     pub(super) fn plural_hand_recall(self) -> bool {
         matches!(self, Self::ScopedTrial(682..) | Self::CompoundPlacement(231..))
+    }
+
+    // Qualified action questions can now select a demonstration instead
+    // of an earlier preference. Never change that selection on old receipts.
+    pub(super) fn qualified_motion_recall(self) -> bool {
+        matches!(self, Self::ScopedTrial(704..) | Self::CompoundPlacement(253..))
     }
 
     pub(super) fn for_seed(seed: &Seed) -> Self {
@@ -540,14 +546,14 @@ impl CreatorRecipe {
                 .any(|c| c.action.is_some() && creator_gameplay::located_deed::placement(&c.phrase))
         });
         if placement {
-            let base = if course { 242 } else { 231 };
+            let base = if course { 264 } else { 253 };
             return match rules.filter(|r| r.follow_on.is_some()) {
-                Some(r) => Self::CompoundPlacement(base + 2 + r.later_assignments.len() as u8),
+                Some(r) => Self::CompoundPlacement(base + 2 + r.later_assignments.len() as u16),
                 None if has_objects => Self::CompoundPlacement(base),
                 None => Self::CompoundPlacement(base + 1),
             };
         }
-        let base = if course { 693 } else { 682 };
+        let base = if course { 715 } else { 704 };
         match rules.filter(|r| r.follow_on.is_some()) {
             Some(rules) => Self::ScopedTrial(base + 2 + rules.later_assignments.len() as u16),
             None if has_objects => Self::ScopedTrial(base),
@@ -599,9 +605,9 @@ impl CreatorRecipe {
             (true, Some(41)) => &[Self::GroundedV41],
             (true, Some(42)) => &[Self::GroundedV42],
             (true, Some(43)) => &[Self::Grounded],
-            (true, Some(version @ 1470..=1513)) => {
-                const ANSWERS: [CreatorRecipe; 44] = {
-                    let mut entries = [CreatorRecipe::ScopedTrial(660); 44];
+            (true, Some(version @ 1470..=1535)) => {
+                const ANSWERS: [CreatorRecipe; 66] = {
+                    let mut entries = [CreatorRecipe::ScopedTrial(660); 66];
                     let mut i = 0;
                     while i < entries.len() {
                         entries[i] = CreatorRecipe::ScopedTrial(660 + i as u16);
@@ -612,12 +618,12 @@ impl CreatorRecipe {
                 let i = (version - 1470) as usize;
                 &ANSWERS[i..=i]
             }
-            (true, Some(version @ 2209..=2252)) => {
-                const ANSWERS: [CreatorRecipe; 44] = {
-                    let mut entries = [CreatorRecipe::CompoundPlacement(209); 44];
+            (true, Some(version @ 2209..=2274)) => {
+                const ANSWERS: [CreatorRecipe; 66] = {
+                    let mut entries = [CreatorRecipe::CompoundPlacement(209); 66];
                     let mut i = 0;
                     while i < entries.len() {
-                        entries[i] = CreatorRecipe::CompoundPlacement(209 + i as u8);
+                        entries[i] = CreatorRecipe::CompoundPlacement(209 + i as u16);
                         i += 1;
                     }
                     entries
@@ -666,7 +672,7 @@ impl CreatorRecipe {
                     let mut entries = [CreatorRecipe::CompoundPlacement(0); 187];
                     let mut kind = 0;
                     while kind < entries.len() {
-                        entries[kind] = CreatorRecipe::CompoundPlacement(kind as u8);
+                        entries[kind] = CreatorRecipe::CompoundPlacement(kind as u16);
                         kind += 1;
                     }
                     entries
@@ -1837,7 +1843,7 @@ impl CreatorRecipe {
                         | 209
                         | 220
                         | 231
-                        | 242
+                        | 242 | 253 | 264
                         | 253
                         | 264
                         | 275
@@ -1878,7 +1884,7 @@ impl CreatorRecipe {
                         | 660
                         | 671
                         | 682
-                        | 693
+                        | 693 | 704 | 715
                 )
         )
     }
@@ -1922,7 +1928,7 @@ impl CreatorRecipe {
                         | 209
                         | 220
                         | 231
-                        | 242
+                        | 242 | 253 | 264
                         | 253
                         | 264
                         | 275
@@ -1963,7 +1969,7 @@ impl CreatorRecipe {
                         | 660
                         | 671
                         | 682
-                        | 693
+                        | 693 | 704 | 715
                 )
         )
     }
@@ -2006,7 +2012,7 @@ impl CreatorRecipe {
                         | 209
                         | 220
                         | 231
-                        | 242
+                        | 242 | 253 | 264
                         | 253
                         | 264
                         | 275
@@ -2047,7 +2053,7 @@ impl CreatorRecipe {
                         | 660
                         | 671
                         | 682
-                        | 693
+                        | 693 | 704 | 715
                 )
         )
     }
@@ -2089,7 +2095,7 @@ impl CreatorRecipe {
                         | 209
                         | 220
                         | 231
-                        | 242
+                        | 242 | 253 | 264
                         | 253
                         | 264
                         | 275
@@ -2130,7 +2136,7 @@ impl CreatorRecipe {
                         | 660
                         | 671
                         | 682
-                        | 693
+                        | 693 | 704 | 715
                 )
         )
     }
@@ -2197,7 +2203,7 @@ impl CreatorRecipe {
                         | 209
                         | 220
                         | 231
-                        | 242
+                        | 242 | 253 | 264
                         | 253
                         | 264
                         | 275
@@ -2238,7 +2244,7 @@ impl CreatorRecipe {
                         | 660
                         | 671
                         | 682
-                        | 693
+                        | 693 | 704 | 715
                 )
         )
     }
@@ -2311,7 +2317,7 @@ impl CreatorRecipe {
                         | 209
                         | 220
                         | 231
-                        | 242
+                        | 242 | 253 | 264
                         | 253
                         | 264
                         | 275
@@ -2352,12 +2358,12 @@ impl CreatorRecipe {
                         | 660
                         | 671
                         | 682
-                        | 693
+                        | 693 | 704 | 715
                 )
                 | Self::LocatedTitle
                 | Self::ClarifiedTitle
                 | Self::CompoundPlacement(
-                    0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242
+                    0 | 11 | 22 | 33 | 44 | 55 | 66 | 77 | 88 | 99 | 110 | 121 | 132 | 143 | 154 | 165 | 176 | 187 | 198 | 209 | 220 | 231 | 242 | 253 | 264
                 )
         )
     }
@@ -3193,7 +3199,7 @@ impl CreatorRecipe {
             Self::GroundedReport(kind) => Some(788 + u16::from(kind)),
             Self::PreparedComparison(kind) => Some(799 + u16::from(kind)),
             Self::ScopedTrial(kind) => Some(810 + kind),
-            Self::CompoundPlacement(kind) => Some(2000 + u16::from(kind)),
+            Self::CompoundPlacement(kind) => Some(2000 + kind),
             Self::ReviewedPlain => Some(676),
             Self::ReviewedWatch(n) => Some(677 + u16::from(n)),
             Self::ClarifiedTitle => Some(660),

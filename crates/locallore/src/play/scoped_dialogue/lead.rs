@@ -110,15 +110,12 @@ fn recalled_drawing(engine: &Engine, speaker: &str) -> (View, String) {
 // topic only from this listener's adjacent, witnessed dialogue.
 fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, String)> {
     let query = prose_words(draft);
-    let recall = draft.ends_with('?')
-        && query.windows(2).any(|w| w == ["did", "i"])
-        && query.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "show" | "draw" | "sketch" | "trace" | "illustrate"
-            )
-        });
-    if recall && query.first()?.as_str() == "what" && query.len() <= 6 {
+    if draft.ends_with('?')
+        && matches!(query.as_slice(),
+        [what,did,i,action,..] if what=="what" && did=="did" && i=="i" &&
+        matches!(action.as_str(),"show"|"draw"|"trace"|"sketch"|"illustrate") &&
+        query[4..].iter().all(|word|matches!(word.as_str(),"you"|"here"|"earlier"|"before"|"again")))
+    {
         return Some(recalled_drawing(engine, speaker));
     }
     if draft.ends_with('?')
@@ -129,8 +126,7 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
         let subject = drawing_subject(plan.split_once(' ')?.1, speaker)?;
         return Some((View::ProposedView, subject));
     }
-    let comparison = !recall
-        && !draft.contains(['?', ';', '!', '"', '“', '\n'])
+    let comparison = !draft.contains(['?', ';', '!', '"', '“', '\n'])
         && query.len() >= 3
         && matches!(query.first()?.as_str(), "the" | "that" | "it" | "this");
     let mut picture = None;
@@ -160,26 +156,19 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
         let text = addressed_body(&claim.text, speaker).unwrap_or(&claim.text);
         let words = prose_words(text);
         if words.first().is_none_or(|w| w != "i") {
-            if recall && !text.contains('?') && picture.is_none() {
-                continue;
-            }
             return None;
         }
         if words.get(1).is_some_and(|w| observation_word(w)) {
             report = Some(words);
             break;
         }
-        if (!recall && !comparison) || picture.is_some() {
+        if !comparison || picture.is_some() {
             return None;
         }
         picture = Some(text);
     }
     let report = report?;
-    let action = if recall || comparison {
-        picture?
-    } else {
-        draft
-    };
+    let action = if comparison { picture? } else { draft };
     let subject = drawing_subject(action, speaker)?;
     let familiar = report
         .iter()
@@ -192,18 +181,13 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
             .filter(|w| w.len() >= 3 && w.chars().all(char::is_alphabetic))?;
         return Some((View::Comparison, detail.clone()));
     }
-    if recall && (query.first()?.as_str() != "what" || query.len() > 6) {
-        return None;
-    }
     Some((
-        if recall {
-            View::RecallSketch
-        } else if familiar {
+        if familiar {
             View::Sketch
         } else {
             View::NewSketch
         },
-        subject.clone(),
+        subject,
     ))
 }
 
@@ -220,7 +204,7 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
             #[cfg(feature = "host")]
             described: true,
             #[cfg(feature = "host")]
-            prior: engine.receipts().last()?.narration().to_owned(),
+            prior: String::new(),
             #[cfg(feature = "host")]
             words: text,
         });

@@ -844,6 +844,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply) {
+                if let Some(text) = division::awaiting_reply(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Check for a reply";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).is_some_and(|e| e.title == "Scene conversation" && e.agreement.is_none()) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             if listeners.is_empty() && original.as_ref().is_none_or(|p|
                 !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply)
             {

@@ -1038,6 +1038,56 @@ pub(super) fn follow_through(
     alternative
 }
 
+/// A just-addressed question is evidence that the companion spoke, not
+/// that the listener answered. This expires at the very next event, and
+/// last_addressed_question checks the full audience before supplying a name.
+pub(super) fn awaiting_reply(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (_, listener, _) = scene.addressed_question.as_ref()?;
+    let first = listener.split_whitespace().next()?;
+    let body = draft.trim().strip_suffix('?')?;
+    if body.contains(['?', '.', '!', ';', '\n', '"', '“'])
+        || Engine::visible_player_action(draft).is_some()
+    {
+        return None;
+    }
+    let words = named_parties::tokens(body);
+    let position = words.iter().position(|w| w.eq_ignore_ascii_case(first)
+        || matches!(w.as_str(), "he" | "she" | "they" | "his" | "her" | "their"))?;
+    let tail = &words[position + 1..];
+    let past = words[..position].iter().any(|w| matches!(w.as_str(), "did" | "has" | "have" | "was"));
+    let response = tail.iter().any(|w| matches!(w.as_str(),
+        "answer" | "reply" | "response" | "answered" | "replied" | "responded" | "said")
+        || past && matches!(w.as_str(), "say" | "agree" | "respond"));
+    if !response || words.iter().any(|w| matches!(w.as_str(), "if" | "would" | "might" | "will" | "could"))
+        || scene.present_helpers.iter().any(|person| person != listener
+            && person.split_whitespace().next().is_some_and(|name|
+                words.iter().any(|w| w.eq_ignore_ascii_case(name))))
+    {
+        return None;
+    }
+    for prompt in [
+        format!("I asked {listener} a question just now. There is no response yet. I'm waiting patiently. Rephrase this in one short first-person sentence of dialogue. Include the name and the word waiting."),
+        format!("You're {}. I ask {}. You are still waiting for {first} to reply. Explain why you can't speak for {first}. One spoken sentence in first person. Use the word waiting.", scene.speaker, json!(draft)),
+    ] {
+        let Some(line) = utter(prompt, &mut generate) else { continue };
+        let terms = named_parties::tokens(&line);
+        if terms.first().is_some_and(|w| w == "i")
+            && terms.iter().any(|w| w == "waiting")
+            && !terms.iter().any(|w| matches!(w.as_str(), "said" | "agreed" | "answered" | "yes" | "no" | "replied"))
+            && line.ends_with('.')
+            && !line[..line.len() - 1].contains(['.', '?', '!', '"', '“'])
+            && !scene.assigns_self_as_other(&line)
+        {
+            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+        }
+    }
+    None
+}
+
 /// The previous question is a subject to explore, not a sighting. A
 /// suggestion can leave both the original question and a helper's job open.
 pub(super) fn explore_question(

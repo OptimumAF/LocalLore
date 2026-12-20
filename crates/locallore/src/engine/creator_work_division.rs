@@ -283,14 +283,33 @@ impl Engine {
     /// A short role can stand alone when its full boundaries and both
     /// participants are explicit. Don't accept fragments of a longer job.
     pub fn short_work_roles(original: &str) -> Option<(&str, &str)> {
-        let full = original.trim().strip_suffix('?')?.trim_end();
+        // Only the direct question can supply jobs. Surrounding context
+        // stays in the director's input, never in a third person's duty.
+        let (question, tail) = original.trim().split_once('?')?;
+        let tail = tail.trim().trim_end_matches(['.', '!']);
+        if !tail.is_empty() {
+            // A separate third-person possibility is context, not consent
+            // or a condition on either of the two participants.
+            let mut aside = words(tail);
+            let subject = aside.next()?;
+            if matches!(subject.as_str(), "i" | "you" | "we")
+                || !matches!(aside.next()?.as_str(), "can" | "may" | "might" | "could")
+                || aside.next().is_none()
+                || tail.contains(['?', '.', ';', '!', ',', '\n', '"', '“', '”'])
+                || words(tail).any(|w| matches!(w.as_str(), "i" | "you" | "we" | "not" | "unless" | "instead" | "only"))
+            {
+                return None;
+            }
+        }
+        let full = question.trim_end();
         // The visitor can set an alternative aside, then address a new
         // proposal directly to the helper. Keep the complete turn for the
         // director. Only the final independent question supplies both jobs.
         let input = match full.rsplit_once(['.', '!', ';', ',', '\n']) {
             Some((lead, request)) => {
                 if lead.contains(['?', '"', '“', '”'])
-                    || !(lead.to_ascii_lowercase().starts_with("instead of ")
+                    || !(!lead.contains([',', ';']) && full.contains('.')
+                        || lead.to_ascii_lowercase().starts_with("instead of ")
                         || lead.to_ascii_lowercase().replace('’', "'").starts_with("let's "))
                     || words(lead).any(|w| matches!(w.as_str(),
                         "if" | "unless" | "only" | "never" | "not" | "pretend" | "suppose" | "imagine"))

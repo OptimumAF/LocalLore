@@ -1097,7 +1097,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 role.helper == scene.speaker && role.step == "accept" && role.recipient.is_none()
                     && (locallore::engine::Engine::visual_duty_reference(&draft, &role.helper_task)
                         || locallore::engine::Engine::explicit_referenced_work_cue(&draft, &role.helper_task)
-                        || locallore::engine::Engine::explicit_work_cue(&draft, &role.helper_task, true)));
+                        || locallore::engine::Engine::explicit_work_cue(&draft, &role.helper_task, true)
+                        || scene.agreed_player_attempt
+                            && locallore::engine::Engine::explicit_work_cue(&draft, &role.helper_task, false)));
             // Give the listener the opportunity to accept, counter or decline
             // before a gesture-only reaction consumes the entire message.
             let requests_help = (division::action_and_request(&draft).is_some()

@@ -307,6 +307,16 @@ pub(super) fn asks_helper(scene: &WayfindingScene, draft: &str) -> bool {
     let Some((_, predicate)) = ["did you ", "have you ", "were you ", "had you "]
         .into_iter().find_map(|w| question.split_once(w)) else { return false; };
     if question.contains(['.', '?', '!', ';', '"', '“', '”']) { return false; }
+    // A player can ask what the helper did with the object without
+    // supplying the answer (the agreed verb) in their question.
+    if predicate.starts_with("do ") && role.helper_task.split_once(' ').is_some_and(|(_, object)| {
+        object.split_whitespace().any(|word| word.len() >= 4
+            && predicate.split_whitespace().any(|w| w == word.to_lowercase()))
+            && shares_subject(predicate, object)
+    })
+    {
+        return true;
+    }
     let Some(action) = role.helper_task.split_whitespace().next() else { return false; };
     let verb = action.to_lowercase();
     let stem = verb.trim_end_matches('e');
@@ -408,6 +418,11 @@ fn terms(
     // whether this is a proposal, without asking it to retype both
     // sides, swap pronouns or shorten a timing condition.
     let v: Value = if let Some((helper, player)) = sequential {
+        // Read the direct question on its own. The subsequent decision
+        // still sees the complete message and can counter or decline.
+        let request = if Engine::short_work_roles(draft).is_some() {
+            draft.split_once('?')?.0.rsplit(['.', '!', ';', ',', '\n']).next()?.trim()
+        } else { draft };
         if action_first.is_some() {
             // Classify the request separately: the preceding action is
             // evidence about the player and can swamp a short question.
@@ -420,13 +435,13 @@ fn terms(
                 return None;
             }
         } else {
-            let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player));
+            let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(request), speaker, json!(helper), json!(player));
             if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
                 // Polite requests can be read as uncertain ability questions.
                 // Check the addressee's own part, without turning a direct
                 // request for help into an invitation to travel.
                 let (own, _) = Engine::short_work_roles(draft)?;
-                let purpose = format!("The visitor says {}. Are they asking you to do something ({}) or just asking for information? Choose help for a request, discuss for information or a hypothetical.", json!(draft), json!(own));
+                let purpose = format!("The visitor says {}. Are they asking you to do something ({}) or just asking for information? Choose help for a request, discuss for information or a hypothetical.", json!(request), json!(own));
                 if ask_model(purpose, "purpose", &["help", "discuss"], 14, generate)? != "help" {
                     return None;
                 }
@@ -3446,10 +3461,15 @@ fn interpret_plan(
         } else if next == "perform" {
             let role = checked_execution?;
             let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-            // In a short anaphoric task the model can copy an object
-            // from a tense example instead of keeping the pronoun.
-            // Supply only the witnessed job, and vary the repair prompt.
-            if retry == 0 {
+            // A bare verb can also be the name of an object. Repair it as
+            // an action without adding a tool the speaker never needed.
+            if retry > 0 && task.split_whitespace().count() == 1 {
+                if retry == 1 {
+                    format!("Rewrite 'I will {task}.' as a completed action in simple past tense. Answer with I and one verb. No object.")
+                } else {
+                    format!("Yesterday I did this action: {task}. Conjugate the verb in a two-word sentence beginning with I. Return just that past-tense sentence.")
+                }
+            } else if retry == 0 {
                 format!("You just finished this task: {}. Say what you did in one sentence, in the past tense. Start with I.", json!(task))
             } else {
                 format!("The job is {}. Write the past tense after I. Use the same pronoun and preposition. Keep every action in order. State no further result.", json!(task))
@@ -3523,6 +3543,11 @@ fn interpret_plan(
                 .or_else(|| confirm_own_task(speaker, &scene.disposition, task, &mut generate))
         } else if next == "accept" {
             confirm_own_task(speaker, &scene.disposition, own_task?, &mut generate)
+        } else if next == "perform" && own_task?.split_whitespace().count() == 1 {
+            // A complete report of an intransitive action can be just
+            // pronoun and verb. It must still pass the agreed-work check.
+            utter_with_minimum(prompt, 2, &mut generate)
+                .filter(|line| line.split_whitespace().count() == 2)
         } else {
             utter(prompt, &mut generate)
         };

@@ -339,6 +339,35 @@ pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     false
 }
 
+/// A question followed by a change of mind is one turn. Only the
+/// uncommitted proposal may be withdrawn here. Existing jobs, conditions
+/// and fresh instructions go through the usual agreement checks.
+pub(super) fn reconsidered(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (ask, after) = draft.trim().split_once('?')?;
+    let after = after.trim().trim_end_matches(['.', '!']);
+    if after.is_empty() || after.contains(['?', '.', ';', '!', '\n'])
+        || ask.contains(['.', ';', '!', '\n'])
+        || addressed(ask).is_none() || sequential_roles(draft).is_some()
+        || Engine::short_work_roles(draft).is_some()
+    {
+        return None;
+    }
+    let prompt = format!("A visitor first makes a request. Their VERY LAST words are {}. Do these words retract the request outright? Choose withdraw to dismiss it. Choose continue if they add anything, suggest a change, or offer help.", json!(after));
+    if ask_model(prompt, "decision", &["continue", "withdraw"], 14, generate)? != "withdraw" {
+        return None;
+    }
+    let prompt = format!("You are {}. {} The visitor changed their mind before anyone acted. Their words: {}. Respect their decision. Ask what they would prefer instead in your own voice. Just one brief question, no action, no promise.", scene.speaker, scene.disposition, json!(draft));
+    free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
+        .filter(|line| free_voice::question(line)
+            && !scene.assigns_self_as_other(line)
+            && scene.unsupported_object(draft, line).is_none()
+            && !spoken_question::echoes_player(draft, line))
+}
+
 fn terms(
     draft: &str,
     speaker: &str,

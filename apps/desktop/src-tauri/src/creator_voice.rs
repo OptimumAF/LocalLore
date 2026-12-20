@@ -875,7 +875,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && p.last_effect.is_none() && !p.witnessed_reply)
                 && scene.division.as_ref().is_none_or(|r| r.step != "accept")
             {
-                if let Some(line) = free_voice::respect_boundary(&scene, &draft, &mut |r| attempt.generate(r)) {
+                if let Some(line) = division::reconsidered(&scene, &draft, &mut |r| attempt.generate(r))
+                    .or_else(|| free_voice::respect_boundary(&scene, &draft, &mut |r| attempt.generate(r))) {
                     let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
                     let label = "Respect the boundary";
                     let reading = locallore::contracts::DialogueInterpretation {

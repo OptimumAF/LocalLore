@@ -1233,23 +1233,34 @@ pub(super) fn answer_record(
             && words.iter().any(|s| s == "did" || s == "have")
             && !question.contains(['?', '!', ';', '.', '\n', '"', '“']);
         if retrospective && role.helper == scene.speaker && role.recipient.is_none() {
+            let task = named_parties::tokens(&role.helper_task);
+            // An open predicate leaves the act implicit. A concrete one
+            // needs a match to the duty, not just the same physical prop.
+            let related = words.iter().any(|w| matches!(w.as_str(), "do" | "done")
+                || task.first() == Some(w));
             let prompt = format!(
                 "Classify this question: {}. Choose action for asking what work YOU actually did or which part you completed. Choose other for a proposal, opinion, motive, what you heard or saw, what somebody said, or any other subject.",
                 json!(question)
             );
             if ask_model(prompt, "topic", &["action", "other"], 14, &mut generate)? == "action" {
-                let subject = format!(
-                    "You completed this part: {}. Does {} ask for that action or generally what you did? Choose mine for your own completed work, different for a different action or topic.",
-                    json!(role.helper_task), json!(question)
-                );
-                if ask_model(subject, "subject", &["mine", "different"], 14, &mut generate)? == "mine" {
+                let subject = if related {
+                    format!(
+                        "Your last completed action is recorded as {} The visitor asks {} Give them your completed action if they ask about what you did. Choose account for your completed work, other for their ideas, earlier words or a different topic.",
+                        json!(role.answer), json!(format!("{question}?"))
+                    )
+                } else {
+                    format!(
+                        "You completed this part: {}. Does {} ask for that action or generally what you did? Choose account for your own completed work, other for a different action or topic.",
+                        json!(role.helper_task), json!(question)
+                    )
+                };
+                if ask_model(subject, "subject", &["account", "other"], 14, &mut generate)? == "account" {
                     let wire = json!({"act":"respond", "original":draft, "basis":draft, "line":role.answer,
                         "division":{"step":"recall","source":role.source}});
                     return Some((format!("Open scene: {wire}"),role.source));
                 }
             }
         }
-
     }
     let recipient = role.recipient.as_deref()?;
     if role.answer.is_empty() || body.contains(['?', '!', '.', ';', '\n', '"', '“']) {

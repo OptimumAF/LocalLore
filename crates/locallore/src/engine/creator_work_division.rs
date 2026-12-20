@@ -5875,6 +5875,14 @@ fn recall(
             if v.step == "perform" && v.recipient.is_none() && v.speaker == v.helper
                 && engine.state.actors.get(speaker).is_some_and(|a| a.name == v.speaker)
                 && line == v.answer
+                && engine.receipts().iter().rev().any(|receipt| {
+                    receipt.events().iter().any(|event| event.sequence() == id)
+                        && receipt.events().iter().any(|event| {
+                            audience.is_subset(event.witnesses())
+                                && matches!(event.outcome(), Effect::Said(said)
+                                    if said.speaker == speaker && said.text == line)
+                        })
+                })
             {
                 true
             } else if line.contains(&v.answer) {

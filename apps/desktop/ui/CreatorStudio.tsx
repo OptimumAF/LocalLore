@@ -1564,7 +1564,9 @@ export function CreatorStudio({
             const source = await (file
                 ? readCreatorPortrait(file, maxEdge)
                 : chooseCreatorPortrait(maxEdge));
-            if (source === undefined) return;
+            // Image decoding can finish after navigation and a new Studio mount.
+            // The abandoned form must not write its stale draft over that edit.
+            if (source === undefined || !form.current?.isConnected) return;
             if (typeof kind === "object") {
                 const people = latestDraft.current.ensemble ?? [];
                 if (people[kind.ensemble])

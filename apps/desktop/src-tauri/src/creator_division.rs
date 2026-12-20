@@ -4511,15 +4511,6 @@ fn interpret_plan(
         } else if let Some(place) = destination {
             let person = record?.recipient.as_deref()?;
             format!("You are {speaker}. You promised to speak to {person} but they are absent. They are at {place}. In one sentence tell me where we would need to go to ask them. Name the place. No one has gone yet. Do not answer for them.")
-        } else if next == "carry" && !plain && opening == "Would you like to" {
-            // Only the delegated action may be shared. A model expanding
-            // this into an imagined project can make a safe question fail
-            // the audience check. Preserve the player's exact spelling.
-            if retry == 0 {
-                format!("You are {speaker}. Offer a person this opportunity in your own voice. Task: {}. Ask one brief question addressed to you. Keep the exact task. Do not add examples or a reason.", json!(subject))
-            } else {
-                format!("Turn the phrase {} into a polite question by adding a few words at the beginning. Keep every original word and its spelling, with a question mark immediately after the phrase. Only the question.", json!(subject))
-            }
         } else if personal_request {
             let opening = if subject.split_whitespace().count() == 1 {
                 "Would you please"
@@ -4605,7 +4596,23 @@ fn interpret_plan(
             });
         let completed = checked_execution.filter(|r| next == "perform" && r.recipient.is_none())
             .and_then(|r| Engine::reciprocal_task(Engine::work_action_for_helper(&r.helper_task, &r.helper)));
-        let line = if let Some(expected) = completed {
+        let line = if next == "carry" && !plain && retry > 0
+            && opening == "Would you like to"
+            && subject.len() <= 90 && subject.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-'))
+        {
+            // Qwen may append a guessed purpose that the helper has no
+            // authority to share. On repair only, keep the delegated task
+            // verbatim. The model supplies the invitation and the existing
+            // recipient and public-question checks still apply.
+            let pattern = format!("^[A-Za-z' ]{{2,48}} {subject}[?]$");
+            let schema = json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+            let prompt = format!("You are {speaker}. Ask one person if they would like to {}. Address them directly as you. Ask only about this task.", json!(subject));
+            let raw = generate(Generation {
+                role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 64,
+            }).ok()?;
+            spoken_with_minimum(&raw, 3)
+        } else if let Some(expected) = completed {
             let prompt = format!("In dialogue change \"I will {expected}.\" to the simple past. Say only what you did. Keep the same recipient and object.");
             if retry == 0 {
                 utter(prompt, &mut generate)

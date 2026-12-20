@@ -531,3 +531,114 @@ fn requested_policy_labels_are_closed_and_coverage_is_a_separate_result() {
     assert_eq!(p.compilation.coverage.mode, CoverageMode::Raw);
     assert_eq!(p.construction.eligible_transcript_units, 0);
 }
+
+fn overlap_engine(duplicate_short: bool) -> Engine {
+    let mut s: Seed =
+        serde_json::from_str(include_str!("../../../fixtures/lantern_quay.json")).unwrap();
+    s.actors.get_mut("mira").unwrap().name = "Ann".into();
+    let oren = s.actors.get_mut("oren").unwrap();
+    oren.name = "Ann Marie".into();
+    oren.location = "quay".into();
+    // The same long name outside the player's observations cannot cause ambiguity.
+    s.actors.get_mut("sable").unwrap().name = "Ann Marie".into();
+    if duplicate_short {
+        s.actors.get_mut("player").unwrap().name = "Ann".into();
+    }
+    let mut e = Engine::new(s).unwrap();
+    commit(
+        &mut e,
+        "short-name-statement",
+        vec![say("SHORT_NAME_EVIDENCE", "mira")],
+    );
+    commit(
+        &mut e,
+        "long-name-statement",
+        vec![say("LONG_NAME_EVIDENCE", "oren")],
+    );
+    e
+}
+
+fn selected_aliases(package: &ContextPackage) -> Vec<&str> {
+    package
+        .records
+        .iter()
+        .filter_map(|record| match &record.payload {
+            Payload::Alias { actor, .. } => Some(actor.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn alias_overlap_only_maximal_mentions_reference_actors_and_their_evidence() {
+    let e = overlap_engine(false);
+    let before = e.accepted_history_basis().unwrap();
+    let mut q = request(&e, "player");
+    q.budget.optional_records = 0;
+    for policy in [
+        ContextPolicy::StateRecentTranscriptV1,
+        ContextPolicy::StateRelevantMemoryV1,
+    ] {
+        for (query, expected) in [
+            ("Ask Ann Marie about the annual report", vec!["oren"]),
+            ("Ask Ann Marie, then Ann", vec!["mira", "oren"]),
+            ("Ask ANN MARIE and later mira", vec!["mira", "oren"]),
+            ("Ask Ann about the ledger", vec!["mira"]),
+            ("Ask Annmarie about the ledger", vec![]),
+        ] {
+            q.query = query.into();
+            let p = run(&e, &q, policy);
+            assert_eq!(
+                selected_aliases(&p.compilation.package),
+                expected,
+                "{query}"
+            );
+            if query.starts_with("Ask Ann Marie about") {
+                let text = encoded(&p.compilation.package);
+                assert!(text.contains("LONG_NAME_EVIDENCE"));
+                assert!(!text.contains("SHORT_NAME_EVIDENCE"));
+                assert!(!text.contains("sable"));
+            }
+        }
+    }
+    q.query = "Ask Ann Marie about the ledger".into();
+    q.version = COMPILER_VERSION;
+    assert_eq!(
+        selected_aliases(&compile(&e, &q).unwrap()),
+        ["mira", "oren"]
+    );
+    assert_eq!(e.accepted_history_basis().unwrap(), before);
+}
+
+#[test]
+fn alias_overlap_ignores_contained_duplicate_but_standalone_name_still_needs_clarification() {
+    let e = overlap_engine(true);
+    let mut q = request(&e, "player");
+    q.budget.optional_records = 0;
+    for policy in [
+        ContextPolicy::StateRecentTranscriptV1,
+        ContextPolicy::StateRelevantMemoryV1,
+    ] {
+        q.query = "Ask Ann Marie about the ledger".into();
+        assert_eq!(
+            selected_aliases(&run(&e, &q, policy).compilation.package),
+            ["oren"]
+        );
+        for query in ["Ask Ann", "Ask Ann Marie and Ann"] {
+            q.query = query.into();
+            assert_eq!(
+                compile_policy_cancelled(&e, &q, policy, None, &|| false).unwrap_err(),
+                CompileError::AmbiguousAlias
+            );
+        }
+        q.referenced_ids = vec!["mira".into()];
+        assert_eq!(
+            selected_aliases(&run(&e, &q, policy).compilation.package),
+            ["mira", "oren"]
+        );
+        q.referenced_ids.clear();
+    }
+    q.version = COMPILER_VERSION;
+    q.query = "Ask Ann Marie about the ledger".into();
+    assert_eq!(compile(&e, &q).unwrap_err(), CompileError::AmbiguousAlias);
+}

@@ -92,6 +92,9 @@ function EventExchange({ session, playerId, title, event }: Context & { event: E
     return <>
         <strong>Your recorded input</strong>
         <p>{(input && playerWords({ input: input.text }, "")) || "No original quotation is available for this turn."}</p>
+        <strong>Recorded narration</strong>
+        <p>{visibleText(narration.text) || "No recorded narration is available for this turn."}</p>
+        <p className="sheet-dim">The saved narration can differ from the accepted character speech or model reply shown during play.</p>
         <CreatorTurnComparison session={session} title={title} playerId={playerId}
             turn={narration} revision={narration.event_ids[narration.event_ids.length - 1]} />
     </>;

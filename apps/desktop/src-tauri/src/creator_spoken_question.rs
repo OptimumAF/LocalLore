@@ -2531,12 +2531,14 @@ pub(super) fn check_perception(
         json!(speech),
     );
     let indirect = format!("A friend asks: {draft} Suggest a way for your friend to test this by repeating the movement, then asking {name} for feedback. Address the friend as you. One sentence.");
-    [indirect, prompt, retry].into_iter().find_map(|prompt| {
+    let test = format!("I ask you: {draft} Suggest a way to test for this. Write one sentence beginning Try. Address me as you. Include {name} as the person to ask.");
+    [test, indirect, prompt, retry].into_iter().find_map(|prompt| {
         super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
             let words = super::named_parties::tokens(line);
             words.contains(&name.to_lowercase())
                 && !line.to_lowercase().starts_with(&format!("{},", name.to_lowercase()))
-                && !words.iter().any(|w| matches!(w.as_str(), "already" | "heard" | "saw" | "noticed"))
+                && !words.iter().any(|w| matches!(w.as_str(), "already" | "saw"))
+                && !line.contains('?')
                 && words.iter().any(|w| matches!(w.as_str(),
                     "ask" | "try" | "check" | "could" | "test" | "let" | "find" | "need" | "suggest" | "invite" | "compare"))
                 && !scene.assigns_self_as_other(line)

@@ -657,7 +657,7 @@ fn relative_pose(sentence: &str) -> Option<String> {
 // reference. Seeing a tap says nothing about ownership, contact, sound,
 // or who might have heard it. This path requires an explicit model
 // proposal. Never infer a new observation when replaying old speech.
-fn personal_beat(tokens: &[String]) -> Option<String> {
+fn personal_beat(tokens: &[String], allow_count: bool) -> Option<String> {
     let [subject, verb, target @ ..] = tokens else { return None };
     if subject != "i" { return None; }
     if !matches!(verb.as_str(), "tap" | "knock") { return None; }
@@ -666,7 +666,7 @@ fn personal_beat(tokens: &[String]) -> Option<String> {
         _ => target,
     };
     let (target, count) = match target {
-        [rest @ .., count] if matches!(count.as_str(), "once" | "twice") => (rest, Some(count)),
+        [rest @ .., count] if allow_count && matches!(count.as_str(), "once" | "twice") => (rest, Some(count)),
         _ => (target, None),
     };
     let noun = match target {
@@ -690,11 +690,7 @@ fn surface_part(word: &str) -> bool {
 
 fn bounded_motion(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
-    if let Some(motion) = personal_beat(&tokens) {
-        if !tokens.last().is_some_and(|w| matches!(w.as_str(), "once" | "twice")) {
-            return Some(motion);
-        }
-    }
+    if let Some(motion) = personal_beat(&tokens, false) { return Some(motion); }
     let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
     if let Some(past) = contact_verb(verb) {
         let at = rest.iter().position(|s| matches!(s.as_str(), "once" | "twice"))?;
@@ -1534,9 +1530,13 @@ impl Engine {
     }
 
     pub fn proposed_bounded_motion(text: &str) -> Option<String> {
+        Self::bounded_motion_for(text, true)
+    }
+
+    pub(super) fn bounded_motion_for(text: &str, allow_count: bool) -> Option<String> {
         physical_clauses(text, bounded_motion).or_else(|| physical_clauses(text, relative_pose))
             // Preserve the original source if an older turn had another pose.
-            .or_else(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?)))
+            .or_else(|| allow_count.then(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?, true))).flatten())
     }
 
     pub fn proposed_body_gesture(text: &str) -> Option<String> {

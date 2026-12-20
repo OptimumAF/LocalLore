@@ -159,7 +159,8 @@ pub(super) fn firsthand(
         "Your friend asks “{player}” Answer as witness. Your observation: {motion}. Give a concise answer in second person using the same words."
     );
     let retry = format!("You were watching. Describe this exact movement to the person who made it: {motion}. Speak in the first person, starting with I saw you. Only the movement, one sentence.");
-    [prompt, retry].into_iter().find_map(|request| {
+    let direct = format!("A visitor asks {player} Answer with only what you saw them do: {motion}. Use the words of the observation and make it a short first-person reply to the visitor.");
+    [prompt, retry, direct].into_iter().find_map(|request| {
         let line = spoken_reply(speaker, player, request, generate)?;
         let lower = line.strip_suffix(['.', '!'])?.to_lowercase();
         let (prefix, action) = lower.split_once("you ")?;

@@ -4,6 +4,7 @@ import {
     storyNotePrefix,
     writePlayerPreference,
 } from "./desktop-preferences";
+import { scopedReplyKind } from "./goal-conversation";
 import type { PlayView } from "./model";
 import { skillMoment, skillPeople } from "./skill-world";
 
@@ -173,6 +174,56 @@ export function projectReaderMemory(play: PlayView) {
                 : undefined;
         return entry?.witnesses.includes(witness) ? entry.source : undefined;
     };
+    // A listener's answer is dialogue, never independent confirmation
+    // of its contents. Resolve both lists through the observed turn in
+    // this playthrough, not through another branch's journal or NPC lens.
+    const discoveries = new Map<string, MemoryEntry>();
+    const replies: MemoryEntry[] = [];
+    for (const { outcome, source, witnesses } of observations.values()) {
+        if (
+            outcome.effect === "discovered" &&
+            outcome.actor === observer &&
+            typeof outcome.fact === "string" &&
+            Object.hasOwn(play.player.facts, outcome.fact)
+        ) {
+            const text = play.player.facts[outcome.fact];
+            if (typeof text === "string" && text.trim())
+                discoveries.set(outcome.fact, {
+                    id: outcome.fact,
+                    text,
+                    source,
+                });
+        }
+        const receipt = play.receipts[source.turn - 1];
+        const kind = scopedReplyKind(receipt);
+        const speaker = receipt.play?.narration?.speaker;
+        if (
+            !kind ||
+            !speaker ||
+            speaker === observer ||
+            !witnesses.includes(speaker) ||
+            !receipt.narration.trim()
+        )
+            continue;
+
+        const addressed =
+            kind === "dialogue"
+                ? outcome.effect === "said" &&
+                  outcome.speaker === observer &&
+                  Array.isArray(outcome.audience) &&
+                  outcome.audience.length === 1 &&
+                  outcome.audience[0] === speaker
+                : outcome.effect === "given" &&
+                  outcome.from === observer &&
+                  outcome.to === speaker;
+        if (addressed)
+            replies.push({
+                id: `reply:${source.sequence}`,
+                text: `${characterName(speaker, play)} · ${receipt.narration}`,
+                source,
+            });
+    }
+
     const saved = record(
         (play as PlayView & { reader_memory?: unknown }).reader_memory,
     );
@@ -318,7 +369,16 @@ export function projectReaderMemory(play: PlayView) {
             });
         }
     }
-    return { character, injuries, inventory, relationships, skills, goalSources };
+    return {
+        character,
+        injuries,
+        inventory,
+        relationships,
+        skills,
+        goalSources,
+        discoveries: [...discoveries.values()].reverse(),
+        replies: replies.reverse(),
+    };
 }
 
 export const noteLimit = 12_000;

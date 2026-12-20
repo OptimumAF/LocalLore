@@ -1915,6 +1915,52 @@ pub(super) fn recommend(
     })
 }
 
+// Report a witnessed start in the speaker's voice. A question about
+// another party's choice needs uncertainty, never a decision for them.
+pub(super) fn recall_continuation(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (_, evidence) = scene.continued_work.as_ref()?;
+    let source = named_parties::tokens(evidence);
+    let own = named_parties::tokens(draft).iter().any(|w| w=="you");
+    let prompts = if own {
+        [
+            format!("You said: {} Now they ask {} Tell them what you started doing. Use first person, past tense. Only repeat your action, no result. One sentence.", json!(evidence), json!(draft)),
+            format!("What were you doing? You said: {} Respond in past continuous, beginning I was. Only describe that action. Don't claim a result.",json!(evidence)),
+        ]
+    } else {
+        [
+            format!("You said: {} Now they ask {} No reply has been established. Tell them what you asked and that you don't know the answer yet. One sentence.",json!(evidence),json!(draft)),
+            format!("Your only evidence is {}. {} Tell your friend you do not know the outcome yet. Say only that in the first person.",json!(evidence),draft),
+        ]
+    };
+    for prompt in prompts {
+        let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:80,
+            schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let Some(line) = spoken_line_in_context(&raw,draft,scene,evidence) else { continue; };
+        let answer = named_parties::tokens(&line);
+        if answer.first().is_none_or(|w|w!="i") || line.contains('?') || scene.assigns_self_as_other(&line)
+            || scene.unsupported_object(evidence,&line).is_some() {continue;}
+        if own {
+            if !answer.iter().any(|w| matches!(w.as_str(),"was"|"began"|"started"))
+                || !source.iter().filter(|w| w.len()>3 && !matches!(w.as_str(),"starting"|"they"|"which"))
+                    .all(|w|answer.iter().any(|a|a.trim_end_matches("ed")==w.trim_end_matches("ed")))
+                || !answer.iter().all(|w|source.contains(w) || matches!(w.as_str(),"was"|"began"|"started") ||
+                    source.iter().any(|s| s==w.trim_end_matches("ed"))) {continue;}
+        } else if !answer.iter().any(|w| matches!(w.as_str(),"don"|"not"|"haven"|"yet"|"still"))
+            || !answer.iter().any(|w| matches!(w.as_str(),"know"|"heard"|"sure"))
+            || answer.iter().any(|w|w.len()>2 && !source.contains(w) && !matches!(w.as_str(),
+                "know"|"not"|"don"|"yet"|"still"|"sure"|"about"|"answer"|"heard"|"haven"|"asked"|"their"|"choice"|"what"|"chose"|"them"|"but"|"the"|"outcome"))
+        {continue;}
+        let wire = json!({"act":Act::Respond,"original":draft,"line":line});
+        return Some(format!("Open scene: {wire}"));
+    }
+    None
+}
+
 // A player making room for an agreed job is different from asking a
 // question about waiting. Continue only that speaker's witnessed duty.
 // This never establishes a result, a third party's choice or a transfer.

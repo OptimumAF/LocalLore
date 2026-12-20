@@ -187,9 +187,20 @@ pub fn capture_revoke(
     broker: tauri::State<'_, Arc<CaptureBroker>>,
     token: Option<String>,
 ) -> Result<Value, String> {
+    revoke_for_session(window.label(), workspace.inner(), broker.inner(), token)
+}
+
+// Both renderers retire previews against their own workspace lease. A
+// stale process cannot cancel anything on a later window's behalf.
+pub(crate) fn revoke_for_session(
+    label: &str,
+    workspace: &WorkspaceState,
+    broker: &CaptureBroker,
+    token: Option<String>,
+) -> Result<Value, String> {
     let epoch = workspace
         .lease
-        .capture(window.label())
+        .capture(label)
         .map_err(str::to_owned)?;
     workspace.lease.dispatch(epoch, || {
         if let Some(token) = token {

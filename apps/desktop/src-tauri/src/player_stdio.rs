@@ -153,6 +153,7 @@ struct Session {
     model: Arc<models::ModelManager>,
     permits: Arc<Semaphore>,
     archive: Arc<archive::ArchiveBroker>,
+    captures: capture_exports::CaptureBroker,
     label: String,
     epoch: u64,
 }
@@ -180,6 +181,7 @@ impl Session {
             )),
             permits: Arc::new(Semaphore::new(4)),
             archive: Arc::default(),
+            captures: Default::default(),
             label: format!("main-{epoch}"),
             epoch,
         })
@@ -197,6 +199,11 @@ impl Session {
         }
         match cmd {
             "player_assets" => player_assets(),
+            // The renderer clears stale previews on an observer change,
+            // including when no private capture has been requested.
+            "capture_revoke" => {
+                capture_exports::revoke_for_session(l, w, &self.captures, arg!("token"))
+            }
             "evaluation_catalog" | "evaluation_curated" => {
                 let epoch = w.lease.capture(l).map_err(str::to_owned)?;
                 let lease = w.lease.clone();
@@ -421,6 +428,7 @@ impl Session {
 
     fn close(&self) {
         self.workspace.lease.invalidate(&self.label);
+        self.captures.invalidate(self.epoch);
         self.evaluations.retire(self.epoch);
         self.evaluations.drain(self.epoch);
         let retired = self.model.retire();

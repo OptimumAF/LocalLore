@@ -131,7 +131,7 @@ impl<'a> OriginalWorkProposal<'a> {
     }
 
     fn label(&self, origin: u64) -> String {
-        format!("Your original proposal (event {origin}): “{}”", self.input)
+        format!("At event {origin} you proposed “{}”", self.input)
     }
 }
 
@@ -1626,7 +1626,7 @@ pub fn project_with_suggestion(
                 work.helper
             )),
             ("carry", Some(recipient)) => Some(format!(
-                "{recipient} has heard {}’s question and has yet to answer.",
+                "{recipient} heard {}’s question. Their decision is still open.",
                 work.helper
             )),
             ("choose", Some(recipient)) if Engine::open_preference(work, recipient) =>

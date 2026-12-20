@@ -1022,6 +1022,20 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }
             }
+            if listeners.is_empty() && original.as_ref().is_some_and(|p| !p.earns_ending
+                && !p.practical && !p.runs_trial && !p.witnessed_reply && p.last_effect.is_none())
+            {
+                if let Some(answer) = division::job_status(&scene, &draft, &profile,
+                    |r| attempt.generate(r), |text,label| {
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,
+                            text,Some(reading))
+                    }) {
+                    return if current() {answer} else {fallback(Fallback::Stale)};
+                }
+            }
             if scene.division.as_ref().is_some_and(|role| {
                 division::discussion_of_duty(&draft).is_some()
                     || locallore::engine::Engine::pauses_agreed_task(role, &draft)

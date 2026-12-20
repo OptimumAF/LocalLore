@@ -2077,7 +2077,7 @@ fn shared_reminder(
     let prompt = if visit {
         format!("We have arrived together to carry out our agreement. Classify {}. agreement = asking why we came or what we agreed to do here. result = asking what already happened. other = asking about the place, what we see, or a different topic.", json!(question))
     } else { format!("What is the visitor asking? {} Label: agreement if asking to recall our own agreement, roles or split of tasks, result if asking what we have actually done, other if asking about anything else.",json!(question)) };
-    if ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
+    if !(mine && clause.len() <= 4) && ask_model(prompt, "ask", &["agreement", "result", "other"], 17, generate)?.as_str() != "agreement" {
         return None;
     }
     let own = task.trim_end_matches(['.', '!']);
@@ -2110,24 +2110,31 @@ fn shared_reminder(
         (matches!(start, "i agreed to " | "i will " | "i'll " | "my part is to ")
             && matches!(other, "you would" | "you'd" | "you will" | "you'll" | "your part is to"))
             .then_some(line)
+    }).or_else(|| {
+        if !mine { return None; }
+        let prompt = format!("A visitor asks you {}. Remind them of their part of the agreement in second person. Use the exact action {}. Mention only their role.", json!(question), json!(theirs));
+        let line = utter_with_minimum(prompt, 3, generate)?;
+        let lower = line.trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+        let lead = lower.strip_suffix(&theirs.to_lowercase())?;
+        matches!(lead, "you would " | "you agreed to " | "you will " | "you'll " | "your part is to " | "your role is to ").then_some(line)
     })
 }
 
 // Keep personal questions about the helper or a new subject out of
 // the job reminder. A possessive by itself is not a work reference.
 fn progress_question(words: &[String]) -> bool {
+    let Some(action) = past_predicate(words) else { return false; };
     matches!(words.first().map(String::as_str), Some("what" | "which"))
         && role_subject(&words.iter().map(String::as_str).collect::<Vec<_>>())
-        && past_predicate(words).is_some_and(|v| {
-            !matches!(v, "agree" | "promise" | "commit" | "take" | "choose" | "say" | "want")
-        })
+        && matches!(action, "do" | "done" | "finish" | "finished" | "complete" | "completed")
+        && words.last().is_some_and(|w| w == action || w == "yet")
 }
 
 fn role_subject(clause: &[&str]) -> bool {
     clause.iter().any(|w| {
         matches!(*w, "part" | "job" | "role" | "task" | "assignment") || w.starts_with("agree")
             || w.starts_with("promis") || w.starts_with("commit")
-    }) && !clause.iter().any(|w| matches!(*w, "if" | "or" | "and" | "instead"))
+    }) && !clause.iter().any(|w| matches!(*w, "if" | "or" | "and" | "instead" | "before" | "after"))
 }
 
 fn asks_for_role(
@@ -2218,7 +2225,7 @@ pub(super) fn agreed_part(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, u64)> {
     let role = scene.division.as_ref()?;
-    if role.step != "accept" || role.speaker != scene.speaker || role.helper != scene.speaker
+    if !matches!(role.step.as_str(), "perform" | "accept") || role.speaker != scene.speaker || role.helper != scene.speaker
         || role.recipient.is_some() || role.relay.is_some() || role.condition.is_some()
         || role.answer.is_empty() || role.player_task.is_empty() || scene.inquiry.is_some()
         || draft.trim_end().strip_suffix('?')?.contains(['?', '.', ';', '!', '"', '“', '\n'])
@@ -2228,7 +2235,9 @@ pub(super) fn agreed_part(
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
     let words = named_parties::tokens(question);
     let clause = words.iter().map(String::as_str).collect::<Vec<_>>();
-    if !role_subject(&clause) || progress_question(&words) || !asks_for_role(&clause, draft, generate) {
+    if progress_question(&words) {
+        if role.step != "perform" { return None; }
+    } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
         return None;
     }
     let wire = json!({"act":"respond", "original":draft, "line":role.answer, "basis":draft,

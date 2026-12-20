@@ -2191,6 +2191,40 @@ fn blocked_terms(
 
 /// A question about an act isn't evidence that it happened. In particular
 /// an old suggestion involving the same prop is not a performance receipt.
+/// Resolve a request for the helper's pending role against the shared
+/// agreement itself. Asking who is doing what neither cues the work nor
+/// changes the terms. A new proposal still belongs to the director.
+pub(super) fn agreed_part(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, u64)> {
+    let role = scene.division.as_ref()?;
+    if role.step != "accept" || role.speaker != scene.speaker || role.helper != scene.speaker
+        || role.recipient.is_some() || role.relay.is_some() || role.condition.is_some()
+        || role.answer.is_empty() || role.player_task.is_empty() || scene.inquiry.is_some()
+        || draft.trim_end().strip_suffix('?')?.contains(['?', '.', ';', '!', '"', '“', '\n'])
+    {
+        return None;
+    }
+    let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let words = named_parties::tokens(question);
+    if !matches!(words.first()?.as_str(), "which" | "what")
+        || !words.iter().any(|w| matches!(w.as_str(), "your" | "yours" | "you"))
+        || words.iter().any(|w| matches!(w.as_str(), "if" | "and" | "or" | "instead" | "mine" | "my"))
+    {
+        return None;
+    }
+    let intent = ask_model(format!(
+        "Two people divided up work. The helper said {}. Now the visitor asks {}. Classify this question. role = asks which task the helper agreed to take. result = asks if the work happened or what was observed. other = any new request, opinion, other person or topic.",
+        json!(role.answer), json!(question)
+    ), "intent", &["role", "result", "other"], 16, generate)?;
+    if intent != "role" { return None; }
+    let wire = json!({"act":"respond", "original":draft, "line":role.answer, "basis":draft,
+        "division":{"step":"recall","source":role.source}});
+    Some((format!("Open scene: {wire}"), role.source))
+}
+
 pub(super) fn job_status(
     scene: &WayfindingScene,
     draft: &str,

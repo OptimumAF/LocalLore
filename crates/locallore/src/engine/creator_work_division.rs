@@ -6085,8 +6085,8 @@ fn recall(
                 && !(recipe.addressed_work_recall()
                     && names_different_participant(engine, speaker, v, original, recipe)) =>
         {
-            // The helper may repeat their exact firsthand performance.
-            // An agreement, a bystander's quotation or any embellished
+            // The helper may repeat their own exact performance or still
+            // current agreement. A bystander’s quotation or any embellished
             // account must still pass the attribution checks below.
             if v.step == "decline" && v.recipient.is_some() && v.speaker == v.helper
                 && engine.state.actors.get(speaker).is_some_and(|a| a.name == v.helper)
@@ -6099,7 +6099,11 @@ fn recall(
                     .is_some_and(|(r, witnesses)| r.source == id && audience.is_subset(witnesses))
             {
                 true
-            } else if v.step == "perform" && v.recipient.is_none() && v.speaker == v.helper
+            } else if (v.step == "perform" || (v.step == "accept" && v.condition.is_none()
+                && v.relay.is_none() && !v.player_task.is_empty()
+                && engine.division_history().find(|(r, _)| r.origin == v.origin)
+                    .is_some_and(|(r, _)| r.source == id)))
+                && v.recipient.is_none() && v.speaker == v.helper
                 && engine.state.actors.get(speaker).is_some_and(|a| a.name == v.speaker)
                 && line == v.answer
                 && engine.receipts().iter().rev().any(|receipt| {

@@ -657,6 +657,8 @@ fn choose_role(
         // A generated explanation may go on to volunteer for the other
         // job. Only the speaker's own complete preference can stand alone.
         let first = line.split_inclusive(['.', '!', '?']).next()?.trim();
+        let conditional = named_parties::tokens(&line).iter().any(|w|
+            matches!(w.as_str(), "if" | "unless" | "only" | "provided"));
         for reply in [line.as_str(), first] {
             let words = named_parties::tokens(reply);
             let mentions = |i: usize| topics[i].iter().any(|word|
@@ -668,7 +670,7 @@ fn choose_role(
                 && locallore::engine::Engine::nonbinding_answer(reply, draft)
                 && scene.unsupported_object(draft, reply).is_none()
                 && (reply == line || words.first().is_some_and(|w| w == "i")
-                    && !words.iter().any(|w| matches!(w.as_str(), "if" | "unless")))
+                    && !conditional)
             {
                 return Some(reply.into());
             }
@@ -685,9 +687,9 @@ pub(super) fn offered_preference(
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     if let Some(options) = role_choice(draft) {
-        let (question, _) = draft.split_once('?')?;
-        let addressed = opening_question::question_for_speaker(&scene.speaker, &format!("{question}?"))?.to_owned();
-        if addressed.contains(',') && !addressed.split_once(',')?.1.trim_start().starts_with("or ") {
+        let question = draft.get(..=draft.find('?')?)?;
+        let addressed = opening_question::question_for_speaker(&scene.speaker, question)?;
+        if addressed.split_once(',').is_some_and(|(_, tail)| !tail.trim_start().to_ascii_lowercase().starts_with("or ")) {
             return None;
         }
         let line = choose_role(scene, draft, options, &mut generate)?;
@@ -1008,6 +1010,37 @@ pub(super) fn earlier_preference(
     if let Some((source, owner, reply)) = &scene.personal_words {
         let words = named_parties::tokens(question);
         let keys = words.iter().map(String::as_str).collect::<Vec<_>>();
+        // Resolve a short follow-up against the immediately preceding
+        // shared choice. Motives are not a record of what was chosen.
+        if owner == &scene.speaker
+            && scene.shared_previous_reply.as_ref() == Some(reply)
+            && scene.shared_cue_context.first().is_some_and(|q| role_choice(q).is_some())
+            && question.trim() == draft.trim().strip_suffix('?')?
+            && words.len() <= 8 && !has("or") && !has("and")
+            && matches!(keys.first(), Some(&"why" | &"what" | &"which"))
+            && !keys.iter().any(|w| matches!(*w, "she" | "he" | "they" | "we" | "i"))
+        {
+            let intent = division::ask_model(
+                format!("Last answer: {}. Follow-up: {}. Is the visitor asking you to recall that choice (repeat), explain that preference (reason), or asking something else such as what happened (other)?",json!(reply),json!(draft)),
+                "intent", &["repeat", "reason", "other"], 16, &mut generate,
+            );
+            if intent.as_deref() == Some("repeat") && has("you") && !has("why") {
+                return Some((reply.clone(), Some(*source)));
+            }
+            if intent.as_deref() == Some("reason") && has("why") {
+                let prompt = format!("You are {}. {}. You just said: {}. Your friend asks: {}. Give one personal reason for your preference. Name the task. No action has happened.",scene.speaker,scene.own_persona,json!(reply),json!(draft));
+                if let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) {
+                    let previous = named_parties::tokens(reply);
+                    if named_parties::tokens(&line).iter().any(|w| w.len() >= 4 && w != "prefer" && previous.contains(w))
+                        && !scene.assigns_self_as_other(&line)
+                        && scene.unsupported_object(draft, &line).is_none()
+                        && locallore::engine::Engine::nonbinding_answer(&line, draft)
+                    {
+                        return Some((line, Some(*source)));
+                    }
+                }
+            }
+        }
         // A short question about my last choice is not an invitation
         // to make up something I did. Reuse only my own shared words.
         if owner == &scene.speaker && !reply.ends_with('?')

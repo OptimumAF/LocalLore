@@ -1925,10 +1925,10 @@ pub(super) fn recall_continuation(
     let (_, evidence, underway) = scene.work_evidence.as_ref()?;
     let source = named_parties::tokens(evidence);
     let own = named_parties::tokens(draft).iter().any(|w| w=="you");
-    let prompts = if own && !underway {
+    let prompts = if !underway {
         [
             format!("You promised {} They ask {} All you can confirm is your promise. Restate it beginning I agreed to. Do not say the work was done.",json!(evidence),json!(draft)),
-            format!("You said {}. Repeat only what you offered, beginning I promised to. No result.",json!(evidence)),
+            format!("You said: {} What did you promise? Change only I will to I agreed to. Please keep the rest exactly as written.",json!(evidence)),
         ]
     } else if own {
         [
@@ -1949,7 +1949,7 @@ pub(super) fn recall_continuation(
         let answer = named_parties::tokens(&line);
         if answer.first().is_none_or(|w|w!="i") || line.contains('?') || scene.assigns_self_as_other(&line)
             || scene.unsupported_object(evidence,&line).is_some() {continue;}
-        if own && !underway {
+        if !underway {
             if !matches!(answer.get(1).map(String::as_str), Some("agreed" | "promised")) ||
                 answer.get(2).is_none_or(|w| w!="to") || source.len()<4 || source[2..] != answer[3..] {continue;}
         } else if own {
@@ -1966,6 +1966,46 @@ pub(super) fn recall_continuation(
         {continue;}
         let wire = json!({"act":Act::Respond,"original":draft,"line":line});
         return Some(format!("Open scene: {wire}"));
+    }
+    None
+}
+
+// The engine offers only a choice made in reply to this speaker's own
+// witnessed question. Their answer can still leave the job unaccepted.
+pub(super) fn answer_priority(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let (source, task, changed) = scene.priority_answer.as_ref()?;
+    let asked = scene.shared_previous_reply.as_deref()?;
+    for prompt in [
+        format!("You are {}. {} You asked {}. They said {}. You are being asked to {}. Give your own short first-person answer. If willing, begin I will and restate that exact task. Otherwise give a reason to decline or ask a question. Nobody has acted yet.", scene.speaker, scene.own_persona, json!(asked), json!(draft), task),
+        format!("Your friend asks: {task}? Give your decision in first person, using 'I will' or 'I cannot' with the verb {}. One plain sentence only.", task.split_whitespace().next()?),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, max_tokens: 80,
+            prompt,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":180}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let Some(line) = spoken_line_in_context(&raw, draft, scene, asked) else { continue; };
+        let agrees = line.trim_end_matches('.').strip_prefix("I will ")
+            .or_else(|| line.trim_end_matches('.').strip_prefix("I'll "))
+            .is_some_and(|value| value.eq_ignore_ascii_case(task));
+        if *changed && agrees {
+            let wire = json!({"act":Act::Delegate,"original":draft,"line":line,
+                "priority_to":source,"undertaking":"accept","undertaking_basis":line});
+            return Some((format!("Open scene: {wire}"), Act::Delegate.effect()));
+        }
+        if !agrees && !(line.ends_with('?') || commitment(&line, "decline")) {
+            continue;
+        }
+        let reply = named_parties::tokens(&line);
+        if scene.assigns_self_as_other(&line) || !named_parties::tokens(task).iter().any(|w| w.len()>3 && reply.contains(w)) {
+            continue;
+        }
+        let wire = json!({"act":Act::Respond,"original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
     }
     None
 }

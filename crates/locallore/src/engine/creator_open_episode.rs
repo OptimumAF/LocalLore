@@ -41,6 +41,8 @@ pub struct Responsibility {
     pub source: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continued_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_job: Option<Box<Responsibility>>,
 }
 
 /// A personal account is evidence of what the speaker chose to say. Its
@@ -91,6 +93,7 @@ struct Proposed {
     undertaking: Option<Undertaking>,
     #[serde(default)]
     followup_to: Option<u64>,
+    priority_to: Option<u64>,
     undertaking_basis: Option<String>,
     line: String,
     #[serde(default)]
@@ -141,6 +144,177 @@ pub struct SceneBeat {
     pub purpose: Option<String>,
 }
 
+impl Responsibility {
+    // A newly accepted first step never erases the speaker's original job.
+    fn active_mut(&mut self) -> Option<&mut Self> {
+        if self
+            .first_job
+            .as_ref()
+            .is_some_and(|job| job.continued_at.is_none())
+        {
+            self.first_job.as_deref_mut()
+        } else {
+            Some(self)
+        }
+    }
+
+    pub(crate) fn active(&self) -> &Self {
+        self.first_job
+            .as_deref()
+            .filter(|job| job.continued_at.is_none())
+            .unwrap_or(self)
+    }
+}
+
+impl Engine {
+    /// Resolve a short answer only against a real, just-heard choice
+    /// between an existing responsibility and a new first step.
+    pub fn job_priority_answer(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        reply: &str,
+    ) -> Option<(u64, String, bool)> {
+        let state = self.state().creator.as_ref()?;
+        let job = state.responsibilities.get(speaker)?;
+        let question = state.open_scenes.last()?;
+        if job.continued_at.is_some()
+            || job.first_job.is_some()
+            || !audience.is_subset(&job.audience)
+            || !audience.contains(speaker)
+            || question.speaker != speaker
+            || question.act != Act::Respond
+            || !question.line.ends_with('?')
+            || !audience.is_subset(&question.audience)
+            || self.state().actors.get(speaker)?.location != question.location
+            || reply.contains(['?', '"', '“', '”', ';'])
+        {
+            return None;
+        }
+        let mut receipts = self.receipts().iter().rev();
+        let last = receipts.next()?;
+        if !last
+            .events()
+            .iter()
+            .any(|e| e.sequence() == question.source && audience.is_subset(e.witnesses()))
+            || !receipts
+                .next()?
+                .events()
+                .iter()
+                .any(|e| e.sequence() == job.source && audience.is_subset(e.witnesses()))
+        {
+            return None;
+        }
+        let prior = match &last.request().intent {
+            Intent::Dialogue {
+                interpretation: Some(i),
+                ..
+            }
+            | Intent::GroupDialogue {
+                interpretation: Some(i),
+                ..
+            } if i.label == "Discuss the change" => i.original.to_lowercase(),
+            _ => return None,
+        };
+        let (_, task) = prior.split_once(" while you ")?;
+        let new = task.trim().trim_end_matches('.');
+        let old = job.answer.trim().trim_end_matches('.');
+        let old = old
+            .strip_prefix("I will ")
+            .or_else(|| old.strip_prefix("I’ll "))
+            .or_else(|| old.strip_prefix("I'll "))?;
+        let before: Vec<_> = words(old).collect();
+        let after: Vec<_> = words(new).collect();
+        // A restatement of both steps can cross a line break. Treat
+        // the first as a selection only when the second points back to
+        // the original task, without granting any additional action.
+        let full: Vec<_> = words(reply).collect();
+        let mut clauses = full.split(|w| w == "then");
+        let answer = clauses.next()?;
+        let later = clauses.next();
+        let conflict = |w: &str| matches!(w,
+            "not" | "never" | "if" | "unless" | "maybe" | "but" | "or" | "don" | "won"
+                | "t" | "and" | "neither" | "both"
+        );
+        if before.first()? != after.first()?
+            || answer.is_empty()
+            || answer.len() > 9
+            || clauses.next().is_some()
+            || full.iter().any(|w| conflict(w))
+            || later.is_none() && reply.trim_end_matches(['.', '!', ' ']).contains(['.', '!'])
+        {
+            return None;
+        }
+        let mentions = |part: &[String], a: &[String], b: &[String]| {
+            a.iter().any(|w| {
+                w.len() > 3
+                    && !b.contains(w)
+                    && part.contains(w)
+                    && words(&question.line).any(|t| &t == w)
+            })
+        };
+        if let Some(later) = later {
+            if later.len() > 10 || !mentions(answer, &after, &before)
+                || !mentions(later, &before, &after) || mentions(later, &after, &before)
+                || !later.iter().any(|w| w == &before[0] || w == "same" || w == "next")
+            {
+                return None;
+            }
+        }
+        let changed = match (mentions(answer, &after, &before), mentions(answer, &before, &after)) {
+            // Naming someone in a new thought is not permission to
+            // change the order. Only attach a short selection here.
+            (true, false)
+                if answer[0] != "no"
+                    && answer.iter().all(|w| {
+                        after.contains(w)
+                            || matches!(w.as_str(), "first" | "yes" | "please" | "instead")
+                            || words(&question.line).any(|term| &term == w)
+                    }) =>
+            {
+                true
+            }
+            (false, true) => false,
+            (false, false) if answer.len() == 1 => {
+                // A polar answer follows the order the character spoke, not
+                // the order of the jobs in storage. Do not infer a switch
+                // from a negative or disjunctive question.
+                let spoken: Vec<_> = words(&question.line).collect();
+                let mut clauses = spoken.split(|w| w == "before");
+                let first = clauses.next()?;
+                let last = clauses.next()?;
+                if clauses.next().is_some() || spoken.iter().any(|w| {
+                    matches!(w.as_str(), "or" | "not" | "never" | "t" | "instead" | "unless")
+                }) {
+                    return None;
+                }
+                let points_to = |part: &[String], target: &[String], other: &[String]| {
+                    part.iter().any(|w| w.len() > 3 && target.contains(w) && !other.contains(w))
+                };
+                let new_first = points_to(first, &after, &before);
+                let old_first = points_to(first, &before, &after);
+                if new_first == old_first
+                    || old_first != points_to(last, &after, &before)
+                    || new_first != points_to(last, &before, &after)
+                {
+                    return None;
+                }
+                match answer[0].as_str() {
+                    "yes" => new_first,
+                    "no" if new_first => false,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        Some((
+            question.source,
+            (if changed { new } else { old }).to_owned(),
+            changed,
+        ))
+    }
+}
+
 impl CreatorState {
     /// A witness to an offer does not necessarily witness its continuation.
     /// Resolve both audiences and the actual beat before attributing words.
@@ -148,22 +322,31 @@ impl CreatorState {
         &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
     ) -> Option<(u64, String, bool)> {
         let duty = self.responsibilities.get(speaker)?;
-        let id = duty.continued_at.unwrap_or(duty.source);
-        if !audience.is_subset(&duty.audience) || !audience.contains(speaker) {return None;}
-        let beat = self.open_scenes.iter().find(|b| b.source == id && b.speaker == speaker
-            && audience.is_subset(&b.audience))?;
         let question = draft.trim().strip_suffix('?')?;
         if question.contains(['.', ';', '!', '?', '"', '“']) {return None;}
         let q = words(question).collect::<Vec<_>>();
-        if !q.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "have" | "has" | "won"))
+        if !q.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "have" | "has" | "won" | "happened"))
             || !q.iter().any(|w| matches!(w.as_str(), "what" | "which" | "how" | "who"))
             || q.iter().any(|w| matches!(w.as_str(), "i" | "we" | "if" | "would" | "could"))
         {return None;}
-        let subject = q.iter().any(|w| w.len()>2 && !matches!(w.as_str(),
-            "the"|"you"|"was"|"did"|"how"|"who"|"has"|"and"|"for"|"ask"|"what"|"which"|"with"|"were"|"have"|"your"|"them"|"they"|"that"|"this"|"about"|"there")
-            && words(&beat.line).any(|part| part.trim_end_matches('s') == w.trim_end_matches('s')));
-        let own_job = q.iter().any(|s| s=="you") && q.iter().any(|s| matches!(s.as_str(),"job"|"task"|"responsibility"));
-        (subject || own_job).then(||(id,beat.line.clone(),duty.continued_at.is_some()))
+        let identify = |duty: &Responsibility| {
+            let id = duty.continued_at.unwrap_or(duty.source);
+            if !audience.is_subset(&duty.audience) || !audience.contains(speaker) {return None;}
+            let beat = self.open_scenes.iter().find(|b| b.source == id && b.speaker == speaker
+                && audience.is_subset(&b.audience))?;
+            let matches = q.iter().filter(|&w| w.len()>2 && !matches!(w.as_str(),
+                "the"|"you"|"was"|"did"|"how"|"who"|"has"|"and"|"for"|"ask"|"what"|"which"|"with"|"were"|"have"|"your"|"them"|"they"|"that"|"this"|"about"|"there")
+                && words(&beat.line).any(|part| part.trim_end_matches('s') == w.trim_end_matches('s'))).count();
+            let own_job = q.iter().any(|s| s=="you") && q.iter().any(|s| matches!(s.as_str(),"job"|"task"|"responsibility"));
+            (matches > 0 || own_job).then_some((matches, id, &beat.line, duty.continued_at.is_some()))
+        };
+        // Two jobs can refer to the same object. Prefer the closest
+        // subject match, then the newest evidence the audience shares.
+        std::iter::once(duty)
+            .chain(duty.first_job.as_deref())
+            .filter_map(identify)
+            .max_by_key(|(score, source, _, _)| (*score, *source))
+            .map(|(_, id, line, started)| (id, line.clone(), started))
     }
 
     pub fn open_threads_for(&self, speaker: &str, audience: &BTreeSet<String>) -> Vec<String> {
@@ -188,6 +371,7 @@ impl CreatorState {
         if let Some(duty) = self
             .responsibilities
             .get(speaker)
+            .map(Responsibility::active)
             .filter(|r| audience.is_subset(&r.audience))
         {
             let status = if duty.continued_at.is_some() {
@@ -2120,6 +2304,19 @@ pub(in crate::engine) fn accept(
         turn.reply = Some(format!("I saw that {motion}."));
         return Ok(turn);
     }
+    let first_step = if let Some(id) = p.priority_to {
+        let (asked, task, changed) = engine.job_priority_answer(speaker, audience, &p.original).ok_or(Error::Rule)?;
+        let exact = line.trim_end_matches('.').strip_prefix("I will ").or_else(|| line.trim_end_matches('.').strip_prefix("I'll "));
+        if !changed || asked != id || p.act != Act::Delegate || p.undertaking != Some(Undertaking::Accept)
+            || p.followup_to.is_some() || p.purpose.is_some() || p.detail.is_some()
+            || p.undertaking_basis.as_deref() != Some(line)
+            || exact.is_none_or(|s| !s.eq_ignore_ascii_case(&task)) {
+            return Err(Error::Rule);
+        }
+        Some(task)
+    } else {
+        None
+    };
     let prior_offer = if let Some(id) = p.followup_to {
         let (source, offer, _) = engine
             .current_role_offer(speaker, audience)
@@ -2210,7 +2407,8 @@ pub(in crate::engine) fn accept(
     };
     let mut basis = personal
         .and_then(|statement| statement.answering)
-        .or(p.followup_to);
+        .or(p.followup_to)
+        .or(p.priority_to);
     if let Some(decision) = p.undertaking {
         if recipe.verified_voice() {
             let quote = p
@@ -2232,6 +2430,19 @@ pub(in crate::engine) fn accept(
             return Err(Error::Rule);
         }
         match (p.act, decision) {
+            (Act::Delegate, Undertaking::Accept) if first_step.is_some() => {
+                let original = state.responsibilities.get_mut(speaker).ok_or(Error::Rule)?;
+                original.first_job = Some(Box::new(Responsibility {
+                    offer: first_step.ok_or(Error::Rule)?,
+                    answer: line.into(),
+                    audience: audience.clone(),
+                    source,
+                    continued_at: None,
+                    first_job: None,
+                }));
+                dir.decision = format!("{} agreed to do this first: “{line}”", actor.name);
+                dir.next = format!("The earlier promise is still open: “{}”", original.answer);
+            }
             (Act::Delegate, Undertaking::Accept) => {
                 if state
                     .responsibilities
@@ -2254,6 +2465,7 @@ pub(in crate::engine) fn accept(
                         audience: audience.clone(),
                         source,
                         continued_at: None,
+                        first_job: None,
                     },
                 );
                 dir.decision = format!("{} took responsibility: “{line}”", actor.name);
@@ -2269,6 +2481,7 @@ pub(in crate::engine) fn accept(
                 let duty = state
                     .responsibilities
                     .get_mut(speaker)
+                    .and_then(Responsibility::active_mut)
                     .filter(|d| {
                         d.continued_at.is_none()
                             && audience.is_subset(&d.audience)

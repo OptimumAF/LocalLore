@@ -41,7 +41,7 @@ For FTS/embedding systems that cannot prefilter the entire search, retrieve opaq
 
 First reserve mandatory context: applicable rules, current mechanical state needed for the action, active participants, immediate scene, and unresolved action constraints. If it cannot fit, narrow the scene/action or stop safely rather than silently dropping a critical rule.
 
-Then resolve explicit references through entity IDs, aliases, and ambiguity handling. Retrieve relevant commitments, recent interactions, supporting relationship events, and evidence for questions asked. Expand a bounded number of graph hops for connected people/items/threads; avoid recursively loading the entire social network.
+Then resolve explicit references through entity IDs, aliases, and ambiguity handling. The current compiler matches complete eligible canonical names. When one matched name lies entirely inside another, only the longer mention resolves to an alias. Independent mentions resolve separately. Duplicate names at the same mention still require disambiguation. Explicit eligible IDs remain independent of name matching. The legacy compiler retains its original name matching. Retrieve relevant commitments, recent interactions, supporting relationship events, and evidence for questions asked. Expand a bounded number of graph hops for connected people/items/threads; avoid recursively loading the entire social network.
 
 Next retrieve older events through structured queries and local lexical search. Weight relevance, recency, importance, and unresolved status using documented heuristics. A very old unfulfilled promise can outrank recent small talk.
 

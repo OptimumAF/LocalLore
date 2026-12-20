@@ -419,6 +419,47 @@ fn tokens(text: &str) -> BTreeSet<String> {
         .map(str::to_lowercase)
         .collect()
 }
+/// Find complete literal name mentions from the already eligible alias map.
+/// A contained shorter name is not an independent mention, but another
+/// occurrence outside that longer name remains eligible for resolution.
+fn maximal_alias_mentions<'a>(
+    aliases: &'a BTreeMap<String, BTreeSet<String>>,
+    query: &str,
+    cancel: &dyn Fn() -> bool,
+) -> Result<BTreeSet<&'a str>, CompileError> {
+    let token_char = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    let mut spans = Vec::new();
+    for name in aliases.keys() {
+        check(cancel)?;
+        if tokens(name).is_empty() {
+            continue;
+        }
+        for (start, _) in query.char_indices() {
+            if !query[start..].starts_with(name) {
+                continue;
+            }
+            let end = start + name.len();
+            if query[..start].chars().next_back().is_some_and(token_char)
+                || query[end..].chars().next().is_some_and(token_char)
+            {
+                continue;
+            }
+            spans.push((start, end, name.as_str()));
+        }
+    }
+    // Earlier starts and longer matches at the same start come first. An
+    // interval ending within a previous one is wholly contained by it.
+    spans.sort_unstable_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
+    let mut furthest_end = 0;
+    let mut matched = BTreeSet::new();
+    for (_, end, name) in spans {
+        if end > furthest_end {
+            matched.insert(name);
+            furthest_end = end;
+        }
+    }
+    Ok(matched)
+}
 fn tags(row: &Row) -> &'static str {
     match row {
         Row::Event { event, .. } => match event.consequence {
@@ -737,18 +778,27 @@ fn compile_inner_with_fit(
             .filter(|id| exact_query_tokens.contains(id.as_str()))
             .cloned(),
     );
-    for (name, actors) in aliases {
+    // Compiler 1 retains the legacy substring matching and package bytes.
+    let maximal_aliases = construction
+        .is_current()
+        .then(|| maximal_alias_mentions(&aliases, &query_words, cancel))
+        .transpose()?;
+    for (name, actors) in &aliases {
         check(cancel)?;
-        let name_tokens = tokens(&name);
-        if !name_tokens.is_empty()
-            && name_tokens.is_subset(&query_tokens)
-            && query_words.contains(&name)
-        {
+        let matched = if let Some(maximal) = &maximal_aliases {
+            maximal.contains(name.as_str())
+        } else {
+            let name_tokens = tokens(name);
+            !name_tokens.is_empty()
+                && name_tokens.is_subset(&query_tokens)
+                && query_words.contains(name)
+        };
+        if matched {
             if actors.len() > 1 && !actors.iter().any(|id| references.contains(id)) {
                 return Err(CompileError::AmbiguousAlias);
             }
             if actors.len() == 1 {
-                references.extend(actors);
+                references.extend(actors.iter().cloned());
             }
         }
     }

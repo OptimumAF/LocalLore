@@ -815,16 +815,25 @@ pub(in super::super) fn response_to_plan(
         let anchors = ask.iter().filter(|w| w.len() > 3 && !matches!(w.as_str(),
             "what" | "would" | "could" | "might" | "which" | "where" | "that" | "then" | "with" | "your" | "from" | "about")).collect::<Vec<_>>();
         if !anchors.is_empty() {
+            let method = ask[0] == "how";
+            let perspective = format!("Your role: {job}. {question}? Suggest one practical thing you could do in that role. Leave everyone else free to choose. Speak in first person.");
             for prompt in [
-                format!("You are {}. {} Your part is to {}. A friend has offered to help with a separate job. They ask: {}? Give just your answer. Suggest a specific way you would handle their question, in one sentence.",scene.speaker,scene.own_persona,job,question),
+                if method { perspective } else { format!("You are {}. {} Your part is to {}. A friend has offered to help with a separate job. They ask: {}? Give just your answer. Suggest a specific way you would handle their question, in one sentence.",scene.speaker,scene.own_persona,job,question) },
+                format!("{job}. {question}? Give a simple idea, one sentence beginning I could."),
                 format!("Your role is to {job}. Your priority: {}. {question}? Answer directly with one idea of your own. Use a noun from the question. Start with I would.",scene.disposition),
             ] {
                 let raw = generate(Generation {
                     role: Role::Narrator, prompt, max_tokens: 80,
                     schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
                 }).ok()?;
-                let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+                let parsed: Value = serde_json::from_str(&raw).ok()?;
+                let Some(first) = parsed["reply"].as_str()?.split_inclusive(['.', '!', '?']).next() else {continue;};
+                let Some(line) = spoken_line(&json!({"reply":first}).to_string(), draft, scene) else {continue;};
                 let answer = named_parties::tokens(&line);
+                if method && (!answer.iter().any(|w| w == "i") ||
+                    !named_parties::tokens(job).iter().any(|w| w.len() > 3 && answer.contains(w))) {
+                    continue;
+                }
                 if anchors.iter().any(|w| answer.iter().any(|a| a.trim_end_matches('s') == w.trim_end_matches('s')))
                     && !answer.iter().any(|w| w.eq_ignore_ascii_case(offered))
                     && !scene.assigns_self_as_other(&line) && !spoken_question::echoes_player(draft, &line)

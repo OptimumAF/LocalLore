@@ -867,7 +867,7 @@ impl Engine {
     pub fn divided_offer(text: &str) -> Option<(&str, &str)> {
         let (setup, question) = text.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
         let setup = setup.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ';'));
-        if question.trim().is_empty() || setup.contains(['?', '"', '“', '.', '!', ';']) {
+        if !words(question).any(|w| w == "you") || setup.contains(['?', '"', '“', '.', '!', ';']) {
             return None;
         }
         let lower = setup.to_ascii_lowercase();

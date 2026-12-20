@@ -1030,6 +1030,7 @@ pub(super) fn preference_reason(
     let context = format!("You are {} at {}. {} {aim} A visitor offered you a choice of work. You answered {}. They ask {}.", scene.speaker, scene.here, scene.own_persona, json!(reply), json!(draft));
     for prompt in [
         format!("{context} Explain one practical reason that task suits you. Name the task in your answer. Give only a short spoken sentence in the first person. No promises or claims of action."),
+        format!("You are {} at {}. {} You just told a visitor {}. They ask {}. Explain one practical reason that task suits you. Name the task in your answer. Give only a short spoken sentence in the first person. No promises or claims of action.", scene.speaker, scene.here, scene.own_persona, json!(reply), json!(draft)),
         format!("{context} How would your preferred task help with what you care about? Mention {}. Answer in character, beginning with Because.", prior.iter().rev().find(|w| topic(w))?),
     ] {
         let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else {continue};

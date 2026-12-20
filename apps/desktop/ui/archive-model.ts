@@ -48,12 +48,17 @@ export interface ArchivePreview {
     privacy_warning: string;
     noncommitted_workflow_transferred: false;
 }
+interface ArchiveTitleEdition {
+    number: number;
+    key: string;
+}
 export interface PreviewToken {
     version: 1;
     token: string;
     kind: "export" | "import";
     preview: ArchivePreview;
     warning: string;
+    title_edition?: ArchiveTitleEdition;
 }
 export interface ArchiveResult {
     version: 1;
@@ -62,6 +67,7 @@ export interface ArchiveResult {
     kind?: "export" | "import";
     preview?: ArchivePreview;
     warning?: string;
+    title_edition?: ArchiveTitleEdition;
     location?: string;
     payload_sha256?: string;
     root?: Scope;
@@ -194,7 +200,8 @@ function wire(): never {
 export function decodePreview(v: unknown): PreviewToken {
     if (
         !object(v) ||
-        Object.keys(v).length !== 5 ||
+        Object.keys(v).length !== (Object.hasOwn(v, "title_edition") ? 6 : 5) ||
+        ("title_edition" in v && !Object.hasOwn(v, "title_edition")) ||
         ["version", "token", "kind", "preview", "warning"].some(
             (key) => !Object.hasOwn(v, key),
         ) ||
@@ -208,6 +215,22 @@ export function decodePreview(v: unknown): PreviewToken {
     )
         wire();
     const p = v.preview;
+    if (Object.hasOwn(v, "title_edition")) {
+        const edition = v.title_edition;
+        if (
+            !object(edition) ||
+            Object.keys(edition).length !== 2 ||
+            !Object.hasOwn(edition, "number") ||
+            !Object.hasOwn(edition, "key") ||
+            !integer(edition.number, 1_000_000) ||
+            edition.number < 1 ||
+            typeof edition.key !== "string" ||
+            !/^[a-f0-9]{32}$/.test(edition.key) ||
+            typeof p.story_id !== "string" ||
+            !p.story_id.startsWith("original-")
+        )
+            wire();
+    }
     if (
         ![1, 2, 3].includes(Number(p.version)) ||
         typeof p.version !== "number" ||

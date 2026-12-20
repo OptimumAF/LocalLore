@@ -715,6 +715,14 @@ impl CreatorVoiceContext {
         ))
     }
 
+    /// Restrict a follow-up about a new handover to the actual transfer,
+    /// without turning an offered item into evidence of possession.
+    pub fn new_handover(&self) -> Option<&str> {
+        self.accepted_outcomes.iter()
+            .find(|outcome| outcome.kind == CreatorGameplayKind::Entrusted)
+            .map(|outcome| outcome.detail.as_str())
+    }
+
     pub fn reaction_only(&self) -> bool {
         self.protected
     }
@@ -2952,7 +2960,9 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             }
             authored_response |=
                 effects.practical && !practical_idea || effects.comparison && !introduction;
-            authored_response |= effects.gameplay.iter().any(|effect| effect.trust.is_some())
+            // The current holder is a validated fact. A generic suggestion
+            // or an uncertainty fallback must never replace that answer.
+            authored_response |= effects.gameplay.iter().any(|effect| effect.trust.is_some() || effect.title == "Known custody")
                 || effects.checked_action.is_some() && proposed_study.is_none()
                 || !effects.notes.is_empty();
             protected |= !effects.notes.is_empty()

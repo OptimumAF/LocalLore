@@ -844,6 +844,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // A custody answer is already scoped to the listeners on the
+            // transfer. Don't turn it into an unrelated scene discussion.
+            if original.as_ref().and_then(|p| p.last_effect.as_ref())
+                .is_some_and(|(e, _)| e.title == "Known custody")
+            {
+                return fallback(Fallback::Grounded);
+            }
             if original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply) {
                 if let Some((text, source)) = division::check_reply(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Check for a reply";
@@ -3163,6 +3170,26 @@ fn move_generation(proposal: &ConversationMove<'_>, context: &CreatorVoiceContex
     } else {
         "If the player is declining, changing the subject, or making a personal remark, set lead to 0 and reply to them naturally instead."
     };
+    if let Some(transfer) = context.new_handover() {
+        if let Some(index) = data["leads"].as_array()
+            .and_then(|leads| leads.iter().position(|lead| lead.as_str() == Some(transfer)))
+            .map(|n| n + 1)
+        {
+            return Generation {
+                role: Role::Narrator,
+                prompt: format!(
+                    "You are {}. {} This just happened: {}. The person who gave it to you is still here. Ask them where you should keep the object or when you should return it. Use one short question. Name the object. Leave the choice open. No past events, explanations, agreements or new people. Return JSON with lead {index} and question.",
+                    context.speaker(), context.example_voice_direction(""), json!(transfer)
+                ),
+                schema: Some(json!({
+                    "type":"object","additionalProperties":false,
+                    "properties":{"lead":{"const":index},"question":{"type":"string","minLength":12,"maxLength":160}},
+                    "required":["lead","question"]
+                })),
+                max_tokens: 75,
+            };
+        }
+    }
     let min_lead = i32::from(proposal.requires_lead());
     let style = context.example_voice_direction("");
     Generation {

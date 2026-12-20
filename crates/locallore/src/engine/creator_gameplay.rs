@@ -221,6 +221,11 @@ pub(crate) fn literal_creator_action(verb: &str) -> bool {
 
 impl Work {
     fn parse_for(word: &str, recipe: CreatorRecipe) -> Option<Self> {
+        // Offering an item gives the other person a decision. An offer
+        // alone cannot establish that they accepted it or took custody.
+        if recipe.witnessed_custody() && word == "offer" {
+            return None;
+        }
         if recipe.explicit_methods() && matches!(word, "employ" | "utilize") {
             return Some(Self::Use);
         }
@@ -3545,7 +3550,18 @@ impl Engine {
         }
         if text.trim_end().ends_with('?') {
             let holding = state.custody.iter().find(|item| {
-                let witnessed = if recipe.first() {
+                let witnessed = if recipe.witnessed_custody() {
+                    // A keeper's name alone omits actual bystanders. Do not
+                    // expose a later private transfer to earlier witnesses, or
+                    // include new listeners in a private readback.
+                    self.records.iter().rev().filter_map(CanonicalRecord::receipt)
+                        .flat_map(|receipt| receipt.events())
+                        .find(|event| event.sequence() == item.source)
+                        .is_some_and(|event| {
+                            event.witnesses().contains(speaker)
+                                && audience.is_subset(event.witnesses())
+                        })
+                } else if recipe.first() {
                     (item.supplier_id == player.as_str() || item.holder_id == player.as_str())
                         && (item.supplier_id == speaker || item.holder_id == speaker)
                 } else {
@@ -3586,7 +3602,7 @@ impl Engine {
                     None,
                 );
                 turn.reply = Some(
-                    if recipe.spoken_custody() && item.allocation == "Available" {
+                    if (recipe.witnessed_custody() || recipe.spoken_custody()) && item.allocation == "Available" {
                         if item.holder_id == speaker {
                             format!(
                                 "I have the {}. You can ask me for it back.",

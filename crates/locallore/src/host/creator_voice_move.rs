@@ -765,7 +765,13 @@ impl ConversationMove<'_> {
             return None;
         }
         let topic = words(question).collect::<Vec<_>>();
-        if !matches!(topic.as_slice(), [modal, actor, ..] if
+        // Asking where or when to do something leaves the decision open
+        // just as a yes/no proposal does. Keep grounding the whole question.
+        let modal_clause = match topic.as_slice() {
+            [wh, rest @ ..] if matches!(wh.as_str(), "where" | "when" | "how" | "what" | "why") => rest,
+            clause => clause,
+        };
+        if !matches!(modal_clause, [modal, actor, ..] if
             matches!(modal.as_str(),"could"|"should"|"shall"|"can"|"might"|"may"|"would")
                 && matches!(actor.as_str(),"we"|"i"|"you"|"it"))
             && !matches!(topic.as_slice(), [what, if_, who, ..] if what == "what" && if_ == "if" && matches!(who.as_str(),"we"|"i"|"you"))

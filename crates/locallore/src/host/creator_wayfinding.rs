@@ -1028,7 +1028,14 @@ impl Host {
             priority_answer: engine.job_priority_answer(speaker, &audience, draft),
             just_agreed: responsibility.is_some_and(|job| {
                 engine.receipts().last().is_some_and(|turn| {
-                    turn.events().iter().any(|e| e.sequence() == job.source && shared(e))
+                    let restated = matches!(&turn.request().intent,
+                        Intent::Dialogue { interpretation: Some(i), .. }
+                        | Intent::GroupDialogue { interpretation: Some(i), .. }
+                            if i.label == "Answer the choice of job");
+                    turn.events().iter().any(|e| shared(e) && (
+                        e.sequence() == job.source || restated && matches!(e.outcome(), Effect::Said(line)
+                            if line.speaker == speaker && line.text == job.answer)
+                    ))
                 })
             }),
             open_responsibility: responsibility.map(|r| r.answer.clone()),

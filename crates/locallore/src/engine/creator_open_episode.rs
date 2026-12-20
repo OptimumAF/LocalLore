@@ -146,6 +146,13 @@ pub struct SceneBeat {
 
 impl Responsibility {
     // A newly accepted first step never erases the speaker's original job.
+    fn active_mut(&mut self) -> &mut Self {
+        match self.first_job {
+            Some(ref mut first) if first.continued_at.is_none() => first,
+            _ => self,
+        }
+    }
+
     pub(crate) fn active(&self) -> &Self {
         self.first_job.as_deref().filter(|job| job.continued_at.is_none()).unwrap_or(self)
     }
@@ -187,6 +194,7 @@ impl Engine {
         let after: Vec<_> = words(new).collect();
         let answer: Vec<_> = words(reply).collect();
         if before.first()? != after.first()? || answer.is_empty() || answer.len() > 9 ||
+            reply.trim_end_matches(['.','!',' ']).contains(['.','!']) ||
             answer.iter().any(|w| matches!(w.as_str(), "not"|"never"|"if"|"unless"|"maybe"|"but"|"or"|"don"|"won"|"t"|"and"|"neither"|"both")) {
             return None;
         }
@@ -202,7 +210,7 @@ impl Engine {
                 },
             _ => return None,
         };
-        Some((question.source, if changed {new} else {old}.to_owned(), changed))
+        Some((question.source, (if changed {new} else {old}).to_owned(), changed))
     }
 }
 
@@ -213,11 +221,6 @@ impl CreatorState {
         &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
     ) -> Option<(u64, String, bool)> {
         let duty = self.responsibilities.get(speaker)?;
-        let identify = |duty: &Responsibility| {
-        let id = duty.continued_at.unwrap_or(duty.source);
-        if !audience.is_subset(&duty.audience) || !audience.contains(speaker) {return None;}
-        let beat = self.open_scenes.iter().find(|b| b.source == id && b.speaker == speaker
-            && audience.is_subset(&b.audience))?;
         let question = draft.trim().strip_suffix('?')?;
         if question.contains(['.', ';', '!', '?', '"', '“']) {return None;}
         let q = words(question).collect::<Vec<_>>();
@@ -225,13 +228,24 @@ impl CreatorState {
             || !q.iter().any(|w| matches!(w.as_str(), "what" | "which" | "how" | "who"))
             || q.iter().any(|w| matches!(w.as_str(), "i" | "we" | "if" | "would" | "could"))
         {return None;}
-        let subject = q.iter().any(|w| w.len()>2 && !matches!(w.as_str(),
-            "the"|"you"|"was"|"did"|"how"|"who"|"has"|"and"|"for"|"ask"|"what"|"which"|"with"|"were"|"have"|"your"|"them"|"they"|"that"|"this"|"about"|"there")
-            && words(&beat.line).any(|part| part.trim_end_matches('s') == w.trim_end_matches('s')));
-        let own_job = q.iter().any(|s| s=="you") && q.iter().any(|s| matches!(s.as_str(),"job"|"task"|"responsibility"));
-        (subject || own_job).then(||(id,beat.line.clone(),duty.continued_at.is_some()))
+        let identify = |duty: &Responsibility| {
+            let id = duty.continued_at.unwrap_or(duty.source);
+            if !audience.is_subset(&duty.audience) || !audience.contains(speaker) {return None;}
+            let beat = self.open_scenes.iter().find(|b| b.source == id && b.speaker == speaker
+                && audience.is_subset(&b.audience))?;
+            let matches = q.iter().filter(|&w| w.len()>2 && !matches!(w.as_str(),
+                "the"|"you"|"was"|"did"|"how"|"who"|"has"|"and"|"for"|"ask"|"what"|"which"|"with"|"were"|"have"|"your"|"them"|"they"|"that"|"this"|"about"|"there")
+                && words(&beat.line).any(|part| part.trim_end_matches('s') == w.trim_end_matches('s'))).count();
+            let own_job = q.iter().any(|s| s=="you") && q.iter().any(|s| matches!(s.as_str(),"job"|"task"|"responsibility"));
+            (matches > 0 || own_job).then_some((matches, id, &beat.line, duty.continued_at.is_some()))
         };
-        duty.first_job.as_deref().and_then(identify).or_else(|| identify(duty))
+        // Two jobs can refer to the same object. Prefer the closest
+        // subject match, then the newest evidence the audience shares.
+        std::iter::once(duty)
+            .chain(duty.first_job.as_deref())
+            .filter_map(identify)
+            .max_by_key(|(score, source, _, _)| (*score, *source))
+            .map(|(_, id, line, started)| (id, line.clone(), started))
     }
 
     pub fn open_threads_for(&self, speaker: &str, audience: &BTreeSet<String>) -> Vec<String> {
@@ -2366,13 +2380,7 @@ pub(in crate::engine) fn accept(
                 let duty = state
                     .responsibilities
                     .get_mut(speaker)
-                    .map(|original| {
-                        if original.first_job.as_ref().is_some_and(|j| j.continued_at.is_none()) {
-                            original.first_job.as_deref_mut().expect("checked first job")
-                        } else {
-                            original
-                        }
-                    })
+                    .map(Responsibility::active_mut)
                     .filter(|d| {
                         d.continued_at.is_none()
                             && audience.is_subset(&d.audience)

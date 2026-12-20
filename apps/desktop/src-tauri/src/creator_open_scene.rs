@@ -472,13 +472,13 @@ fn action_clause(draft: &str) -> &str {
 // A second reading can distinguish the deed in front of the speaker
 // from a longer-term change of plan. It can only remove an inferred
 // objective. The engine still owns the effects and the original text.
-fn present_action(
+pub(super) fn present_action(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let sentence = action_clause(draft);
     let (actor, action) = sentence.split_once(char::is_whitespace)?;
-    if !actor.eq_ignore_ascii_case("i")
+    if !matches!(actor.to_ascii_lowercase().as_str(), "i" | "i'm" | "i’m")
         || sentence.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
         || action.split_whitespace().any(|word| matches!(word.to_ascii_lowercase().as_str(),
             "could" | "might" | "would" | "will" | "want" | "plan" | "intend" | "need"
@@ -498,8 +498,8 @@ fn present_action(
         return None;
     }
     Some(action.split_whitespace().map(|w| match w {
+        "I" | "i" | "me" => "you",
         "my" => "your",
-        "me" => "you",
         "myself" => "yourself",
         other => other,
     }).collect::<Vec<_>>().join(" "))
@@ -1422,7 +1422,9 @@ pub(super) fn propose(
         && lower.split_whitespace().nth(2) == Some("my")
         && scene.division.is_none()
         && !shared.iter().any(|s| s.contains("Your accepted responsibility:"));
-    let movement = ((act == Act::Observe || handling) && explicit.is_none() && stated.is_none()
+    let personal = !speech && !retiring_tactic && act == Act::Respond
+        && super::wayfinding::first_person_activity(draft);
+    let movement = ((act == Act::Observe || handling || personal) && explicit.is_none() && stated.is_none()
         && !performs_display && !scene.agreed_player_attempt
         && (previous_idea.is_some() || proposed_aim.is_empty() || {
             // A verbatim action without its pronoun is sometimes returned
@@ -1440,7 +1442,7 @@ pub(super) fn propose(
                     actor.eq_ignore_ascii_case("i") && rest.trim() == aim)
         }))
         .then(|| demonstration.or_else(|| present_action(draft, &mut generate))).flatten();
-    if handling && movement.is_some() {
+    if (handling || personal) && movement.is_some() {
         act = Act::Observe;
     }
     // A material being sought isn't an established object. An incidental

@@ -582,6 +582,13 @@ fn terms(
     }?;
     let helper =
         Engine::named_work_actor(helper, std::iter::once(speaker)).map_or(helper, |(_, task)| task);
+    // The separator in "I … while I …" describes timing. A model
+    // suggestion cannot assign the first clause to the listener.
+    if helper.split_once(char::is_whitespace).is_some_and(|(actor, _)|
+        matches!(actor.to_ascii_lowercase().as_str(), "i" | "i'm" | "i’m"))
+    {
+        return None;
+    }
     let name = v["recipient"].as_str().unwrap_or("").trim();
     let recipient = helper
         .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '\'')

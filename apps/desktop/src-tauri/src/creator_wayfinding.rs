@@ -610,6 +610,19 @@ pub(super) fn volunteer_task(draft: &str) -> Option<&str> {
     Some(task)
 }
 
+/// A single first-person clause can contain several movements. Keep the
+/// player as their subject, even if the reader is already working with
+/// someone. Requests, quoted lines and changes of subject retain the full
+/// interpretation path.
+pub(super) fn first_person_activity(draft: &str) -> bool {
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    let Some((actor, rest)) = line.split_once(char::is_whitespace) else { return false };
+    matches!(actor.to_ascii_lowercase().as_str(), "i" | "i'm" | "i’m")
+        && !rest.contains(['?', '.', '!', ';', ',', '\n', '"', '“', '”'])
+        && !tokens(rest).iter().any(|w| matches!(w.as_str(),
+            "you" | "your" | "we" | "us" | "together" | "they"))
+}
+
 pub(super) fn grounded_route(
     scene: &WayfindingScene,
     draft: &str,

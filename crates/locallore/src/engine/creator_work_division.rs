@@ -6925,10 +6925,19 @@ pub(super) fn accept(
             if separate_roles {
                 task_span(original, proposed, player).or_else(|e| {
                     let request = Engine::work_request(original, &actor.name);
-                    if audience.len() != 2 || request == original {
+                    // Audience holds listeners. The player's own witness row
+                    // is added separately by the dialogue event builder.
+                    if audience.len() != 1 || !audience.contains(speaker) || request == original {
                         return Err(e);
                     }
-                    task_span(request, proposed, player)
+                    let Some((helper, actor)) = Engine::short_work_roles(request) else {
+                        return Err(e);
+                    };
+                    let role = if player { actor } else { helper };
+                    if !proposed.is_some_and(|span| span.eq_ignore_ascii_case(role)) {
+                        return Err(e);
+                    }
+                    Ok(role.to_owned())
                 })
             } else {
                 quoted_part(original, proposed)

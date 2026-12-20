@@ -13,7 +13,7 @@ import {
     normalizedDraft,
     previewCreatorDraft,
     publishCreatorTitle,
-    recoverCreatorTitles,
+    recoverCreatorTitlesForCreation,
     syncCreatorAssignment,
     type CreatorDraft,
     type CreatorTitle,
@@ -69,6 +69,8 @@ function presentFailure(failure: unknown, action: "import" | "export") {
             "A file already uses that name. Choose a new name to save the title.",
         Io: "The title file couldn't be saved. Try another folder.",
         Busy: "Another title is being prepared. Try again in a moment.",
+        PendingPublicationCapacity: "Finish an earlier title creation in Studio before adding another. Existing titles and pending records are still saved.",
+        DraftPublicationPending: "An earlier creation for this title is still unconfirmed. Retry it in Studio before adding a different definition.",
         InvalidInput: "This title's opening or story rules are invalid.",
         InvalidProposal: "This title's opening couldn't be reviewed.",
         InvalidOrigin: "This title's opening couldn't be reviewed.",
@@ -502,7 +504,7 @@ export function PortableTitleImport({
             if (!/^[0-9a-f]{32}$/.test(picked.key))
                 throw new Error("InvalidTitleFile");
             await checkDefinitionImages(picked.definition);
-            await recoverCreatorTitles();
+            await recoverCreatorTitlesForCreation(picked.key);
             setFailure(undefined);
             const existing = await existingTitle(picked);
             if (existing) {
@@ -548,7 +550,7 @@ export function PortableTitleImport({
         setPending(true);
         setFailure(undefined);
         try {
-            await recoverCreatorTitles();
+            await recoverCreatorTitlesForCreation(key);
             let title = await existingTitle(selection);
             const separateCopy = !title && hasInstalledEdition(selection);
             if (separateCopy && !selection.separateCopy) {

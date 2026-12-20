@@ -1038,6 +1038,66 @@ pub(super) fn follow_through(
     alternative
 }
 
+/// A question the player heard on the previous turn is stronger evidence
+/// than an earlier agreement. Check the address before involving generation.
+pub(super) fn recent_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, Option<u64>)> {
+    let prior = scene.last_question.as_deref()?;
+    let body = draft.trim().strip_suffix('?')?;
+    if body.contains(['?', '.', '!', ';', '\n', '"', '“']) { return None; }
+    let words = named_parties::tokens(body);
+    let mut query = words.iter().map(String::as_str).collect::<Vec<_>>();
+    if scene.speaker.split_whitespace().next().is_some_and(|s|
+        query.first().is_some_and(|w| w.eq_ignore_ascii_case(s))) {
+        query.remove(0);
+    }
+    let [aux, "you", verb, target] = query.strip_prefix(&["what"]).unwrap_or(&query) else {
+        return None;
+    };
+    if !matches!((*aux, *verb), ("did", "ask") | ("have" | "had", "asked")) {
+        return None;
+    }
+    let indirect = matches!(*target, "him" | "her" | "them");
+    if let Some((source, name, question)) = &scene.addressed_question {
+        let named = name.split_whitespace().next().is_some_and(|first| target.eq_ignore_ascii_case(first));
+        if (named || indirect) && question == prior {
+            let quote = format!("I asked, “{question}”");
+            let choice = ask_model(
+                format!("As {} you just asked {name} {}. Does this direct quotation answer {}? Choose the quotation for a request about that question. Choose other if the person or the topic has changed.", scene.speaker, json!(question), json!(draft)),
+                "reply", &[&quote, "other"], 124, &mut generate,
+            )?;
+            if choice == quote {
+                let wire = json!({"act":"respond","original":draft,"basis":draft,
+                    "line":choice,"division":{"step":"recall","source":source}});
+                return Some((format!("Open scene: {wire}"), Some(*source)));
+            }
+        }
+    }
+    // A different listener or an offer to speak is not a delivery. Leave
+    // older formal commissions to the receipt lookup.
+    if scene.division.as_ref().is_some_and(|work| work.recipient.is_some())
+        || scene.named_duty.is_some() || !scene.co_listeners.is_empty()
+        || (!indirect && !scene.present_helpers.iter().any(|person|
+            person.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(target))))
+    {
+        return None;
+    }
+    let line = utter(
+        format!("You are {}. They ask {}. You can't verify that. Ask what they would like you to ask next, in your own words. One short question only. Do not claim an earlier conversation.", scene.speaker, json!(draft)),
+        &mut generate,
+    )?;
+    if !line.ends_with('?') || line[..line.len()-1].contains(['.', '!', '?', ':', ';'])
+        || named_parties::tokens(&line).iter().any(|w| matches!(w.as_str(), "asked" | "answered" | "heard" | "told" | "said"))
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), None))
+}
+
 /// Asking whether a question arrived is not an invitation to answer it.
 /// Match the person in the room, but use only this listener's receipts.
 pub(super) fn question_receipt(
@@ -1054,25 +1114,6 @@ pub(super) fn question_receipt(
     if let Some(name) = scene.speaker.split_whitespace().next() {
         if query.first().is_some_and(|s| s.eq_ignore_ascii_case(name)) {
             query.remove(0);
-        }
-    }
-    if let Some((source, name, question)) = &scene.addressed_question {
-        // A third-person pronoun can refer back to this immediate exchange.
-        // Never certify an answer or borrow it for a different addressee.
-        let target = query.last().copied()?;
-        let named = name.split_whitespace().next().is_some_and(|first| target.eq_ignore_ascii_case(first));
-        if (named || matches!(target, "him" | "her" | "them"))
-            && query.windows(2).any(|pair| matches!(pair, ["did" | "have" | "had", "you"]))
-            && query.iter().any(|w| matches!(*w, "ask" | "asked"))
-            && ask_model(
-                format!("You just asked {name} {}. The player says {}. Are they asking whether or what you already asked that person (quote), or requesting a new action or a different topic (other)?", json!(question), json!(draft)),
-                "intent", &["quote", "other"], 12, &mut generate,
-            )? == "quote"
-        {
-            let wire = json!({"act":"respond","original":draft,"basis":draft,
-                "line":format!("I asked, “{question}”"),
-                "division":{"step":"recall","source":source}});
-            return Some((format!("Open scene: {wire}"), Some(*source)));
         }
     }
     if let Some(account) = &scene.named_duty {

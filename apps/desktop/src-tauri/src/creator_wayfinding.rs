@@ -94,7 +94,11 @@ fn withheld_action(lower: &str) -> Option<&str> {
 // separate clause can still name a replacement goal or a withdrawal.
 pub(super) fn negative_proposal(draft: &str) -> bool {
     let text = draft.trim().trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
-    !text.contains(['.', '?', ';', '!', '\n', ',']) && withheld_action(&text).is_some()
+    let negative_activity = text.strip_prefix("i'm not ").or_else(|| text.strip_prefix("i am not "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .is_some_and(|verb| verb.len() > 3 && verb.ends_with("ing"));
+    !text.contains(['.', '?', ';', '!', '\n', ','])
+        && (withheld_action(&text).is_some() || negative_activity)
 }
 
 // Check only the declined tactic with the physical parser. The affirmative

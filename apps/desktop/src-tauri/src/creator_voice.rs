@@ -2551,7 +2551,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if direct.is_none() && speech_only && !invites_companion && !draft.contains('?')
-                && wayfinding::declined_movement(&draft)
+                && (wayfinding::declined_movement(&draft) || wayfinding::negative_proposal(&draft))
             {
                 if let Some(objective) = wayfinding::stated_goal(&draft) {
                     if let Some(answer) = wayfinding::read(&scene,

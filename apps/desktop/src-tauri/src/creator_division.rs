@@ -1238,22 +1238,23 @@ pub(super) fn answer_record(
             // needs a match to the duty, not just the same physical prop.
             let related = words.iter().any(|w| matches!(w.as_str(), "do" | "done")
                 || task.first() == Some(w));
-            let prompt = format!(
-                "Classify this question: {}. Choose action for asking what work YOU actually did or which part you completed. Choose other for a proposal, opinion, motive, what you heard or saw, what somebody said, or any other subject.",
-                json!(question)
-            );
-            if ask_model(prompt, "topic", &["action", "other"], 14, &mut generate)? == "action" {
-                let subject = if related {
-                    format!(
-                        "Your last completed action is recorded as {} The visitor asks {} Give them your completed action if they ask about what you did. Choose account for your completed work, other for their ideas, earlier words or a different topic.",
-                        json!(role.answer), json!(format!("{question}?"))
-                    )
-                } else {
-                    format!(
-                        "You completed this part: {}. Does {} ask for that action or generally what you did? Choose account for your own completed work, other for a different action or topic.",
-                        json!(role.helper_task), json!(question)
-                    )
-                };
+            let question = json!(format!("{question}?"));
+            // A verbal paraphrase needs a second, independent check with no
+            // record in view. In particular "what did you want?" asks for a
+            // preference and not what the speaker went on to do.
+            let about_action = if related {
+                true
+            } else {
+                let prompt = format!(
+                    "Your friend wants to know: {question}. What type of answer should you give? Choose deed for your own completed action. Choose other for ideas, perceptions, feelings or words."
+                );
+                ask_model(prompt, "subject", &["deed", "other"], 14, &mut generate)? == "deed"
+            };
+            if about_action {
+                let subject = format!(
+                    "Your last completed action is recorded as {} The visitor asks {question} Give them your completed action if they ask about what you did. Choose account for your completed work, other for their ideas, earlier words or a different topic.",
+                    json!(role.answer)
+                );
                 if ask_model(subject, "subject", &["account", "other"], 14, &mut generate)? == "account" {
                     let wire = json!({"act":"respond", "original":draft, "basis":draft, "line":role.answer,
                         "division":{"step":"recall","source":role.source}});

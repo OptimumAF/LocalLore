@@ -69,6 +69,7 @@ internal class ArchiveController(
     private var generation = 0L
     private var picker: Picker? = null
     private var active: Job? = null
+    private var activeImportCommit = false
     private var disposed = false
     private var draining = false
     private var closeResult: ArchiveImported? = null
@@ -206,7 +207,7 @@ internal class ArchiveController(
         val prepared = mutable.value.prepared ?: return
         if (prepared !== expected) return
         publish(mutable.value.copy(prepared = null))
-        work({ importCommitNotice(it) }) { ticket ->
+        work({ importCommitNotice(it) }, importCommit = true) { ticket ->
             val imported = try { gateway.commitImport(prepared.token) }
             catch (failure: ArchiveFailure) {
                 // An unreadable receipt is not proof that the transaction rolled back.
@@ -254,6 +255,7 @@ internal class ArchiveController(
     }
     private fun stop(close: Boolean, result: ArchiveImported?) {
         val serial = ++generation
+        val refreshRequired = mutable.value.refreshRequired || activeImportCommit
         picker?.valid = false // Keep the ticket tombstone until its original callback arrives.
         gateway.cancel()
         val previous = active
@@ -261,13 +263,14 @@ internal class ArchiveController(
         draining = true
         closeResult = result
         publish(mutable.value.copy(busy = previous != null, prepared = null, localConflict = null,
-            kind = null, closing = close,
+            kind = null, closing = close, refreshRequired = refreshRequired,
             notice = if (close) "Finishing local work and waiting for any outstanding document picker…"
             else "Stopped. An export may be partial, and an import may already have completed. Close to refresh the library."))
         scope.launch {
             previous?.join()
             if (!disposed && generation == serial) {
                 active = null
+                activeImportCommit = false
                 draining = false
                 publish(mutable.value.copy(busy = false))
                 finishClosing()
@@ -294,22 +297,34 @@ internal class ArchiveController(
         publish(ArchiveUiState())
     }
     private fun current(ticket: Long) = !disposed && generation == ticket && mutable.value.visible && !mutable.value.closing
-    private fun work(failureNotice: (Exception) -> String, block: suspend (Long) -> Unit) {
+    private fun work(failureNotice: (Exception) -> String, importCommit: Boolean = false,
+                     block: suspend (Long) -> Unit) {
         val ticket = ++generation
         publish(mutable.value.copy(busy = true, notice = null))
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try { block(ticket) }
-            catch (failure: CancellationException) {
-                if (current(ticket)) publish(mutable.value.copy(notice = failureNotice(failure)))
-                throw failure
-            } catch (failure: Exception) {
-                if (current(ticket)) publish(mutable.value.copy(notice = failureNotice(failure)))
+            catch (failure: Exception) {
+                if (current(ticket)) {
+                    // An attempted commit can outlive its acknowledgment. The
+                    // Library snapshot held by this dialog is no longer authoritative.
+                    val uncertainImport = importCommit && when ((failure as? ArchiveFailure)?.category) {
+                        "Conflict", "Unsupported", "TooLarge", "Full" -> false
+                        else -> true
+                    }
+                    publish(mutable.value.copy(notice = failureNotice(failure),
+                        refreshRequired = mutable.value.refreshRequired || uncertainImport))
+                }
+                if (failure is CancellationException) throw failure
             } finally {
-                if (active === currentCoroutineContext()[Job]) active = null
+                if (active === currentCoroutineContext()[Job]) {
+                    active = null
+                    activeImportCommit = false
+                }
                 if (current(ticket)) publish(mutable.value.copy(busy = false))
             }
         }
         active = job
+        activeImportCommit = importCommit
         job.start()
     }
     private fun freeze(prepared: ArchivePrepared) = prepared.copy(preview = prepared.preview.copy(

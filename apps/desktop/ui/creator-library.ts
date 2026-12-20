@@ -560,8 +560,14 @@ export const editionLimitMessage =
     "This title has reached its edition limit. You can still play or export it, or continue as a separate title.";
 
 export function nextLocalTitleEdition(titleId: string, afterEdition: number) {
+    return nextReservedTitleEdition(catalog, titleId, afterEdition);
+}
+
+function nextReservedTitleEdition(current: CreatorCatalog, titleId: string, afterEdition: number) {
     let latest = afterEdition;
-    for (const title of catalog.titles) {
+    // Unconfirmed public titles can still be accepted later at their reviewed edition.
+    const reserved = pendingCreatorPublications(current).map(entry => entry.title);
+    for (const title of [...current.titles, ...reserved]) {
         const publication = title.publication;
         if (!title.rehearsalFor && publication?.titleId === titleId) {
             latest = Math.max(latest, publication.edition);
@@ -883,11 +889,14 @@ export function creatorDraftDefaults(draft: CreatorDraft) {
 export function studioPublicationDraft(draft: CreatorDraft, edition?: number): CreatorDraft {
     const defaults = creatorDraftDefaults(draft);
     const publication = draft.publication;
+    const pending = pendingCreatorPublications(catalog).find(({ title }) =>
+        !title.rehearsalFor && title.id === draft.id && title.publication?.titleId === publication?.titleId);
     return {
         ...draft,
         publication: publication && {
             ...publication,
-            edition: edition ?? nextLocalTitleEdition(publication.titleId, publication.edition - 1),
+            edition: edition ?? pending?.title.publication?.edition
+                ?? nextLocalTitleEdition(publication.titleId, publication.edition - 1),
         },
         description: draft.description.trim() || defaults.description,
         persona: draft.persona.trim() || defaults.persona,
@@ -1372,7 +1381,13 @@ async function publishCreatorTitleInternal(
             ...reviewedCast(checked, review),
             revision: 0,
         };
-        await save(current => stagePublication(current, { title, creationId: id, review }));
+        await save(current => {
+            if (options?.source === "studio" && publication && !exactRetry &&
+                nextReservedTitleEdition(current, publication.titleId, publication.edition - 1) !== publication.edition) {
+                throw Error("EditionChanged");
+            }
+            return stagePublication(current, { title, creationId: id, review });
+        });
         const created = (await creatorHost.call({
             op: "authoring_create",
             job: review.job,

@@ -3040,8 +3040,8 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     | Intent::GroupDialogue { interpretation: Some(i), .. } = &receipt.request().intent {
         if spoken_scene.is_some() && i.label == "Recall work in progress" {
             observer_account_source = Some(engine.state().creator.as_ref()
-                .and_then(|s| s.continued_work(speaker, audience, &i.original))
-                .map(|(id, _)| id));
+                .and_then(|s| s.work_evidence(speaker, audience, &i.original))
+                .map(|(id, _, _)| id));
         }
         if spoken_scene.is_some() && i.label == "Consider the proposal" {
             let question: Vec<_> = words(&i.original).collect();

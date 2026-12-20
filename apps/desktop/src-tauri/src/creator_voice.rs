@@ -1354,7 +1354,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { turn } else { fallback(Fallback::Stale) };
                 }
             }
-            if scene.continued_work.is_some() && scene.inquiry.is_none() && scene.report_reply.is_none()
+            if scene.work_evidence.is_some() && scene.inquiry.is_none() && scene.report_reply.is_none()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical && !p.runs_trial) {
                 if let Some(text) = open_scene::recall_continuation(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Recall work in progress";

@@ -1922,10 +1922,15 @@ pub(super) fn recall_continuation(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (_, evidence) = scene.continued_work.as_ref()?;
+    let (_, evidence, underway) = scene.work_evidence.as_ref()?;
     let source = named_parties::tokens(evidence);
     let own = named_parties::tokens(draft).iter().any(|w| w=="you");
-    let prompts = if own {
+    let prompts = if own && !underway {
+        [
+            format!("You promised {} They ask {} All you can confirm is your promise. Restate it beginning I agreed to. Do not say the work was done.",json!(evidence),json!(draft)),
+            format!("You said {}. Repeat only what you offered, beginning I promised to. No result.",json!(evidence)),
+        ]
+    } else if own {
         [
             format!("You said: {} Now they ask {} Tell them what you started doing. Use first person, past tense. Only repeat your action, no result. One sentence.", json!(evidence), json!(draft)),
             format!("What were you doing? You said: {} Respond in past continuous, beginning I was. Only describe that action. Don't claim a result.",json!(evidence)),
@@ -1944,13 +1949,16 @@ pub(super) fn recall_continuation(
         let answer = named_parties::tokens(&line);
         if answer.first().is_none_or(|w|w!="i") || line.contains('?') || scene.assigns_self_as_other(&line)
             || scene.unsupported_object(evidence,&line).is_some() {continue;}
-        if own {
+        if own && !underway {
+            if !matches!(answer.get(1).map(String::as_str), Some("agreed" | "promised")) ||
+                answer.get(2).is_none_or(|w| w!="to") || source.len()<4 || source[2..] != answer[3..] {continue;}
+        } else if own {
             if !answer.iter().any(|w| matches!(w.as_str(),"was"|"began"|"started"))
                 || !source.iter().filter(|w| w.len()>3 && !matches!(w.as_str(),"starting"|"they"|"which"))
                     .all(|w|answer.iter().any(|a|a.trim_end_matches("ed")==w.trim_end_matches("ed")))
                 || !answer.iter().all(|w|source.contains(w) || matches!(w.as_str(),"was"|"began"|"started") ||
-                    source.iter().any(|s| s==w.trim_end_matches("ed"))) {continue;}
-        } else if !answer.iter().any(|w| matches!(w.as_str(),"don"|"not"|"haven"|"yet"|"still"))
+                    source.iter().any(|s| s==w.trim_end_matches("ed") || s==w.trim_end_matches("ing"))) {continue;}
+        } else if !answer.iter().any(|w| matches!(w.as_str(),"don"|"not"|"haven"))
             || !answer.iter().any(|w| matches!(w.as_str(),"know"|"heard"|"sure"))
             || answer.iter().any(|w|w.len()>2 && !source.contains(w) && !matches!(w.as_str(),
                 "know"|"not"|"don"|"yet"|"still"|"sure"|"about"|"answer"|"heard"|"haven"|"asked"|"their"|"choice"|"what"|"chose"|"them"|"but"|"the"|"outcome"))

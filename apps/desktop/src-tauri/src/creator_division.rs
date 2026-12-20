@@ -1039,7 +1039,7 @@ pub(super) fn follow_through(
 }
 
 /// A just-addressed question is evidence that the companion spoke, not
-/// that the listener answered. This expires at the very next event, and
+/// that the listener answered. Only observed speech can answer it, and
 /// last_addressed_question checks the full audience before supplying a name.
 pub(super) fn check_reply(
     scene: &WayfindingScene,
@@ -1071,7 +1071,7 @@ pub(super) fn check_reply(
     }
     if let Some((at, name, reply)) = &scene.heard_after_question {
         let perspective = ask_model(
-            format!("{} asks {}. You heard {name} say {}. Stress that you heard it yourself (witness) or simply quote them (quote)?", scene.speaker, json!(draft), json!(reply)),
+            format!("As {}, respond to {}. You heard {name} say {}. Stress that you heard it yourself (witness) or simply quote them (quote)?", scene.speaker, json!(draft), json!(reply)),
             "voice", &["witness", "quote"], 14, &mut generate,
         )?;
         let line = match perspective.as_str() {

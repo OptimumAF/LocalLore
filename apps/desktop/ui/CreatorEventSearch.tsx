@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { creatorHost, type CreatorTitle } from "./creator-library";
-import { creatorCast, playerWords, type CreatorSession } from "./creator-play";
+import { creatorCast, creatorParticipantLabels, playerWords, type CreatorSession } from "./creator-play";
 import { CreatorTurnComparison } from "./CreatorTurnComparison";
 import { checkedPageV2, type EffectV2, type InspectionQueryV2, type RowV2 } from "./v2-view-model";
 
@@ -33,7 +33,8 @@ function consequence(effect: EffectV2, actor: (id: string) => string, place: (id
 
 function entry(event: Event, { session, playerId, title }: Context): Entry {
     const cast = creatorCast(title);
-    const actor = (id: string) => id === playerId ? "You" : cast.find(person => person.id === id)?.name ?? "Unidentified person";
+    const labels = creatorParticipantLabels(cast.map(({ id, name, place }) => ({ id, name, home: place })));
+    const actor = (id: string) => id === playerId ? "You" : labels.get(id) ?? "Unidentified person";
     const place = (id: string) => cast.find(person => person.placeId === id)?.place ?? "Unidentified location";
     return { event, fields: [
         ["Event", `#${event.sequence}`],

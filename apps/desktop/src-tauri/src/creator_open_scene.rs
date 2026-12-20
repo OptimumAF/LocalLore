@@ -286,6 +286,19 @@ fn supported_visible_position(line: &str, scene: &WayfindingScene, draft: &str) 
     claims.iter().all(|claim| supported.contains(claim))
 }
 
+fn broken_word(line: &str, scene: &WayfindingScene, draft: &str, seed: Option<&str>) -> bool {
+    // A grammar can finish an overlong word with a stray token
+    // in another script. Use the existing retry, keeping genuine
+    // mixed-language words supplied in the scene.
+    line.split(|c: char| !c.is_alphabetic()).any(|word| {
+        word.bytes().any(|b| b.is_ascii_alphabetic())
+            && word.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+            && !draft.contains(word)
+            && !seed.is_some_and(|s| s.contains(word))
+            && !scene.own_persona.contains(word)
+    })
+}
+
 fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String> {
     let reply: Value = serde_json::from_str(raw).ok()?;
     let line = reply
@@ -303,6 +316,7 @@ fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String
         .unwrap_or(speaker)
         .to_lowercase();
     if line.split_whitespace().count() < 4
+        || broken_word(line, scene, draft, None)
         || line.len() > 270
         || spoken_question::narrates_own_mind(line, speaker)
         || !spoken_question::displayable_speech(line, &scene.own_persona)
@@ -1992,7 +2006,7 @@ pub(super) fn assess_attempt(
             .collect::<Vec<_>>().join(" ");
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("Think about this physical experiment: {action}. {}? Tell me what you would expect and why, in one short sentence.", question.trim()),
+            prompt: format!("Your friend is trying to {action}. {}? Suggest one test for finding out. Use your own voice. One brief spoken sentence.", question.trim()),
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

@@ -422,7 +422,14 @@ fn terms(
         } else {
             let prompt = format!("The player says {} to {}. Is the player proposing that this person {} while the player will {}? Choose divide for a new joint plan, other for discussion, past work or a hypothetical.", json!(draft), speaker, json!(helper), json!(player));
             if ask_model(prompt, "kind", &["divide", "other"], 14, generate)? != "divide" {
-                return None;
+                // Polite requests can be read as uncertain ability questions.
+                // Check the addressee's own part, without turning a direct
+                // request for help into an invitation to travel.
+                let (own, _) = Engine::short_work_roles(draft)?;
+                let purpose = format!("The visitor says {}. Are they asking you to do something ({}) or just asking for information? Choose help for a request, discuss for information or a hypothetical.", json!(draft), json!(own));
+                if ask_model(purpose, "purpose", &["help", "discuss"], 14, generate)? != "help" {
+                    return None;
+                }
             }
         }
         Value::Null

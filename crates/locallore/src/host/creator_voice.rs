@@ -2829,7 +2829,10 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             if let Some(effect) = effects
                 .gameplay
                 .iter()
-                .find(|g| g.title == "Observation still needed")
+                .find(|g| g.title == "Observation still needed"
+                    // A direction can also ask for a firsthand account.
+                    // No source means this actor has no evidence to report.
+                    || (g.title == "Asked for an account" && g.agreement.is_none()))
             {
                 observation_gap = Some(effect.detail.clone());
             }
@@ -3008,7 +3011,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         && accepted_outcomes.is_empty() {
         observation_gap = Some("I can’t tell what you did from what I heard.".into());
     }
-    let use_original = learned_skill.is_some() || trial_setup.is_some() || indirect_observer.is_some()
+    let use_original = observation_gap.is_some() || learned_skill.is_some() || trial_setup.is_some() || indirect_observer.is_some()
         || matches!(accepted_outcomes.as_slice(), [goal] if goal.kind == CreatorGameplayKind::GoalStarted);
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),

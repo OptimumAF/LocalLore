@@ -1839,16 +1839,7 @@ fn improvise(
         {
             continue;
         }
-        // A grammar can finish an overlong word with a stray token
-        // in another script. Use the existing retry, keeping genuine
-        // mixed-language words supplied in the scene.
-        let broken_word = line.split(|c: char| !c.is_alphabetic()).any(|word| {
-            word.bytes().any(|b| b.is_ascii_alphabetic())
-                && word.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
-                && !draft.contains(word)
-                && !seed.is_some_and(|s| s.contains(word))
-                && !scene.own_persona.contains(word)
-        });
+        let broken_word = super::broken_word(&line, scene, draft, seed);
         if broken_word
             || prior.is_some_and(|(_, reply)| reply.contains(&line))
             || seed.is_some_and(|s| s.contains(&line))

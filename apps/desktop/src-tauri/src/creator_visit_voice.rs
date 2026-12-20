@@ -19,8 +19,15 @@ pub(super) fn speak(
     };
     let prompts = [
         format!("You're {speaker}. {}. Your friend asks: {invitation}. {choice} Give your short answer in one first-person sentence. No travel yet and no other action.", brief["persona"]),
-        format!("Answer as {speaker}. Your friend asks: {invitation}? {choice} Speak in the first person with an intention, using ten words or less. Mention the topic. No other action."),
-        format!("As {speaker}, answer in your own voice. The visitor asked: {invitation}. {choice} Reply using I as the subject and include who the visit concerns. No questions. Only your decision."),
+        {
+            let request = invitation.as_str().unwrap_or_default().trim_end_matches('?');
+            let answer = if comes_along {
+                "Accept their invitation for a single visit."
+            } else {
+                "Decline their invitation and explain that you will stay here."
+            };
+            format!("Answer as {speaker}. Your friend asks: {request}? {answer} Use the first person. Start with I'll and reply in 10 words.")
+        },
     ];
     for prompt in prompts {
         let raw = generate(Generation {

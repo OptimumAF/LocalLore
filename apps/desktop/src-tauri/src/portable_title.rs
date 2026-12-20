@@ -126,6 +126,12 @@ pub(crate) struct TitleImport {
     key: String,
 }
 
+#[derive(Serialize)]
+pub(crate) struct ArchiveTitleEdition {
+    number: u32,
+    key: String,
+}
+
 fn canonical_line(text: &str, max_chars: usize, max_bytes: usize) -> bool {
     !text.is_empty()
         && text.len() <= max_bytes
@@ -672,6 +678,16 @@ fn edition_key(definition: &Definition) -> Result<String, String> {
 pub(crate) fn checked_edition_key(definition: Definition) -> Result<String, String> {
     // Identity is available only for a definition that could be exported.
     decode(&encode(definition)?).map(|title| title.key)
+}
+
+pub(crate) fn archive_title_edition(file: &str) -> Result<Option<ArchiveTitleEdition>, String> {
+    let TitleImport { definition, key } = decode(file.as_bytes())?;
+    Ok(definition
+        .publication
+        .map(|publication| ArchiveTitleEdition {
+            number: publication.edition,
+            key,
+        }))
 }
 
 // A save's playable definition always comes from the accepted Studio seed. The

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { editionLabel } from "./ListingMetadata";
 import type { ArchiveController } from "./archive-controller";
 import type { Controller } from "./controller";
 import type { Scope } from "./model";
@@ -70,6 +71,10 @@ export function ArchivePanel({
             </button>
         );
     const p = s.preview?.preview;
+    const archiveEdition = s.preview?.title_edition;
+    const capturedTitleLabel = archiveEdition
+        ? `${editionLabel(archiveEdition.number)} · Title file ${archiveEdition.key.slice(-8)}`
+        : exportStory?.editionCopyLabel;
     // Local preview only. A later commit in another window can still
     // introduce a conflict, so native import remains authoritative.
     const collision = s.preview?.kind === "import" &&
@@ -240,8 +245,8 @@ export function ArchivePanel({
                             ? p.title
                             : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
                     </h3>
-                    {exportStory?.editionCopyLabel && (
-                        <p>Edition in this private archive: {exportStory.editionCopyLabel}. Your original adventure stays on its current edition.</p>
+                    {capturedTitleLabel && (
+                        <p>Edition in this private archive: {capturedTitleLabel}.{exportStory && " Your original adventure stays on its current edition."}</p>
                     )}
                     {player ? (
                         <dl>
@@ -372,8 +377,8 @@ export function ArchivePanel({
                                     }}
                                 />{" "}
                                 {exportStory
-                                    ? exportStory.editionCopyLabel
-                                        ? `I reviewed this private save and want to export all timelines with ${exportStory.editionCopyLabel}.`
+                                    ? capturedTitleLabel
+                                        ? `I reviewed this private save and want to export all timelines with ${capturedTitleLabel}.`
                                         : "I reviewed this private save and want to export all timelines."
                                     : player
                                       ? "I reviewed this archive and want to import the full private story."

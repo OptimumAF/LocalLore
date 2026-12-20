@@ -237,12 +237,20 @@ impl Work {
             Ok(())
         })
     }
-    fn preview(&self, preview: ArchivePreview, data: Data) -> Result<Value> {
+    fn preview(
+        &self,
+        preview: ArchivePreview,
+        data: Data,
+        title_edition: Option<crate::portable_title::ArchiveTitleEdition>,
+    ) -> Result<Value> {
         self.lease.dispatch(self.epoch,||{
             self.check()?;let mut s=self.broker.state.lock().map_err(|_|"ArchiveInternal")?;
             s.tokens.retain(|_,p|p.epoch==self.epoch&&p.created.elapsed()<TTL);
             if s.tokens.len()>=2{return Err("ArchivePreviewLimit".into())}
-            let token=id()?;let value=json!({"version":1,"token":token,"kind":if matches!(data,Data::Export(_)){"export"}else{"import"},"preview":preview,"warning":PRIVATE});
+            let token=id()?;let mut value=json!({"version":1,"token":token,"kind":if matches!(data,Data::Export(_)){"export"}else{"import"},"preview":preview,"warning":PRIVATE});
+            if let Some(edition) = title_edition {
+                value["title_edition"] = json!(edition);
+            }
             s.tokens.insert(token,Preview{epoch:self.epoch,created:Instant::now(),preview,data});Ok(value)
         })
     }
@@ -544,6 +552,14 @@ pub fn capture_edition(
     } else {
         None
     };
+    // This is the exact title file that the immutable archive will carry.
+    // No catalog labels or renderer-supplied edition numbers enter the receipt.
+    let title_edition = title
+        .as_deref()
+        .map(crate::portable_title::archive_title_edition)
+        .transpose()
+        .map_err(|_| "Malformed")?
+        .flatten();
     let captured = captured
         .with_reader_presentation(&prefs, title, &|| w.cancelled())
         .map_err(error)?;
@@ -561,6 +577,7 @@ pub fn capture_edition(
     w.preview(
         captured.preview().clone(),
         Data::Export(captured.bytes().to_vec()),
+        title_edition,
     )
 }
 pub fn preview_input(w: &Work, path: Option<PathBuf>) -> Result<Value> {
@@ -570,16 +587,20 @@ pub fn preview_input(w: &Work, path: Option<PathBuf>) -> Result<Value> {
     w.phase("validating")?;
     let bytes = read_input(&path)?;
     let validated = validate_archive(&bytes, &|| w.cancelled()).map_err(error)?;
-    if let Some((file, seed)) = validated.reader_title() {
+    let title_edition = if let Some((file, seed)) = validated.reader_title() {
         crate::portable_title::validate_archived_title(file, seed, &validated.preview().title)
             .map_err(|_| "Malformed")?;
-    }
+        crate::portable_title::archive_title_edition(file).map_err(|_| "Malformed")?
+    } else {
+        None
+    };
     w.preview(
         validated.preview().clone(),
         Data::Import {
             bytes,
             validated: Box::new(validated),
         },
+        title_edition,
     )
 }
 fn writable_file(path: &Path) -> Result<File> {

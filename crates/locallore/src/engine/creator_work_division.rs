@@ -290,6 +290,8 @@ impl Engine {
         let input = match full.rsplit_once(['.', '!', ';', ',', '\n']) {
             Some((lead, request)) => {
                 if lead.contains(['?', '"', '“', '”'])
+                    || !(lead.to_ascii_lowercase().starts_with("instead of ")
+                        || lead.to_ascii_lowercase().replace('’', "'").starts_with("let's "))
                     || words(lead).any(|w| matches!(w.as_str(),
                         "if" | "unless" | "only" | "never" | "not" | "pretend" | "suppose" | "imagine"))
                 {
@@ -5014,7 +5016,7 @@ impl Engine {
             let cue = cue?;
             (cue.reply == crate::engine::CueReply::React && cue.recalled.is_none()
                 && cue.stage.is_none() && cue.image.is_empty() && !cue.motion.is_empty())
-                .then(|| cue.motion.clone())
+                .then(|| format!("you {}", cue.motion.strip_prefix("you ").unwrap_or(&cue.motion)))
         })
     }
 
@@ -5023,10 +5025,22 @@ impl Engine {
     pub fn uncertain_listening_report(line: &str) -> bool {
         let lower = normalized(line);
         let terms = work_terms(line);
+        let Some((_, rest)) = lower.split_once("listened") else { return false };
+        let rest = rest.trim_start_matches([',', ' ']);
+        let claim = rest.strip_prefix("but ").unwrap_or(rest);
+        // Only an inability to distinguish the sound is a valid response.
+        // An aside about some other uncertainty cannot qualify a positive
+        // report. Tokens omit apostrophes, so check contractions on the text.
         lower.starts_with("i listened")
             && line.ends_with('.') && line.matches(['.', '!', '?', ';']).count() == 1
-            && terms.iter().any(|w| matches!(w.as_str(), "cannot" | "can't" | "couldn't" | "unsure" | "uncertain"))
-            && !lower.contains("i heard") && !lower.contains("i could hear")
+            && ["i cannot ", "i can't ", "i couldn't ", "i could not ", "i'm unsure "]
+                .iter().any(|prefix| claim.starts_with(prefix))
+            && !claim.contains("you heard")
+            && !claim.contains("your hearing")
+            && !claim.contains(" but ")
+            && !claim.contains(" and ")
+            && !claim.contains(',')
+            && !terms.iter().any(|w| matches!(w.as_str(), "once" | "twice" | "one" | "two" | "three" | "four" | "five"))
             && !line.chars().any(char::is_numeric)
     }
 
@@ -6862,7 +6876,9 @@ pub(super) fn accept(
     }
     let observation_motion = if let Some(choice) = r.observation.as_deref() {
         let (basis, motion) = if choice == "attend_motion" {
-            if r.step != "perform" || r.source != Some(rec.source)
+            if !recipe.plural_hand_recall() || r.step != "perform" || r.source != Some(rec.source)
+                || r.observation_prompt || r.helper_observation || r.paired_gesture || r.coordinated_cue
+                || r.reference_from.is_some() || r.reference_trial.is_some() || r.comparison_details
                 || !r.records_player_motion || !Engine::uncertain_listening_report(line)
             {
                 return Err(Error::Rule);

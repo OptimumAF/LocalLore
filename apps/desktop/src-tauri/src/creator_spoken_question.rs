@@ -2462,7 +2462,7 @@ pub(super) fn check_perception(
             let details = super::named_parties::tokens(source);
             let prompts = [
                 format!("I ask you: {source}. {query} Suggest a way to test for this. Write one sentence beginning Try. Address me as you."),
-                format!("Your friend is making this sound: {source}. How could the {audience} let you know when they hear it? Make a short suggestion in under 18 words. Include the source of the sound."),
+                format!("A friend says: {source}. {query} Ask them to repeat this motion at different speeds for the {audience}. Mention what they are doing. Give a concise suggestion beginning Try."),
                 format!("Your friend asks: {source}. {query} Give them one practical suggestion about how to vary the distance to check. Mention what they are doing. One sentence."),
             ];
             for prompt in prompts {
@@ -2471,6 +2471,7 @@ pub(super) fn check_perception(
                 let words = super::named_parties::tokens(&line);
                 if line.trim_start().to_lowercase().starts_with(&query.trim().to_lowercase())
                     || line.matches(['.', '!', '?']).count() > 2
+                    || details.get(1).is_some_and(|verb| line.to_lowercase().contains(&format!("the {verb}\'s ")))
                     || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite"))
                     || words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already" | "confirmed" | "agreed"))
                     || line.contains('…') || scene.assigns_self_as_other(&line)

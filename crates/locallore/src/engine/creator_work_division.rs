@@ -3210,9 +3210,15 @@ impl Engine {
             Effect::Said(s) if s.speaker == self.seed.player && audience.is_subset(event.witnesses()) => Some(&s.text),
             _ => None,
         })?;
-        let (request, share) = Self::simultaneous_work(line)?;
-        let part = work_terms(&role.player_task);
-        if part.len() < 2 || work_terms(share) != part || !work_terms(request).ends_with(&work_terms(&role.helper_task)) {
+        let line = Self::work_request(line, &role.helper);
+        let qualified = Self::qualified_short_work(line);
+        let (request, share) = match &qualified {
+            Some((helper, player)) => (helper.as_str(), *player),
+            None => Self::short_work_roles(line).or_else(|| Self::simultaneous_work(line))?,
+        };
+        if work_terms(share) != work_terms(&role.player_task)
+            || !work_terms(request).ends_with(&work_terms(&role.helper_task))
+        {
             return None;
         }
         Self::paired_motion(role, draft, true)

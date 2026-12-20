@@ -368,7 +368,7 @@ pub(super) fn reconsidered(
             && !spoken_question::echoes_player(draft, line))
         .or_else(|| free_voice::follow(
             &scene.speaker, &scene.disposition,
-            &format!("A visitor has just decided against this idea: {ask}? Nobody acted."),
+            &format!("The visitor just changed their mind. Their last words were {}. Nothing happened yet.", json!(after)),
             "Ask what they would like to try instead. Address them as you. Do not ask them to continue the old proposal.",
             generate,
         ).filter(|line| !spoken_question::echoes_player(draft, line)

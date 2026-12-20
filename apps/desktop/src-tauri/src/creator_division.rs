@@ -384,7 +384,7 @@ fn sequential_roles(draft: &str) -> Option<(&str, &str)> {
 pub(super) fn refers_to_offer(scene: &WayfindingScene, draft: &str) -> bool {
     scene.division.as_ref().is_some_and(|r| r.step == "accept"
         && r.helper == scene.speaker && r.recipient_here
-        && r.recipient.as_deref().is_some_and(|who| Engine::refers_to_delivery(draft, who)))
+        && r.recipient.as_deref().is_some_and(|who| scene.gives_visit_floor || Engine::refers_to_delivery(draft, who)))
 }
 
 pub(super) fn revises_offered_role(scene: &WayfindingScene, draft: &str) -> bool {
@@ -4236,9 +4236,22 @@ fn interpret_plan(
             .and_then(|r| r.recipient_location.as_deref());
         // Ask the recipient directly when the embedded subject refers to
         // them. Leave questions about named third parties intact.
+        // The noun phrase can precede the subject in an indirect question.
+        // Do not rewrite a named third party, a quote or an extra clause.
         let indirect = next == "carry" && !plain
-            && subject.strip_prefix(opening).and_then(|s| s.split_whitespace().next())
-                .is_some_and(|p| matches!(p, "she" | "he" | "they"));
+            && subject.strip_prefix(opening).is_some_and(|s| {
+                let mut parts = s.split_whitespace();
+                let head = parts.by_ref().take_while(|p| !matches!(*p,"she" | "he" | "they"));
+                let mut count = 0;
+                for word in head {
+                    if word.chars().next().is_some_and(char::is_uppercase)
+                        || matches!(word, "you" | "I" | "and" | "if" | "when" | "because") {
+                        return false;
+                    }
+                    count += 1;
+                }
+                count <= 4 && parts.next().is_some()
+            });
         let asks_preference = next == "choose" && record.is_some_and(|r| {
             let text = r.answer.to_lowercase();
             text.split_whitespace().any(|w| w == "you")

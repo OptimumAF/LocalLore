@@ -6553,6 +6553,33 @@ fn outward_cue(original: &str) -> bool {
 }
 
 impl Engine {
+    /// A reply handing over the floor only has this meaning immediately
+    /// after that companion arrived and invited the player to choose.
+    /// No other line, bystander, or earlier visit can authorize disclosure.
+    pub(crate) fn gives_visit_floor(&self, speaker: &str, draft: &str) -> bool {
+        let Some(actor) = self.state.actors.get(speaker) else { return false };
+        let Some(receipt) = self.receipts().last() else { return false };
+        let Some((last, arrival)) = receipt.events().split_last() else { return false };
+        if !matches!(last.outcome(), Effect::Said(s) if s.speaker == speaker
+            && s.text.ends_with("Shall I speak first, or do you want to ask?"))
+            || !last.witnesses().contains(&self.seed.player)
+            || !arrival.iter().any(|e| matches!(e.outcome(), Effect::Moved { actor: id, to, .. }
+                if id == speaker && to == &actor.location))
+        {
+            return false;
+        }
+        let cue = draft.trim().trim_end_matches(['.', '!']).trim();
+        let same = |text: &str| actor.name.eq_ignore_ascii_case(text.trim())
+            || actor.name.split_whitespace().next().is_some_and(|first| first.eq_ignore_ascii_case(text.trim()));
+        let body = match cue.split_once(',') {
+            Some((who, cue)) if same(who) => cue.trim(),
+            Some((cue, who)) if same(who) => cue.trim(),
+            Some(_) => return false,
+            None => cue,
+        };
+        matches!(body.to_ascii_lowercase().as_str(), "you first" | "you go first" | "speak first" | "you speak first")
+    }
+
     /// A deictic delivery request can refer to just the pending question.
     /// Bind the entire addressee, with no trailing instructions. This does
     /// not admit a new recipient or let the helper repeat private context.
@@ -7424,7 +7451,9 @@ pub(super) fn accept(
             if let Some(id) = recipient.id.as_ref().filter(|id| !audience.contains(*id)) {
                 if r.step != "carry"
                     || !recipe.spoken_delivery()
-                    || !(outward_cue(original) || Engine::refers_to_delivery(original, &recipient.name))
+                    || !(outward_cue(original)
+                        || Engine::refers_to_delivery(original, &recipient.name)
+                        || engine.gives_visit_floor(speaker, original))
                     || !public_question(line, &rec.helper_task, &recipient.name)
                     || Engine::recorded_player_motion(original, recipe).is_some()
                 {

@@ -1335,7 +1335,20 @@ export function rememberCreatorEnding(
     });
 }
 
-type PublicationOptions = { source: "studio" } | { source: "rehearsal"; draftId: string };
+export function requiresTitleImportCopyConfirmation(draft: Pick<CreatorDraft, "id" | "publication">, current = catalog) {
+    if (!draft.publication) return false;
+    const pending = pendingCreatorPublications(current).map(entry => entry.title);
+    // A pending import with this exact local key is a retry; publication verifies
+    // its entire definition before allowing it to create anything.
+    if (pending.some(title => title.id === draft.id && !title.rehearsalFor)) return false;
+    return [...current.titles, ...pending].some(title =>
+        title.id !== draft.id && !title.rehearsalFor &&
+        title.publication?.titleId === draft.publication?.titleId &&
+        title.publication?.edition === draft.publication?.edition);
+}
+
+type PublicationOptions = { source: "studio" } | { source: "rehearsal"; draftId: string }
+    | { source: "import"; separateCopyConfirmed: boolean };
 
 export async function publishCreatorTitle(
     draft: CreatorDraft,
@@ -1360,13 +1373,17 @@ async function publishCreatorTitleInternal(
     // unconfirmed record stays in the catalog even if its status cannot be read.
     await recoverCreatorTitlesForCreation(draft.id);
     const existing = catalog.titles.find((title) => title.id === draft.id);
-    if (existing) return existing;
+    if (existing) {
+        if (options?.source === "import" && existing.rehearsalFor) throw Error("Conflict");
+        return existing;
+    }
     if (publishInFlight) throw new Error("A title is already being published.");
     publishInFlight = true;
     try {
         const checked = normalizedDraft(draft);
         const publication = checked.publication;
         const pending = pendingCreatorPublications(catalog).find(entry => entry.title.id === checked.id);
+        if (options?.source === "import" && pending?.title.rehearsalFor) throw Error("Conflict");
         const exactRetry = pending && equalPublicationDefinition(checked, publicationDefinition(pending.title));
         if (pending && !exactRetry) throw Error("DraftPublicationPending");
         if (options?.source === "studio" && publication && !exactRetry
@@ -1385,6 +1402,10 @@ async function publishCreatorTitleInternal(
             if (options?.source === "studio" && publication && !exactRetry &&
                 nextReservedTitleEdition(current, publication.titleId, publication.edition - 1) !== publication.edition) {
                 throw Error("EditionChanged");
+            }
+            if (options?.source === "import" && !options.separateCopyConfirmed &&
+                requiresTitleImportCopyConfirmation(checked, current)) {
+                throw Error("EditionCopyConfirmationRequired");
             }
             return stagePublication(current, { title, creationId: id, review });
         });

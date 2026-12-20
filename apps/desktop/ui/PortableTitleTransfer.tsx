@@ -14,6 +14,7 @@ import {
     previewCreatorDraft,
     publishCreatorTitle,
     recoverCreatorTitlesForCreation,
+    requiresTitleImportCopyConfirmation,
     syncCreatorAssignment,
     type CreatorDraft,
     type CreatorTitle,
@@ -515,7 +516,7 @@ export function PortableTitleImport({
                 return;
             }
             nextFocus.current = "review";
-            setSelection({ ...picked, separateCopy: hasInstalledEdition(picked) });
+            setSelection({ ...picked, separateCopy: requiresTitleImportCopyConfirmation({ ...picked.definition, id: picked.key }) });
         } catch (error) {
             const message = presentFailure(error, "import");
             if (workshop) {
@@ -552,7 +553,7 @@ export function PortableTitleImport({
         try {
             await recoverCreatorTitlesForCreation(key);
             let title = await existingTitle(selection);
-            const separateCopy = !title && hasInstalledEdition(selection);
+            const separateCopy = !title && requiresTitleImportCopyConfirmation({ ...definition, id: key });
             if (separateCopy && !selection.separateCopy) {
                 // If the edition appeared after the preview, ask again before installing.
                 setSelection({ ...selection, separateCopy: true });
@@ -562,7 +563,7 @@ export function PortableTitleImport({
             if (!title) {
                 const draft = normalizedDraft({ ...definition, id: key });
                 const review = await previewCreatorDraft(draft);
-                title = await publishCreatorTitle(draft, review);
+                title = await publishCreatorTitle(draft, review, { source: "import", separateCopyConfirmed: selection.separateCopy });
             }
             const label = titleWithCopy(title, creatorLibrary.get().titles);
             setSelection(undefined);
@@ -573,6 +574,11 @@ export function PortableTitleImport({
             setReady({ title, label });
             onImported?.(title);
         } catch (error) {
+            if (error instanceof Error && error.message === "EditionCopyConfirmationRequired") {
+                setSelection({ ...selection, separateCopy: true });
+                nextFocus.current = "review";
+                return;
+            }
             setFailure({ message: presentFailure(error, "import") });
         } finally {
             setPending(false);
@@ -581,7 +587,9 @@ export function PortableTitleImport({
 
     const latestEdition = selection ? Math.max(0, ...installedEditions(selection)) : 0;
     const editionNotice = selection?.separateCopy
-        ? "An installed title uses the same title ID and edition. Add this file as a separate copy to keep both. Existing campaigns stay with their original copy. Open the added copy in My Titles to start its own campaign."
+        ? hasInstalledEdition(selection)
+            ? "An installed title uses the same title ID and edition. Add this file as a separate copy to keep both. Existing campaigns stay with their original copy. Open the added copy in My Titles to start its own campaign."
+            : "An earlier unconfirmed title uses the same title ID and edition. Add this file as a separate copy to keep both. Existing campaigns stay with their original copy. Open the added copy in My Titles to start its own campaign."
         : latestEdition
           ? `Already in My Titles: ${editionLabel(latestEdition)}. Existing adventures keep their original edition when you add this file. Open the added edition in My Titles to start its own campaign.`
           : undefined;

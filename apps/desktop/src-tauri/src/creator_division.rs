@@ -2015,11 +2015,16 @@ pub(super) fn personal_interruption(
     // A new question about your life need not refer back to the current
     // job. Keep unrelated dialogue out of both its record and its prompt.
     for background in [scene.own_persona.as_str(), ""] {
-        let prompt = format!("You are {}. {background} {subject} One short conversational sentence. No stage directions or promises. Your friend asks: {}", scene.speaker, json!(draft));
+        let prompt = if words.first()?.as_str() == "who" && background.is_empty() {
+            format!("Two friends are talking about their past. One asks {} Write the other person's answer in one short sentence. Start with My. No names.", json!(draft))
+        } else {
+            format!("You are {}. {background} {subject} One short conversational sentence. No stage directions or promises. Your friend asks: {}", scene.speaker, json!(draft))
+        };
         let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else { continue };
         let tokens = named_parties::tokens(&line);
         if scene.assigns_self_as_other(&line) || spoken_question::echoes_player(draft, &line)
             || tokens.windows(3).any(|w| w[0] == "i" && w[2] == "me")
+            || words.first()?.as_str() == "who" && line.contains(['—', ';'])
             || scene.own_persona.to_lowercase().contains(&line.to_lowercase())
         {
             continue;

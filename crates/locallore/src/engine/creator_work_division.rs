@@ -3194,11 +3194,12 @@ impl Engine {
             return false;
         }
         let end = rest.len() - usize::from(rest.last().is_some_and(|w| w == "now"));
-        end > 0 && rest[..end] == work_terms(task)
+        let start = usize::from(rest.first().is_some_and(|w| w == "still"));
+        end > start && rest[start..end] == work_terms(task)
     }
 
     /// Accept elliptical assent only immediately after this helper asked
-    /// to rejoin a witnessed, paused pair. The original task still owns
+    /// to rejoin a witnessed pair. The original task still owns
     /// every condition, permission, and the completed-work check.
     pub(crate) fn confirms_paused_part(
         &self,
@@ -3223,7 +3224,12 @@ impl Engine {
             && last.events().iter().any(|e| e.sequence() > role.source
                 && audience.is_subset(e.witnesses())
                 && matches!(e.outcome(), Effect::Said(s) if s.speaker == self.seed.player
-                    && self.check_paused_part(role, &s.text, audience)))
+                    && (self.check_paused_part(role, &s.text, audience)
+                        // A changed surface doesn't complete the player's share.
+                        // A direct handoff followed by the helper's exact timing
+                        // question can still authorize just the helper's job.
+                        || Self::multipart_handoff(role, &s.text)
+                            && self.direct_handoff(role, &s.text).is_some())))
     }
 
     /// Doing your own part after a pause is a reason to check timing,
@@ -3289,9 +3295,13 @@ impl Engine {
     // can pass the turn to its helper, but cannot add a third task, change
     // the audience or turn an unaccepted proposal into a performance.
     fn verbal_handoff(&self, role: &WorkDivisionView, draft: &str) -> Option<String> {
+        let action = self.direct_handoff(role, draft)?;
+        Self::paired_motion(role, action, true)
+    }
+
+    fn direct_handoff<'a>(&self, role: &WorkDivisionView, draft: &'a str) -> Option<&'a str> {
         let line = draft.trim().trim_end_matches(['.', '!']);
         let (action, cue) = line.split_once(['.', '!', ';', '\n'])?;
-        let motion = Self::paired_motion(role, action.trim(), true)?;
         let cue = cue.trim();
         let is_helper = |address: &str| {
             let mut matches = self.state.actors.iter().filter(|(id, actor)| {
@@ -3312,7 +3322,7 @@ impl Engine {
         let tail = Self::handoff_tail(cue).or_else(|| {
             cue.strip_prefix("go on").filter(|rest| rest.is_empty() || rest.starts_with(' '))
         })?;
-        matches!(tail.trim(), "" | "with your part" | "with the agreed task").then_some(motion)
+        matches!(tail.trim(), "" | "with your part" | "with the agreed task").then_some(action.trim())
     }
 
     /// The pair agreed on simultaneous timing. Only an immediate performance

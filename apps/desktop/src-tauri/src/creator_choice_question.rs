@@ -1163,7 +1163,7 @@ pub(super) fn answer(
                     relevant.trim()
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
-                    format!("{} My question: {} We have the {name} right here. Offer to show one specific detail of the {name}. Suggest how someone can compare it with what they see and choose for themselves. One short spoken suggestion.", json!(context), json!(draft))
+                    format!("{} My question: {} We have the {name} right here. Suggest one movement with the {name} to help someone see for themselves. Let them decide. Do not assume a result. One short spoken suggestion.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
                     if !recent.is_empty() {

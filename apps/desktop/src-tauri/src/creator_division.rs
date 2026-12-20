@@ -624,7 +624,10 @@ fn surroundings(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let words = named_parties::tokens(draft);
-    if !scene.perception_limits.is_empty()
+    // Visiting someone can use the same verb as a sightline question.
+    // A companion must answer the invitation before we describe the room.
+    if super::wayfinding::invites_companion(scene, draft)
+        || !scene.perception_limits.is_empty()
         || !words.iter().any(|w| matches!(w.as_str(), "see" | "visible" | "view" | "around" | "surroundings"))
         || words.len() > 10
     {

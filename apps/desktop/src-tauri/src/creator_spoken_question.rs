@@ -2530,7 +2530,8 @@ pub(super) fn check_perception(
         "A friend made this gesture: {motion}. They ask you: {}. Only {name} can answer. Suggest a practical way to find out together. Begin with Let's ask {name}.",
         json!(speech),
     );
-    [prompt, retry].into_iter().find_map(|prompt| {
+    let indirect = format!("A friend asks: {draft} Suggest a way for your friend to test this by repeating the movement, then asking {name} for feedback. Address the friend as you. One sentence.");
+    [indirect, prompt, retry].into_iter().find_map(|prompt| {
         super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate).filter(|line| {
             let words = super::named_parties::tokens(line);
             words.contains(&name.to_lowercase())

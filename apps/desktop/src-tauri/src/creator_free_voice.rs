@@ -170,10 +170,20 @@ pub(super) fn firsthand(
         }
         let observed = motion.strip_prefix("you ")?;
         if action != observed {
-            let (_, rest) = observed.split_once(' ')?;
+            let (base, rest) = observed.split_once(' ')?;
             let (verb, reported) = action.split_once(' ')?;
             if rest != reported || !verb.chars().all(char::is_alphabetic) {
                 return None;
+            }
+            // The receipt can be a base verb even for an action in the
+            // past. Compare inflections only after the whole object/count
+            // has matched. No word outside the observed clause may change.
+            if let Some(stem) = verb.strip_suffix("ed") {
+                let doubled = base.chars().last().is_some_and(|c|
+                    c.is_ascii_alphabetic() && stem.strip_suffix(c) == Some(base));
+                if stem == base || stem == base.strip_suffix('e').unwrap_or(base) || doubled {
+                    return Some(line);
+                }
             }
             let replay = format!("I {}", action.replace("your ", "my "));
             let normalized = Engine::visible_player_action(&replay)

@@ -166,12 +166,24 @@ function searchWords(query: string) {
 
 function matchesSearch(
     words: string[],
-    { edition, copy }: { edition?: number; copy?: string },
+    { edition, copy, title }: { edition?: number; copy?: string; title?: string },
     ...parts: (string | undefined)[]
 ) {
     if (!words.length) return true;
     const text = catalogSearchText(parts.join(" "));
-    return words.every((word) => {
+    // An authored title can itself contain label-shaped words (e.g. "Edition 2").
+    // When the complete title starts the query, treat those words as literal.
+    // An identity-only name needs a following edition label to disambiguate it.
+    // Any appended edition or copy label still selects its exact identity.
+    const titleWords = title ? searchWords(title) : [];
+    const identityWord = (word: string) => word.startsWith("edition ") || word.startsWith("copy ");
+    const terms = titleWords.some(identityWord)
+        && (titleWords.some(word => !identityWord(word))
+            || words.slice(titleWords.length).some(word => word.startsWith("edition ")))
+        && titleWords.every((word, index) => words[index] === word)
+        ? words.slice(titleWords.length)
+        : words;
+    return terms.every((word) => {
         if (word.startsWith("edition "))
             return edition !== undefined && word === catalogSearchText(editionLabel(edition));
         if (word.startsWith("copy "))
@@ -193,7 +205,7 @@ function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
 
 function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyLabel?: string) {
     return matchesSearch(
-        words, { edition: title.publication?.edition, copy: copyLabel },
+        words, { edition: title.publication?.edition, copy: copyLabel, title: title.title },
         title.title, title.description, title.opening, title.id, title.kind,
         title.kind === "character" ? "Character chat" : "Interactive story",
         ...titleMetadataSearch(title),
@@ -1134,6 +1146,7 @@ export function PersonalLibrary({
             {
                 edition: item.title?.publication?.edition,
                 copy: item.title ? titleCopyLabel(item.title, titles) : undefined,
+                title: item.title?.title ?? item.save?.title,
             },
             displayTitle,
             heading,

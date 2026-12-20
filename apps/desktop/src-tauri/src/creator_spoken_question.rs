@@ -2448,39 +2448,36 @@ pub(super) fn check_perception(
             return None;
         }
         if let Some(audience) = sound_audience(query) {
-            let listener = audience.split_whitespace().last()?;
-            // The question and action may arrive separately. Keep both
-            // available during repair, without prescribing the experiment.
+            // A proposal may refer to where to stand or what to repeat
+            // without repeating the name of the listeners. Keep the movement
+            // and question together, including on a hypothetical second clause.
             let source = draft.split_once(['.', '!', '?'])
                 .map(|(action, _)| action.trim())
                 .filter(|part| !part.is_empty() && !query.starts_with(part))
                 .unwrap_or(motion);
             let details = super::named_parties::tokens(source);
-            let question = super::named_parties::tokens(query);
             let prompts = [
-                format!("A visitor makes a sound: {}. They ask: {}. Suggest one way to test the sound with the {audience}. Mention the action. Speak one short sentence beginning We could.", json!(source), json!(query)),
-                format!("Action: {}. Ask the {audience} to describe the sound of that action in their own words. Include what made the sound. Give a single suggestion in 15 words.", json!(source)),
-                format!("You are {}. Test whether the {audience} can hear the following sound: {}. Say what you could vary and ask them to compare. Use only this sound. One short sentence.", scene.speaker, json!(source)),
+                format!("You're talking to a friend who says {} and asks {}. They want to test whether that sound reaches the {audience}. Suggest a change of position or timing to try with the same action. Answer your friend directly in one short sentence. No result yet.", json!(source), json!(query)),
+                format!("Someone says {}. Their question is {}. How could you check together whether the sound carries? Give one practical suggestion involving the actual sound source. Address them as you. Include the action or its object.", json!(source), json!(query)),
+                format!("You are {}. Suggest how to compare two attempts with this same movement: {}. What should the {audience} listen for? One brief spoken suggestion to the person making the sound.", scene.speaker, json!(source)),
             ];
             for prompt in prompts {
                 let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
                 else { continue; };
                 let words = super::named_parties::tokens(&line);
-                if !words.iter().any(|w| w == listener)
-                    || words.windows(question.len()).any(|w| w == question)
+                if words.windows(terms.len()).any(|part| part == terms)
                     || line.matches(['.', '!', '?']).count() != 1
-                    || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite" | "describe" | "listen"))
+                    || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite"))
                     || words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already" | "confirmed" | "agreed"))
                     || line.contains('…') || scene.assigns_self_as_other(&line)
                     || scene.unsupported_object(draft, &line).is_some()
                 {
                     continue;
                 }
-                let grounded = details.iter().any(|word| {
+                if details.iter().any(|word| {
                     word.len() >= 3 && !matches!(word.as_str(), "the" | "and" | "this" | "that" | "you" | "with" | "for" | "from")
-                        && words.iter().any(|w| w == word || w.strip_prefix(word).is_some_and(|tail| matches!(tail, "s" | "ing" | "ping" | "ming")))
-                });
-                if grounded {
+                        && words.iter().any(|w| w == word || w.strip_suffix("ing").is_some_and(|v| v.starts_with(word)))
+                }) {
                     return Some(line);
                 }
             }

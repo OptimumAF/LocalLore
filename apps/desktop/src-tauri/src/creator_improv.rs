@@ -748,6 +748,46 @@ fn asks_for_feedback(scene: &WayfindingScene, draft: &str) -> bool {
 
 // A change of plans can end in a real question even during a
 // performance. A reply must not recruit, move or complete a duty.
+// Resolve a hypothetical against its setup before consulting an older
+// preference. Only the speaker's idea is proposed, never the action.
+pub(in super::super) fn response_to_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (setup, tail) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    let setup = setup.trim();
+    let question = tail.trim();
+    if setup.is_empty() || setup.contains(['?', '"', '“']) {return None;}
+    let ask = named_parties::tokens(question);
+    if !ask.first().is_some_and(|s| matches!(s.as_str(), "what"|"how"|"where"|"which"))
+        || !ask.windows(2).any(|w| matches!(w[0].as_str(),"would"|"could"|"might") && w[1]=="you")
+    {return None;}
+    let decision=generate(Generation {
+        role:Role::Director,max_tokens:20,
+        prompt:format!("Read the whole message {}. Choose response when the visitor gives a situation or explains a plan and asks what YOU might do in that situation. Choose other for memory, a separate question, an action taken now, instructions to perform work or a decision between options.",json!(draft)),
+        schema:Some(json!({"type":"object","properties":{"intent":{"enum":["response","other"]}},"additionalProperties":false,"required":["intent"]})),
+    }).ok()?;
+    if serde_json::from_str::<Value>(&decision).ok()?["intent"]!="response" {return None}
+    let details=named_parties::tokens(setup);
+    for prompt in [
+        format!("As {}, {} A friend explains: {}. They ask: {}? Give one concrete action you might take in that situation. Refer to the person or object they named. One short sentence in your own voice.",scene.speaker,scene.own_persona,setup,question),
+        format!("Your friend explains: {setup}. They ask: {question}? Offer one way to respond, with a gesture or a line of dialogue. Mention the person or object involved. One sentence in the first person, conditional."),
+        format!("We are rehearsing. My explanation is: {}. I ask you: {}. Suggest your own response to the situation in my explanation. One short practical action, in your own voice. Use a specific detail from my explanation. Start with I would. JSON reply.",json!(setup),json!(format!("{question}?"))),
+    ]{
+        let raw=generate(Generation{role:Role::Narrator,prompt,max_tokens:80,schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false}))}).ok()?;
+        let Some(line)=spoken_line(&raw,draft,scene) else {continue};
+        let words=named_parties::tokens(&line);
+        if !words.windows(2).any(|w| w[0]=="i" && matches!(w[1].as_str(),"would"|"could"|"might"|"d")) ||
+            !details.iter().any(|d|d.len()>3 && !matches!(d.as_str(),"that"|"this"|"would"|"could"|"mean"|"means"|"need"|"needs"|"want"|"have"|"with"|"some") && words.contains(d)) ||
+            scene.assigns_self_as_other(&line) || scene.unsupported_object(draft,&line).is_some() ||
+            spoken_question::echoes_player(draft,&line) || line.ends_with('?')
+        {continue}
+        return wire(draft,&line)
+    }
+    None
+}
+
 fn changed_plan(
     scene: &WayfindingScene,
     draft: &str,

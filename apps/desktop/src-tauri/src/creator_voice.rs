@@ -1452,6 +1452,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && !preview.witnessed_reply && preview.last_effect.is_none())
                 && speech_only;
             if speech_only && original.as_ref().is_none_or(|p| !p.practical && !p.witnessed_reply && !p.earns_ending && !p.runs_trial) {
+                if scene.report_reply.is_none() && scene.inquiry.is_none() && scene.surface_contact.is_none()
+                    && scene.position_question.is_none() && !recruit
+                {
+                    if let Some(text) = open_scene::improv::response_to_plan(&scene,&draft,|r| attempt.generate(r)) {
+                        let label = "Consider the proposal";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(
+                            &session,&scope,revision,&speaker,&listeners,&text,Some(reading),
+                        ).as_deref() == Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                            };
+                        }
+                    }
+                }
                 // An explicit new subject and a request to improvise can follow an
                 // old preference. Don't let that memory answer a different question.
                 if locallore::engine::Engine::proposed_name(&draft).is_some()

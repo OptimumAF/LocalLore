@@ -2529,6 +2529,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if let Some(answer) = choice_question::answer(&scene, &draft, &profile, |r| attempt.generate(r), checked_work) {
                     return if current() {answer} else {fallback(Fallback::Stale)};
                 }
+                // A new personal choice is not a request to repeat a prior
+                // statement even when this speaker has an active role.
+                if speech_only && scene.inquiry.is_none() && scene.position_question.is_none() {
+                    if let Some(answer) = choice_question::personal_options(
+                        &scene, &draft, &profile, |r| attempt.generate(r), checked_work,
+                    ) {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                }
                 if let Some((text,label)) = spoken_question::own_statement(&scene, &draft, |r| attempt.generate(r)) {
                     if checked_work(&text,label).as_deref() == Some("Scene conversation") {
                         return CreatorInterpretation::LocalModel { candidate:CreatorActionCandidate{label:label.into(), text}, model_profile:profile };

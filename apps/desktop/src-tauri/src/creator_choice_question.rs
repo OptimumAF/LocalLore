@@ -765,12 +765,20 @@ pub(super) fn personal_options(
     for prompt in [
         format!("Please answer in the first person in about ten words. Choose your favourite and mention it by name. Visitor: {}. {context}", json!(draft)),
         format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
-        format!("{context} Answer {} in your own voice. Mention one option by name. You may have doubts. Only a preference, no promises or completed actions.", json!(question)),
+        format!("Your visitor offers two options: {}. In one short sentence say which you like better and why. Mention your favourite by name. Speak only for yourself.", json!(topics.trim())),
     ] {
         let Some(line) = division::utter_with_minimum(prompt, 2, &mut generate) else {
             continue;
         };
-        let line = line.split_inclusive(['.', '!', '?']).next()?.trim();
+        let mut parts = line.split_inclusive(['.', '!', '?']);
+        let first = parts.next()?;
+        // A short hesitation can precede the actual answer. Keep it
+        // together with the choice, never a dangling extra fragment.
+        let line = if first.split_whitespace().count() < 5 && !first.ends_with('?') {
+            parts.next().map_or(first, |next| line[..first.len() + next.len()].trim())
+        } else {
+            first
+        };
         let spoken = named_parties::tokens(line);
         if line.ends_with([',', ':', ';']) || line.contains('?') || scene.assigns_self_as_other(line)
             || !locallore::engine::Engine::nonbinding_answer(line, question)

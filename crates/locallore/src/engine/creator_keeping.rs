@@ -72,7 +72,11 @@ impl Keeping {
                             && matches!(w[1].as_str(), "gave" | "handed" | "passed" | "entrusted"))
                             || (w[0] == "from" && w[1] == "you")
                     });
-                    source && !any(&said, &["else", "originally", "wrote", "found"])
+                    source
+                        && !any(
+                            &said,
+                            &["else", "originally", "wrote", "found", "bought", "sold"],
+                        )
                 }
                 "view" => {
                     any(&said, &["i", "my", "me"])
@@ -184,14 +188,50 @@ impl Engine {
             let judgment = any(&input, &["what", "how"])
                 && any(&input, &["opinion", "feel", "think"])
                 && any(&input, &["about", "of"]);
-            if (provenance || judgment) && self.records.iter().rev().filter_map(CanonicalRecord::receipt)
-                .flat_map(|r| r.events()).find(|e| e.sequence()==item.source)
-                .is_some_and(|e|matches!(e.outcome(), Effect::CreatorDialogue(d)
-                    if d.gameplay.iter().any(|g|g.title=="Custody entrusted" && g.source==item.source))) {
-                return Some(Keeping {
-                    item:item_name, position:String::new(),anchor:String::new(),limit:None,recall:None,
-                    refused:false,basis:item.source, question:Some(if provenance {"origin"} else {"view"}),
-                });
+            let about_holder = any(&input, &["you", "your"])
+                || (any(&input, &["where"]) && any(&input, &["from"]));
+            let related = explicit
+                || self
+                    .records
+                    .iter()
+                    .rev()
+                    .filter_map(CanonicalRecord::receipt)
+                    .find_map(|r| {
+                        r.events().iter().find_map(|e| match e.outcome() {
+                            Effect::CreatorDialogue(d) => Some(
+                                audience.is_subset(e.witnesses())
+                                    && d.gameplay.iter().any(|g| {
+                                        g.source == item.source
+                                            || g.agreement == Some(item.source)
+                                            || (g.title == ACCOUNT
+                                                && tokens(&g.detail)
+                                                    .iter()
+                                                    .any(|w| noun_key(w) == item.subject))
+                                    }),
+                            ),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or(false);
+            if related && about_holder && (provenance || judgment) {
+                let direct = self.records.iter().rev()
+                    .filter_map(CanonicalRecord::receipt)
+                    .flat_map(|r| r.events())
+                    .find(|e| e.sequence() == item.source)
+                    .is_some_and(|e| matches!(e.outcome(), Effect::CreatorDialogue(d)
+                        if d.gameplay.iter().any(|g| g.title == "Custody entrusted" && g.source == item.source)));
+                if direct {
+                    return Some(Keeping {
+                        item: item_name,
+                        position: String::new(),
+                        anchor: String::new(),
+                        limit: None,
+                        recall: None,
+                        refused: false,
+                        basis: item.source,
+                        question: Some(if provenance { "origin" } else { "view" }),
+                    });
+                }
             }
         }
         // An item can also be the subject of questions about its origin,

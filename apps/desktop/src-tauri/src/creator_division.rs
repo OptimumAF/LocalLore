@@ -17,7 +17,14 @@ pub(super) fn keeping(
     let item = &plan.item;
     let position = &plan.position;
     let (mode, title) = if let Some(kind) = plan.question {
-        (kind, if kind=="origin" { "Transfer recalled" } else { "Holder’s opinion" })
+        (
+            kind,
+            if kind == "origin" {
+                "Transfer recalled"
+            } else {
+                "Holder’s opinion"
+            },
+        )
     } else if plan.recall.is_some() {
         (
             "recall",
@@ -52,7 +59,10 @@ pub(super) fn keeping(
             }
         } else if mode == "view" {
             if retry == 0 {
-                format!("You are {}. {} You are looking after the {item} for the visitor. They ask: {}. Give your personal view of the {item} in one short sentence. Speak only for yourself. Avoid guessing its history or contents.",scene.speaker,scene.disposition,json!(draft))
+                // Only use the opening that the current listeners can share.
+                let evidence = scene.opening_evidence.as_deref().unwrap_or(&scene.here);
+                let scene_text: String = evidence.chars().take(430).collect();
+                format!("You are {}. {}\n{scene_text}\nVisitor: {draft}\nTell me why the {item} matters to you here in one brief sentence. Speak as yourself. Include the word {item}.", scene.speaker, scene.disposition)
             } else {
                 format!("You have been trusted to look after a {item}. Someone asks: {} How does this responsibility feel to you personally? Give a first person opinion about the {item} in one short sentence. Avoid guessing facts or claiming to have used it.",json!(draft))
             }

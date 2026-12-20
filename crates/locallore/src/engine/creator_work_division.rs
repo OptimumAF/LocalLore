@@ -3299,6 +3299,19 @@ impl Engine {
         Self::paired_motion(role, draft, false)
     }
 
+    // In a paired movement "hand" can denote the player's own body.
+    // Scope that reading to the possessive noun. Each transfer verb is
+    // checked independently, even if the same word also appears as a noun.
+    fn blocked_pair_terms(terms: &[String]) -> bool {
+        terms.iter().enumerate().any(|(i, word)| match word.as_str() {
+            "hand" => i < 2 || terms[i - 1] != "my",
+            "if" | "not" | "never" | "unless" | "without" | "instead" | "before"
+            | "pretend" | "spend" | "pay" | "borrow" | "lend" | "return"
+            | "sell" | "buy" | "trade" | "unlock" | "transfer" => true,
+            _ => false,
+        })
+    }
+
     fn paired_motion(role: &WorkDivisionView, draft: &str, simultaneous: bool) -> Option<String> {
         if !Self::simple_pair(role, draft) {
             return None;
@@ -3310,10 +3323,7 @@ impl Engine {
         let task = work_terms(&role.player_task);
         let Some((first, rest)) = input.split_first() else { return None; };
         if first != "i" || task.len() < 2 || !rest.starts_with(&task)
-            || rest.iter().any(|word| matches!(word.as_str(),
-                "if" | "not" | "never" | "unless" | "without" | "instead" | "before"
-                | "pretend" | "spend" | "pay" | "borrow" | "lend" | "return" | "give"
-                | "hand" | "sell" | "buy" | "trade" | "unlock" | "transfer"))
+            || Self::blocked_pair_terms(rest) || rest.iter().any(|word| word == "give")
         {
             return None;
         }
@@ -3365,10 +3375,7 @@ impl Engine {
         let (first, motion) = input.split_first()?;
         let task = work_terms(&role.player_task);
         if first != "i" || task.len() < 2 ||
-            work_terms(line).iter().any(|w| matches!(w.as_str(),
-                "if" | "not" | "never" | "unless" | "without" | "instead" | "before"
-                | "pretend" | "spend" | "pay" | "borrow" | "lend" | "return" | "hand"
-                | "sell" | "buy" | "trade" | "unlock" | "transfer"))
+            Self::blocked_pair_terms(&work_terms(line))
         {
             return None;
         }

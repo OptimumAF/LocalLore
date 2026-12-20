@@ -593,6 +593,7 @@ pub fn project_with_suggestion(
     let mut lead = None;
     let mut stated_aim = None;
     let mut demonstrated_idea = None;
+    let mut signal = None;
     let mut prior_evidence: Option<(u64, String)> = None;
     let goal_words: BTreeSet<_> = goal
         .into_iter()
@@ -650,6 +651,30 @@ pub fn project_with_suggestion(
             // A question asked while demonstrating is secondary to an
             // explicitly stated purpose and only replaces a derived visit.
             if let Some(input) = player_input {
+                // Touch and its intended meaning are separate turns. A visitor
+                // can explain the purpose without repeating the gesture, and
+                // then try a different way to accomplish that same purpose.
+                if turn.gameplay.iter().any(|e| e.source == event.sequence() && e.title == "Shared observation")
+                    && input.trim_end().ends_with('?')
+                    && input.chars().count() <= 160
+                    && input.split_once(['.', '!', ';', '\n']).is_some_and(|(act,_)| Engine::direct_touch(act).is_some())
+                {
+                    demonstrated_idea = Some(input.trim());
+                }
+                if turn.gameplay.iter().any(|e| e.source == event.sequence() && e.title == "Scene conversation")
+                    && matches!(&receipt.request().intent,
+                        crate::contracts::Intent::Dialogue { interpretation: Some(i), .. }
+                        | crate::contracts::Intent::GroupDialogue { interpretation: Some(i), .. }
+                        if i.label == "Consider the proposal" && i.model_profile.is_some())
+                {
+                    if let Some((idea, _)) = input.split_once(['.', '!', ';', '\n']) {
+                        if idea.chars().count() <= 160 && !idea.contains('?')
+                            && crate::story_authoring::words(idea).any(|w|matches!(w.as_str(),"mean"|"means"))
+                        {
+                            signal = Some(idea.trim());
+                        }
+                    }
+                }
                 if turn.gameplay.iter().any(|e| e.demonstration.is_some()) {
                     if let Some(question) = input
                         .split_inclusive(['.', '!', '?', '\n'])
@@ -2015,7 +2040,7 @@ pub fn project_with_suggestion(
             .iter()
             .find(|(_, partner)| partner.source == goal.source && partner.terms == goal.title)?;
         if goal.status == CreatorGoalStatus::Active {
-            if let Some(aim) = stated_aim.or(demonstrated_idea) {
+            if let Some(aim) = stated_aim.or(signal).or(demonstrated_idea) {
                 return Some(aim.to_owned());
             }
         }

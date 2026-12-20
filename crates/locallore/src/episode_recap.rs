@@ -593,7 +593,7 @@ pub fn project_with_suggestion(
     let mut lead = None;
     let mut stated_aim = None;
     let mut demonstrated_idea = None;
-    let mut signal = None;
+    let mut plan_question = None;
     let mut prior_evidence: Option<(u64, String)> = None;
     let goal_words: BTreeSet<_> = goal
         .into_iter()
@@ -671,7 +671,15 @@ pub fn project_with_suggestion(
                         if idea.chars().count() <= 160 && !idea.contains('?')
                             && crate::story_authoring::words(idea).any(|w|matches!(w.as_str(),"mean"|"means"))
                         {
-                            signal = Some(idea.trim());
+                            plan_question = Some(idea.trim());
+                        } else if Engine::divided_offer(input).is_some() {
+                            // Keep the reason for dividing the work, not just
+                            // a possible assignment, and never infer consent.
+                            let topic = input.trim().rsplit(['.', '!', ';', '\n']).next()
+                                .map(str::trim).filter(|part| part.ends_with('?') && part.chars().count() <= 160);
+                            if let Some(topic) = topic {
+                                plan_question = Some(topic);
+                            }
                         }
                     }
                 }
@@ -2040,7 +2048,7 @@ pub fn project_with_suggestion(
             .iter()
             .find(|(_, partner)| partner.source == goal.source && partner.terms == goal.title)?;
         if goal.status == CreatorGoalStatus::Active {
-            if let Some(aim) = stated_aim.or(signal).or(demonstrated_idea) {
+            if let Some(aim) = stated_aim.or(plan_question).or(demonstrated_idea) {
                 return Some(aim.to_owned());
             }
         }

@@ -2721,17 +2721,24 @@ pub(super) fn consider_aside(
             .map(|r| format!("Our plan: your part is to {}. My part is to {}.", r.helper_task, r.player_task));
         let prompts = [
             format!("You are {}. {} {} I ask you in confidence: {} Give me your advice and one reason. One short sentence. No promises.", scene.speaker, scene.own_persona, shared.unwrap_or_default(), question),
+            format!("In private I ask: {question} Offer one specific suggestion about my question, in under fifteen words. Speak to me directly."),
             format!("My private question is: {question} Give me your opinion and one reason. Include the choice I asked about. Speak directly to me."),
         ];
         return prompts.into_iter().find_map(|prompt| {
             let raw = utter(prompt, &mut generate)?;
-            let line = spoken_question::spoken_reply(
-                &json!({"text": raw}).to_string(), question, &scene.speaker,
-            )?;
+            // Keep a complete reply if the model ran out of room in
+            // a later sentence. Never complete a sentence on its behalf.
+            let line = raw.get(..=raw.rfind(['.', '?', '!'])?)?;
+            if line.trim_end_matches(['.', '?', '!']).ends_with([',', ';', ':'])
+                || spoken_question::echoes_player(question, line)
+                || spoken_question::narrates_own_mind(line, &scene.speaker)
+            {
+                return None;
+            }
             let lower = line.to_lowercase().replace('’', "'");
-            if !shares_subject(&line, question)
-                || scene.assigns_self_as_other(&line)
-                || scene.unsupported_object(draft, &line).is_some()
+            if !shares_subject(line, question)
+                || scene.assigns_self_as_other(line)
+                || scene.unsupported_object(draft, line).is_some()
                 || lower.contains("i'll ") || lower.contains("i will ") || lower.contains("promise")
             {
                 return None;

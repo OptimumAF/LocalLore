@@ -659,17 +659,14 @@ fn relative_pose(sentence: &str) -> Option<String> {
 fn shaped_pose(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
-    if excluded_pose_verb(verb) || !verb.chars().all(char::is_alphabetic) {
+    // A comparison alone cannot turn an arbitrary verb into a pose.
+    if !matches!(verb.as_str(), "cup" | "form" | "curve" | "bend" | "curl" | "shape" | "fold") {
         return None;
     }
     let at = rest.iter().position(|w| w == "like" || w == "into")?;
     let surface = owned_surface(&rest[..at])?;
-    let [relation, article, shape @ ..] = &rest[at..] else { return None };
-    if !matches!(article.as_str(), "a" | "an")
-        || (relation == "into" && !matches!(verb.as_str(), "cup" | "form" | "curve" | "bend" | "curl" | "shape" | "fold"))
-    {
-        return None;
-    }
+    let [_, article, shape @ ..] = &rest[at..] else { return None };
+    if !matches!(article.as_str(), "a" | "an") { return None; }
     let shape = match shape {
         [outline @ .., spatial, the, place]
             if matches!(spatial.as_str(), "beside" | "near" | "above" | "over" | "under")

@@ -19,6 +19,16 @@ fn request(role: Role, prompt: String, properties: Value, fields: &[&str]) -> Ge
 /// with a predicate, location or further instruction attached.
 fn physical_claims(line: &str) -> &str {
     let Some((before, topic)) = line.rsplit_once(" about ") else { return line };
+    // A report about a subject can still be a claim. Only questions
+    // someone proposes asking and expressions of curiosity qualify.
+    let stem = before.to_lowercase();
+    let terms: Vec<_> = stem.split_whitespace().collect();
+    if !matches!(terms.last().copied(), Some("curiosity" | "curious"))
+        && !(terms.iter().any(|w| matches!(*w, "could" | "might" | "would" | "i'd" | "i’d"))
+            && terms.iter().rev().take(2).any(|w| matches!(*w, "ask" | "asking")))
+    {
+        return line;
+    }
     let mut words = topic.trim_end_matches(['.', '!']).split_whitespace();
     let mut next = words.next();
     while next == Some("the") {
@@ -1883,6 +1893,16 @@ pub(super) fn possible_gesture(
     let answer: Value = serde_json::from_str(&raw).ok()?;
     let line = answer["text"].as_str()?;
     Some(line.to_owned())
+}
+
+/// A single quotation can be the visitor's actual question, with no
+/// instruction to perform it. A separate physical clause stays intact.
+pub(super) fn quoted_conditional(draft: &str) -> bool {
+    let text = draft.trim();
+    let Some(question) = text.strip_prefix('“').and_then(|s| s.strip_suffix('”'))
+        .or_else(|| text.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+    else { return false };
+    !question.contains(['“', '”', '"']) && hypothetical_question(question)
 }
 
 /// An explicit hypothetical cannot supply a role, consent, or a performed clause.

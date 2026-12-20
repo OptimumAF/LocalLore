@@ -1548,6 +1548,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 {
                     return None;
                 }
+                if spoken_question::quoted_conditional(&draft) {
+                    return spoken_question::answer_hypothetical(&scene, &draft, |r| attempt.generate(r));
+                }
                 spoken_question::perspective(&scene, &draft, |r| attempt.generate(r))
             });
             if let Some((text,label)) = discussion {

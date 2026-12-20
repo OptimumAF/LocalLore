@@ -1973,7 +1973,8 @@ pub(super) fn recall_continuation(
 // The engine offers only a choice made in reply to this speaker's own
 // witnessed question. Their answer can still leave the job unaccepted.
 pub(super) fn answer_priority(
-    scene: &WayfindingScene, draft: &str,
+    scene: &WayfindingScene,
+    draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
     let (source, task, changed) = scene.priority_answer.as_ref()?;

@@ -147,7 +147,11 @@ pub struct SceneBeat {
 impl Responsibility {
     // A newly accepted first step never erases the speaker's original job.
     fn active_mut(&mut self) -> Option<&mut Self> {
-        if self.first_job.as_ref().is_some_and(|job| job.continued_at.is_none()) {
+        if self
+            .first_job
+            .as_ref()
+            .is_some_and(|job| job.continued_at.is_none())
+        {
             self.first_job.as_deref_mut()
         } else {
             Some(self)
@@ -155,7 +159,10 @@ impl Responsibility {
     }
 
     pub(crate) fn active(&self) -> &Self {
-        self.first_job.as_deref().filter(|job| job.continued_at.is_none()).unwrap_or(self)
+        self.first_job
+            .as_deref()
+            .filter(|job| job.continued_at.is_none())
+            .unwrap_or(self)
     }
 }
 
@@ -163,55 +170,127 @@ impl Engine {
     /// Resolve a short answer only against a real, just-heard choice
     /// between an existing responsibility and a new first step.
     pub fn job_priority_answer(
-        &self, speaker: &str, audience: &BTreeSet<String>, reply: &str,
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        reply: &str,
     ) -> Option<(u64, String, bool)> {
         let state = self.state().creator.as_ref()?;
         let job = state.responsibilities.get(speaker)?;
         let question = state.open_scenes.last()?;
-        if job.continued_at.is_some() || job.first_job.is_some() ||
-            !audience.is_subset(&job.audience) || !audience.contains(speaker) ||
-            question.speaker != speaker || question.act != Act::Respond ||
-            !question.line.ends_with('?') || !audience.is_subset(&question.audience) ||
-            self.state().actors.get(speaker)?.location != question.location ||
-            reply.contains(['?', '"', '“', '”', ';', '\n']) {
+        if job.continued_at.is_some()
+            || job.first_job.is_some()
+            || !audience.is_subset(&job.audience)
+            || !audience.contains(speaker)
+            || question.speaker != speaker
+            || question.act != Act::Respond
+            || !question.line.ends_with('?')
+            || !audience.is_subset(&question.audience)
+            || self.state().actors.get(speaker)?.location != question.location
+            || reply.contains(['?', '"', '“', '”', ';', '\n'])
+        {
             return None;
         }
         let mut receipts = self.receipts().iter().rev();
         let last = receipts.next()?;
-        if !last.events().iter().any(|e| e.sequence() == question.source && audience.is_subset(e.witnesses()))
-            || !receipts.next()?.events().iter().any(|e| e.sequence() == job.source && audience.is_subset(e.witnesses())) {
+        if !last
+            .events()
+            .iter()
+            .any(|e| e.sequence() == question.source && audience.is_subset(e.witnesses()))
+            || !receipts
+                .next()?
+                .events()
+                .iter()
+                .any(|e| e.sequence() == job.source && audience.is_subset(e.witnesses()))
+        {
             return None;
         }
         let prior = match &last.request().intent {
-            Intent::Dialogue {interpretation: Some(i), ..} | Intent::GroupDialogue {interpretation: Some(i), ..}
-                if i.label == "Discuss the change" => i.original.to_lowercase(),
+            Intent::Dialogue {
+                interpretation: Some(i),
+                ..
+            }
+            | Intent::GroupDialogue {
+                interpretation: Some(i),
+                ..
+            } if i.label == "Discuss the change" => i.original.to_lowercase(),
             _ => return None,
         };
         let (_, task) = prior.split_once(" while you ")?;
         let new = task.trim().trim_end_matches('.');
         let old = job.answer.trim().trim_end_matches('.');
-        let old = old.split_once("will ").or_else(|| old.split_once("’ll ")).or_else(|| old.split_once("'ll "))?.1;
+        let old = old
+            .strip_prefix("I will ")
+            .or_else(|| old.strip_prefix("I’ll "))
+            .or_else(|| old.strip_prefix("I'll "))?;
         let before: Vec<_> = words(old).collect();
         let after: Vec<_> = words(new).collect();
         let answer: Vec<_> = words(reply).collect();
-        if before.first()? != after.first()? || answer.is_empty() || answer.len() > 9 ||
-            reply.trim_end_matches(['.','!',' ']).contains(['.','!']) ||
-            answer.iter().any(|w| matches!(w.as_str(), "not"|"never"|"if"|"unless"|"maybe"|"but"|"or"|"don"|"won"|"t"|"and"|"neither"|"both")) {
+        if before.first()? != after.first()?
+            || answer.is_empty()
+            || answer.len() > 9
+            || reply.trim_end_matches(['.', '!', ' ']).contains(['.', '!'])
+            || answer.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "not"
+                        | "never"
+                        | "if"
+                        | "unless"
+                        | "maybe"
+                        | "but"
+                        | "or"
+                        | "don"
+                        | "won"
+                        | "t"
+                        | "and"
+                        | "neither"
+                        | "both"
+                )
+            })
+        {
             return None;
         }
-        let mentioned = |a: &[String], b: &[String]| a.iter().any(|w| {
-            w.len() > 3 && !b.contains(w) && answer.contains(w) && words(&question.line).any(|t| &t==w)
-        });
-        let changed = match (mentioned(&after,&before), mentioned(&before,&after)) {
-            (true,false) if answer[0] != "no" => true,
-            (false,true) => false,
-            (false,false) if answer.len() == 1 && words(&question.line).any(|w| w=="before")
-                && !words(&question.line).any(|w| w=="or") => match answer[0].as_str() {
-                    "yes" => true, "no" => false, _ => return None,
-                },
+        let mentioned = |a: &[String], b: &[String]| {
+            a.iter().any(|w| {
+                w.len() > 3
+                    && !b.contains(w)
+                    && answer.contains(w)
+                    && words(&question.line).any(|t| &t == w)
+            })
+        };
+        let changed = match (mentioned(&after, &before), mentioned(&before, &after)) {
+            // Naming someone in a new thought is not permission to
+            // change the order. Only attach a short selection here.
+            (true, false)
+                if answer[0] != "no"
+                    && answer.iter().all(|w| {
+                        after.contains(w)
+                            || matches!(w.as_str(), "first" | "yes" | "please" | "instead")
+                            || words(&question.line).any(|term| &term == w)
+                    }) =>
+            {
+                true
+            }
+            (false, true) => false,
+            (false, false)
+                if answer.len() == 1
+                    && words(&question.line).any(|w| w == "before")
+                    && !words(&question.line).any(|w| w == "or") =>
+            {
+                match answer[0].as_str() {
+                    "yes" => true,
+                    "no" => false,
+                    _ => return None,
+                }
+            }
             _ => return None,
         };
-        Some((question.source, (if changed {new} else {old}).to_owned(), changed))
+        Some((
+            question.source,
+            (if changed { new } else { old }).to_owned(),
+            changed,
+        ))
     }
 }
 

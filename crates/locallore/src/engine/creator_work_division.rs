@@ -97,6 +97,21 @@ pub(super) struct Reading {
 }
 
 impl Reading {
+    // A permission question can also be a paired proposal. Admit only
+    // the original two clauses, never speech on the recipient's behalf.
+    pub(super) fn paired_delegation(&self, original: &str) -> bool {
+        let (Some(helper), Some(player), Some(name)) = (
+            &self.helper_task, &self.player_task, &self.recipient,
+        ) else {
+            return false;
+        };
+        self.source.is_none()
+            && Engine::delegated_role(helper, name).is_some()
+            && Engine::simultaneous_work(original.trim_end_matches('?')).is_some_and(|(request, act)| {
+                request.ends_with(helper) && act == player
+            })
+    }
+
     pub(super) fn records_player_motion(&self) -> bool {
         self.paired_gesture || self.coordinated_cue
             || self.records_player_motion && self.observation.is_some()

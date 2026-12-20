@@ -1708,10 +1708,15 @@ pub(in crate::engine) fn accept(
     }
     if recipe.scoped_inquiries() {
         if let Some(inquiry) = engine.scoped_inquiry(speaker, audience, &p.original, recipe) {
-            if p.act != Act::Respond || !inquiry.lines.iter().any(|answer| answer == line) {
+            if inquiry.validated_title() == "Choice remains open"
+                && p.division.as_ref().is_some_and(|d| d.paired_delegation(&p.original))
+            {
+                // Continue to the ordinary proposal, audience and runner checks below.
+            } else if p.act != Act::Respond || !inquiry.lines.iter().any(|answer| answer == line) {
                 return Err(Error::Rule);
+            } else {
+                return Ok(inquiry.record(&p.original, line, source, recipe));
             }
-            return Ok(inquiry.record(&p.original, line, source, recipe));
         }
     }
     if let Some(account) = &p.practical_account {

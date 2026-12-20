@@ -4743,7 +4743,7 @@ fn interpret_plan(
             if l.starts_with(&format!("{first} ")) || l.starts_with("the ") && !l.contains(" i ") {
                 continue;
             }
-            if opening != "Would you like" && opening != "Would you" {
+            if !matches!(opening, "Would you like" | "Would you like to" | "Would you") {
                 let clarification = asks_preference && record?.answer.ends_with(" it?") && line.ends_with('?');
                 if let Some(object) = &clarified {
                     if line.contains(['?', '[', ']']) || !shares_subject(&line, object) {

@@ -1770,10 +1770,17 @@ pub(super) fn pending_answer(
     }
     if Engine::named_work_activity(role, draft) {
         let intent = ask_model(
-            format!("You agreed to {}. I say {}. What am I asking you to do with that agreement? Choose cancel only if I clearly want you to abandon your job completely. Otherwise choose keep, including if I praise the plan, postpone it, discuss it or mention what I did.", json!(task), json!(draft)),
-            "decision", &["keep", "cancel"], 16, &mut generate,
+            format!("Your friend tells you {}. After that, does your friend still want you to {}? Answer yes or no, or unclear for changing the timing or terms.", json!(draft), task),
+            "answer", &["no", "yes", "unclear"], 16, &mut generate,
         )?;
-        if intent != "cancel" {
+        if intent == "yes" {
+            let context = format!("Your friend still likes your agreement to {task}, but no one has acted. They said {}", json!(draft));
+            let line = free_voice::follow(&scene.speaker, &scene.disposition, &context,
+                "Ask your friend when to start your part. Use the verb of your part.", &mut generate)
+                .filter(|line| !scene.assigns_self_as_other(line))?;
+            return agreement_reply(draft, profile, &line, preview);
+        }
+        if intent != "no" {
             return None;
         }
         for instruction in [
@@ -1781,7 +1788,7 @@ pub(super) fn pending_answer(
             "Cancel just your job. Start with I won't and end with your exact action. Nothing else.",
         ] {
             let prompt = format!("You are {}. {} Your part is to {}. I say {}. {instruction}", scene.speaker, scene.disposition, json!(task), json!(draft));
-            let Some(line) = utter(prompt, &mut generate)
+            let Some(line) = utter_with_minimum(prompt, 3, &mut generate)
                 .filter(|line| Engine::stands_down_from_activity(role, draft, line)) else { continue };
             let label = "Call off the agreed task";
             let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line,"basis":draft,

@@ -702,9 +702,12 @@ impl Engine {
             return false;
         }
         let line = normalized(line);
-        let Some((_, task)) = line.split_once("i won't ").or_else(|| line.split_once("i will not ")) else {
+        let Some((lead, task)) = line.split_once("i won't ").or_else(|| line.split_once("i will not ")) else {
             return false;
         };
+        if lead.split_whitespace().count() > 2 || lead.contains(['?', ';', ':']) {
+            return false;
+        }
         let task = task.trim_end_matches(['.', '!']);
         let agreed = normalized(&Self::job_in_own_words(role));
         task == agreed || (Self::short_adverbial_task(&agreed)

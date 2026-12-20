@@ -1973,6 +1973,69 @@ pub(super) fn pending_answer(
     agreement_reply(draft, profile, line, preview)
 }
 
+/// Let a helper talk about themself without replacing, performing or
+/// repeating their open job. Leave questions about the actual work,
+/// evidence, or another participant to the source-aware paths below.
+pub(super) fn personal_interruption(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    if role.step != "accept" || role.helper != scene.speaker || role.recipient.is_some()
+        || role.condition.is_some() || role.shift.is_some() || role.cover_line.is_some()
+        || role.relay.is_some() || scene.reported_action.is_some() || scene.recalls_player_action
+        || scene.handoff_question.is_some() || scene.position_question.is_some()
+        || scene.active_observation_prompt.is_some() || scene.active_helper_observation.is_some()
+    {
+        return None;
+    }
+    let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let words = named_parties::tokens(&question);
+    if words.len() < 5 || !matches!(words.first()?.as_str(), "who" | "why" | "how" | "what" | "which" | "where")
+        || !words.iter().any(|s| matches!(s.as_str(), "you" | "your"))
+        || words.iter().any(|s| matches!(s.as_str(), "we" | "us" | "me" | "i" | "our" | "that" | "this"
+            | "agree" | "agreed" | "promise" | "promised" | "see" | "hear" | "tell" | "say"))
+        || shares_subject(&question, &role.helper_task) || shares_subject(&question, &role.player_task)
+    {
+        return None;
+    }
+    let prompt = format!("Classify a question to someone who has volunteered to {}. Is it about personal life, interests, background or a personal hypothetical (personal), or does it ask about a job, other people, a fact in the scene or a previous exchange (scene)? The question is {}", json!(role.helper_task), json!(draft));
+    if ask_model(prompt, "topic", &["personal", "scene"], 14, &mut generate)? != "personal" {
+        return None;
+    }
+    let subject = match words.first()?.as_str() {
+        "who" => "Answer who, as a person recalling a small detail from your own life. Use a relationship rather than a proper name. If it was you, say you did it yourself.",
+        _ if words.iter().any(|w| w == "would") =>
+            "Imagine the situation in the question. What specific thing would you personally enjoy doing in that situation? It's a hypothetical, not a commitment.",
+        _ => "Give a specific personal reason or detail that answers the question. Use your own words rather than repeating your job description.",
+    };
+    // A new question about your life need not refer back to the current
+    // job. Keep unrelated dialogue out of both its record and its prompt.
+    for background in [scene.own_persona.as_str(), ""] {
+        let prompt = if words.first()?.as_str() == "who" && background.is_empty() {
+            format!("Two friends are talking about their past. One asks {} Write the other person's answer in one short sentence. Start with My. No names.", json!(draft))
+        } else {
+            format!("You are {}. {background} {subject} One short conversational sentence. No stage directions or promises. Your friend asks: {}", scene.speaker, json!(draft))
+        };
+        let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else { continue };
+        let tokens = named_parties::tokens(&line);
+        if scene.assigns_self_as_other(&line) || spoken_question::echoes_player(draft, &line)
+            || tokens.windows(3).any(|w| w[0] == "i" && w[2] == "me")
+            || words.first()?.as_str() == "who" && line.contains(['—', ';'])
+            || scene.own_persona.to_lowercase().contains(&line.to_lowercase())
+        {
+            continue;
+        }
+        if let Some(answer) = agreement_reply(draft, profile, &line, &preview) {
+            return Some(answer);
+        }
+    }
+    None
+}
+
 fn agreement_reply(
     draft: &str,
     profile: &str,
@@ -2006,8 +2069,14 @@ fn shares_subject(line: &str, topic: &str) -> bool {
         .map(str::to_lowercase)
         .filter(|w| w.len() >= 4 && !stop.contains(&w.as_str()))
         .collect();
-    anchors.is_empty()
-        || anchors.iter().any(|w| {
+    // The existence of a promise is not evidence that an unrelated
+    // question asks for it. An empty anchor set (often a short verb)
+    // cannot establish a subject match.
+    if anchors.is_empty() {
+        let words = named_parties::tokens(line);
+        return named_parties::tokens(topic).iter().any(|w| w.len() >= 2 && words.contains(w));
+    }
+    anchors.iter().any(|w| {
             line.to_lowercase()
                 .contains(&w[..w.char_indices().nth(5).map(|(i, _)| i).unwrap_or(w.len())])
         })

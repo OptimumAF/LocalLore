@@ -2006,11 +2006,29 @@ pub(super) fn personal_interruption(
     if ask_model(prompt, "topic", &["personal", "scene"], 14, &mut generate)? != "personal" {
         return None;
     }
-    let prompt = format!("You are {}. {} Answer this visitor in the first person, in a single conversational sentence. You may add a small detail about your own life. Do not speak for others, invent named people, change the plan or promise anything. Their question: {}", scene.speaker, scene.own_persona, json!(draft));
-    let line = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
-        .filter(|line| !scene.assigns_self_as_other(line)
-            && !spoken_question::echoes_player(draft, line))?;
-    agreement_reply(draft, profile, &line, preview)
+    let subject = match words.first()?.as_str() {
+        "who" => "Answer who, as a person recalling a small detail from your own life. Use a relationship rather than a proper name. If it was you, say you did it yourself.",
+        _ if words.iter().any(|w| w == "would") =>
+            "Imagine the situation in the question. What specific thing would you personally enjoy doing in that situation? It's a hypothetical, not a commitment.",
+        _ => "Give a specific personal reason or detail that answers the question. Use your own words rather than repeating your job description.",
+    };
+    // A new question about your life need not refer back to the current
+    // job. Keep unrelated dialogue out of both its record and its prompt.
+    for background in [scene.own_persona.as_str(), ""] {
+        let prompt = format!("You are {}. {background} {subject} One short conversational sentence. No stage directions or promises. Your friend asks: {}", scene.speaker, json!(draft));
+        let Some(line) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else { continue };
+        let tokens = named_parties::tokens(&line);
+        if scene.assigns_self_as_other(&line) || spoken_question::echoes_player(draft, &line)
+            || tokens.windows(3).any(|w| w[0] == "i" && w[2] == "me")
+            || scene.own_persona.to_lowercase().contains(&line.to_lowercase())
+        {
+            continue;
+        }
+        if let Some(answer) = agreement_reply(draft, profile, &line, &preview) {
+            return Some(answer);
+        }
+    }
+    None
 }
 
 fn agreement_reply(
@@ -2049,12 +2067,10 @@ fn shares_subject(line: &str, topic: &str) -> bool {
     // The existence of a promise is not evidence that an unrelated
     // question asks for it. An empty anchor set (often a short verb)
     // cannot establish a subject match.
-    let anchors = if anchors.is_empty() {
-        topic.split_whitespace().filter(|w| w.len() >= 2)
-            .map(str::to_lowercase).collect::<Vec<_>>()
-    } else {
-        anchors
-    };
+    if anchors.is_empty() {
+        let words = named_parties::tokens(line);
+        return named_parties::tokens(topic).iter().any(|w| w.len() >= 2 && words.contains(w));
+    }
     anchors.iter().any(|w| {
             line.to_lowercase()
                 .contains(&w[..w.char_indices().nth(5).map(|(i, _)| i).unwrap_or(w.len())])

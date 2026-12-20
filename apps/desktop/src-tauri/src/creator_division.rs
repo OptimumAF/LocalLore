@@ -1854,6 +1854,66 @@ pub(super) fn answer_record(
     Some((format!("Open scene: {wire}"), role.source))
 }
 
+pub(super) fn private_choice_account(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    mut preview: impl FnMut(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let role = scene.division.as_ref()?;
+    let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let terms = named_parties::tokens(&q);
+    if terms.len() > 12 || !terms.iter().any(|term| matches!(
+        term.as_str(), "did" | "told" | "said" | "was" | "answered"
+    )) {
+        return None;
+    }
+    let named = scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+        .any(|name| name.split_whitespace().next().is_some_and(|first|
+            terms.iter().any(|t| t.eq_ignore_ascii_case(first))));
+    let request = ask_model(format!(
+        "After a private answer the visitor asks {}. What do they want? repeat = recall what you just said to this visitor. audience = what another person heard. other = change of subject, a new request or a question about other events.",
+        json!(q)), "intent", &["repeat", "audience", "other"], 16, &mut generate)?;
+    if !named && request == "repeat" {
+        // Use the original words and source, through the same receipt
+        // validation as a longer question about the agreement.
+        return interpret(scene, draft, profile, None, generate, preview);
+    }
+    if !named || request == "other" || !work_question(draft) {
+        return None;
+    }
+    let name = role.helper.split_whitespace().next()?;
+    if !terms.windows(2).any(|pair| pair[1].eq_ignore_ascii_case(name)
+        && matches!(pair[0].as_str(), "to" | "tell" | "told")) {
+        return None;
+    }
+    let label = "Recall the private audience";
+    // A different addressee is not permission to forward the answer.
+    // Give the voice only the audience fact, never the private quotation.
+    for prompt in [
+        format!("You are {}. Someone assumes a third party heard your reply. Correct that impression. Tell the visitor that you spoke only to them, in a short sentence with I and you. No names or other details.", scene.speaker),
+        "Describe a private conversation in first person. Who heard you? Only the person you are addressing. Write one short line with I, only and you.".to_owned(),
+    ] {
+        let Some(line) = utter(prompt, &mut generate) else { continue };
+        let words = named_parties::tokens(&line);
+        if !words.iter().any(|s| s == "you") || !words.iter().any(|s| s == "i")
+            || !words.iter().any(|s| matches!(s.as_str(), "privately" | "alone" | "only"))
+            || words.iter().any(|s| s.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        let text = format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft}));
+        if matches!(preview(&text, label).as_deref(), Some("Scene conversation" | "In their own words")) {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            });
+        }
+    }
+    Some(CreatorInterpretation::Clarification { candidates: vec![], model_profile: Some(profile.into()) })
+}
+
 pub(super) fn work_question(draft: &str) -> bool {
     let l = draft.to_lowercase();
     let evidence = [

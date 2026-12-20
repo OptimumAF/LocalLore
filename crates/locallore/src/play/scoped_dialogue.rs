@@ -1,6 +1,7 @@
 //! A private question can keep its validated Say command and still receive
 //! a reply. The local model selects among speaker-scoped authored lines.
 use super::*;
+pub(crate) mod lead;
 
 pub(crate) const PROMPT_VERSION: &str = "locallore-scoped-dialogue-v2";
 pub(crate) const LEGACY_PROMPT_VERSION: &str = "locallore-scoped-dialogue-v1";
@@ -273,9 +274,9 @@ fn reported_account<'a>(
         .receipts()
         .iter()
         .rev()
-        .flat_map(|turn| turn.events().iter().rev())
-        .filter(|event| event.witnesses().contains(speaker))
-        .find_map(|event| {
+        .flat_map(|turn| turn.events().iter().rev().map(move |event| (turn, event)))
+        .filter(|(_,event)| event.witnesses().contains(speaker))
+        .find_map(|(turn,event)| {
             let Effect::Said(claim) = event.outcome() else {
                 return None;
             };
@@ -287,7 +288,7 @@ fn reported_account<'a>(
                 .trim();
             let statement = quote.strip_suffix('.').unwrap_or(quote);
             if quote.len() > 200
-                || statement.contains('.')
+                || (statement.contains('.') && !turn.play().is_some_and(|p| p.prompt_version == lead::VERSION))
                 || quote.contains(['?', '!', ';', '\n', '"', '“', '”'])
             {
                 return None;
@@ -539,9 +540,12 @@ fn reply_events(
     approved: &Receipt,
     question: &Question<'_>,
 ) -> Result<Vec<u64>, Error> {
+    private_say(engine, approved, question.speaker, question.kind)
+}
+
+fn private_say(engine: &Engine, approved: &Receipt, speaker: &str, kind: ReplyKind) -> Result<Vec<u64>, Error> {
     let player = &engine.seed().player;
-    let speaker = question.speaker;
-    let event = match (question.kind, approved.events()) {
+    let event = match (kind, approved.events()) {
         (ReplyKind::Dialogue | ReplyKind::ReportedAccount, [say]) => say,
         (ReplyKind::PotionGift, [gift, say]) => {
             let Effect::Given {
@@ -600,6 +604,7 @@ pub(crate) fn validate(
     approved: &Receipt,
     record: &PlayRecord,
 ) -> Result<(), Error> {
+    if record.prompt_version == lead::VERSION { return lead::validate(engine, approved, record); }
     let wording = match record.prompt_version.as_str() {
         PROMPT_VERSION => QuestionWording::AddressedFollowup,
         LEGACY_PROMPT_VERSION => QuestionWording::WholeTurn,

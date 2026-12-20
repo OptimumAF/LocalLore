@@ -493,6 +493,8 @@ function playerLines(receipt: Receipt, observer: string): PlayerLine[] {
 }
 
 function source(receipt: Receipt): string | undefined {
+    if (receipt.play?.policy === "returning-lead-question-v1")
+        return "Local model dialogue · Earlier exchange";
     if (scopedReplyKind(receipt))
         return receipt.play?.fallback
             ? "Engine fallback · Authored reply"
@@ -584,7 +586,11 @@ export function ReaderTranscript({
                 );
                 const recoveredScene = authored[0];
                 let scenes = authored;
-                if (latest && currentScene && (!scopedSpeaker || replyAfterAction)) {
+                if (
+                    latest &&
+                    currentScene &&
+                    (!scopedSpeaker || replyAfterAction)
+                ) {
                     if (
                         recoveredScene?.speaker &&
                         currentScene.startsWith(recoveredScene.text)
@@ -636,7 +642,9 @@ export function ReaderTranscript({
                 const hasReply =
                     speech.length > 0 || (latest && privateReply !== null);
                 const primaryNarration =
-                    scopedSpeaker || duplicate || (!isLiveNarration && authored.length > 0)
+                    scopedSpeaker ||
+                    duplicate ||
+                    (!isLiveNarration && authored.length > 0)
                         ? ""
                         : hasReply && savedNarration.startsWith(heardWords)
                           ? savedNarration.slice(heardWords.length).trimStart()
@@ -647,7 +655,8 @@ export function ReaderTranscript({
                         ? {
                               text:
                                   savedNarration !== primaryNarration &&
-                                  !duplicate && !scopedSpeaker
+                                  !duplicate &&
+                                  !scopedSpeaker
                                       ? savedNarration
                                       : undefined,
                               source: provenance,

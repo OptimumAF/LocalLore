@@ -937,6 +937,43 @@ fn uses_instrument(name: &str, line: &str) -> bool {
     })
 }
 
+/// The next sentence can describe a feature of the very thing we
+/// are discussing. Keep it attached rather than inviting the model to
+/// arrange the object and that feature side by side.
+fn visible_feature(
+    context: &str,
+    name: &str,
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let mut sentences = context.split_inclusive(['.', '!', '?']);
+    sentences.find(|s| uses_instrument(name, s))?;
+    let detail = sentences.next()?.trim();
+    let words = named_parties::tokens(detail);
+    let [relation, det, ..] = words.as_slice() else { return None; };
+    if !matches!(relation.as_str(), "on" | "under" | "inside" | "along" | "across")
+        || !matches!(det.as_str(), "its" | "the")
+        || detail.contains(['?', '"', '“', '”']) || words.len() < 6
+    {
+        return None;
+    }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt: format!("We have a {name}. {detail} What should we point to on the {name}? Suggest it in 12 words."),
+        max_tokens: 105,
+        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
+            "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,124}[.]$"}
+        },"required":["text"]})),
+    }).ok()?;
+    let line = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    let reply = named_parties::tokens(&line);
+    let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
+    (anchors.take(2).count() == 2
+        && spoken_question::displayable_speech(&line, &scene.own_persona))
+        .then_some(line)
+}
+
 /// A suggestion about evidence needs the clue as well as the object's
 /// name. Keep a shared adjacent observation, not later
 /// instructions or unshared facts. Ask for a check, never a result.
@@ -1422,7 +1459,9 @@ pub(super) fn answer(
         // what to do with it. A generic request to question a witness can
         // answer an entirely different problem in the same opening.
         let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
-        let suggestion = if grounded && advice && alternatives.is_none()
+        let suggestion = if let (Some(name), Some(setting)) = (instrument, shared_setting.as_deref()) {
+            visible_feature(setting, name, scene, draft, &mut generate)
+        } else if grounded && advice && alternatives.is_none()
             && instrument.is_none() && applied && (has("choose") || has("decide"))
         {
             witness_suggestion(scene, draft, &mut generate)

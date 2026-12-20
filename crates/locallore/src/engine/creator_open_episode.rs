@@ -1321,11 +1321,11 @@ pub(in crate::engine) fn accept(
             || tokens.windows(2).any(|p| p[0] == "i" && p[1].starts_with(verb))
             || tokens.windows(2).any(|p| p[0] == "your" && p[1] == body)
             || tokens.iter().any(|w| w.chars().any(|c| c.is_numeric()))
+            || !tokens.iter().any(|w| w.starts_with(verb))
             || !tokens.iter().any(|w| count_pair.contains(&w.as_str()))
             || tokens.iter().any(|w| !count_pair.contains(&w.as_str()) && matches!(w.as_str(), "one" | "once" | "two" | "twice"))
             || tokens.iter().any(|w| matches!(w.as_str(), "three" | "thrice" | "agreed" | "promised"))
-            || (mine && (!tokens.contains(&"my".to_owned())
-                || !tokens.iter().any(|w| w == "felt" || w.starts_with(verb))))
+            || (mine && !tokens.iter().any(|w| w == "my"))
             || (!mine && (!tokens.contains(&first) || tokens.iter().any(|w| matches!(w.as_str(), "my" | "felt" | "feel"))))
         {
             return Err(Error::Rule);

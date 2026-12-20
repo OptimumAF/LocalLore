@@ -1952,11 +1952,17 @@ pub(super) fn assess_attempt(
     });
     if !tentative {
         if let Some((action, body, count)) = locallore::engine::Engine::direct_touch(lead) {
+            let past = match action.as_str() {
+                "tap" => "tapped",
+                "pat" => "patted",
+                "touch" => "touched",
+                _ => "squeezed",
+            };
             let prompt = format!(
-                "Your friend just made contact with your {body}: {action} {count}. They ask you {}? How would you interpret it? Answer as yourself in one short sentence. You are {}. {}",
-                question.trim(), scene.speaker, scene.own_persona,
+                "You felt a cue. You {past} my {body} {count}. {}? What would you take it to mean? Give a short personal interpretation in first person, one sentence.",
+                question.trim(),
             );
-            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
+            if let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate)
                 .filter(|line| {
                     let words = named_parties::tokens(line);
                     words.iter().any(|w| w == "i" || w == "my")
@@ -1964,6 +1970,8 @@ pub(super) fn assess_attempt(
                             || p[0] == "i" && p[1].starts_with(&action))
                         && !scene.assigns_self_as_other(line)
                         && !super::spoken_question::echoes_player(draft, line)
+                        && super::spoken_question::displayable_speech(line, &scene.own_persona)
+                        && !line.ends_with([',', ';', ':'])
                 })
             {
                 let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});

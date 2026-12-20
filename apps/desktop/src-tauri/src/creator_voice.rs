@@ -1446,6 +1446,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // the whole turn before a speech-only interpretation consumes it.
             let literal_motion = locallore::engine::Engine::visible_player_action(&draft);
             let proposed_motion = locallore::engine::Engine::proposed_player_pose(&draft);
+            let recruit = wayfinding::invites_companion(&scene, &draft);
             let speech_only = literal_motion.is_none() && proposed_motion.is_none();
             let conversational = original.as_ref().is_some_and(|preview|
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
@@ -1836,7 +1837,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && speech_only;
             // An explicit request to accompany the player belongs to the
             // companion decision even if someone has just offered a part.
-            let recruit = wayfinding::invites_companion(&scene, &draft);
             if safe_to_direct && !recruit && !scene.shared_improv.is_empty() {
                 if let Some(text) = open_scene::improv::change_part(&scene, &draft, |r| attempt.generate(r)) {
                     let label = "Improvise together";

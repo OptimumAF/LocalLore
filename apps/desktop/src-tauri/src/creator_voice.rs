@@ -2228,6 +2228,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         return if current() { answer } else { fallback(Fallback::Stale) };
                     }
                 }
+                // The same advice can be requested on a fresh opening or
+                // on retry after the exchange was already committed.
+                if revision == 0 && inspection.is_none() && listeners.is_empty()
+                    && original.as_ref().is_none_or(|p| p.last_effect.is_none()
+                        && !p.earns_ending && !p.practical && !p.runs_trial && !p.witnessed_reply)
+                {
+                    if let Some(answer) = scene.opening_evidence.as_deref()
+                        .and_then(|opening| choice_question::opening_advice(
+                            opening, &scene.speaker, &scene.own_persona, &draft,
+                            |request| attempt.generate(request)))
+                        .filter(|line| scene.unsupported_object(&draft, line).is_none())
+                        .and_then(|line| preference(line, None))
+                    {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                }
                 if let Some(answer) = scoped_question::decision_answer(
                     &scene, &draft, inspection, &profile, |request| attempt.generate(request), checked,
                 ) {

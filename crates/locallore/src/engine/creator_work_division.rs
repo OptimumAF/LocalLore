@@ -3189,9 +3189,48 @@ impl Engine {
         (on_topic && !changed_pose && !changed_fixture).then_some((role.source, motion))
     }
 
+    /// The pair agreed on simultaneous timing. Only an immediate performance
+    /// of the very action in that agreement can supply its own start signal.
+    /// A pause, revision, separate job or intervening instruction still needs
+    /// a fresh cue. Never infer this from the helper's words alone.
+    pub(crate) fn simultaneous_start(
+        &self,
+        role: &WorkDivisionView,
+        draft: &str,
+        audience: &BTreeSet<String>,
+    ) -> Option<String> {
+        if !Self::simple_pair(role, draft) || draft.trim().trim_end_matches(['.', '!']).contains(['.', '!']) {
+            return None;
+        }
+        let receipt = self.receipts().last()?;
+        if !receipt.events().iter().any(|e| e.sequence() == role.source && audience.is_subset(e.witnesses())) {
+            return None;
+        }
+        let line = receipt.events().iter().find_map(|event| match event.outcome() {
+            Effect::Said(s) if s.speaker == self.seed.player && audience.is_subset(event.witnesses()) => Some(&s.text),
+            _ => None,
+        })?;
+        let line = Self::work_request(line, &role.helper);
+        let qualified = Self::qualified_short_work(line);
+        let (request, share) = match &qualified {
+            Some((helper, player)) => (helper.as_str(), *player),
+            None => Self::short_work_roles(line).or_else(|| Self::simultaneous_work(line))?,
+        };
+        if work_terms(share) != work_terms(&role.player_task)
+            || !work_terms(request).ends_with(&work_terms(&role.helper_task))
+        {
+            return None;
+        }
+        Self::paired_motion(role, draft, true)
+    }
+
     /// A performed share followed by a cue addressed to the other
     /// participant. Doing one's own job alone never supplies that cue.
     pub fn joint_work_motion(role: &WorkDivisionView, draft: &str) -> Option<String> {
+        Self::paired_motion(role, draft, false)
+    }
+
+    fn paired_motion(role: &WorkDivisionView, draft: &str, simultaneous: bool) -> Option<String> {
         if !Self::simple_pair(role, draft) {
             return None;
         }
@@ -3208,6 +3247,10 @@ impl Engine {
                 | "hand" | "sell" | "buy" | "trade" | "unlock" | "transfer"))
         {
             return None;
+        }
+        if simultaneous {
+            return (rest == task).then(|| format!("You {}.", Self::reciprocal_task(&role.player_task)
+                .unwrap_or_else(|| role.player_task.clone())));
         }
         let mut cue = &rest[task.len()..];
         while cue.first().is_some_and(|w| matches!(w.as_str(), "and" | "then" | "i")) {
@@ -7202,7 +7245,9 @@ pub(super) fn accept(
         None
     };
     let paired_motion = if r.coordinated_cue {
-        Some(Engine::joint_work_motion(&rec, original).ok_or(Error::Rule)?)
+        Some(Engine::joint_work_motion(&rec, original)
+            .or_else(|| engine.simultaneous_start(&rec, original, audience))
+            .ok_or(Error::Rule)?)
     } else {
         None
     };

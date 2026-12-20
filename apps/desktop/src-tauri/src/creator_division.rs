@@ -68,6 +68,27 @@ fn utter_with_minimum(
     )
 }
 
+fn repair_modifier(
+    task: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (verb, adverb) = task.split_once(char::is_whitespace)?;
+    if !adverb.chars().all(|c| c.is_ascii_alphabetic()) { return None; }
+    // The small model sometimes describes the speaker instead of
+    // the act. Preserve the modifier and let it inflect the verb.
+    // Constrain only the start of the word on the last repair.
+    let stem = verb.chars().take(2).filter(char::is_ascii_alphabetic)
+        .collect::<String>().to_ascii_lowercase();
+    let pattern = format!("^I {stem}[a-z]{{1,24}} {adverb}[.!]$");
+    let schema = json!({"type":"object","additionalProperties":false,
+        "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+    let raw = generate(Generation {
+        role: Role::Narrator, schema: Some(schema), max_tokens: 36,
+        prompt: format!("Yesterday, I had to {task}. I finished. Put '{task}' in the past tense after I."),
+    }).ok()?;
+    spoken_with_minimum(&raw, 3)
+}
+
 fn own_offer(task: &str, speaker: &str) -> [String; 2] {
     let task = if Engine::signal_choice(task) {
         task.trim_end_matches(" for yourself")
@@ -945,7 +966,8 @@ pub(super) fn follow_through(
             return None;
         }
     }
-    let coordinated = role.helper == scene.speaker && Engine::joint_work_motion(role, draft).is_some();
+    let coordinated = role.helper == scene.speaker
+        && (scene.joint_start || Engine::joint_work_motion(role, draft).is_some());
     if role.helper == scene.speaker && Engine::directed_work_gesture(role, draft).is_some() {
         // A look can invite the agreed action or mean something else.
         // Preserve an interruption or revision as the player's next move.
@@ -1008,8 +1030,16 @@ pub(super) fn follow_through(
         ])
     };
     let mut alternative = None;
-    for prompt in prompts {
-        let Some(line) = utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate) else {
+    // Reuse the same voice repair as an explicit cue only when both
+    // unrestricted replies lost an agreed modifier or failed validation.
+    let repair = coordinated && step == "perform" && Engine::short_adverbial_task(&role.helper_task);
+    for prompt in prompts.into_iter().map(Some).chain(repair.then_some(None)) {
+        let candidate = match prompt {
+            Some(prompt) => utter_with_minimum(prompt, if step == "perform" { 2 } else { 4 }, &mut generate),
+            None => repair_modifier(&role.helper_task, &mut generate)
+                .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
+        };
+        let Some(line) = candidate else {
             continue;
         };
         if line.eq_ignore_ascii_case(&role.answer) || line.eq_ignore_ascii_case(draft) {
@@ -4230,23 +4260,11 @@ fn interpret_plan(
             }
         } else if next == "perform" && Engine::short_adverbial_task(own_task?) {
             let task = own_task?;
-            let (verb, adverb) = task.split_once(char::is_whitespace)?;
+            let (_, adverb) = task.split_once(char::is_whitespace)?;
             let answer = if retry < 2 || !adverb.chars().all(|c| c.is_ascii_alphabetic()) {
                 utter_with_minimum(prompt, 3, &mut generate)
             } else {
-                // The small model sometimes describes the speaker instead of
-                // the act. Preserve the modifier and let it inflect the verb.
-                // Constrain only the start of the word on the last repair.
-                let stem = verb.chars().take(2).filter(char::is_ascii_alphabetic)
-                    .collect::<String>().to_ascii_lowercase();
-                let pattern = format!("^I {stem}[a-z]{{1,24}} {adverb}[.!]$");
-                let schema = json!({"type":"object","additionalProperties":false,
-                    "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
-                let raw = generate(Generation {
-                    role: Role::Narrator, schema: Some(schema), max_tokens: 36,
-                    prompt: format!("Yesterday, I had to {task}. I finished. Put '{task}' in the past tense after I."),
-                }).ok()?;
-                spoken_with_minimum(&raw, 3)
+                repair_modifier(task, &mut generate)
             };
             answer.filter(|line| Engine::complete_short_report(task, line))
         } else if next == "perform" && own_task?.split_whitespace().count() == 1 {

@@ -885,7 +885,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
-            if scene.private_choice_reply && original.as_ref().is_none_or(|p|
+            if scene.private_work_reply && original.as_ref().is_none_or(|p|
                 !p.earns_ending && !p.runs_trial && !p.practical)
             {
                 let check = |text: &str, label: &str| host.creator_checked_dialogue_effect(
@@ -894,7 +894,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     }),
                 );
-                if let Some(answer) = division::private_choice_account(
+                if let Some(answer) = division::private_work_account(
                     &scene, &draft, &profile, |r| attempt.generate(r), check,
                 ) {
                     return if current() { answer } else { fallback(Fallback::Stale) };

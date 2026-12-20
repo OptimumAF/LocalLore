@@ -53,15 +53,20 @@ fn conversational_listener(engine: &Engine, text: &str) -> Option<String> {
     let words = words_in(question);
     let index = words.iter().position(|word| word == "you")?;
     if !(1..=3).contains(&index)
-        || words.iter().any(|word| matches!(word.as_str(), "both" | "everyone" | "all" | "anyone"))
+        || words
+            .iter()
+            .any(|word| matches!(word.as_str(), "both" | "everyone" | "all" | "anyone"))
     {
         return None;
     }
     let speaker = engine.continuing_listener()?;
     // A reference to another named actor may be a new addressee.
     if engine.state().actors.iter().any(|(id, actor)| {
-        id != speaker && id != &engine.seed().player
-            && words_in(&actor.name).iter().any(|part| words.contains(part))
+        id != speaker
+            && id != &engine.seed().player
+            && words_in(&actor.name)
+                .iter()
+                .any(|part| words.contains(part))
     }) {
         return None;
     }

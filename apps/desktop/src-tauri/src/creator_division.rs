@@ -2065,10 +2065,11 @@ fn shared_reminder(
         && clause.iter().any(|w| matches!(*w, "why" | "purpose" | "for" | "came" | "come"))
         && clause.iter().any(|w| matches!(*w, "here" | "come" | "came" | "visit"))
         && !clause.iter().any(|w| matches!(*w, "can" | "see" | "hear" | "leave"));
-    if clause.len() > 16 || !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
+    let mine = role_subject(clause) && clause.iter().any(|w| matches!(*w, "my" | "mine" | "i"));
+    if clause.len() > 16 || !mine && !clause.iter().any(|w| matches!(*w, "we" | "our" | "us"))
         || !visit && !matches!(clause.first(), Some(&"what" | &"how" | &"which" | &"remind"))
         || clause.iter().any(|w| matches!(*w, "if" | "would" | "could" | "should" | "yet"))
-        || !visit && !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
+        || !visit && !mine && !clause.iter().any(|w| w.starts_with("agree") || w.starts_with("divid")
             || matches!(*w, "split" | "roles" | "parts" | "jobs" | "plan"))
     {
         return None;
@@ -2112,13 +2113,22 @@ fn shared_reminder(
     })
 }
 
+// Keep personal questions about the helper or a new subject out of
+// the job reminder. A possessive by itself is not a work reference.
+fn role_subject(clause: &[&str]) -> bool {
+    clause.iter().any(|w| {
+        matches!(*w, "part" | "job" | "role" | "task" | "assignment") || w.starts_with("agree")
+            || w.starts_with("promis") || w.starts_with("commit")
+    }) && !clause.iter().any(|w| matches!(*w, "if" | "or" | "and" | "instead"))
+}
+
 fn asks_for_role(
     clause: &[&str],
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> bool {
     if clause.len() > 14
-        || !clause.iter().any(|w| matches!(*w, "you" | "your"))
+        || !clause.iter().any(|w| matches!(*w, "you" | "your" | "yours"))
         || !matches!(clause.first(), Some(&"what" | &"which" | &"and" | &"your" | &"remind"))
         || clause.contains(&"if")
     {
@@ -2189,8 +2199,6 @@ fn blocked_terms(
     agreement_reply(draft, profile, &line, preview)
 }
 
-/// A question about an act isn't evidence that it happened. In particular
-/// an old suggestion involving the same prop is not a performance receipt.
 /// Resolve a request for the helper's pending role against the shared
 /// agreement itself. Asking who is doing what neither cues the work nor
 /// changes the terms. A new proposal still belongs to the director.
@@ -2209,22 +2217,17 @@ pub(super) fn agreed_part(
     }
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
     let words = named_parties::tokens(question);
-    if !matches!(words.first()?.as_str(), "which" | "what")
-        || !words.iter().any(|w| matches!(w.as_str(), "your" | "yours" | "you"))
-        || words.iter().any(|w| matches!(w.as_str(), "if" | "and" | "or" | "instead" | "mine" | "my"))
-    {
+    let clause = words.iter().map(String::as_str).collect::<Vec<_>>();
+    if !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
         return None;
     }
-    let intent = ask_model(format!(
-        "Two people divided up work. The helper said {}. Now the visitor asks {}. Classify this question. role = asks which task the helper agreed to take. result = asks if the work happened or what was observed. other = any new request, opinion, other person or topic.",
-        json!(role.answer), json!(question)
-    ), "intent", &["role", "result", "other"], 16, generate)?;
-    if intent != "role" { return None; }
     let wire = json!({"act":"respond", "original":draft, "line":role.answer, "basis":draft,
         "division":{"step":"recall","source":role.source}});
     Some((format!("Open scene: {wire}"), role.source))
 }
 
+/// A question about an act isn't evidence that it happened. In particular
+/// an old suggestion involving the same prop is not a performance receipt.
 pub(super) fn job_status(
     scene: &WayfindingScene,
     draft: &str,

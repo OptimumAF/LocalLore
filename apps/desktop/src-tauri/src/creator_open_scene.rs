@@ -1989,16 +1989,19 @@ pub(super) fn take_up_job(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
+) -> Option<(String, &'static str)> {
     let accepted = scene.open_responsibility.as_deref()?;
     let draft_words = draft.to_lowercase().replace('’', "'");
     if draft.contains(['?', '"', '“', '”']) || !commitment(accepted, "accept") {return None;}
     let (wait, task) = draft_words.split_once(" while you ")?;
+    let task = task.trim().trim_end_matches('.');
     if wait.contains(['.',';','!',',','\n']) || (!chooses_time_passage(wait) && !ends_with_elapsed_interval(wait)) {return None;}
     let job = named_parties::tokens(accepted);
     let requested = named_parties::tokens(task);
     if job.get(2) != requested.first() || job.len() < 4 || !matches!(job[1].as_str(), "will" | "ll")
-        || requested.iter().enumerate().any(|(i, w)| {
+        || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
+    {return None;}
+    if requested.iter().enumerate().any(|(i, w)| {
             // "Ask them" can point back to the just-accepted request.
             // Never substitute a new name, task, condition or audience.
             if i == 1 && requested.len() == 2 && matches!(w.as_str(), "them" | "it") {
@@ -2006,9 +2009,37 @@ pub(super) fn take_up_job(
             } else {
                 w.len() > 2 && !job.contains(w)
             }
-        })
-        || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
-    {return None;}
+    }) {
+        // Giving the helper time for a different job cannot silently
+        // replace the original agreement. Let them ask about the change.
+        if !scene.just_agreed || task.contains(['.', ';', '!', ',', '\n']) {
+            return None;
+        }
+        let old = &job[2..];
+        let differs = |a: &[String], b: &[String], reply: &[String]| {
+            a.iter().any(|w| w.len() > 3 && !b.contains(w) && reply.contains(w))
+        };
+        if !differs(old, &requested, old) || !differs(&requested, old, &requested) {
+            return None;
+        }
+        let raw = generate(Generation {
+            role: Role::Narrator, max_tokens: 75,
+            prompt: format!("Your friend just changed your job. Ask them if they want you to {} before you {}. Ask as yourself, using I. One short question.", task, old.join(" ")),
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string",
+                "pattern":"^(Should |Would |Do |Which |Shall |Could |Are |Am |Did |What )[^.!?]{12,132}[?]$"}},
+                "required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let line = spoken_line_in_context(&raw, draft, scene, accepted)?;
+        let words = named_parties::tokens(&line);
+        if !differs(old, &requested, &words) || !differs(&requested, old, &words)
+            || !words.iter().any(|w| w == "i" || w == "me")
+            || scene.assigns_self_as_other(&line)
+        {
+            return None;
+        }
+        let wire = json!({"act":Act::Respond,"original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
+    }
     for prompt in [
         format!("You agreed: {} Your friend gives you time. What do you start doing? Say it to your friend in one sentence beginning I'm, using the same verb in the present continuous. Do not claim a result or give anyone else's answer.", json!(accepted)),
         format!("Change only the tense of this promise to present continuous beginning I'm. Keep all the other words exactly. {}", json!(accepted)),
@@ -2030,7 +2061,7 @@ pub(super) fn take_up_job(
         {continue;}
         let wire = json!({"act":Act::Wait,"original":draft,"line":line,
             "undertaking":"continue","undertaking_basis":line});
-        return Some(format!("Open scene: {wire}"));
+        return Some((format!("Open scene: {wire}"), Act::Wait.effect()));
     }
     None
 }

@@ -5869,7 +5869,15 @@ fn recall(
                 && !(recipe.addressed_work_recall()
                     && names_different_participant(engine, speaker, v, original, recipe)) =>
         {
-            if line.contains(&v.answer) {
+            // The helper may repeat their exact firsthand performance.
+            // An agreement, a bystander's quotation or any embellished
+            // account must still pass the attribution checks below.
+            if v.step == "perform" && v.recipient.is_none() && v.speaker == v.helper
+                && engine.state.actors.get(speaker).is_some_and(|a| a.name == v.speaker)
+                && line == v.answer
+            {
+                true
+            } else if line.contains(&v.answer) {
                 // Require an attribution or self-report; no extra claims outside
                 // the quotation, except an unresolved boundary the speaker knows.
                 let (intro, tail) = line.split_once(&v.answer).ok_or(Error::Rule)?;

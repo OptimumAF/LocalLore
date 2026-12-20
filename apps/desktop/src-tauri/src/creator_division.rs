@@ -1225,17 +1225,31 @@ pub(super) fn answer_record(
                 .next().is_some_and(|name| name.eq_ignore_ascii_case(who.trim()))
         }).map_or(body, |(_, rest)| rest.trim());
         let words = named_parties::tokens(question);
-        let plain = words.iter().filter(|s| !matches!(s.as_str(), "just" | "actually" | "really"))
-            .map(String::as_str).collect::<Vec<_>>();
-        if matches!(plain.as_slice(), ["what","did","you","do"] | ["what","have","you","done"]
-            | ["what","did","you","do","there"] | ["did","you","do","it"]) {
-            let answers = [format!("I said, “{}”", role.answer),format!("My words were “{}”",role.answer)];
-            let reply = ask_model(format!("You are {}. {} The question is {}. Answer from your own completed part, without claiming anyone else's result. Pick the closest account {}.",scene.speaker,scene.own_persona,json!(draft),json!(answers)), "account",&[&answers[0],&answers[1]],128,&mut generate)?;
-            if !answers.contains(&reply) {return None;}
-            let wire=json!({"act":"respond", "original":draft,"basis":draft,"line":reply,
-                "division":{"step":"recall","source":role.source}});
-            return Some((format!("Open scene: {wire}"),role.source));
+        // Read the question without an older preference or the answer
+        // itself in the prompt. Both biased short follow-ups toward echoing
+        // an unrelated exchange. The only new option here is to speak the
+        // helper's own witnessed performance, without a stock quotation frame.
+        let retrospective = words.iter().any(|s| s == "you")
+            && words.iter().any(|s| s == "did" || s == "have")
+            && !question.contains(['?', '!', ';', '.', '\n', '"', '“']);
+        if retrospective && role.helper == scene.speaker && role.recipient.is_none() {
+            let prompt = format!(
+                "Classify this question: {}. Choose action for asking what work YOU actually did or which part you completed. Choose other for a proposal, opinion, motive, what you heard or saw, what somebody said, or any other subject.",
+                json!(question)
+            );
+            if ask_model(prompt, "topic", &["action", "other"], 14, &mut generate)? == "action" {
+                let subject = format!(
+                    "You completed this part: {}. Does {} ask for that action or generally what you did? Choose mine for your own completed work, different for a different action or topic.",
+                    json!(role.helper_task), json!(question)
+                );
+                if ask_model(subject, "subject", &["mine", "different"], 14, &mut generate)? == "mine" {
+                    let wire = json!({"act":"respond", "original":draft, "basis":draft, "line":role.answer,
+                        "division":{"step":"recall","source":role.source}});
+                    return Some((format!("Open scene: {wire}"),role.source));
+                }
+            }
         }
+
     }
     let recipient = role.recipient.as_deref()?;
     if role.answer.is_empty() || body.contains(['?', '!', '.', ';', '\n', '"', '“']) {

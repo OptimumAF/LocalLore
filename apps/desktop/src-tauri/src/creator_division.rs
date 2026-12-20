@@ -373,9 +373,9 @@ pub(super) fn reconsidered(
             // Repeating the first question here can make the model offer
             // the cancelled task back, with both participants reversed.
             let context = format!("The visitor has changed their mind. They finished with {}. No one acted.", json!(after));
-            [(&*scene.disposition, context.as_str()), ("", "The visitor decided against their plan.")]
+            [(scene.disposition.as_str(), context), ("", "The visitor decided against their plan.".to_owned())]
                 .into_iter().find_map(|(style, context)| {
-                    free_voice::follow(&scene.speaker, style, context,
+                    free_voice::follow(&scene.speaker, style, &context,
                         "Ask what they would prefer instead, in the second person. Leave the decision to them.",
                         generate,
                     ).filter(|line| !spoken_question::echoes_player(draft, line)

@@ -2471,7 +2471,7 @@ pub(super) fn check_perception(
                 let words = super::named_parties::tokens(&line);
                 if line.trim_start().to_lowercase().starts_with(&query.trim().to_lowercase())
                     || line.matches(['.', '!', '?']).count() > 2
-                    || details.get(1).is_some_and(|verb| line.to_lowercase().contains(&format!("the {verb}\'s ")))
+                    || details.get(1).is_some_and(|verb| line.to_lowercase().replace('’', "'").contains(&format!("the {verb}'s ")))
                     || !words.iter().any(|w| matches!(w.as_str(), "ask" | "could" | "try" | "compare" | "let" | "suggest" | "invite"))
                     || words.iter().any(|w| matches!(w.as_str(), "heard" | "did" | "already" | "confirmed" | "agreed"))
                     || line.contains('…') || scene.assigns_self_as_other(&line)

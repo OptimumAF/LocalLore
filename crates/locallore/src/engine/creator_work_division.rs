@@ -5025,17 +5025,18 @@ impl Engine {
     pub fn uncertain_listening_report(line: &str) -> bool {
         let lower = normalized(line);
         let terms = work_terms(line);
-        let Some((_, rest)) = lower.split_once("listened") else { return false };
-        let rest = rest.trim_start_matches([',', ' ']);
+        let rest = lower.strip_prefix("i listened")
+            .map(|rest| rest.trim_start_matches([',', ' ']))
+            .unwrap_or(&lower);
         let claim = rest.strip_prefix("but ").unwrap_or(rest);
         // Only an inability to distinguish the sound is a valid response.
         // An aside about some other uncertainty cannot qualify a positive
         // report. Tokens omit apostrophes, so check contractions on the text.
-        lower.starts_with("i listened")
-            && line.ends_with('.') && line.matches(['.', '!', '?', ';']).count() == 1
+        terms.len() >= 5 && line.ends_with('.') && line.matches(['.', '!', '?', ';']).count() == 1
             && ["i cannot ", "i can't ", "i couldn't ", "i could not ", "i'm unsure "]
                 .iter().any(|prefix| claim.starts_with(prefix))
             && !claim.contains("you heard")
+            && !claim.contains("i heard")
             && !claim.contains("your hearing")
             && !claim.contains(" but ")
             && !claim.contains(" and ")

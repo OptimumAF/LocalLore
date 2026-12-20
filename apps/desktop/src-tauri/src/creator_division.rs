@@ -2569,8 +2569,9 @@ pub(super) fn listen_to_motion(
     }
     let motion = Engine::listening_motion(role, draft, scene.expressive_cue.as_ref())?;
     let prompt = format!("You listened as your friend made this movement: {motion}. Say why you cannot distinguish the sound. One sentence starting I listened, but I. No numbers.");
-    let retry = "You listened to a faint noise. You are unsure what reached you. Start with I listened, but I cannot. Finish the thought briefly in first person.";
-    for request in [prompt, retry.to_owned()] {
+    let retry = format!("A friend describes an attempt: {draft}. Explain why you can't confirm what sound reached you. One concise sentence in first person.");
+    let last = "You have no verified sound. Say why you can't confirm what sound reached you. One concise sentence in first person.";
+    for request in [prompt, retry, last.to_owned()] {
         let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, request, generate)
             .filter(|line| Engine::uncertain_listening_report(line)
                 && scene.unsupported_object(draft, line).is_none()) else { continue; };

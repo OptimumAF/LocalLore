@@ -33,6 +33,18 @@ pub(super) fn only_questions(draft: &str) -> bool {
             .all(|clause| clause.trim().is_empty() || clause.trim_end().ends_with('?'))
 }
 
+/// A second question can depend on the first. Use the speaker's own
+/// opening evidence rather than a rule sharing one word with the request.
+/// Quoted dialogue in the setup isn't a question addressed to us.
+pub(super) fn opening_pair(scene: &WayfindingScene, draft: &str) -> Option<String> {
+    if !scene.recent.is_empty() || draft.matches('?').count() < 2 || !only_questions(draft) {
+        return None;
+    }
+    let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
+    let seen = place.split(['“', '"']).next()?.trim();
+    (!seen.is_empty()).then(|| seen.chars().take(350).collect())
+}
+
 pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) -> Generation {
     // Eligibility comes from the world. Imperatives, indirect invitations and
     // unfamiliar wording have the same available readings as explicit requests.

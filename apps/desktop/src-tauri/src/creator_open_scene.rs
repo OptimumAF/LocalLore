@@ -1528,17 +1528,8 @@ pub(super) fn propose(
     if consult {
         act = Act::Respond;
     }
-    // A second question can depend on the first. A single overlapping
-    // term in a rule or objective isn't enough to reconstruct that scene.
-    // Use the speaker's own local evidence on both generation attempts.
-    let opening_pair = (act == Act::Respond && scene.recent.is_empty()
-        && question.is_none() && draft.matches('?').count() > 1
-        && super::wayfinding::only_questions(draft))
-        .then(|| {
-            let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
-            let seen = place.split(['“', '"']).next()?.trim();
-            (!seen.is_empty()).then(|| seen.chars().take(350).collect::<String>())
-        }).flatten();
+    let opening_pair = (act == Act::Respond && question.is_none())
+        .then(|| super::wayfinding::opening_pair(scene, draft)).flatten();
     let situation = (consult && scene.recent.is_empty() && !chosen.is_empty()).then(|| {
         let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
         let setup = place.split_inclusive(['.', '!', '?']).take(2).collect::<String>();

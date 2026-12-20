@@ -877,13 +877,18 @@ pub(super) fn practical_advice(
             // the player explicitly says they lack.
             return format!("{boundary} Explain that limitation and suggest asking someone else who can. Reply under 18 words.");
         }
+        if let Some(details) = super::wayfinding::opening_pair(scene, draft)
+            .filter(|_| companion_part.is_empty())
+        {
+            return format!("We see: {details}\nI ask: {draft} What do you recommend and why? Speak to me in one short sentence. Use one specific detail we can see.");
+        }
         if let Some(details) = context.filter(|_| companion_part.is_empty()) {
             if placement_question.split(|c: char| !c.is_alphabetic())
                 .any(|w| w.eq_ignore_ascii_case("dark") || w.eq_ignore_ascii_case("darkness"))
             {
                 return format!("Facts: {details}. They ask: {placement_question} Suggest a specific way to tell things apart by touch if they cannot see. Give one reason it might work. 18 words.");
             }
-            return format!("Question: {placement_question} Available evidence: {details} Answer with a single suggestion to compensate for the limitation. Address the visitor as you. One short sentence.");
+            return format!("Question: {placement_question} Available evidence: {details} Suggest how I could work around the limitation. Speak to me in one short sentence.");
         }
         format!(
             "You are {}. A visitor asks for your advice: {}. Conditions you both know: {}. Scene: {}. Previous remarks: {}. Answer the visitor in person. Suggest one specific action they could try under those constraints. Say which object to use and how, or explain the obstacle and a way around it. Nobody has tried it yet.{companion_part} Keep it under 20 words.",
@@ -1078,6 +1083,7 @@ pub(super) fn practical_advice(
                 || !companion_part.is_empty()
                 || limit.is_none_or(|source| alternative_uses_local_detail(line, source));
             addresses_trial
+                && !line.to_lowercase().contains("address the visitor")
                 && responds_to_limit
                 && names_source
                 && uses_local_detail

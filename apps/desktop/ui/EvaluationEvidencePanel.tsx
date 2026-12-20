@@ -55,11 +55,29 @@ function nativeFailure(provenance: unknown, index: number, turn: EvaluationTurn)
     return "The local model call failed. Check the model and rerun this story when ready.";
 }
 
-function turnOutcome(turn: EvaluationTurn, native: boolean, failure?: string): string {
+// Match the scenario's explicit pipeline assertions to the observed refusal.
+// Other assertions for this turn can still fail independently.
+function expectedRefusal(row: EvaluationCase, turn: EvaluationTurn): boolean {
+    if (turn.phase !== "failed" || typeof turn.error !== "string" || !turn.error ||
+        row.turns.filter(item => item.id === turn.id).length !== 1) return false;
+    const matches = (suffix: string, value: string) => {
+        const checks = row.checks.filter(check => check.id === `${turn.id}-${suffix}`);
+        if (checks.length !== 1) return false;
+        const [check] = checks;
+        return check.turn === turn.id && check.stage === "pipeline" &&
+            check.status === "passed" && check.expected === value && check.actual === value;
+    };
+    return matches("phase", "failed") && matches("error", turn.error);
+}
+
+function turnOutcome(turn: EvaluationTurn, native: boolean, expected: boolean, failure?: string): string {
     if (turn.phase === "failed") {
         if (native && failure) return `Turn failed. ${failure}`;
         const reason =
             typeof turn.error === "string" && refusalReasons.get(turn.error);
+        if (expected) return reason
+            ? `Expected refusal recorded (${turn.error}). ${reason}`
+            : `Expected refusal recorded (${turn.error}).`;
         return reason
             ? `Turn failed. ${reason}`
             : "Turn failed. No recognized cause was recorded.";
@@ -546,6 +564,7 @@ export function EvaluationEvidencePanel({
                                     {turnOutcome(
                                         turn,
                                         status?.lane === "native",
+                                        !!selected && expectedRefusal(selected, turn),
                                         selected && report
                                             ? nativeFailure(report.provenance, report.cases.indexOf(selected), turn)
                                             : undefined,

@@ -127,7 +127,10 @@ export function CharacterStatus({
                             {link(assignment.finding_source, `${assignment.name} · Finding. ${assignment.finding}`)}
                         </p>
                     )}
-                    <p>{assignment.next}</p>
+                    <p>
+                        {assignment.next}{" "}
+                        {link(assignment.source, assignment.name, "Latest assignment record")}
+                    </p>
                 </section>
             )}
             {!!stats.length && (

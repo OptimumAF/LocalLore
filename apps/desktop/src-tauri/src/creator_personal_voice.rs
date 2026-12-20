@@ -1169,6 +1169,157 @@ pub(super) fn interpret(
     accepted_words(draft, line, basis, profile, &checked)
 }
 
+
+// A question about a past journey must not start a new visit. Only the
+// speaker's own route is available here, never a bystander's movement.
+pub(super) fn trip_account(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+    checked: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let question = draft.trim().strip_suffix('?')?;
+    let question = question
+        .split_once(',')
+        .filter(|(name, _)| {
+            scene.speaker.eq_ignore_ascii_case(name)
+                || scene
+                    .speaker
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| first.eq_ignore_ascii_case(name))
+        })
+        .map_or(question, |(_, rest)| rest.trim());
+    if question.contains(['.', '!', '?', ';', ',', '\n']) {
+        return None;
+    }
+    // Match a question about our own finished journey, not an object
+    // we brought along, another visitor, a proposal, or a destination.
+    let terms = named_parties::tokens(question);
+    let mut words = terms.iter().map(String::as_str).collect::<Vec<_>>();
+    let here = named_parties::tokens(&scene.here);
+    if !here.is_empty() {
+        let place: Vec<_> = here.iter().map(String::as_str).collect();
+        if let Some(i) = words.windows(place.len()).position(|w| w == place) {
+            words.splice(i..i + place.len(), ["here"]);
+        }
+    }
+    let q = match words.as_slice() {
+        ["how" | "where", rest @ ..] => rest,
+        other => other,
+    };
+    let [
+        "did",
+        "you" | "we",
+        "come" | "get" | "travel" | "arrive" | "reach",
+        rest @ ..,
+    ] = q
+    else {
+        return None;
+    };
+    let dest = rest
+        .strip_suffix(&["with", "me"])
+        .or_else(|| rest.strip_suffix(&["together"]))
+        .unwrap_or(rest);
+    if !(matches!(
+        dest,
+        ["here"] | ["to" | "at", "here"] | ["to" | "at", "the", "here"]
+    ) || dest.is_empty() && !rest.is_empty()
+        || words.first() == Some(&"where") && dest == ["from"])
+    {
+        return None;
+    }
+    let fact = if let Some(from) = &scene.shared_trip_from {
+        format!("You and I came here together from {from}. Tell me where we came from. Use we.")
+    } else if scene.here_since_opening {
+        "You were already here before this conversation. You have stayed in this place all along. Speak about yourself alone.".into()
+    } else {
+        return None;
+    };
+    let direct = if scene.shared_trip_from.is_some() && words.first() == Some(&"did") {
+        format!(
+            "You are {}. Your companion asks {}. Confirm the shared trip in the past tense in one short sentence. Speak directly as one of the two travelers.",
+            scene.speaker,
+            json!(draft)
+        )
+    } else {
+        format!(
+            "In the voice of {}, describe your own whereabouts in a short sentence. Stay in character. {fact}",
+            scene.speaker
+        )
+    };
+    for prompt in [
+        format!(
+            "You are {} at {}. {} I ask you: {} Answer me directly in one short past-tense sentence. Fact: {fact}",
+            scene.speaker,
+            scene.here,
+            scene.own_persona,
+            json!(draft)
+        ),
+        format!(
+            "Question: {}. Speak as {}. {fact} State that fact in your own words, first person, very short.",
+            json!(draft),
+            scene.speaker
+        ),
+        direct,
+    ] {
+        let Some(answer) = free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
+        else {
+            continue;
+        };
+        let line = answer.split_inclusive(['.', '!', '?']).next()?.trim();
+        let tokens = named_parties::tokens(line);
+        let has = |word: &str| tokens.iter().any(|w| w == word);
+        if line.ends_with('?')
+            || scene.assigns_self_as_other(line)
+            || scene.unsupported_object(&fact, line).is_some()
+        {
+            continue;
+        }
+        if let Some(from) = &scene.shared_trip_from {
+            let origin = has("from") && line.to_lowercase().contains(&from.to_lowercase());
+            // A direct confirmation needn't repeat the name of the place.
+            // A different departure point still cannot be volunteered.
+            let confirms = words.first() == Some(&"did")
+                && !has("from")
+                && (has("together") || has("yes") || has("did"));
+            if !(has("we") || has("you") && has("i"))
+                || !(origin || confirms)
+                || has("no")
+                || has("never")
+                || has("alone")
+                || has("not")
+                || has("t")
+            {
+                continue;
+            }
+        } else if !has("i")
+            || !(has("already") || has("stayed") || has("been") || has("was"))
+            || !(has("here") || line.to_lowercase().contains(&scene.here.to_lowercase()))
+            || has("together")
+            || tokens.windows(2).any(|pair| {
+                matches!(pair[0].as_str(), "i" | "we")
+                    && matches!(
+                        pair[1].as_str(),
+                        "came" | "arrived" | "walked" | "traveled" | "travelled"
+                    )
+            })
+            || has("scene")
+            || tokens.windows(2).any(|pair| {
+                matches!(pair[0].as_str(), "was" | "wasn" | "been")
+                    && matches!(pair[1].as_str(), "not" | "t")
+            })
+        {
+            continue;
+        }
+        if let Some(reply) = accepted_words(draft, line.into(), None, profile, &checked) {
+            return Some(reply);
+        }
+    }
+    None
+}
+
 pub(super) fn scheduled_arrival_answer(
     scene: &WayfindingScene,
     draft: &str,

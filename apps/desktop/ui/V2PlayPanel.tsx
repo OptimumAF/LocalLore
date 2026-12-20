@@ -998,7 +998,11 @@ export function V2PlayPanel({
                     </details>
                 </section>
             )}
-            <section aria-label="Read-only V2 inspector">
+            <section
+                id="v2-turn-inspector"
+                tabIndex={-1}
+                aria-label="Read-only V2 inspector"
+            >
                 <h3>Inspect · {observer}</h3>
                 <form
                     onSubmit={(event) => {

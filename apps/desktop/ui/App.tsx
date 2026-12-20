@@ -1094,6 +1094,7 @@ export function App({
                             <TurnDebugger
                                 controller={c}
                                 state={s}
+                                v2={v2}
                                 v2State={scoped === v2.get() ? scoped : null}
                             />
                             <ModelPanel controller={c} state={s} />

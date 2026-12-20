@@ -482,6 +482,11 @@ when present. A rejected stage can precede a successful commit. Select the
 attempt for the sequence of events and check any matching receipt before
 deciding what changed. A truncated trace may omit earlier problems.
 
+In V2 Play, **Inspect this recorded turn** opens an older committed turn’s
+changes when its narration is on the loaded player history page. You can also
+page through History in the inspector to find it. The link uses the exact
+recorded turn on this branch. It cannot recreate a missing receipt.
+
 The [live selected-attempt narration diagnostic](../../docs/desktop/D06_LIVE_NARRATION_DIAGNOSTIC_QUALIFICATION_2026-10-29.md)
 adds an explicit read in Story Lab's omniscient turn debugger, including supported
 thin-snapshot metadata views. It displays the exact retained validation decision,

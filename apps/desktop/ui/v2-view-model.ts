@@ -717,8 +717,15 @@ function row(value: unknown, b: Binding, nested = false): string {
             set(e.witnesses, id);
             const outcome = object(e.consequence);
             const lab = b.projection === "lab-history" || b.projection === "lab-history-recheck";
-            if (lab && b.observer.kind !== "omniscient") {
-                const actor = b.observer.kind === "player" ? b.selectedPlayerId : b.observer.id;
+            // A native scoped event must be witnessed by the requested actor.
+            // Ordinary player reads have a coherent native player ID; artifact
+            // readers that lack it cannot infer one from the event or lens.
+            const actor = b.observer.kind === "character"
+                ? b.observer.id
+                : b.observer.kind === "player"
+                  ? b.selectedPlayerId
+                  : undefined;
+            if (actor !== undefined || (lab && b.observer.kind === "player")) {
                 requireWire(actor !== undefined && Array.isArray(e.witnesses) && e.witnesses.includes(actor));
             }
             if (b.projection && outcome.effect === "creator_dialogue") {

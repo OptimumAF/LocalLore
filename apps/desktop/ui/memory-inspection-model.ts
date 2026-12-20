@@ -233,6 +233,7 @@ function ids(value: unknown) {
         new Set(values).size === values.length &&
             values.every((v, i) => i === 0 || values[i - 1] < v),
     );
+    return values;
 }
 // Copy JSON using descriptors, charging before growth; no accessor/toJSON call.
 function detached(value: unknown, maximum: number): unknown {
@@ -581,7 +582,7 @@ function entry(
         id(e.seed);
         integer(e.story_time);
         ids(e.participants);
-        ids(e.witnesses);
+        need(ids(e.witnesses).includes(c.player));
         need(e.rules === "fantasy_v1" || e.rules === "narrative_v1");
         effect(e.outcome, ref.sequence);
         const outcome = object(e.outcome);

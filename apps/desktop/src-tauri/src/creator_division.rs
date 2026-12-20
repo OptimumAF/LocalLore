@@ -4596,23 +4596,7 @@ fn interpret_plan(
             });
         let completed = checked_execution.filter(|r| next == "perform" && r.recipient.is_none())
             .and_then(|r| Engine::reciprocal_task(Engine::work_action_for_helper(&r.helper_task, &r.helper)));
-        let line = if next == "carry" && !plain && retry > 0
-            && opening == "Would you like to"
-            && subject.len() <= 90 && subject.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-'))
-        {
-            // Qwen may append a guessed purpose that the helper has no
-            // authority to share. On repair only, keep the delegated task
-            // verbatim. The model supplies the invitation and the existing
-            // recipient and public-question checks still apply.
-            let pattern = format!("^[A-Za-z' ]{{2,48}} {subject}[?]$");
-            let schema = json!({"type":"object","additionalProperties":false,
-                "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
-            let prompt = format!("You are {speaker}. Ask one person if they would like to {}. Address them directly as you. Ask only about this task.", json!(subject));
-            let raw = generate(Generation {
-                role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 64,
-            }).ok()?;
-            spoken_with_minimum(&raw, 3)
-        } else if let Some(expected) = completed {
+        let line = if let Some(expected) = completed {
             let prompt = format!("In dialogue change \"I will {expected}.\" to the simple past. Say only what you did. Keep the same recipient and object.");
             if retry == 0 {
                 utter(prompt, &mut generate)
@@ -4859,7 +4843,32 @@ fn interpret_plan(
             _ => "Negotiate the division of work",
         };
         let text = format!("Open scene: {wire}");
-        if preview(&text, label).as_deref() == Some(title) {
+        let accepted = preview(&text, label).as_deref() == Some(title);
+        let repair = || {
+            // Keep the model's own invitation, but quote the agreed role
+            // instead of its paraphrase. This also drops invented context
+            // that was never authorized for a third listener.
+            if next != "carry" || plain || !line.ends_with('?') {
+                return None;
+            }
+            let role = Engine::delegated_role(own_task?, record?.recipient.as_deref()?)?;
+            let action = role.split_whitespace().next()?;
+            let at = line.split_whitespace().position(|w| w.eq_ignore_ascii_case(action))?;
+            let lead = line.split_whitespace().take(at).collect::<Vec<_>>();
+            if !(2..=5).contains(&at)
+                || !lead[1].eq_ignore_ascii_case("you")
+                || !lead.iter().all(|s| s.chars().all(char::is_alphabetic))
+                || lead.iter().any(|s| s.eq_ignore_ascii_case("not"))
+            {
+                return None;
+            }
+            let mut offer = wire.clone();
+            offer["line"] = json!(format!("{} {role}?", lead.join(" ")));
+            Some(format!("Open scene: {offer}"))
+        };
+        if let Some(text) = accepted.then_some(text).or_else(|| {
+            repair().filter(|fixed| preview(fixed, label).as_deref() == Some(title))
+        }) {
             return Some(CreatorInterpretation::LocalModel {
                 candidate: CreatorActionCandidate {
                     label: label.into(),

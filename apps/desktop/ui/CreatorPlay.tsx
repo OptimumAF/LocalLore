@@ -2110,7 +2110,14 @@ function CreatorConversation({
                 ? newest.actor : undefined;
             // An arriving companion just spoke to the player. Reply privately
             // to that person, unless a prepared handoff belongs at the destination.
-            const arrival = traveling && !work.arrivalDraft && newest?.id === request.turn
+            // A companion who agreed to put a question to someone here
+            // remains the private addressee of the next line. Delivery is
+            // a separate Send. Explicit addresses still override the default.
+            const pendingQuestion = lastDivision?.step === "accept" && lastDivision.helper === actor.name &&
+                lastDivision.recipient && creatorCast(title, accepted.creator?.direction, accepted.timedVisitor)
+                    .some(person => person.name === lastDivision.recipient &&
+                        creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence));
+            const arrival = traveling && (!work.arrivalDraft || pendingQuestion) && newest?.id === request.turn
                 ? arrivalSpeaker(accepted) : undefined;
             const replyTo = arrival?.id === actor.id ? arrival : accepted.actor;
             const nextSpeaker = traveling ? replyTo : answered ?? actor;

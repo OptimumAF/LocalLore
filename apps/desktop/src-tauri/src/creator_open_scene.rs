@@ -1915,7 +1915,6 @@ pub(super) fn recommend(
     })
 }
 
-// A first-person move followed by a question may be asking the
 // A visible move followed by an appeal to the listener has two different
 // owners. Keep the first clause as the player's contribution. A decision
 // belongs to the addressee only when their own words support it.
@@ -1938,6 +1937,7 @@ fn answer_after_motion(
     let task = &terms[2..];
     for prompt in [
         format!("You are {}. {} Your friend just did this: {}. Now they ask you: {}? Respond to the request. Say briefly what you personally will or won't do and why. Leave other decisions to them.",scene.speaker, scene.own_persona,json!(attempt),request),
+        format!("Your friend asks: {request}? Give your decision in first person, using 'I will' or 'I cannot' with the verb {}. One plain sentence only.",task[0]),
         format!("\"{request}?\" Reply to this request as yourself. Accept using I will, decline using I cannot, or propose an alternative. Repeat the task in your own words. One short sentence."),
     ] {
         let raw = generate(Generation {
@@ -1947,14 +1947,23 @@ fn answer_after_motion(
         let parsed: Value = serde_json::from_str(&raw).ok()?;
         let first = parsed["reply"].as_str()?.split_inclusive(['.', '?', '!']).next()?.trim();
         let line = if let Some(start) = first.strip_suffix(',') { format!("{start}.") } else { first.to_owned() };
-        let Some(line) = spoken_line(&json!({"reply":line}).to_string(),draft,scene) else {continue;};
+        let Some(line) = spoken_line(&json!({"reply":line}).to_string(),attempt,scene) else {continue;};
         let reply = named_parties::tokens(&line);
         if !reply.contains(&task[0]) || !task.iter().skip(1).any(|w| w.len() > 3 && reply.contains(w))
             || scene.assigns_self_as_other(&line) || scene.unsupported_object(draft,&line).is_some()
-            || super::spoken_question::echoes_player(request,&line)
+            || !reply.iter().any(|word| word == "i") || line.contains(request)
         {continue;}
         let mut wire = json!({"act":Act::Delegate,"original":draft,"basis":request,"detail":attempt,"line":line});
-        if let Some((choice, quote)) = undertaking(Act::Delegate, &basis(scene), draft, &line, generate) {
+        // For a direct answer, the exact first-person clause is already
+        // the evidence. A qualified or indirect reply still needs a reading.
+        let explicit = ["accept","decline"].into_iter().find(|choice| {
+            reply.first().is_some_and(|word| word == "i") && reply.get(2) == task.first()
+                && commitment(&line, choice) && !retained_by_player(draft, &line)
+                && !reply.iter().any(|w|matches!(w.as_str(),"if"|"unless"|"when"|"but"|"maybe"|"or"))
+        });
+        let decision = explicit.map(|choice| (choice.to_string(),line.clone()))
+            .or_else(|| undertaking(Act::Delegate, &basis(scene), draft, &line, generate));
+        if let Some((choice, quote)) = decision {
             wire["undertaking"] = json!(choice);
             wire["undertaking_basis"] = json!(quote);
         } else if commitment(&line,"accept") || commitment(&line,"decline") {
@@ -1965,7 +1974,7 @@ fn answer_after_motion(
     None
 }
 
-
+// A first-person move followed by a question may be asking the
 // listener to judge a physical attempt, not to invent a line of fiction.
 pub(super) fn assess_attempt(
     scene: &WayfindingScene,

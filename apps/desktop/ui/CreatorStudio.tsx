@@ -18,6 +18,8 @@ import {
 } from "react";
 import {
     creatorLibrary,
+    creatorDraftLocked,
+    creatorDraftDefaults as defaultsFor,
     currentCreatorDraft,
     discardCreatorDraft,
     maxCreatorSceneImageCharacters,
@@ -25,7 +27,7 @@ import {
     maxCastDirectoryEntries,
     maxCastDirectoryArt,
     newCreatorDraft,
-    nextLocalTitleEdition,
+    studioPublicationDraft,
     maxTitleEdition,
     editionLimitMessage,
     normalizedDraft,
@@ -35,6 +37,7 @@ import {
     rehearseCreatorDraft,
     publishCreatorTitle,
     recoverCreatorTitles,
+    retryPendingStudioPublication,
     saveCreatorDraft,
     type CreatorDraft,
     type CreatorKind,
@@ -94,6 +97,7 @@ function authorError(error: unknown) {
         NotFound: "The preview has expired. Preview your draft again.",
         Stale: "The preview has changed. Preview your draft again.",
         EditionChanged: "A newer edition of this title is in My Titles. Preview your draft again to review its new edition number.",
+        DraftPublicationPending: "Retry the earlier publication before publishing different edits to this draft.",
         SessionLimit: "Close another open title before publishing this one.",
         Transport: "The local story store could not be reached. Try again.",
         Wire: "The local story store returned an incomplete reply. Try again.",
@@ -282,22 +286,6 @@ function PreviewCard({
             )}
         </section>
     );
-}
-
-function defaultsFor(draft: CreatorDraft) {
-    const character = draft.characterName.replace(/\s+/gu, " ").trim();
-    const place =
-        draft.place.trim() ||
-        (draft.kind === "story" ? "Starting scene" : "Meeting place");
-    return {
-        description:
-            draft.kind === "story"
-                ? "A story featuring " + character + "."
-                : "A conversation with " + character + ".",
-        persona: character + " meets the player in the opening scene.",
-        place,
-        world: "The opening takes place at " + place + ".",
-    };
 }
 
 function OpeningFields({
@@ -1481,9 +1469,35 @@ export function CreatorStudio({
     const form = useRef<HTMLFormElement>(null);
     const stepHeading = useRef<HTMLHeadingElement>(null);
     const focusStep = useRef(false);
+    const catalog = useSyncExternalStore(creatorLibrary.subscribe, creatorLibrary.get);
+    const draftLocked = useSyncExternalStore(creatorLibrary.subscribe, () => creatorDraftLocked(draft.id));
+    const pendingPublication = catalog.pending?.title.id === draft.id;
+
+    // A different Studio mount may have been waiting for the earlier publication.
+    // Reconcile its editor when the accepted title and draft appear in the catalog.
+    useEffect(() => {
+        if (busy || draftLocked || published) return;
+        const accepted = catalog.titles.find(title => title.id === draft.id && !title.rehearsalFor);
+        if (!accepted) return;
+        const retained = currentCreatorDraft();
+        if (retained && retained.id !== draft.id) {
+            latestDraft.current = retained;
+            setDraft(retained);
+            setPreview(null);
+            setStep("opening");
+            setEditStep("opening");
+            setNotice("The earlier title was published. Your edits remain in a separate draft.");
+        } else if (!retained) {
+            focusStep.current = true;
+            setPublished(accepted);
+            setNotice("Published to My Titles.");
+        }
+    }, [busy, draftLocked, published, catalog, draft.id]);
 
     useEffect(() => {
-        void recoverCreatorTitles().catch(() => {});
+        void recoverCreatorTitles().catch(() => {
+            if (form.current?.isConnected) setError("The earlier publication could not be checked. Your draft is still available.");
+        });
     }, []);
 
     useEffect(() => {
@@ -1518,6 +1532,7 @@ export function CreatorStudio({
     }
 
     function change(next: Partial<CreatorDraft>) {
+        if (!form.current?.isConnected || creatorDraftLocked(latestDraft.current.id)) return;
         const edited = { ...latestDraft.current, ...next };
         latestDraft.current = edited;
         setDraft(edited);
@@ -1532,7 +1547,7 @@ export function CreatorStudio({
     }
 
     async function saveDraft() {
-        if (busy) return;
+        if (busy || draftLocked) return;
         setBusy(true);
         setNotice("Saving draft.");
         setError("");
@@ -1553,7 +1568,7 @@ export function CreatorStudio({
             "portrait" | "supporting" | "scene" | number | { ensemble: number },
         file?: File,
     ) {
-        if (busy) return;
+        if (busy || draftLocked) return;
         setBusy(true);
         setError("");
         try {
@@ -1647,7 +1662,7 @@ export function CreatorStudio({
 
     async function reviewDraft(event: FormEvent) {
         event.preventDefault();
-        if (busy || step === "preview") return;
+        if (busy || draftLocked || step === "preview") return;
         setError("");
         setNotice("");
         const missing = requiredOpeningFields.find(({ name }) =>
@@ -1667,19 +1682,7 @@ export function CreatorStudio({
         setBusy(true);
         setNotice("Preparing preview.");
         try {
-            const defaults = defaultsFor(draft);
-            const publication = draft.publication;
-            const ready: CreatorDraft = {
-                ...draft,
-                publication: publication && {
-                    ...publication,
-                    edition: nextLocalTitleEdition(publication.titleId, publication.edition - 1),
-                },
-                description: draft.description.trim() || defaults.description,
-                persona: draft.persona.trim() || defaults.persona,
-                place: draft.place.trim() || defaults.place,
-                world: draft.world.trim() || defaults.world,
-            };
+            const ready = studioPublicationDraft(draft);
             if (ready.publication && ready.publication.edition > maxTitleEdition) {
                 setNotice("");
                 setError(editionLimitMessage);
@@ -1706,7 +1709,7 @@ export function CreatorStudio({
     }
 
     async function rehearse() {
-        if (!preview || busy) return;
+        if (!preview || busy || draftLocked) return;
         setBusy(true);
         setError("");
         try {
@@ -1727,7 +1730,7 @@ export function CreatorStudio({
     }
 
     async function publish() {
-        if (!preview || busy) return;
+        if (!preview || busy || draftLocked) return;
         setBusy(true);
         setNotice("Publishing to My Titles.");
         setError("");
@@ -1737,6 +1740,10 @@ export function CreatorStudio({
                 preview.review,
                 { source: "studio" },
             );
+            if (currentCreatorDraft()) {
+                setNotice("The earlier title was published. Your edits remain in a separate draft.");
+                return;
+            }
             focusStep.current = true;
             setPublished(title);
             setNotice("Published to My Titles.");
@@ -1750,6 +1757,22 @@ export function CreatorStudio({
                 setPreview(null);
                 show(editStep);
             }
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function retryPublication() {
+        if (busy || draftLocked) return;
+        setBusy(true);
+        setError("");
+        setNotice("Checking the earlier publication.");
+        try {
+            await retryPendingStudioPublication(draft.id);
+            setNotice("The earlier publication was completed.");
+        } catch (failure) {
+            setNotice("");
+            setError(authorError(failure));
         } finally {
             setBusy(false);
         }
@@ -1774,7 +1797,7 @@ export function CreatorStudio({
     }
 
     async function discardDraft() {
-        if (busy) return;
+        if (busy || draftLocked) return;
         setBusy(true);
         setError("");
         try {
@@ -1860,11 +1883,16 @@ export function CreatorStudio({
                 </div>
             ) : (
                 <form ref={form} className="creator-form" onSubmit={reviewDraft}>
-                    <fieldset disabled={busy} aria-label="Title draft">
+                    <fieldset disabled={busy || draftLocked} aria-label="Title draft">
                         <div className="creator-feedback">
                             <p className="creator-message" role="status">
-                                {notice}
+                                {draftLocked ? "Checking or publishing this draft. Changes are temporarily unavailable." : notice}
                             </p>
+                            {pendingPublication && !draftLocked && (
+                                <p className="creator-message" role="status">
+                                    The earlier publication is unconfirmed. Retry it before publishing different edits to this draft.
+                                </p>
+                            )}
                             {openingError && openingError.name !== "creatorId" && (
                                 <p id={openingErrorId} className="creator-message creator-error" role="alert">
                                     {openingError.message}
@@ -1880,6 +1908,11 @@ export function CreatorStudio({
                             )}
                         </div>
                         <div className="creator-actions">
+                            {pendingPublication && !draftLocked && (
+                                <button type="button" className="creator-button" onClick={() => void retryPublication()}>
+                                    Retry earlier publication
+                                </button>
+                            )}
                             {error === editionLimitMessage && draft.publication && (
                                 <button
                                     type="button"

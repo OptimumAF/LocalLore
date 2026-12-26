@@ -141,6 +141,7 @@ class PlayInputScreenTest {
                 assertEquals(before, owner.acceptedView())
                 tag("play-input").assert(hasText(unsupported))
                 tag("play-example").performClick()
+                compose.onNodeWithTag("play-example-replace").performClick()
                 val priorCalls = submissions.get()
                 tag("play-send").performClick()
                 compose.waitUntil(8_000) { preparation.get() == 1 }

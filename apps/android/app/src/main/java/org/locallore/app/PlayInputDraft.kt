@@ -16,6 +16,12 @@ internal data class PlayDraft(
         else -> PlayDraft(scope = scope)
     }
 
+    /** A retained example control must never replace a newer edit in this timeline. */
+    fun applyPotionExample(expectedScope: PlayDraftScope?, rendered: PlayInput): PlayDraft {
+        if (input != rendered) return this
+        return edit(expectedScope, scope, PlayInput(PlayInputKind.ACTION, "I give my last potion to Mira."))
+    }
+
     fun edit(
         expectedScope: PlayDraftScope?,
         currentScope: PlayDraftScope?,

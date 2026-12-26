@@ -498,10 +498,10 @@ internal fun LocalLoreScreen(
                                         playDraft = latest.edit(draftScope, currentDraftScope, latest.input.copy(text = text))
                                     }
                                 },
-                                onInput = { input ->
+                                onExample = {
                                     if (canEditDraft()) {
                                         playDraft = playDraft.resolve(currentDraftScope, pending = false)
-                                            .edit(draftScope, currentDraftScope, input)
+                                            .applyPotionExample(draftScope, playInput)
                                     }
                                 },
                                 sendControlKey = renderedControlKey,

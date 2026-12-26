@@ -6,14 +6,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -37,12 +43,37 @@ internal fun PlayInputComposer(
     recoveryRequired: Boolean,
     onKindChange: (PlayInputKind) -> Unit,
     onTextChange: (String) -> Unit,
-    onInput: (PlayInput) -> Unit,
+    onExample: () -> Unit,
     sendControlKey: Any,
     onSend: (PlayInput) -> Unit,
     draftNotRestored: Boolean = false,
 ) {
     val enabled = !busy && !recoveryRequired && provider != TextProvider.UNAVAILABLE
+    var confirmExample by remember(input, enabled) { mutableStateOf(false) }
+    if (confirmExample) {
+        AlertDialog(
+            onDismissRequest = { confirmExample = false },
+            title = { Text("Replace your draft?") },
+            text = { Text("Potion example will replace your words with an Action. You can edit it before sending.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (confirmExample) {
+                            confirmExample = false
+                            onExample()
+                        }
+                    },
+                    modifier = Modifier.testTag("play-example-replace"),
+                ) { Text("Replace draft") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmExample = false },
+                    modifier = Modifier.testTag("play-example-keep"),
+                ) { Text("Keep draft") }
+            },
+        )
+    }
     val valid = validPlayInput(input)
     val byteCount = input.text.toByteArray(Charsets.UTF_8).size
     val problem = if (input.text.isEmpty() || valid) null else draftRestoreWarning(input.text) ?: when {
@@ -120,7 +151,11 @@ internal fun PlayInputComposer(
                 .semantics { liveRegion = LiveRegionMode.Polite },
         )
         OutlinedButton(
-            onClick = { onInput(PlayInput(PlayInputKind.ACTION, "I give my last potion to Mira.")) },
+            onClick = {
+                if (enabled) {
+                    if (input.text.isEmpty()) onExample() else confirmExample = true
+                }
+            },
             enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("play-example"),
         ) { Text("Potion example") }

@@ -46,6 +46,16 @@ class PlayInputDraftTest {
         assertTrue(draft.textNotRestored)
     }
 
+    @Test fun potionExampleAppliesOnlyToTheReviewedDraftAndTimeline() {
+        val draft = PlayDraft(first, dialogue)
+        val example = PlayInput(PlayInputKind.ACTION, "I give my last potion to Mira.")
+        assertEquals(PlayDraft(first, example), draft.applyPotionExample(first, dialogue.copy()))
+        assertSame(draft, draft.applyPotionExample(otherBranch, dialogue))
+        assertSame(draft, draft.applyPotionExample(first, dialogue.copy(text = "")))
+        assertSame(draft, draft.applyPotionExample(first, dialogue.copy(kind = PlayInputKind.ACTION)))
+        assertEquals(example, PlayDraft().applyPotionExample(null, PlayDraft().input).input)
+    }
+
     @Test fun unscopedDemoMayEditLiveButNeverProducesSavedData() {
         val demo = PlayDraft().edit(null, null, dialogue)
         assertEquals(dialogue, demo.input)

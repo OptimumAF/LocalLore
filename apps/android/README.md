@@ -668,8 +668,9 @@ full system-chooser and desktop UI transfer remain separate gates.
 
 The saved-story shell now offers **Write a turn**. It identifies its native provider
 as **Scripted fixture · no language model**. Select Action or Dialogue, edit the
-original text and press **Send**. **Potion example** only fills the Action draft;
-it never sends automatically. The fixture proposes that gift and literal dialogue;
+original text and press **Send**. **Potion example** fills an empty editor immediately.
+If the editor contains text, choose **Keep draft** to return to your words
+or **Replace draft** to load the example as an Action. Only **Send** submits it. The fixture proposes that gift and literal dialogue;
 other actions may be rejected by the existing Rust intent guard/mechanical rules.
 Dialogue records words as a statement, not world truth. There is no text-to-command
 compiler in Kotlin and no cloud fallback.

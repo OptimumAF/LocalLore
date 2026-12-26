@@ -2247,20 +2247,22 @@ fn discuss_placement(
 ) -> Option<String> {
     let name = helper.split_whitespace().next()?;
     let topic = named_parties::tokens(draft);
-    let role = if scene.present_helpers.iter().any(|person| person == helper) {
-        "has not answered this proposal"
-    } else {
-        "isn't here"
+    // The speaker's name is a vocative, not a request to address
+    // themselves. Keep the complete draft on the event.
+    let question = question.trim();
+    let request = match question.split_once(',') {
+        Some((name, rest)) if scene.speaker.split_whitespace().next()?.eq_ignore_ascii_case(name.trim()) => rest.trim(),
+        _ => question,
     };
     for prompt in [
-        format!("You're {}. Only this happened: {lead}. I ask: {}? {name} {role}. Give your opinion of my idea. Suggest one practical check we could try if {name} agrees. One short spoken sentence, under 18 words.", scene.speaker, question.trim()),
-        format!("Someone shows you this: {lead}. They ask {}? What could go wrong? Suggest a change using one specific detail. Speak to them directly. Leave {name}'s decision open.", question.trim()),
+        format!("I show you my idea: {lead}. {request}? Suggest one adjustment to my method that would help {name} if they try it. Speak to me in one practical sentence under 18 words."),
+        format!("You are {}. I show you this: {lead}. My proposal: {request}? Nobody has agreed yet. Suggest how to test the idea using one detail of the demonstration. One short sentence.", scene.speaker),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt,
             schema: Some(json!({"type":"object","additionalProperties":false,
-                "properties":{"reply":{"type":"string","maxLength":235}},"required":["reply"]})),
+                "properties":{"reply":{"type":"string","maxLength":220}},"required":["reply"]})),
             max_tokens: 100,
         }).ok()?;
         let Some(line) = spoken_line(&raw, draft, scene) else { continue };

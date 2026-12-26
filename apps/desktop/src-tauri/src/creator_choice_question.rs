@@ -1491,7 +1491,7 @@ pub(super) fn answer(
         let prompt = if !grounded {
             format!("You are {} at {}. Your outlook: {}. Visitor asks: {}. {} No one has acted yet. In your own first person, one complete sentence.", scene.speaker,scene.here,scene.own_persona,json!(draft),focus)
         } else if subject.is_some() && advice && !preference {
-            format!("You are {}. {} {}", scene.speaker, scene.own_persona, focus)
+            format!("Your task is to help the person in the question make their own choice. {focus} Avoid describing the surroundings. Give a practical suggestion in one sentence.")
         } else {
             format!("You are {}. {} {} Answer my question: {}. Suggest one practical way to use what's in front of us right now. Be specific and brief.", scene.speaker,scene.own_persona,focus,json!(draft))
         };

@@ -39,6 +39,7 @@ import { loadOnLaunch } from "./player-model-status";
 import { initializeCreatorLibrary } from "./creator-library";
 import {
     getPlayerPreference,
+    getPlayerPreferenceGeneration,
     initializePlayerPreferences,
     modelOnLaunchKey,
     readingSizeKey,
@@ -432,6 +433,7 @@ const releaseNativeClose = await window.__TAURI__.event
 const base = new IpcGateway(invoke, errors),
     gateway = driver ? new driver.FaultGateway(base) : base;
 const selectedStoryPreference = {
+    generation: getPlayerPreferenceGeneration,
     async read(): Promise<Scope | null> {
         try {
             const scope = (await invoke("selected_story_preference", {
@@ -445,9 +447,13 @@ const selectedStoryPreference = {
             return null;
         }
     },
-    async write({ id, scope }: Session) {
+    async write({ id, scope }: Session, generation?: number | null) {
         await invoke("selected_story_preference", {
-            selection: { session: id, scope },
+            selection: {
+                session: id,
+                scope,
+                generation: generation ?? null,
+            },
         });
     },
 };

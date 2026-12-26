@@ -12,6 +12,10 @@ use locallore::{
     engine::{parse_unique_json, AcceptedHistoryBasis, Engine},
     play::PlayProfile,
 };
+pub use reader_archive::{
+    NativeTemplateRestorePlan, NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX,
+    NATIVE_TEMPLATE_RESTORED_PREFIX, NATIVE_TEMPLATE_WRITE_GENERATION,
+};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -59,6 +63,7 @@ pub enum ArchiveError {
     Integrity,
     TooLarge,
     Conflict,
+    NativeTemplateRetirement,
     Cancelled,
     Busy,
     Full,
@@ -66,6 +71,13 @@ pub enum ArchiveError {
     NotFound,
 }
 type Result<T> = std::result::Result<T, ArchiveError>;
+
+enum ReaderProfile<'plan> {
+    Unattached,
+    CheckAdmission,
+    Restore,
+    Reactivate(&'plan reader_archive::Reactivation),
+}
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -1030,14 +1042,14 @@ impl Store {
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
     ) -> Result<ImportOutcome> {
-        self.import_archive_inner(validated, cancel, false)
+        self.import_archive_inner(validated, cancel, ReaderProfile::Unattached)
     }
 
     fn import_archive_inner(
         &mut self,
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
-        restore_wording: bool,
+        reader_profile: ReaderProfile<'_>,
     ) -> Result<ImportOutcome> {
         check(cancel)?;
         let tx = self
@@ -1053,6 +1065,17 @@ impl Store {
             .is_some()
         {
             return Err(ArchiveError::Conflict);
+        }
+        match &reader_profile {
+            ReaderProfile::Unattached => {}
+            ReaderProfile::CheckAdmission | ReaderProfile::Restore => {
+                check(cancel)?;
+                reader_archive::check_admission(&tx, &validated.story.id)?;
+            }
+            ReaderProfile::Reactivate(plan) => {
+                check(cancel)?;
+                reader_archive::check_reactivation(&tx, plan)?;
+            }
         }
         let count: i64 = tx.query_row("SELECT count(*) FROM stories", [], |r| r.get(0))?;
         if count >= 256 {
@@ -1185,8 +1208,13 @@ impl Store {
             }
         }
         check(cancel)?;
-        if restore_wording {
-            reader_archive::restore(&tx, &validated)?;
+        match reader_profile {
+            ReaderProfile::Restore => reader_archive::restore(&tx, &validated)?,
+            ReaderProfile::Reactivate(plan) => {
+                reader_archive::finalize_reactivation(&tx, plan)?;
+                reader_archive::restore(&tx, &validated)?;
+            }
+            ReaderProfile::CheckAdmission | ReaderProfile::Unattached => {}
         }
         check(cancel)?;
         tx.commit()?;

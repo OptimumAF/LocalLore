@@ -1477,7 +1477,7 @@ pub(super) fn answer(
                 };
                 let focus = if let Some(name) = subject.as_ref().filter(|_| advice && !preference) {
                     shared_setting = Some(context.to_owned());
-                    format!("{} My question: {} We have the {name} right here. Suggest how to position the {name} so they can make a comparison and decide for themselves. One short spoken suggestion.", json!(context), json!(draft))
+                    format!("{} My question: {} We have the {name} right here. Suggest a single physical move using the {name}. Let them decide for themselves. Speak directly to me in under 18 words.", json!(context), json!(draft))
                 } else {
                     let mut focus = format!("Visible scene: {}.", json!(context));
                     if !recent.is_empty() {
@@ -1495,10 +1495,14 @@ pub(super) fn answer(
         } else {
             format!("You are {}. {} {} Answer my question: {}. Suggest one practical way to use what's in front of us right now. Be specific and brief.", scene.speaker,scene.own_persona,focus,json!(draft))
         };
-        let pattern = if !grounded {
-            r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"
+        // A grammar-forced period at the character limit can turn a
+        // partial token into an apparent complete word. For practical
+        // advice leave room beyond the reader's 200-byte acceptance
+        // limit and keep only a naturally finished sentence.
+        let speech = if grounded {
+            json!({"type":"string","maxLength":245})
         } else {
-            r"^(You could |Try |Let |We could |Show |I would |Use |Have )[^.!?\n]{14,162}[.]$"
+            json!({"type":"string","pattern":r"^(I'd (rather |like to |try |choose |pick |stay |go )|I (want to |would |prefer |haven't |need |can't decide |want a |think I'd ))[A-Za-z][^.!?\n]{3,105}[.!?]$"})
         };
         // If the question supplies an instrument, the player is asking
         // what to do with it. A generic request to question a witness can
@@ -1520,9 +1524,10 @@ pub(super) fn answer(
                     prompt,
                     max_tokens: if instrument.is_some() { 90 } else { 82 },
                     schema: Some(json!({"type":"object","additionalProperties":false,
-                        "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+                        "properties":{"text":speech},"required":["text"]})),
                 }).ok()?;
                 spoken_question::spoken_reply(&raw, draft, &scene.speaker)
+                    .filter(|line| !grounded || !scene.assigns_self_as_other(line))
                     .filter(|line| instrument.is_none_or(|name|
                         uses_instrument(name, line) && spoken_question::displayable_speech(line, &scene.own_persona)))
             };

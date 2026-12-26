@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Controller } from "./controller";
 import type { State } from "./model";
 import { fixtureActorLenses } from "./inspection-lenses";
@@ -118,16 +118,31 @@ export function QueryInspector({
     const q = s.query,
         p = q.page,
         selected = p?.rows.find((row) => row.key === q.selectedKey);
+    // A private draft can change even when the submitted search is still empty.
+    // Reset before rendering the next lens, keeping its selector mounted for keyboard users.
+    const context = JSON.stringify([s.selectedId, s.view, s.observer]);
+    const [binding, setBinding] = useState({
+        context,
+        search: q.search,
+        atRevision: q.atRevision,
+    });
     const [search, setSearch] = useState(q.search),
-        [revision, setRevision] = useState(""),
+        [revision, setRevision] = useState(
+            q.atRevision === null ? "" : String(q.atRevision),
+        ),
         [customHead, setCustomHead] = useState(
             q.atRevision !== null && q.atRevision > 0,
         );
-    useEffect(() => setSearch(q.search), [q.search]);
-    useEffect(() => {
-        setCustomHead(q.atRevision !== null && q.atRevision > 0);
-        setRevision(q.atRevision === null ? "" : String(q.atRevision));
-    }, [q.atRevision]);
+    const resetSearch = binding.context !== context || binding.search !== q.search;
+    const resetRevision = binding.context !== context || binding.atRevision !== q.atRevision;
+    if (resetSearch || resetRevision) {
+        setBinding({ context, search: q.search, atRevision: q.atRevision });
+        if (resetSearch) setSearch(q.search);
+        if (resetRevision) {
+            setCustomHead(q.atRevision !== null && q.atRevision > 0);
+            setRevision(q.atRevision === null ? "" : String(q.atRevision));
+        }
+    }
 
     return (
         <section

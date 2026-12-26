@@ -4,7 +4,9 @@ LocalLore is a single-player Windows story game. Ask someone what they saw, try 
 
 ![The planetarium from the last row](docs/steam/media/saturn.webp)
 
-**Play the Windows review build.** If you received the candidate ZIP, extract the whole folder and open **LocalLore Desktop.exe**. In Discover, open a title, choose its opening and type your own line. **Library → Continue** returns to your saved branch. The review build runs without Steam. The free Steam release is in development. [Player and creator guide](docs/steam/PLAY_AND_CREATE.md) · [Steam roadmap #551](https://github.com/OptimumAF/LocalLore/issues/551)
+[Wishlist LocalLore on Steam](https://store.steampowered.com/app/5780070/LocalLore/). The free Windows game is coming soon. Sign in and add it to your wishlist for a reminder at launch.
+
+**Have a Windows review ZIP?** Extract the whole ZIP to a writable folder and open **LocalLore Desktop.exe**. In Discover, choose a title, pick an opening and select **Start story**. Type your own line, then choose **Send** when local dialogue is ready. **Library → Continue** returns to your saved branch. This standalone build runs without Steam. [Windows quick start](docs/steam/QUICK_START.md) · [Player and creator guide](docs/steam/PLAY_AND_CREATE.md) · [Steam roadmap #551](https://github.com/OptimumAF/LocalLore/issues/551)
 
 **Play in the background.** The local CLI and MCP adapter run the production reader and bundled model in a separate persistent profile. You can play through a terminal while somebody else uses the desktop. [Background player commands](docs/steam/BACKGROUND_PLAYER.md)
 

@@ -2225,6 +2225,75 @@ fn answer_after_motion(
     None
 }
 
+// The person demonstrating something and the person being proposed for
+// a job can differ. Consult the public cast only for role resolution. Don't
+// import the other person's location, knowledge or an invented acceptance.
+fn proposed_helper<'a>(scene: &'a WayfindingScene, question: &str) -> Option<&'a str> {
+    let cast = std::iter::once(&scene.speaker)
+        .chain(&scene.present_helpers)
+        .chain(scene.exits.iter().flat_map(|(_, people)| people))
+        .map(String::as_str);
+    let (name, _) = locallore::engine::Engine::named_work_actor(question, cast)?;
+    (name != scene.speaker).then_some(name)
+}
+
+fn discuss_placement(
+    scene: &WayfindingScene,
+    draft: &str,
+    lead: &str,
+    question: &str,
+    helper: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let name = helper.split_whitespace().next()?;
+    let topic = named_parties::tokens(draft);
+    // The speaker's name is a vocative, not a request to address
+    // themselves. Keep the complete draft on the event.
+    let question = question.trim();
+    let request = match question.split_once(',') {
+        Some((name, rest)) if scene.speaker.split_whitespace().next()?.eq_ignore_ascii_case(name.trim()) => rest.trim(),
+        _ => question,
+    };
+    for prompt in [
+        format!("I show you my idea: {lead}. {request}? Suggest one adjustment to my method that would help {name} if they try it. Speak to me in one practical sentence under 18 words."),
+        format!("You are {}. I show you this: {lead}. My proposal: {request}? Nobody has agreed yet. Suggest how to test the idea using one detail of the demonstration. One short sentence.", scene.speaker),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","maxLength":220}},"required":["reply"]})),
+            max_tokens: 100,
+        }).ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else { continue };
+        let words = named_parties::tokens(&line);
+        if line.len() > 200 || !spoken_question::displayable_speech(&line, &scene.own_persona)
+            || scene.assigns_self_as_other(&line)
+            || !words.iter().any(|w| w.len() > 3 && topic.contains(w) && !w.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        // A suggestion can mention a helper without making a second,
+        // unsupported assertion about what they have already done.
+        if line.split_inclusive(['.', '!', '?', ';']).any(|clause| {
+            let part = named_parties::tokens(clause);
+            part.windows(2).any(|pair| pair[0].eq_ignore_ascii_case(name)
+                && matches!(pair[1].as_str(), "is" | "has" | "was" | "did" | "will"))
+                && !clause.ends_with('?')
+        }) {
+            continue;
+        }
+        let status = division::ask_model(
+            format!("A proposed job for {name} is still open. Assess this reply: {}. advice means a possibility, opinion, invitation or suggestion. claim means it says {name} is already acting, has agreed, or will definitely act.", json!(line)),
+            "kind", &["advice", "claim"], 14, generate,
+        )?;
+        if status == "advice" {
+            return Some(line);
+        }
+    }
+    None
+}
+
 // A first-person move followed by a question may be asking the
 // listener to judge a physical attempt, not to invent a line of fiction.
 pub(super) fn assess_attempt(
@@ -2287,6 +2356,11 @@ pub(super) fn assess_attempt(
                 let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
                 return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
             }
+        }
+        if let Some(helper) = proposed_helper(scene, question) {
+            let line = discuss_placement(scene, draft, lead, question, helper, &mut generate)?;
+            let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
         if let Some(reply) = answer_after_motion(scene, draft, attempt, question, &mut generate) {
             return Some(reply);

@@ -1,6 +1,10 @@
 # River invitation for review
 
-Keep the challenge separate from the private witness demonstration and from the unaided player exercise. The approved Steam build and this Windows pilot have different executables. Use the restricted standalone entry in [Windows builds](Windows-builds.md) to check the ZIP and the [player guide](Windows-welcome.md) before sharing. Recheck the clips against the exact edition being offered. No public play link has been verified.
+Keep the challenge separate from the private witness demonstration and from the unaided player exercise. The approved Steam build and this Windows pilot have different executables. Use the restricted standalone entry in [Windows builds](Windows-builds.md) to check the ZIP and the [player guide](Windows-welcome.md) before sharing. Recheck the clips against the exact edition being offered. For an approved wishlist-only invitation, use this line on its own.
+
+> [Wishlist LocalLore on Steam](https://store.steampowered.com/app/5780070/LocalLore/) for a reminder when the free Windows game launches.
+
+The two drafts below are for invited Windows testers.
 
 ## Player version
 

@@ -132,8 +132,20 @@ pub(crate) async fn player_transfer(
         }
         "archive_import_preview" => {
             let file = file_in(&exchange, args, "adventure.json")?;
-            broker.start(lease, epoch, move |work| {
-                archive::preview_input(work, Some(file))
+            let restore = match args.get("restoreRemoved") {
+                None => false,
+                Some(value) => value.as_bool().ok_or("InvalidArchiveInput")?,
+            };
+            let owned = if restore {
+                Some((workspace.path.clone(), workspace.get(epoch).await?))
+            } else {
+                None
+            };
+            broker.start(lease, epoch, move |work| match owned {
+                Some((destination, host)) => {
+                    archive::preview_restore_input(work, Some(file), &destination, &host)
+                }
+                None => archive::preview_input(work, Some(file)),
             })
         }
         "archive_export" | "archive_import" => {
@@ -151,8 +163,19 @@ pub(crate) async fn player_transfer(
                 })
             } else {
                 let path = workspace.path.clone();
-                broker.start(lease, epoch, move |work| {
-                    archive::import(work, &token, &path)
+                let hash = args
+                    .get("restoreFileSha256")
+                    .map(|value| value.as_str().ok_or("InvalidArchiveInput"))
+                    .transpose()?;
+                archive::validate_restore_sha256(hash)?;
+                let restore = if let Some(hash) = hash {
+                    Some((hash.to_owned(), workspace.get(epoch).await?))
+                } else {
+                    None
+                };
+                broker.start(lease, epoch, move |work| match restore {
+                    Some((hash, host)) => archive::restore(work, &token, &hash, &path, &host),
+                    None => archive::import(work, &token, &path),
                 })
             }
         }

@@ -5,7 +5,7 @@ mod archive_v3_tests;
 
 use crate::{exports, lease::WindowLease};
 use locallore_storage::{
-    playable_archive::{ARCHIVE_VERSION, SUPPORTED_ARCHIVE_VERSIONS},
+    playable_archive::{NativeTemplateRestorePlan, ARCHIVE_VERSION, SUPPORTED_ARCHIVE_VERSIONS},
     validate_archive, ArchivePreview, Store, ValidatedArchive,
 };
 use serde_json::{json, Value};
@@ -142,6 +142,12 @@ enum Data {
         bytes: Vec<u8>,
         validated: Box<ValidatedArchive>,
     },
+    Restore(Box<PreparedRestore>),
+}
+struct PreparedRestore {
+    store: Store,
+    plan: NativeTemplateRestorePlan,
+    files: [[u64; 2]; 2],
 }
 struct Preview {
     epoch: u64,
@@ -251,6 +257,9 @@ impl Work {
             if let Some(edition) = title_edition {
                 value["title_edition"] = json!(edition);
             }
+            if let Data::Restore(restore) = &data {
+                value["restore_file_sha256"] = json!(restore.plan.archive_sha256());
+            }
             s.tokens.insert(token,Preview{epoch:self.epoch,created:Instant::now(),preview,data});Ok(value)
         })
     }
@@ -261,10 +270,8 @@ impl Work {
         self.lease.dispatch(self.epoch, || {
             self.check()?;
             let mut s = self.broker.state.lock().map_err(|_| "ArchiveInternal")?;
-            let p = s.tokens.get(token).ok_or("UnknownArchivePreview")?;
-            if p.epoch != self.epoch || p.created.elapsed() >= TTL {
-                return Err("UnknownArchivePreview".into());
-            }
+            s.tokens
+                .retain(|_, p| p.epoch == self.epoch && p.created.elapsed() < TTL);
             s.tokens
                 .remove(token)
                 .ok_or_else(|| "UnknownArchivePreview".into())
@@ -603,6 +610,101 @@ pub fn preview_input(w: &Work, path: Option<PathBuf>) -> Result<Value> {
         title_edition,
     )
 }
+pub fn validate_restore_sha256(value: Option<&str>) -> Result<()> {
+    if value.is_some_and(|hash| {
+        hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }) {
+        return Err("InvalidArchiveInput".into());
+    }
+    Ok(())
+}
+
+fn restore_identities(catalog: &Path, preferences: &Path) -> Result<[[u64; 2]; 2]> {
+    let identity = |path| {
+        crate::player_preferences::native_archive_file_identity(path)
+            .map_err(|_| "NativeTemplateRetirement".to_owned())
+    };
+    let files = [identity(catalog)?, identity(preferences)?];
+    if files[0] == files[1] {
+        return Err("NativeTemplateRetirement".into());
+    }
+    Ok(files)
+}
+
+pub fn preview_restore_input(
+    w: &Work,
+    path: Option<PathBuf>,
+    destination: &Path,
+    host: &locallore::host::Host,
+) -> Result<Value> {
+    let Some(path) = path else {
+        return Ok(json!({"version":1,"status":"cancelled"}));
+    };
+    w.phase("validating")?;
+    let bytes = read_input(&path)?;
+    let accepted = validate_archive(&bytes, &|| w.cancelled()).map_err(error)?;
+    let preview = accepted.preview().clone();
+    drop(accepted);
+    host.review_inactive_story(&preview.story_id, || Ok(()))?;
+    let preferences = destination.with_file_name(crate::selected_story_preference::FILE_NAME);
+    let _catalog = pin(destination)?;
+    let _sidecar = pin(&preferences)?;
+    let files = restore_identities(destination, &preferences)?;
+    let store = Store::open_application(destination).map_err(error)?;
+    let plan = store
+        .prepare_native_template_restore(&bytes, files[0], &|| w.cancelled())
+        .map_err(error)?;
+    w.preview(
+        preview,
+        Data::Restore(Box::new(PreparedRestore { store, plan, files })),
+        None,
+    )
+}
+
+pub fn restore(
+    w: &Work,
+    token: &str,
+    confirmed_sha256: &str,
+    destination: &Path,
+    host: &locallore::host::Host,
+) -> Result<Value> {
+    validate_restore_sha256(Some(confirmed_sha256))?;
+    let captured = w.take(token)?;
+    let Data::Restore(prepared) = captured.data else {
+        return Err("InvalidArchiveInput".into());
+    };
+    w.phase("importing")?;
+    host.review_inactive_story(&captured.preview.story_id, || Ok(()))?;
+    let preferences = destination.with_file_name(crate::selected_story_preference::FILE_NAME);
+    let _catalog = pin(destination)?;
+    let _sidecar = pin(&preferences)?;
+    let files = restore_identities(destination, &preferences)?;
+    if files != prepared.files {
+        return Err("NativeTemplateRetirement".into());
+    }
+    space(
+        destination.parent().ok_or("UnsafeArchivePath")?,
+        96 * 1024 * 1024,
+    )?;
+    let PreparedRestore {
+        mut store, plan, ..
+    } = *prepared;
+    let restored = store
+        .commit_native_template_restore(plan, confirmed_sha256, files[0], &|| w.cancelled())
+        .map_err(error)?;
+    Ok(json!({
+        "version": 1,
+        "status": "restored",
+        "root": restored.root,
+        "branches": restored.branches,
+        "committed_turns": restored.committed_turns,
+        "restore_file_sha256": confirmed_sha256,
+    }))
+}
+
 fn writable_file(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
@@ -1059,6 +1161,28 @@ mod tests {
         );
         assert_eq!(fs::read(root.join("input.json")).unwrap(), bytes);
     }
+    fn hold_before_destination(
+        b: &Arc<ArchiveBroker>,
+        l: &Arc<WindowLease>,
+        e: u64,
+        token: String,
+        target: PathBuf,
+    ) -> u64 {
+        b.hold.store(true, Ordering::SeqCst);
+        let op = b
+            .start(l.clone(), e, move |w| import(w, &token, &target))
+            .unwrap()["operation_id"]
+            .as_u64()
+            .unwrap();
+        for _ in 0..2000 {
+            if b.status(l, e, op).unwrap()["phase"] == "importing" {
+                return op;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("archive never reached the destination admission boundary");
+    }
+
     #[test]
     fn cancellation_after_actual_staging_never_inserts_destination_story() {
         let (root, b, l, e) = setup();
@@ -1067,19 +1191,7 @@ mod tests {
         let target = root.join("target.sqlite");
         Store::open_application(&target).unwrap();
         let token = preview(&b, &l, e, input);
-        b.hold.store(true, Ordering::SeqCst);
-        let path = target.clone();
-        let op = b
-            .start(l.clone(), e, move |w| import(w, &token, &path))
-            .unwrap()["operation_id"]
-            .as_u64()
-            .unwrap();
-        for _ in 0..2000 {
-            if b.status(&l, e, op).unwrap()["phase"] == "importing" {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let op = hold_before_destination(&b, &l, e, token, target.clone());
         b.cancel(&l, e, op).unwrap();
         assert_eq!(done(&b, &l, e, op)["error"], "Cancelled");
         assert!(Store::open_read_only(&target)
@@ -1094,6 +1206,116 @@ mod tests {
             0
         );
     }
+    #[test]
+    fn native_template_retirement_blocks_same_identity_at_destination_admission() {
+        use locallore_storage::{NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX};
+        use rusqlite::{params, Connection};
+
+        let (root, b, l, e) = setup();
+        let bytes = source(&root.join("source.sqlite"));
+        let input = root.join("input.json");
+        fs::write(&input, &bytes).unwrap();
+        let target = root.join("target.sqlite");
+        Store::open_application(&target).unwrap();
+        let prefs =
+            Connection::open(root.join(crate::selected_story_preference::FILE_NAME)).unwrap();
+        prefs.execute_batch(
+            "CREATE TABLE player_preferences (preference_key TEXT PRIMARY KEY NOT NULL, value TEXT)",
+        ).unwrap();
+        let pending = format!("{NATIVE_TEMPLATE_PENDING_PREFIX}{}", seed().scope.story);
+        let completed = format!("{NATIVE_TEMPLATE_CLEANUP_PREFIX}{}", seed().scope.story);
+        let unrelated = format!("{NATIVE_TEMPLATE_PENDING_PREFIX}unrelated-story");
+        prefs
+            .execute(
+                "INSERT INTO player_preferences VALUES (?1,'other marker')",
+                [&unrelated],
+            )
+            .unwrap();
+
+        let token = preview(&b, &l, e, input.clone());
+        let op = hold_before_destination(&b, &l, e, token, target.clone());
+        // This legacy export has no reader envelope. A receipt added *after* staging still
+        // excludes its identity. Neither this failure nor a cancelled attempt consumes it.
+        prefs
+            .execute(
+                "INSERT INTO player_preferences VALUES (?1,'opaque native marker')",
+                [&pending],
+            )
+            .unwrap();
+        b.cancel(&l, e, op).unwrap();
+        assert_eq!(done(&b, &l, e, op)["error"], "Cancelled");
+        b.hold.store(false, Ordering::SeqCst);
+
+        let token = preview(&b, &l, e, input.clone());
+        let path = target.clone();
+        assert_eq!(
+            run(&b, &l, e, move |w| import(w, &token, &path))["error"],
+            "NativeTemplateRetirement"
+        );
+
+        let read_marker = |key: &str| -> String {
+            prefs
+                .query_row(
+                    "SELECT value FROM player_preferences WHERE preference_key=?1",
+                    [key],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(read_marker(&pending), "opaque native marker");
+
+        // Re-stage first, then flip the synthetic marker to its completed key before
+        // destination admission. A guard on preview or staging would miss that write.
+        prefs
+            .execute(
+                "DELETE FROM player_preferences WHERE preference_key=?1",
+                [&pending],
+            )
+            .unwrap();
+        let token = preview(&b, &l, e, input.clone());
+        let op = hold_before_destination(&b, &l, e, token, target.clone());
+        prefs
+            .execute(
+                "INSERT INTO player_preferences VALUES (?1,'completed marker')",
+                [&completed],
+            )
+            .unwrap();
+        b.hold.store(false, Ordering::SeqCst);
+        assert_eq!(done(&b, &l, e, op)["error"], "NativeTemplateRetirement");
+        assert_eq!(read_marker(&completed), "completed marker");
+        assert!(Store::open_read_only(&target)
+            .unwrap()
+            .stories()
+            .unwrap()
+            .is_empty());
+
+        prefs
+            .execute(
+                "DELETE FROM player_preferences WHERE preference_key=?1",
+                [&completed],
+            )
+            .unwrap();
+        let token = preview(&b, &l, e, input.clone());
+        let path = target.clone();
+        assert_eq!(
+            run(&b, &l, e, move |w| import(w, &token, &path))["result"]["status"],
+            "imported"
+        );
+        assert_eq!(read_marker(&unrelated), "other marker");
+        assert_eq!(fs::read(input).unwrap(), bytes);
+        let rows: i64 = prefs
+            .query_row(
+                "SELECT count(*) FROM player_preferences",
+                params![],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            rows, 1,
+            "legacy import should not restore optional preferences"
+        );
+    }
+
     #[test]
     fn exact_export_bytes_and_interrupted_write_have_no_partial_publication() {
         let (root, b, l, e) = setup();

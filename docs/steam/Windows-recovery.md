@@ -18,9 +18,9 @@ The release coordinator checks reports at launch, 24 hours and 72 hours and imme
 
 With player consent, preserve the affected installation and save separately. Reproduce on a disposable copy. A safe fallback uses the older binaries **and their own matching pre-update backup**, in a different directory. A newer campaign can contain events an older reader cannot interpret. Never downgrade the only save or assume Steam rollback rolls back data. If losing new progress is unacceptable, retain the newer backup for forward recovery. Reopen Library, check the correct fork, draft and last exchange, then send once. Verify the next cold resume before suggesting that recovery to others.
 
-### When the import succeeds but Library does not refresh
+### When a transfer succeeds but Library does not refresh
 
-If the confirmation says the adventure was imported, keep the original archive and avoid importing it twice. Choose **Open imported story** or restart LocalLore to refresh Library. If the message also mentions saved dialogue, restart before continuing.
+If the confirmation says the adventure was imported or restored, keep the original archive and avoid transferring it twice. Choose **Open restored adventure** or **Open imported story** when available or restart LocalLore to refresh Library. If the message also mentions saved dialogue, restart before continuing. A restored adventure may require a restart to load its saved reader preferences.
 
 ### Verify an existing standalone installation
 

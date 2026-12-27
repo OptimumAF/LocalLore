@@ -2633,14 +2633,18 @@ pub(super) fn check_perception(
         {
             let focus = &terms[..at];
             let context = scene.opening_evidence.as_deref()
-                .filter(|_| scene.opening_belongs_to_speaker)
+                // This location fact is already filtered to the shared
+                // audience. In a room with several residents, only use
+                // introductory narration, never attribute a quoted line.
+                .and_then(|s| s.split(['“', '"', '‘']).next())
                 .and_then(|text| text.split_inclusive(['.', '!', '?']).find(|sentence|
                     super::named_parties::tokens(sentence).iter().any(|word|
-                        word.len() > 3 && focus.contains(word))))
+                        word.len() > 3 && focus.contains(word))
+                    && !super::named_parties::tokens(sentence).iter().any(|w| matches!(w.as_str(), "i" | "my" | "we" | "our"))))
                 .unwrap_or("");
             let prompts = [
                 format!("Context: {context} Someone asks: {draft} Ask them to check the SAME detail twice, once with the gesture and once without. Use a short everyday sentence."),
-                format!("The scene is this: {context} A visitor asks you, {query} Answer that question in character using the concrete detail from the scene. Address them directly. Tell them what to look for. Under 16 words."),
+                format!("Scene: {context} A friend tests this idea: {draft} Give one instruction to compare what changes in this scene. Mention the detail they are asking about. One short sentence."),
             ];
             for (pass, prompt) in prompts.into_iter().enumerate() {
                 let spoken = if pass == 0 { super::cue_voice::speak("suggestion", prompt, generate) }

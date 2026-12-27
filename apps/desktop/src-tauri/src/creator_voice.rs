@@ -903,6 +903,25 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
+            if original.as_ref().is_some_and(|p| p.last_effect.is_none()
+                && !p.earns_ending && !p.runs_trial && !p.practical && !p.witnessed_reply)
+            {
+                if let Some(line) = division::stated_aim(&scene, &draft, &mut |r| attempt.generate(r)) {
+                    let label = "Recall a stated aim";
+                    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() },
+                            model_profile: profile,
+                        };
+                    }
+                }
+            }
             if (scene.private_work_reply || scene.last_heard_with.is_some() || scene.last_saw_with.is_some())
                 && original.as_ref().is_none_or(|p|
                 !p.earns_ending && !p.runs_trial && !p.practical)

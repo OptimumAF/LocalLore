@@ -1914,6 +1914,72 @@ pub(super) fn answer_record(
     Some((format!("Open scene: {wire}"), role.source))
 }
 
+/// Answer from the player's own words, not an inferred outcome or a
+/// different character's response. Shared context stops at the first
+/// private boundary. Only the most recent shared turn can supply the aim.
+pub(super) fn stated_aim(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let q = named_parties::tokens(question);
+    if !q.iter().any(|w| w == "i" || w == "my")
+        || question.trim_end().strip_suffix('?')?.contains(['.', '?', '!', ';'])
+    {
+        return None;
+    }
+    let previous = scene.shared_cue_context.first()?;
+    let (clause, tail) = previous.trim().split_once('.')?;
+    if !(tail.trim().is_empty() || tail.trim_end().ends_with('?'))
+        || clause.contains(['?', '!', ';', '"', '“', '”']) || clause.len() > 160
+    {
+        return None;
+    }
+    let input = named_parties::tokens(clause);
+    let [speaker, verb, rest @ ..] = input.as_slice() else { return None };
+    if speaker != "i" || rest.len() < 2 || !verb.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let past = match verb.as_str() {
+        "want" | "intend" | "wish" | "aim" => format!("{verb}ed"),
+        "plan" => "planned".into(),
+        "hope" => "hoped".into(),
+        "prefer" => "preferred".into(),
+        _ => return None,
+    };
+    if !q.contains(verb) && !q.contains(&past) && !q.iter().any(|w| w.len() > 3 && rest.contains(w)) {
+        return None;
+    }
+    let requested = ask_model(format!(
+        "The visitor said {}. Now they ask {}. Are they asking you to recall this same person's intended outcome (aim), or a different topic, instruction or accomplished deed (other)?",
+        json!(previous), json!(question)), "reference", &["aim", "other"], 16, generate)?;
+    if requested != "aim" { return None; }
+
+    let prompt = format!("My words earlier: {} My question: {} Describe my aim to me directly, using you. One short answer in the past tense. Keep the same words.", json!(format!("{clause}.")), question);
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt, max_tokens: 100,
+        schema: Some(json!({"type":"object","additionalProperties":false,"required":["text"],
+            "properties":{"text":{"type":"string",
+                "pattern":format!(r"^You (said |told me |mentioned |{past} )[^.!?]{{8,168}}[.]$")}}})),
+    }).ok()?;
+    let line = serde_json::from_str::<Value>(&raw).ok()?["text"].as_str()?.trim().to_owned();
+    let response = named_parties::tokens(&line);
+    let [you, predicate, continuation @ ..] = response.as_slice() else { return None };
+    if you != "you" || predicate != &past { return None; }
+    let reported = continuation.strip_prefix(&["that".into()]).unwrap_or(continuation);
+    let original = rest.strip_prefix(&["that".into()]).unwrap_or(rest);
+    let same = reported.len() == original.len() && original.iter().zip(reported).all(|(a,b)| {
+        b == match a.as_str() {
+            "my" => "your",
+            "i" | "me" => "you",
+            "can" => "could",
+            w => w,
+        } || (a == "can" && b == a)
+    });
+    same.then_some(line)
+}
+
 /// Distinguish the audience of the previous exchange from the cast that
 /// happens to be here now. Questions about a different event stay with the
 /// ordinary history reader. Only the witness names enter the voice request.

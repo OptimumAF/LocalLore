@@ -885,7 +885,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
-            if scene.private_work_reply && original.as_ref().is_none_or(|p|
+            if (scene.private_work_reply || scene.last_heard_with.is_some() || scene.last_saw_with.is_some())
+                && original.as_ref().is_none_or(|p|
                 !p.earns_ending && !p.runs_trial && !p.practical)
             {
                 let check = |text: &str, label: &str| host.creator_checked_dialogue_effect(
@@ -894,9 +895,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     }),
                 );
-                if let Some(answer) = division::private_work_account(
+                let label = "Recall who was there";
+                if let Some(text) = division::audience_account(&scene, &draft, &mut |r| attempt.generate(r)) {
+                    if current() && check(&text, label).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() },
+                            model_profile: profile,
+                        };
+                    }
+                }
+                if let Some(answer) = scene.private_work_reply.then(|| division::private_work_account(
                     &scene, &draft, &profile, |r| attempt.generate(r), check,
-                ) {
+                )).flatten() {
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }

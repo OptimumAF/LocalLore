@@ -754,6 +754,19 @@ pub(super) fn respond(
             return Some(respond(&format!("{observation} {question}")));
         }
         CueReply::RecalledDiscussion => {
+            if !image.is_empty() {
+                let prompts = [
+                    format!("You are {speaker}. {style} Your friend asks {}. You discussed an idea but didn't see them do it. Use the words {} and speak directly to them. Say what you didn't see in one sentence.", json!(draft), json!(image)),
+                    format!("Change this sentence into its negative. Keep every detail. I saw you {image}."),
+                ];
+                for prompt in prompts {
+                    if let Some(line) = free_voice::spoken_reply(speaker, draft, prompt, &mut generate)
+                        .filter(|s| cue.denies_seeing_proposal(s))
+                    {
+                        return Some(respond(&line));
+                    }
+                }
+            }
             let question = free_voice::follow(
                 speaker,
                 style,

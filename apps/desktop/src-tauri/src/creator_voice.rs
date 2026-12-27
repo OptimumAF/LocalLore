@@ -1270,6 +1270,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            // A witnessed proposal is not a witnessed action. Only use the
+            // negative account when no matching performance is available.
+            if let Some(cue) = scene.expressive_cue.as_ref().filter(|cue|
+                cue.reply == locallore::engine::CueReply::RecalledDiscussion
+                && !cue.image.is_empty()
+                && original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical && !p.runs_trial
+                    && p.last_effect.as_ref().is_some_and(|(e, _)| e.title == "Account unheard")))
+            {
+                let label = "Recall the proposal";
+                if let Some(text) = cue_voice::respond(&scene, cue, &draft, |r| attempt.generate(r)) {
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).is_some_and(|e| e.title == "Discussion only" && e.agreement == cue.recalled) {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             // Answer from the witnessed clause during voice generation.
             // Reinterpreting the query as someone's choice would commit a
             // different, unrelated answer before dialogue even runs.

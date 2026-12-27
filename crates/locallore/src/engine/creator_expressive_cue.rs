@@ -60,6 +60,21 @@ fn body(w: &str) -> bool {
 }
 
 impl ExpressiveCue {
+    /// A denied observation can name a proposal only as it was discussed.
+    /// Compare the whole movement so no claim about results or bystanders
+    /// can be smuggled into the same sentence.
+    pub fn denies_seeing_proposal(&self, reply: &str) -> bool {
+        if self.reply != CueReply::RecalledDiscussion || self.image.is_empty() {
+            return false;
+        }
+        let lower = reply.trim().to_lowercase().replace('’', "'");
+        let Some(sentence) = lower.strip_suffix('.') else { return false };
+        let sentence = sentence.strip_prefix("no, ").unwrap_or(sentence);
+        let Some((prefix, motion)) = sentence.split_once(" you ") else { return false };
+        matches!(prefix, "i didn't see" | "i did not see" | "i haven't seen" | "i didn't watch")
+            && motion == self.image
+    }
+
     /// A player can invite the listener to contribute in the same breath.
     /// Authorize a spoken contribution only, never a physical task or loan.
     pub fn invitation<'a>(&self, draft: &'a str) -> Option<&'a str> {
@@ -1295,10 +1310,19 @@ impl Engine {
                 .max_by_key(|g| (asks_for_words || offers_floor) && g.title == RESPONSE)?;
             if effect.title == DISCUSSION || effect.title == PROPOSAL {
                 if !checks_performance && !checks_gesture {return None;}
+                // Keep the legacy wire's empty motion. Only surface the
+                // player proposal from this exact shared exchange. A query
+                // about another movement cannot borrow it as evidence.
+                let topic = self.interrupted_proposal(speaker, audience)
+                    .filter(|(source, _)| effect.title == PROPOSAL && *source == beat.source)
+                    .and_then(|(_, prior)| prior.expressive_cue)
+                    .filter(|action| tokens(&lower).any(|word| motion_part(word)
+                        && tokens(action).any(|part| refers_to(word, part))))
+                    .unwrap_or_default();
                 return Some(ExpressiveCue {
                     reply: CueReply::RecalledDiscussion,
                     motion: String::new(),
-                    image: String::new(),
+                    image: topic,
                     stage: None,
                     recalled: Some(beat.source),
                 });
@@ -1529,7 +1553,8 @@ pub(super) fn accept(
         || (cue.reply == CueReply::Remember
             && !line.starts_with(&format!("I saw you {}.", cue.motion)))
         || (cue.reply == CueReply::RecalledDiscussion
-            && !line.starts_with("We only talked about it."))
+            && !line.starts_with("We only talked about it.")
+            && !cue.denies_seeing_proposal(line))
         || matches!(&cue.reply,CueReply::Quote(prior) if !line.contains(prior))
         || !(if p.duet
             || (cue.reply == CueReply::Explore && p.original.to_lowercase().contains(" or "))

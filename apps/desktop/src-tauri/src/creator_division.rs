@@ -1906,6 +1906,7 @@ pub(super) fn audience_account(
     if terms.len() > 20 || !(has("who") || has("did") || has("was")) {
         return None;
     }
+    let subject = scene.shared_cue_context.first()?;
     let visual = has("saw") || has("see");
     let witnesses = if visual {
         let (action, people) = scene.last_saw_with.as_ref()?;
@@ -1920,11 +1921,20 @@ pub(super) fn audience_account(
         // Listeners can be queried by the topic or the speaker as well as
         // by a demonstrative. Let the director compare the whole question
         // to the last witnessed exchange, without guessing a new audience.
-        scene.last_heard_with.as_ref()?
+        let people = scene.last_heard_with.as_ref()?;
+        let object = terms.split(|w| w == "hear" || w == "heard").nth(1)?;
+        let shared = named_parties::tokens(subject);
+        let points_back = object.first().is_some_and(|w|
+            matches!(w.as_str(), "us" | "our" | "that" | "this" | "it"));
+        // Being in earshot of a conversation proves nothing about a
+        // different sound. Require an actual link before classification.
+        if !points_back && !object.iter().any(|w| w.len() >= 4 && shared.contains(w)) {
+            return None;
+        }
+        people
     } else {
         return None;
     };
-    let subject = scene.shared_cue_context.first()?;
     let intent = ask_model(
         format!("Last turn: {}. Follow-up: {}. Is this asking WHO witnessed that last action or conversation (audience), WHAT was said or done (content), or another subject (other)?", json!(subject), json!(question)),
         "intent", &["audience", "content", "other"], 16, generate,

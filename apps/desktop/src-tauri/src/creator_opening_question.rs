@@ -1335,48 +1335,57 @@ pub(super) fn visible_state(
         return None;
     }
     let q = question_for_speaker(&scene.speaker, draft)?.to_lowercase().replace('’', "'");
-    let rest = q.strip_prefix("what's ").or_else(|| q.strip_prefix("what is "))?;
+    let rest = q.strip_prefix("what's ").or_else(|| q.strip_prefix("what is "))
+        .or_else(|| q.strip_prefix("which ")?.split_once(" is ").map(|(_, state)| state))?;
     let state = tokens(rest).next()?;
-    if (!state.ends_with("ed") && !state.ends_with("ing")) || rest.contains([',', ':', '"'])
-        || tokens(rest).count() > 7
-        || tokens(rest).any(|w| matches!(w, "you" | "we" | "i" | "if" | "should" | "not" | "done" | "agreed"))
+    if (!state.ends_with("ed") && !state.ends_with("ing") && !state.ends_with('y'))
+        || q.contains([',', ':', '"']) || tokens(&q).count() > 10
+        || tokens(&q).any(|w| matches!(w, "you" | "we" | "i" | "if" | "should" | "not" | "agreed"))
     {
         return None;
     }
     let opening = scene.opening_evidence.as_deref()?;
-    let facts = opening_sentences(opening).filter(|s| !s.contains(['\n', ':']))
+    let prose = opening.strip_prefix(&scene.here)
+        .and_then(|text| text.strip_prefix(". ")).unwrap_or(opening);
+    let facts = opening_sentences(prose).filter(|s| !s.contains(['\n', ':']))
         .take(8).collect::<Vec<_>>();
     if facts.is_empty() { return None; }
-    let prompt = format!(
-        "You are {}. Visible evidence: {}. Visitor asks {}. Answer with the concrete object \
-         and the detail you can see. They may have used a synonym. If unsupported say you \
-         can't tell. One short spoken sentence, no backstory or speculation.",
-        scene.speaker, json!(facts), json!(draft)
-    );
-    let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
-    let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
-    let lower = line.to_lowercase();
-    let reply: Vec<_> = tokens(&lower).collect();
-    if line.contains('?') || scene.assigns_self_as_other(line)
-        || super::spoken_question::names_another_place(scene, draft, line)
-        || reply.iter().any(|w| matches!(*w, "never" | "not" | "will" | "might" | "must" | "you" | "we")) {
-        return None;
-    }
-    let basis = facts.into_iter().find(|fact| {
-        let fact = fact.to_lowercase();
-        let seen: Vec<_> = tokens(&fact).collect();
-        let mut overlap = std::collections::BTreeSet::new();
-        for &word in &reply {
-            if connective(word) || matches!(word, "it" | "from" | "with" | "i" | "see" | "there" | "s") {
-                continue;
-            }
-            if seen.contains(&word) {
-                overlap.insert(word);
-            } else if !tokens(&q).any(|w| w == word) {
-                return false;
-            }
+    let (basis, line) = [
+        "Point to the part that shows this. Give both the physical evidence and where you see it.",
+        "Retell the single relevant observation as closely as possible. Keep the entire detail.",
+    ].into_iter().find_map(|task| {
+        let prompt = format!(
+            "You're {}. What you see: {}. Someone asks {}. {} \
+             Use one short sentence. If nothing matches, say you cannot tell.",
+            scene.speaker, json!(facts), json!(draft), task
+        );
+        let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+        let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
+        let lower = line.to_lowercase();
+        let reply: Vec<_> = tokens(&lower).collect();
+        if line.contains('?') || scene.assigns_self_as_other(line)
+            || super::spoken_question::names_another_place(scene, draft, line)
+            || reply.iter().any(|w| matches!(*w, "never" | "not" | "will" | "might" | "must" | "you" | "we")) {
+            return None;
         }
-        overlap.len() >= 2
+        let basis = facts.iter().copied().find(|fact| {
+            let fact = fact.to_lowercase();
+            let seen: Vec<_> = tokens(&fact).collect();
+            let mut overlap = std::collections::BTreeSet::new();
+            for &word in &reply {
+                if connective(word) || matches!(word, "it" | "from" | "with" | "i" | "see" | "there" | "s" | "part" | "where") {
+                    continue;
+                }
+                if seen.contains(&word) {
+                    overlap.insert(word);
+                } else if !tokens(&q).any(|w| w == word) {
+                    return false;
+                }
+            }
+            overlap.len() >= 2 && (seen.contains(&state)
+                || (overlap.len() >= 3 && seen.last().is_some_and(|w| reply.contains(w))))
+        })?;
+        Some((basis, line.to_owned()))
     })?;
     let wire = json!({"act":"respond","basis":basis,"original":draft,"line":line});
     Some((format!("Open scene: {wire}"), "Describe a visible detail"))

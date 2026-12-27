@@ -412,6 +412,7 @@ await check(
         const prefix = clone(meta);
         prefix.coverage.covered_through = 32;
         prefix.coverage.raw_delta_after = 32;
+        rejected(prefix); // No room for any subsequent range.
         prefix.total = 16;
         prefix.next_cursor = null;
         assert.equal(
@@ -456,6 +457,70 @@ await check(
         assert.equal(c.get().busy, false);
     },
 );
+const lastPage = {
+    ...clone(meta),
+    rows: Array.from({ length: 16 }, (_, i) => packet(i + 16)),
+    next_cursor: null,
+};
+for (const [name, change] of [
+    ["gap", (page) => page.rows[0].from_exclusive++],
+    ["overlap", (page) => page.rows[0].from_exclusive--],
+    ["short final range", (page) => page.rows.at(-1).through_revision--],
+    ["changed binding", (page) => (page.binding = otherHash)],
+    [
+        "changed total",
+        (page) => {
+            page.total--;
+            page.rows.pop();
+            page.rows.at(-1).through_revision = 64;
+        },
+    ],
+    [
+        "changed verified prefix",
+        (page) => {
+            page.coverage.covered_through = page.coverage.raw_delta_after = 63;
+            page.rows.at(-1).through_revision = 63;
+        },
+    ],
+]) {
+    await check(
+        `packet paging rejects ${name} and retires selected evidence`,
+        async () => {
+            const page = clone(lastPage);
+            change(page);
+            const f = fixture((_command, args) => {
+                if (args.action !== "packets") return clone(entries);
+                return JSON.parse(args.request).cursor ? page : clone(meta);
+            });
+            await f.c.refresh();
+            await f.c.selectPacket(0);
+            assert.equal(f.c.get().entries.total, 2);
+            await f.c.packetPage(meta.next_cursor);
+            assert.equal(f.c.get().error, "Wire");
+            assert.equal(f.c.get().packets, null);
+            assert.equal(f.c.get().selected, null);
+            assert.equal(f.c.get().entries, null);
+            await f.c.source(ref);
+            assert.equal(f.calls.length, 3);
+        },
+    );
+}
+await check(
+    "entry reads must retain the verified packet coverage",
+    async () => {
+        const changed = clone(entries);
+        changed.coverage.covered_through =
+            changed.coverage.raw_delta_after = 62;
+        const f = fixture((_command, args) =>
+            args.action === "packets" ? clone(meta) : changed,
+        );
+        await f.c.refresh();
+        await f.c.selectPacket(0);
+        assert.equal(f.c.get().error, "Wire");
+        assert.equal(f.c.get().packets, null);
+        assert.equal(f.c.get().entries, null);
+    },
+);
 await check(
     "packet paging preserves retained selected descriptor for source",
     async () => {
@@ -466,15 +531,7 @@ await check(
             if (args.action !== "packets")
                 return clone(args.action === "entries" ? entries : source);
             const q = JSON.parse(args.request);
-            return q.cursor
-                ? {
-                      ...clone(meta),
-                      rows: Array.from({ length: 16 }, (_, i) =>
-                          packet(i + 16),
-                      ),
-                      next_cursor: null,
-                  }
-                : clone(meta);
+            return clone(q.cursor ? lastPage : meta);
         });
         await f.c.refresh();
         await f.c.selectPacket(0);

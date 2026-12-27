@@ -768,8 +768,10 @@ export function checkedMemoryInspection(
         if (cov.status === "raw_fallback")
             need(total === 0 && rows.length === 0 && p.next_cursor === null);
         else {
-            need(total > 0);
+            need(rows.length > 0);
             const descriptors = rows.map((v) => descriptor(v, c));
+            const end = descriptors.at(-1)!.through_revision;
+            need((p.next_cursor === null) === (end === cov.covered_through));
             descriptors.forEach((d, i) => {
                 need(
                     d.index === offset + i &&

@@ -2908,11 +2908,158 @@ pub(super) fn reported_request(scene: &WayfindingScene, draft: &str) -> bool {
         })
 }
 
+// An adjacent named action suggests who spoke. It cannot certify
+// the claim or identify an author from another listener's account.
+fn preceding_actor<'a>(previous: &'a str, speaker: &str) -> Option<(&'a str, &'a str)> {
+    let beat = previous
+        .trim_end()
+        .strip_suffix('.')?
+        .rsplit(['.', '!', '?'])
+        .next()?
+        .trim();
+    let mut action = tokens(beat);
+    let actor = action.next()?;
+    if !actor.chars().next()?.is_uppercase()
+        || !actor.chars().all(char::is_alphabetic)
+        || [
+            "I", "He", "She", "They", "It", "You", "We", "The", "A", "An", "Someone",
+            "Nobody", "Everyone",
+        ]
+        .contains(&actor)
+        || speaker.split_whitespace().next() == Some(actor)
+        || !matches!(
+            action.next()?,
+            "puts"
+                | "sets"
+                | "lifts"
+                | "raises"
+                | "leans"
+                | "nods"
+                | "turns"
+                | "steps"
+                | "looks"
+                | "holds"
+                | "points"
+                | "taps"
+                | "asks"
+                | "says"
+        )
+        || action.any(|w| w == "and" || w.chars().next().is_some_and(char::is_uppercase))
+    {
+        return None;
+    }
+    Some((beat, actor))
+}
+
+pub(super) fn opening_claim(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let who = question.strip_prefix("who ")?;
+    let who = who.strip_prefix("said they ").unwrap_or(who);
+    let terms = tokens(who).collect::<Vec<_>>();
+    if terms.len() < 2 || terms.len() > 10 || terms.iter().any(|w| matches!(*w,
+        "not" | "never" | "if" | "would" | "you" | "my" | "your" | "could" | "should")) {
+        return None;
+    }
+    let opening = scene.opening_evidence.as_deref()?;
+    let mut parts = opening.split(['"', '“', '”']);
+    let mut previous = parts.next()?;
+    let mut source = None;
+    while let Some(quote) = parts.next() {
+        let following = parts.next()?;
+        let first = quote.split_once('.').map_or("", |(s, _)| s.trim());
+        if first.strip_prefix("I ").is_some_and(|said| tokens(&said.to_lowercase()).eq(terms.iter().copied())) {
+            if source.is_some() || following.trim_start().starts_with(char::is_lowercase) {
+                return None;
+            }
+            let (_, actor) = preceding_actor(previous, &scene.speaker)?;
+            source = Some((actor, first));
+        }
+        previous = following;
+    }
+    // Follow a question about a request in the same quotation. Keep
+    // requests as reported speech, never evidence of completed work.
+    let (actor, claim) = match source {
+        Some(found) => found,
+        None => {
+            let (_, actor, request) = request_source(opening, &question, &scene.speaker)?;
+            let previous = scene.shared_previous_reply.as_deref()?;
+            if !tokens(previous).any(|w| w == actor) { return None; }
+            (actor, request)
+        }
+    };
+    let lower_claim = claim.to_lowercase();
+    let terms: Vec<_> = tokens(&lower_claim).filter(|w| *w != "i").collect();
+    let name = actor.to_lowercase();
+    if lower_claim.starts_with("let me ") {
+        // Short attribution avoids assigning the request to its listener.
+        let prompt = format!(
+            "You heard {} ask for permission. Someone wants to know who asked. \
+             Reply with just the person's name, no explanation.", actor
+        );
+        let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
+        if !tokens(&line.to_lowercase()).eq([name.as_str()]) || line.contains('?') {
+            return None;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), "Recall a request"));
+    }
+    let prompt = format!(
+        "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
+         Report what {} said in one short sentence. Use their name. No other facts.",
+        scene.speaker, json!(draft), actor, json!(claim), actor
+    );
+    let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+    let lower = line.to_lowercase();
+    let mut words = tokens(&lower);
+    let speech = lower.split_once(&name)?.1;
+    if tokens(speech).any(|w| w == "i" || w == "me")
+        && !speech.contains(&format!("'{lower_claim}"))
+        && !speech.contains(&format!("“{lower_claim}"))
+        && !speech.contains(&format!("\"{lower_claim}"))
+    {
+        return None;
+    }
+    if line.contains('?') || !words.any(|w| w == name)
+        || !matches!(words.next()?, "said" | "says" | "claimed" | "told")
+        || !terms.iter().all(|term| words.any(|w| w == *term))
+        || tokens(&lower).any(|w| w != name && !terms.contains(&w)
+            && !matches!(w, "i" | "heard" | "that" | "he" | "she" | "they" | "me" | "said" | "says" | "claimed" | "told"))
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Recall a spoken claim"))
+}
+
 fn opening_request<'a>(
     opening: &'a str,
     question: &str,
     speaker: &str,
 ) -> Option<OpeningAnswer<'a>> {
+    let (beat, actor, request) = request_source(opening, question, speaker)?;
+    let reminder = if request.len() <= 110 && !request.chars().any(char::is_control) {
+        format!("I think that was {actor}. I remember “{request}.”")
+    } else {
+        format!("I think that was {actor}.")
+    };
+    Some(OpeningAnswer {
+        fact: beat,
+        options: [
+            reminder,
+            format!("It sounded like {actor} to me. That's what they asked for."),
+        ],
+    })
+}
+
+fn request_source<'a>(
+    opening: &'a str,
+    question: &str,
+    speaker: &str,
+) -> Option<(&'a str, &'a str, &'a str)> {
     // Match the request, not the exact retelling. A reporter can say
     // "we" for the original "you" and describe a second try as "again".
     // Keep the action, objects and timing constraints as evidence. Never
@@ -2999,55 +3146,8 @@ fn opening_request<'a>(
             {
                 return None;
             }
-            let beat = previous
-                .trim_end()
-                .strip_suffix('.')?
-                .rsplit(['.', '!', '?'])
-                .next()?
-                .trim();
-            let mut action = tokens(beat);
-            let actor = action.next()?;
-            if !actor.chars().next()?.is_uppercase()
-                || !actor.chars().all(char::is_alphabetic)
-                || [
-                    "I", "He", "She", "They", "It", "You", "We", "The", "A", "An", "Someone",
-                    "Nobody", "Everyone",
-                ]
-                .contains(&actor)
-                || speaker.split_whitespace().next() == Some(actor)
-                || !matches!(
-                    action.next()?,
-                    "puts"
-                        | "sets"
-                        | "lifts"
-                        | "raises"
-                        | "leans"
-                        | "nods"
-                        | "turns"
-                        | "steps"
-                        | "looks"
-                        | "holds"
-                        | "points"
-                        | "taps"
-                        | "asks"
-                        | "says"
-                )
-                || action.any(|w| w == "and" || w.chars().next().is_some_and(char::is_uppercase))
-            {
-                return None;
-            }
-            let reminder = if request.len() <= 110 && !request.chars().any(char::is_control) {
-                format!("I think that was {actor}. I remember “{request}.”")
-            } else {
-                format!("I think that was {actor}.")
-            };
-            answer = Some(OpeningAnswer {
-                fact: beat,
-                options: [
-                    reminder,
-                    format!("It sounded like {actor} to me. That's what they asked for."),
-                ],
-            });
+            let (beat, actor) = preceding_actor(previous, speaker)?;
+            answer = Some((beat, actor, request));
         }
         previous = following;
     }

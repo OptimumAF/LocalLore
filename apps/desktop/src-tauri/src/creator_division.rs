@@ -2971,15 +2971,14 @@ pub(super) fn pending_answer(
                 utter_with_minimum(prompt.clone(), 2, &mut generate)
             } else {
                 let schema = json!({"type":"object","properties":{"reply":{"type":"string",
-                    "pattern":if pass == 1 { r"^I('ll| will) wait( for [^,;?!.\n]{1,45})?[.!]$" }
-                    else { r"^I('ll| will) wait[^,;?!.\n]{0,10}[.!]$" }}},
+                    "pattern":r"^I('ll| will) wait( for [^,;?!.\n]{1,45})?[.!]$"}},
                     "required":["reply"],"additionalProperties":false});
                 let raw = generate(Generation {
                     role: Role::Narrator,
                     prompt: if pass == 1 { prompt.clone() } else {
                         // A named bystander in the explanation is not the
                         // person who volunteered to do the player's part.
-                        format!("You need to wait. Your partner says {}. Promise only to wait for your partner. Refer to the partner as you. Use at most five words.", json!(draft))
+                        format!("Reply directly to the person asking you to wait. They say: {}. Agree briefly in your own voice to wait for them. No other information.", json!(draft))
                     },
                     schema: Some(schema), max_tokens: 94,
                 }).ok()?;

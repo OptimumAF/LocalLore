@@ -3291,10 +3291,20 @@ impl Engine {
             return true;
         }
         let Some(last) = self.receipts().last() else { return false; };
+        // A direct handoff can follow the pause itself or a reminder of
+        // it. In either case verify the same hold against the live job.
+        // The short assent path above still needs a timing question.
+        if self.state().actors.get(speaker).is_none_or(|actor| actor.name != role.helper) {
+            return false;
+        }
         let Some(held) = last.events().iter().find_map(|event| {
             let Effect::CreatorDialogue(turn) = event.outcome() else { return None; };
             if !audience.is_subset(event.witnesses()) { return None; }
-            turn.gameplay.iter().find(|step| step.title == "Duty pause recalled")?.agreement
+            turn.gameplay.iter().find_map(|step| match step.title.as_str() {
+                "Duty on hold" if step.agreement == Some(role.source) => Some(event.sequence()),
+                "Duty pause recalled" => step.agreement,
+                _ => None,
+            })
         }) else { return false; };
         self.receipts().iter().rev().flat_map(|r| r.events().iter().rev())
             .take_while(|event| event.sequence() > role.source)

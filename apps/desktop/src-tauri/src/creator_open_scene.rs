@@ -2436,6 +2436,14 @@ pub(super) fn assess_attempt(
             && attempt.split_whitespace().count() <= 5 && question.split_whitespace().count() <= 6)
         .and_then(|s| s.split_inclusive(['.', '!', ';', '?']).rev()
             .find(|part| !part.ends_with('?') && part.trim_start().starts_with("I ")));
+    // A real action in the first sentence can be followed by a possible
+    // use. Asking about that use is not evidence of an effect. Keep the
+    // two clauses in different roles when asking for an assessment.
+    let query = named_parties::tokens(question);
+    let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"));
+    let asks_method = query.get(1).is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
+        && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
+    let proposed_use = !tentative && (proposal || asks_method);
     let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten()
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
@@ -2447,6 +2455,44 @@ pub(super) fn assess_attempt(
             return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
     }
+    if !tentative && proposal && advice.is_none() {
+        // Invite a check of the possible use. Asking for a check allows
+        // uncertainty without assigning the player another task.
+        let prompt = format!(
+            "You play {}. Here's my idea: {}. Suggest a first step in the form of a question to me, proposing what to try with the object. For example ask where to put it or which part we should try first. Do not repeat my question.",
+            scene.speaker, json!(draft),
+        );
+        if let Some(line) = super::free_voice::single_question(prompt, &mut generate) {
+            let anchors = detail_phrases(draft);
+            let reply = named_parties::tokens(&line);
+            if anchors.iter().any(|a| named_parties::tokens(a).iter().any(|t| t.len() > 2 && reply.contains(t)))
+                && !scene.assigns_self_as_other(&line)
+                && scene.unsupported_object(draft, &line).is_none()
+                && !super::spoken_question::echoes_player(draft, &line)
+                && !line.to_lowercase().contains(&question.trim().to_lowercase())
+                && super::spoken_question::displayable_speech(&line, &scene.own_persona)
+            {
+                let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
+                return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
+            }
+        }
+    }
+    let advice = advice.or_else(|| (!tentative && asks_method).then(|| {
+        if query.get(2).is_some_and(|w| w == "you") {
+            format!(
+                "You are {}. I say: {}. My question to you is: {}? Tell me how you personally would do it. Speak in the first person in one short sentence. Leave the decision to the person concerned.",
+                scene.speaker, json!(lead), question.trim(),
+            )
+        } else {
+            format!(
+                "As {}, answer my question: {}? What I have done so far: {}. Give one practical suggestion in a short sentence, including a specific means or action. No recap and no invented result.",
+                scene.speaker, question.trim(), json!(lead),
+            )
+        }
+    })).or_else(|| proposed_use.then(|| format!(
+        "I have done just this: {}. My question: {}? Propose a simple test I could try next to find out the answer, using this material. Give a single short instruction to me starting with Try.",
+        json!(lead), question.trim()
+    )));
     let schema = if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
     } else {

@@ -6,11 +6,14 @@ Use the standalone ZIP identified in [the welcome page](Windows-welcome.md). The
 
 1. Match the ZIP to the [channel record](Windows-builds.md). Verify the support responder can receive and answer a private test message before including their contact in a handoff. Check redistribution scope and notices. Use a separate copy of the ZIP with no player data. Leave public promotion and recruitment paused.
 2. Set a seven-day access window per recipient. If the service cannot restrict and revoke a single recipient or enforce expiry, stop. Send the deadline including time zone and SHA-256 separately via the verified private channel.
-3. Before outside use, test with two approved accounts with no repository access. Check signed-out and uninvited access to the file itself. Neither may get bytes. With the invited account download, verify the full hash, extract, open and play to the first response. Leave a draft and quit.
-4. Revoke that recipient. Try the original file URL again in a new session. Do not count a cached copy. Check that the downloaded game can still resume and respond. Revocation controls future downloads only. On a separate grant, let access expire without revoking it. Recheck the actual download after the deadline. If the share inherits folder or group access, fix the permissions and repeat both denial checks. Repeat on a clean profile with an unfamiliar tester when authorized.
-5. Updates use a new verified ZIP and private handoff. Preserve the prior folder and copy of Player Data. Never update the bytes behind a tested link in place.
+3. Use two authorized test accounts without repository access. While the grant is active, check both signed-out and uninvited download attempts. Only the invited account may receive file bytes. Match the downloaded file's length and SHA-256 against the [pilot record](Windows-builds.md). Extract, open and play to the first response. Leave a draft and quit.
+4. Revoke the invited recipient before the deadline. Check that fresh downloads fail. Open the copy already on disk and confirm the save and draft return and another turn works.
+5. For expiry, use a separate seven-day grant and let it expire naturally. Verify a complete download shortly before the deadline. Recheck both routes after the UTC cutoff. If access comes from a parent folder or group, fix that first and repeat the denial checks. Repeat the player exercise on a clean profile with an unfamiliar tester when authorized.
+6. Updates use a new verified ZIP and private handoff. Preserve the prior folder and copy of Player Data. Never update the bytes behind a tested link in place.
 
-Record the commit, file length and hash, grant and cutoff times in UTC, download results for each account role, first reply and post-revocation resume result. Keep account names, addresses, links and transcripts out of public evidence. A missing result keeps external delivery on hold.
+**Check the bytes.** For every denial, use a fresh session with the cache disabled. Test the invitation and the final file address reached after any redirects. Try a new download and a partial download or resume request. A locked preview alone can miss a still-working file address. Even a partial ZIP response fails the check. A cached response is inconclusive. Hold delivery if any excluded role gets ZIP bytes or any check is missing.
+
+Record the commit, file length and hash, grant and cutoff times in UTC, download and resume results for each role and route, first reply and post-revocation resume result. Keep account names, addresses, links and transcripts out of public evidence. A missing result keeps external delivery on hold.
 
 ## A problem on launch day
 

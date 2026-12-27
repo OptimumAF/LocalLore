@@ -7,6 +7,41 @@ const scalar = (value: unknown) =>
     typeof value === "string" || typeof value === "number"
         ? String(value)
         : "Not captured";
+// Only explain reasons retained with this attempt. A missing record on its own
+// cannot distinguish a ranking cutoff from a privacy filter or a size limit.
+function OmittedSources({ diagnostics }: { diagnostics: unknown }) {
+    if (!object(diagnostics) || !Array.isArray(diagnostics.omissions))
+        return null;
+    const rows = diagnostics.omissions.filter(object);
+    const count = diagnostics.omitted_eligible;
+    if (!Number.isSafeInteger(count) || count <= 0 || count < rows.length)
+        return null;
+    const partial = diagnostics.omissions_truncated || count > rows.length;
+    return (
+        <>
+            <h4>Eligible records left out</h4>
+            <p>
+                This capture explains {rows.length} of {count} omissions.
+                {partial && " The list is partial."}
+            </p>
+            <ul>
+                {rows.map((row, index) => (
+                    <li key={index}>
+                        <code>{scalar(row.id)}</code> ·{" "}
+                        {row.reason === "optional_limit"
+                            ? "Optional slots filled"
+                            : row.reason === "budget"
+                              ? "Context budget reached"
+                              : row.reason === "not_relevant"
+                                ? "No relevance match"
+                                : scalar(row.reason).replaceAll("_", " ")}
+                    </li>
+                ))}
+            </ul>
+        </>
+    );
+}
+
 export function CapturePanel({
     controller: c,
     gameplay,
@@ -169,6 +204,7 @@ export function CapturePanel({
                                 selection, not model attention or reasoning.
                                 Per-record tokenizer counts are unavailable.
                             </p>
+                            <OmittedSources diagnostics={context.diagnostics} />
                             <pre>
                                 {JSON.stringify(context.diagnostics, null, 2)}
                             </pre>

@@ -487,6 +487,12 @@ deciding what changed. A truncated trace may omit earlier problems.
 If retrieval stops before it reports a count, the debugger shows **Eligible
 count unavailable**. A completed search can report **0 eligible**.
 
+In an authorized Story Lab private capture, expand **Captured context
+selection and budget**. Under **Eligible records left out**, **Optional slots
+filled** means earlier selections took every optional slot. **Context budget
+reached** means the record would not fit. A partial list shows only
+recorded reasons from that attempt.
+
 For a saved creator story in **Story Lab**, choose **Inspection lens** to
 switch between the player, an individual cast member and the full record.
 The debugger follows the same selection. Characters get only witnessed

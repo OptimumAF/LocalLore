@@ -156,7 +156,8 @@ pub(super) fn unidentified_actor(
     // agreement could identify the actor. Use the speaker's view only.
     let related = |source: &str| {
         let source = source.to_lowercase();
-        source.contains(stem) && source.contains(topic)
+        source.split(['.', '!', '?', '\n']).any(|sentence|
+            sentence.split_once(stem).is_some_and(|(_, tail)| tail.contains(topic)))
     };
     if scene.opening_evidence.iter().chain(scene.current_place.iter())
         .chain(&scene.own_scene_statements).chain(&scene.evidence)
@@ -173,11 +174,15 @@ pub(super) fn unidentified_actor(
         };
         let Some(line) = super::division::utter_with_minimum(prompt, 4, &mut generate) else { continue; };
         let lower = line.to_lowercase().replace('’', "'");
-        if !lower.contains(topic) || !lower.contains("who")
-            || !["n't", "not ", "unsure", "no idea", "unclear"].iter().any(|w| lower.contains(w))
+        // A negative answer can contain the entire question as an
+        // embedded clause. Require the qualifier before it instead of
+        // rejecting it as a bare echo of the player's words.
+        let Some((qualifier, answer)) = lower.split_once("who") else { continue; };
+        if !answer.contains(topic) || !line.ends_with('.') || line[..line.len()-1].contains(['.', '!', '?'])
+            || !["n't", "not ", "unsure", "no idea", "unclear"].iter().any(|w| qualifier.contains(w))
             || scene.present_helpers.iter().any(|name| name.split_whitespace().next()
                 .is_some_and(|n| line.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case(n))))
-            || scene.unsupported_object(draft, &line).is_some() || echoes_player(draft, &line)
+            || scene.unsupported_object(draft, &line).is_some()
         {
             continue;
         }

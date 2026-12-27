@@ -71,6 +71,8 @@ node apps/desktop/player.mjs evening view
 
 When a helper checks whether to start an agreed job, the same turn can include a visible gesture. Open the turn record to distinguish **Visible demonstration** from **Role carried out**. The witness can describe a movement without knowing what you meant or whether it worked. A proposed movement alone gives them no firsthand account. Ask the same listener what they saw before and after trying the idea. If the listener asks what you want to change about an object, you can explain your aim without demonstrating anything. A **Discussion only** entry points back to the proposal and keeps it open for a later attempt.
 
+Check the difference between **Duty on hold** and **Task called off** in a private conversation. After a pause, a clear cue can release the same helper’s task. After cancellation, the same words can start a conversation about a replacement. They do not renew the agreement. Propose the replacement in your own words and follow its new source through **Role carried out** and **Work account**.
+
 You can ask the same listener about a goal you just stated, including after reopening. The conversation can recall what you wanted without marking it done. A listener who missed that statement cannot supply it from your Library card. When you suggest how to help someone reach that goal, a reply about what you could do leaves their choice and any handoff open.
 
 ## Creator files

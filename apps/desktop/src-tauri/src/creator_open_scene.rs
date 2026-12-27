@@ -2440,7 +2440,12 @@ pub(super) fn assess_attempt(
     // use. Asking about that use is not evidence of an effect. Keep the
     // two clauses in different roles when asking for an assessment.
     let query = named_parties::tokens(question);
-    let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"));
+    // A demonstrative can point to the action just taken while
+    // asking about an effect that has not yet been established.
+    // A named person's future decision remains theirs.
+    let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
+        || query.first().is_some_and(|w| w == "will")
+            && query.get(1).is_some_and(|w| matches!(w.as_str(), "this" | "it" | "that"));
     let asks_method = query.get(1).is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
     let proposed_use = !tentative && (proposal || asks_method);

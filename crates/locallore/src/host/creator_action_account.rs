@@ -140,6 +140,16 @@ impl ActionQuestion {
                 immediate = true;
                 Vec::new()
             }
+            // "What did you see me put there?" asks about the
+            // player's movement. Use the witnessed verb, never certify
+            // the question's suggested location or an external result.
+            ["what", "did", "you", "see" | "watch" | "notice", "me", verb, ..]
+                if !matches!(*verb, "do" | "tell" | "say" | "ask" | "promise" | "learn" | "think" | "mean") =>
+            {
+                immediate = true;
+                action = Some((*verb).to_owned());
+                Vec::new()
+            }
             ["what", "did", "you", "see" | "watch", "me", "do", tail @ ..]
             | ["do", "you", "remember", "what", "i", "did", "with", tail @ ..] => tail.to_vec(),
             _ => return None,

@@ -879,6 +879,34 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // A question can be preceded by a performed demonstration.
+            // A conversational lead alone would discard the witness. Ask
+            // the Director about the action before answering just the text.
+            if draft.trim_end().ends_with('?') && draft.matches('?').count() == 1
+                && scene.surface_contact.is_none() && scene.report_reply.is_none()
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical
+                    && !p.runs_trial && !p.witnessed_reply
+                    && p.last_effect.as_ref().is_none_or(|(e,_)|
+                        e.kind == locallore::engine::CreatorGameplayKind::Lead))
+            {
+                if let Some(ref motion) = locallore::engine::Engine::demonstrated_outline(&draft)
+                    .filter(|_| !wayfinding::invites_companion(&scene, &draft)) {
+                    if let Some((text,label,expected)) = spoken_question::respond_to_motion(
+                        &scene, &draft, motion, true, |r| attempt.generate(r))
+                    {
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(&session, &scope, revision,
+                            &speaker, &listeners, &text, Some(reading)).as_deref() == Some(expected) {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label:label.into() },
+                                model_profile: profile,
+                            };
+                        }
+                    }
+                }
+            }
             // Check the complete question before treating a conditional
             // boundary as a division of work or inventing a new prop.
             if spoken_question::framed_alternative(&draft) {

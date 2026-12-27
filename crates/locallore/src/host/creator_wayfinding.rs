@@ -145,7 +145,7 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub co_listeners: Vec<String>,
     #[serde(skip)]
-    pub question_for_me: Option<String>,
+    pub question_for_me: Option<(String, String)>,
     /// Only this speaker's last question, heard by the entire current audience.
     #[serde(skip)]
     pub last_question: Option<String>,
@@ -757,8 +757,9 @@ impl Host {
             }
             let (address, question) = line.text.split_once(',')?;
             let first = character.speaker.split_whitespace().next()?;
+            let visitor = engine.state().actors.get(&line.speaker)?;
             (address.eq_ignore_ascii_case(first) && question.ends_with('?'))
-                .then(|| question.trim().to_owned())
+                .then(|| (visitor.name.clone(), question.trim().to_owned()))
         });
         // Testimony can be heard later. Only the demonstration itself
         // establishes that every current participant witnessed the act.

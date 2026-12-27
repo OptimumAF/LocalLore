@@ -337,7 +337,7 @@ pub(super) fn speak(
         // into a question about one witness's sightline. Keep that
         // instruction for collective decisions only.
         let prompt = if pitch && attempt == 0 {
-            format!("An idea to try: {topic}. Ask me for my opinion of the idea. Make it a short question using the full phrase and no answers.")
+            format!("Someone proposes: {topic}. Ask if I would like to try the proposed method. Address me as you. One short spoken question using the method, no names or answers.")
         } else if pitch {
             format!("Your friend's suggestion: {topic}. Ask them if the idea would work. Mention the actual method. Just the question, no names.")
         } else if solo && attempt == 0 {
@@ -450,7 +450,7 @@ pub(super) fn respond(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let question = scene.question_for_me.as_deref()?;
+    let (visitor, question) = scene.question_for_me.as_ref()?;
     let prompt = draft.trim();
     let body = prompt
         .split_once(',')
@@ -531,10 +531,22 @@ pub(super) fn respond(
         && !tail.contains('?')
         && !body.contains(['“', '"'])
         && locallore::engine::Engine::visible_player_action(draft).is_none();
+    // The host bound the speaker to the exact question everybody heard.
+    // A player can refer to the visitor's suggestion by name. A separate
+    // question about that person isn't an invitation to answer for them.
+    let named_follow = !pending && !echoed && body.ends_with('?')
+        && terms.len() <= 14 && !body.contains(['.', '!', '\n', '“', '"'])
+        && terms.contains(named_parties::tokens(visitor).first()?)
+        && locallore::engine::Engine::visible_player_action(draft).is_none()
+        && super::division::ask_model(
+            format!("A visitor asked you a question. Classify the follow-up.\nWhere is Lee? -> other\nWould you try Lee's suggestion? -> answer\nWhat is Lee holding? -> other\nHow do you feel about what Lee said? -> answer\nWas Lee there? -> other\n{body} ->"),
+            "decision", &["answer", "other"], 16, &mut generate,
+        ).as_deref() == Some("answer");
     if !body.ends_with('?')
         || terms.is_empty()
         || !pending
             && !echoed
+            && !named_follow
             && (terms.len() > 9
                 || !terms.iter().all(|w| {
                     matches!(

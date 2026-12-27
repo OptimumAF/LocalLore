@@ -170,6 +170,80 @@ class PackageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unexpected ZIP member extra field"):
                     package.inspect_archive(path)
 
+    def test_unlisted_zip_bytes_are_rejected_even_with_intact_members(self):
+        files = self.files()
+        path = self.archive(files)
+        original = path.read_bytes()
+        extra = b"synthetic private save"
+        with zipfile.ZipFile(path) as archive:
+            directory = archive.start_dir
+        gap = bytearray(original[:directory] + extra + original[directory:])
+        struct.pack_into("<I", gap, len(gap) - 6, directory + len(extra))
+        for kind, data in [
+            ("preamble", extra + original),
+            ("trailing", original + extra),
+            ("gap before directory", gap),
+        ]:
+            with self.subTest(kind=kind):
+                path.write_bytes(data)
+                with zipfile.ZipFile(path) as readable:
+                    self.assertEqual({name: readable.read(name) for name in readable.namelist()}, files)
+                with self.assertRaisesRegex(ValueError, "ZIP layout"):
+                    package.inspect_archive(path)
+
+    def test_zip_comments_are_outside_the_approved_inventory(self):
+        for kind in ("archive", "member"):
+            with self.subTest(kind=kind):
+                path = self.directory / "commented.zip"
+                with zipfile.ZipFile(path, "w") as archive:
+                    if kind == "archive":
+                        archive.comment = b"synthetic private save"
+                    for name, value in self.files().items():
+                        info = zipfile.ZipInfo(name)
+                        if name == "LICENSE" and kind == "member":
+                            info.comment = b"synthetic private save"
+                        archive.writestr(info, value)
+                with self.assertRaisesRegex(ValueError, "ZIP comment"):
+                    package.inspect_archive(path)
+
+    def test_local_payload_and_directory_count_must_agree_with_inventory(self):
+        path = self.archive(self.files())
+        original = path.read_bytes()
+        # ZipFile relies on the directory for the member size and on its byte
+        # extent for the number of records. Both mismatches otherwise read.
+        for field in (18, len(original) - 12):
+            with self.subTest(field=field):
+                data = bytearray(original)
+                data[field] ^= 1
+                path.write_bytes(data)
+                with zipfile.ZipFile(path) as archive:
+                    self.assertIsNone(archive.testzip())
+                with self.assertRaisesRegex(ValueError, "ZIP layout"):
+                    package.inspect_archive(path)
+
+    def test_counting_unlisted_bytes_as_compressed_payload_still_fails(self):
+        files = self.files()
+        path = self.directory / "compressed.zip"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, value in files.items():
+                archive.writestr(name, value)
+        package.inspect_archive(path)
+        with zipfile.ZipFile(path) as archive:
+            directory = archive.start_dir
+            last = archive.infolist()[-1]
+        raw = bytearray(path.read_bytes())
+        central = raw.rindex(b"PK\x01\x02")
+        extra = b"synthetic private save"
+        for field in (last.header_offset + 18, central + 20):
+            struct.pack_into("<I", raw, field, last.compress_size + len(extra))
+        struct.pack_into("<I", raw, len(raw) - 6, directory + len(extra))
+        raw[directory:directory] = extra
+        path.write_bytes(raw)
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(archive.read(last.filename), files[last.filename])
+        with self.assertRaisesRegex(ValueError, "ZIP deflate stream"):
+            package.inspect_archive(path)
+
     def test_report_hash_covers_the_bytes_actually_inspected(self):
         path = self.archive(self.files())
         original = path.read_bytes()

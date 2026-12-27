@@ -17,11 +17,13 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
 import sys
 import time
 import uuid
 import zipfile
+import zlib
 
 # The pinned Windows embeddable Python can omit the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -494,6 +496,52 @@ def validate_files(files: dict[str, bytes], *, require_license_audit: bool = Fal
     validate_scope_audit(files, manifest, required=require_license_audit)
 
 
+def validate_zip_layout(raw: bytes, archive: zipfile.ZipFile, entries: list[zipfile.ZipInfo]) -> None:
+    # Our seekable writer emits one contiguous single-disk ZIP, with no ZIP64
+    # extensions or data descriptors. ZipFile also accepts self-extractors and
+    # gaps, which could carry private data absent from the inventory.
+    if archive.comment or any(e.comment for e in entries):
+        raise ValueError("Unexpected ZIP comment")
+    offset = 0
+    directory_size = 0
+    for entry in sorted(entries, key=lambda item: item.header_offset):
+        if entry.header_offset != offset:
+            raise ValueError("Unexpected ZIP layout")
+        header = raw[offset:offset + 30]
+        if len(header) != 30 or not header.startswith(b"PK\x03\x04"):
+            raise zipfile.BadZipFile("Invalid local ZIP member header")
+        if header[28:] != b"\0\0":
+            raise ValueError("Unexpected ZIP member extra field")
+        # Approved paths are ASCII. ZipFile additionally checks both names
+        # against each other when reading the member below.
+        name_size = len(entry.filename.encode("ascii"))
+        if (entry.flag_bits & 8 or
+                struct.unpack_from("<HH", header, 6) != (entry.flag_bits, entry.compress_type) or
+                struct.unpack_from("<IIIH", header, 14) != (
+                    entry.CRC, entry.compress_size, entry.file_size, name_size
+                ) or
+                (entry.compress_type == zipfile.ZIP_STORED and entry.compress_size != entry.file_size)):
+            raise ValueError("Unexpected ZIP layout")
+        offset += 30 + name_size
+        if entry.compress_type == zipfile.ZIP_DEFLATED:
+            # ZipFile checks CRC but stops at the declared plain size. A
+            # producer could count trailing bytes as part of the compressed
+            # member. Bound expansion by the already admitted plain size.
+            frame = memoryview(raw)[offset:offset + entry.compress_size]
+            decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+            try:
+                size = len(decoder.decompress(frame, entry.file_size + 1))
+            except zlib.error as exc:
+                raise ValueError("Invalid ZIP deflate stream") from exc
+            if size != entry.file_size or not decoder.eof or decoder.unused_data:
+                raise ValueError("Unexpected ZIP deflate stream")
+        offset += entry.compress_size
+        directory_size += 46 + name_size
+    end = struct.pack("<4s4H2IH", b"PK\x05\x06", 0, 0, len(entries), len(entries), directory_size, offset, 0)
+    if offset != archive.start_dir or len(raw) != offset + directory_size + len(end) or not raw.endswith(end):
+        raise ValueError("Unexpected ZIP layout")
+
+
 def read_archive(path: Path, *, vulkan_worker_sha256: str | None = None, configurable_workers=None) -> tuple[dict, dict[str, bytes]]:
     configurable_fields = configurable.manifest_fields(configurable_workers)
     worker_budget = len(configurable_fields) * configurable.MAX_BYTES
@@ -518,17 +566,10 @@ def read_archive(path: Path, *, vulkan_worker_sha256: str | None = None, configu
         if any(stat.S_ISLNK(e.external_attr >> 16) or e.flag_bits & 1 or
                e.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED} for e in entries):
             raise ValueError("Invalid archive member type")
-        # Developer ZIPs omit extra fields. Check the local header as well as
-        # the central directory before ZipFile checks each name and reads its payload.
         for entry in entries:
             if entry.filename in configurable.MEMBERS:
                 configurable.validate_zip_member(entry)
-            source.seek(entry.header_offset)
-            local_header = source.read(30)
-            if len(local_header) != 30 or not local_header.startswith(b"PK\x03\x04"):
-                raise zipfile.BadZipFile("Invalid local ZIP member header")
-            if local_header[28:] != b"\0\0":
-                raise ValueError("Unexpected ZIP member extra field")
+        validate_zip_layout(archive_bytes, archive, entries)
         files = {e.filename: archive.read(e) for e in entries}
     validate_files(files, vulkan_worker_sha256=vulkan_worker_sha256, configurable_workers=configurable_workers)
     manifest = json.loads(files["build-manifest.json"])

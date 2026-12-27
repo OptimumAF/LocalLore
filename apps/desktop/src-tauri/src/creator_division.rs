@@ -5045,19 +5045,36 @@ fn interpret_plan(
             return Some(turn);
         }
     }
+    let returned = scene.returned_offer.as_ref().filter(|_| record.is_none()
+        && matches!(checked, None | Some("Work still open")));
+    if let Some((task, None)) = returned {
+        // A bare assent contains no player role. Keep it a conversation.
+        let prompt = format!("{context} You offered to {}. The visitor agreed. Ask them one short, practical question about this task before you act. Mention the object. Nothing has happened yet.", json!(task));
+        let line = utter(prompt, &mut generate).filter(|s| free_voice::question(s)
+            && shares_subject(s, task) && !scene.assigns_self_as_other(s))?;
+        let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+        let label = "Discuss the offer";
+        return (preview(&text, label).as_deref() == Some("Scene conversation"))
+            .then(|| CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            });
+    }
     let sequential = sequential_roles(plan).is_some() || action_and_request(plan).is_some();
     let proposal =
         if sequential {
             Some(terms(plan, scene, &mut generate)?)
         } else if accepts_terms || cue.is_some() || reviewing_duty || checked_execution.is_some() {
             None
+        } else if let Some((task, Some(player))) = returned {
+            Some((task.clone(), player.clone(), None))
         } else if let Some(plan) = &scene.suggested_performer {
             Some((plan.request()?, plan.player.clone(), Some(plan.performer.clone())))
         } else {
             terms(Engine::work_request(wrapped.as_deref().unwrap_or(draft), &scene.speaker), scene, &mut generate)
         };
     if let Some((helper, _, _)) = proposal.as_ref() {
-        if !sequential && condition_only(plan, helper, &mut generate) {
+        if returned.is_none() && !sequential && condition_only(plan, helper, &mut generate) {
             let prompt = format!("You are {}. {} Your friend offers: {}. Tell them whether that would help you and why. Speak directly in one short sentence. They haven't done it yet, and you haven't taken on any work.", scene.speaker,scene.own_persona,json!(draft));
             let retry = format!("Your friend is offering to help. They ask whether you need their help. Here is what THEY would do: {}. Answer in one short sentence. Say how this would affect you or what you would prefer them to do.", json!(draft));
             let line = [prompt, retry].into_iter().find_map(|request| {

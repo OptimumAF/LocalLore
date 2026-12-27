@@ -282,6 +282,7 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub just_deferred: bool,
     #[serde(skip)]
+    pub returned_offer: Option<(String, Option<String>)>,
     pub suggested_performer: Option<crate::engine::ProposedDivision>,
     #[serde(skip)]
     pub carried_job: bool,
@@ -1107,6 +1108,7 @@ impl Host {
             needs_recipient_in_audience,
             takes_visit_floor,
             gives_visit_floor: engine.gives_visit_floor(speaker, draft),
+            returned_offer: engine.returned_offer(speaker, &audience, draft),
             suggested_performer: engine.suggested_performer(speaker, &audience, draft),
             open_offer: engine.current_role_offer(speaker, &audience),
             open_course_terms: if listeners.is_empty() {

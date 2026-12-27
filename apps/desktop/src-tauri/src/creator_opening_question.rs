@@ -1857,8 +1857,6 @@ pub(super) fn method_followup(
     Some((format!("Open scene: {wire}"), "Consider the new method"))
 }
 
-/// Keep a visible property separate from a tactile one. These are questions
-/// about the current evidence, not attempts to handle or change the object.
 /// A direct observation can survive a change of subject. Only use a
 /// single locally described referent. Do not pair a modifier on one
 /// object with the object after a preposition, or use attributed speech.
@@ -1880,6 +1878,7 @@ fn described_colour(
     let mut found = None;
     for fact in opening_sentences(scene.opening_evidence.as_deref()?) {
         let terms: Vec<_> = tokens(fact).collect();
+        if terms.iter().filter(|t| colour_term(t)).count() != 1 { continue; }
         for (i, &hue) in terms.iter().enumerate().filter(|(_, t)| colour_term(t)) {
             let mut description = terms[i + 1..].iter().copied().take(2)
                 .take_while(|w| !connective(w) && !colour_term(w) && !matches!(*w, "and" | "or"));
@@ -1893,7 +1892,7 @@ fn described_colour(
     let (basis, hue, object) = found?;
     if super::spoken_question::names_another_place(scene, draft, basis) { return None; }
     let prompt = format!(
-        "As {}, answer the visitor from this observation: {}. Visitor: {}. Give just the color of the {} in a short spoken answer. If the question is about a change, a different object, or a decision instead, return an empty reply.",
+        "As {}, answer the visitor from this observation: {}. Visitor: {}. Answer in a short, complete spoken sentence about the color of the {}. If the question is about a change, a different object, or a decision instead, return an empty reply.",
         scene.speaker, json!(basis), json!(draft), object
     );
     let raw = generate(Generation {
@@ -1915,6 +1914,8 @@ fn described_colour(
     Some((format!("Open scene: {wire}"), "Ask about the evidence"))
 }
 
+/// Keep a visible property separate from a tactile one. These are questions
+/// about the current evidence, not attempts to handle or change the object.
 pub(super) fn perception(
     scene: &WayfindingScene,
     draft: &str,

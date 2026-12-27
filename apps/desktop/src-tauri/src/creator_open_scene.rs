@@ -2453,7 +2453,7 @@ pub(super) fn assess_attempt(
     // the final instruction often makes the speaker simply affirm it.
     let prediction_goal = query.get(2..).unwrap_or_default().join(" ");
     let advice = (!tentative && prediction).then(|| format!(
-        "Setup already in place: {}. The aim is to {}. We do not know if it worked. Give me one short instruction explaining what difference to look or listen for.",
+        "The player has already done this: {}. They hope to {}. Keeping everything in place, what should they compare with the original? Tell them directly in one brief instruction. Mention the effect they want to check.",
         json!(attempt), prediction_goal
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(

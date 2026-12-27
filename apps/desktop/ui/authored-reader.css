@@ -659,6 +659,13 @@
         margin: 0;
     }
 
+    /* Leave both lines of a wrapped private audience in view without
+       taking more height from the transcript or shrinking the text. */
+    .shell:is(.text-150, .text-200) .authored-reader .authored-location p,
+    .shell:is(.text-150, .text-200) .authored-reader .creator-conversation-audience summary {
+        line-height: 1.2;
+    }
+
     /* The audience disclosure already names the speaker. Keep the
        static label in scenes without any audience controls. */
     .reader-shell .authored-cast-links:has(.creator-conversation-audience) > span {

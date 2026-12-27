@@ -2477,10 +2477,19 @@ pub(super) fn assess_attempt(
             }
         }
     }
-    let advice = advice.or_else(|| (!tentative && asks_method).then(|| format!(
-        "As {}, answer my question: {}? What I have done so far: {}. Give one practical suggestion in a short sentence, including a specific means or action. No recap and no invented result.",
-        scene.speaker, question.trim(), json!(lead),
-    ))).or_else(|| proposed_use.then(|| format!(
+    let advice = advice.or_else(|| (!tentative && asks_method).then(|| {
+        if query.get(2).is_some_and(|w| w == "you") {
+            format!(
+                "You are {}. I say: {}. My question to you is: {}? Tell me how you personally would do it. Speak in the first person in one short sentence. Leave the decision to the person concerned.",
+                scene.speaker, json!(lead), question.trim(),
+            )
+        } else {
+            format!(
+                "As {}, answer my question: {}? What I have done so far: {}. Give one practical suggestion in a short sentence, including a specific means or action. No recap and no invented result.",
+                scene.speaker, question.trim(), json!(lead),
+            )
+        }
+    })).or_else(|| proposed_use.then(|| format!(
         "I have done just this: {}. My question: {}? Propose a simple test I could try next to find out the answer, using this material. Give a single short instruction to me starting with Try.",
         json!(lead), question.trim()
     )));

@@ -1510,3 +1510,109 @@ fn schema6_imports_and_reexports_exact_schema5_archive_roster() {
         assert_eq!(std::fs::read(&path).unwrap(), input_bytes);
     }
 }
+
+/// Manual D08.06 native handoff. Run only this ignored case on A, B, A and
+/// repeat with hosts reversed. Set LOCALLORE_EXCHANGE_DIR to a fresh directory
+/// for each leg. Copy only the last output into the next directory, keeping
+/// its name. The receiver reconstructs the expected synthetic archive locally.
+#[test]
+#[ignore = "requires an explicit two-host synthetic archive exchange"]
+fn physical_archive3_exchange() {
+    use std::io::{Read, Write};
+
+    let dir =
+        PathBuf::from(std::env::var_os("LOCALLORE_EXCHANGE_DIR").expect("exchange directory"));
+    assert!(dir.is_absolute() && dir.is_dir());
+    let temp = Temp::new();
+    let mut reference = temp.open("reference.sqlite");
+    let root = create(&mut reference, "quay");
+    wait(&mut reference, &root, "prefix");
+    let sibling = fork(&mut reference, &root, "sibling", 1);
+    apply(
+        &mut reference,
+        &sibling,
+        "whisper",
+        vec![Command::Say {
+            text: "PRIVATE_SIBLING".into(),
+            audience: ["mira".into()].into(),
+        }],
+    );
+    let (child, _) = author(&mut reference, &root, "edited", "OBSERVED_A", "PRIVATE_B");
+    let first = reference.export_archive("quay", &|| false).unwrap();
+    let give = |store: &mut Store| {
+        apply(
+            store,
+            &child,
+            "one-potion",
+            vec![Command::Give {
+                item: "potion".into(),
+                to: "mira".into(),
+                quantity: 1,
+            }],
+        )
+    };
+    let receipt = give(&mut reference);
+    let next = reference.export_archive("quay", &|| false).unwrap();
+    let (output, outbound) = match std::env::var("LOCALLORE_EXCHANGE_LEG").as_deref() {
+        Ok("start") => ("original.json", first),
+        Ok(leg @ ("continue" | "return")) => {
+            let (input, prior) = if leg == "continue" {
+                ("original.json", &first)
+            } else {
+                ("continued.json", &next)
+            };
+            let mut bytes = Vec::new();
+            std::fs::File::open(dir.join(input))
+                .unwrap()
+                .take(prior.bytes().len() as u64 + 1)
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert!(bytes == prior.bytes(), "unexpected synthetic archive");
+            let archive = validate_archive(&bytes, &|| false).unwrap();
+            let mut store = temp.open("recipient.sqlite");
+            store.import_archive(archive, &|| false).unwrap();
+            if leg == "continue" {
+                assert_eq!(give(&mut store), receipt);
+            }
+            drop(store);
+            let mut reopened = temp.open("recipient.sqlite");
+            assert_eq!(reopened.commit_prepared(&receipt).unwrap(), receipt);
+            for scope in [&root, &child, &sibling] {
+                let actual = reopened.resume(scope).unwrap().engine;
+                equal_engine(&actual, &reference.resume(scope).unwrap().engine);
+                let potion = &actual.state().items["potion"];
+                assert_eq!(potion.quantity, 1);
+                assert_eq!(
+                    potion.owner,
+                    if scope == &child { "mira" } else { "player" }
+                );
+                for actor in ["mira", "sable"] {
+                    let view = actual
+                        .character_context_v2(actor, scope, actual.revision())
+                        .unwrap();
+                    assert_eq!(
+                        serde_json::to_string(&view)
+                            .unwrap()
+                            .contains("PRIVATE_SIBLING"),
+                        scope == &sibling && actor == "mira"
+                    );
+                }
+            }
+            let checked = reopened.export_archive("quay", &|| false).unwrap();
+            assert_eq!(checked.bytes(), next.bytes());
+            (
+                if leg == "continue" {
+                    "continued.json"
+                } else {
+                    "returned.json"
+                },
+                checked,
+            )
+        }
+        _ => panic!("set LOCALLORE_EXCHANGE_LEG to start, continue or return"),
+    };
+    let mut out = std::fs::File::create_new(dir.join(output)).unwrap();
+    out.write_all(outbound.bytes()).unwrap();
+    out.sync_all().unwrap();
+    println!("{output} {:x}", Sha256::digest(outbound.bytes()));
+}

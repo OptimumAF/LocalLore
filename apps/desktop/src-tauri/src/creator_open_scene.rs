@@ -2450,8 +2450,8 @@ pub(super) fn assess_attempt(
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
     let proposed_use = !tentative && (proposal || asks_method || prediction);
     let advice = (!tentative && prediction).then(|| format!(
-        "You are {} at {}. A visitor has just done this: {}. They ask: {}? Neither of you knows the outcome yet. Propose a practical check for the effect they hope for. Start with an action verb. Give one short instruction using their materials.",
-        scene.speaker, scene.here, json!(lead), question.trim()
+        "I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.",
+        json!(attempt), question.trim()
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
@@ -2541,10 +2541,12 @@ pub(super) fn assess_attempt(
         // that can cut off a longer answer in the middle of a phrase.
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!(
+            prompt: if prediction {
+                format!("You are {}. What the visitor did: {}. What they want to find out: {}? Suggest a direct comparison with and without the material. Begin with Compare. Plain speech, one sentence.",scene.speaker,json!(attempt),question.trim())
+            } else {format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
                 scene.speaker, scene.here, draft,
-            ),
+            )},
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

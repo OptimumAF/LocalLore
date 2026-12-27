@@ -226,6 +226,15 @@ fn physical_with_speech(
     extract: fn(&str) -> Option<String>,
     extra: &[&str],
 ) -> Option<String> {
+    scan_motion(text, extract, extra, false)
+}
+
+fn scan_motion(
+    text: &str,
+    extract: fn(&str) -> Option<String>,
+    extra: &[&str],
+    distinguish_apostrophes: bool,
+) -> Option<String> {
     let mut quote = None;
     let mut previous = None;
     let mut clean = String::with_capacity(text.len());
@@ -234,7 +243,9 @@ fn physical_with_speech(
         let apostrophe = matches!(c, '\'' | '’')
             && previous.is_some_and(char::is_alphanumeric)
             && chars.peek().is_some_and(|c| c.is_alphanumeric());
-        if !apostrophe && quote == Some(c) {
+        if distinguish_apostrophes && apostrophe && quote.is_none() {
+            clean.push(c);
+        } else if !apostrophe && quote == Some(c) {
             quote = None;
             clean.push(' ');
         } else if quote.is_none() {
@@ -1663,7 +1674,7 @@ impl Engine {
     }
 
     pub fn demonstrated_outline(text: &str) -> Option<String> {
-        let motion = physical_clauses(text, demonstrated_outline)?;
+        let motion = scan_motion(text, demonstrated_outline, &[], true)?;
         // Don't demote a different gesture or redirect an invitation.
         (Self::proposed_player_pose(text).as_ref() == Some(&motion)
             && Self::coordinated_gesture(text).is_none()).then_some(motion)
@@ -1674,12 +1685,15 @@ impl Engine {
     }
 
     pub(in crate::engine) fn bounded_motion_for(text: &str, allow_count: bool) -> Option<String> {
-        physical_clauses(text, bounded_motion).or_else(|| physical_clauses(text, relative_pose))
-            // Preserve the original source if an older turn had another pose.
-            .or_else(|| allow_count.then(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?, true))).flatten())
-            .or_else(|| allow_count.then(|| physical_clauses(text, shaped_pose)).flatten())
-            .or_else(|| allow_count.then(|| physical_clauses(text, personal_landmark)).flatten())
-            .or_else(|| allow_count.then(|| physical_clauses(text, demonstrated_outline)).flatten())
+        // A contraction cannot start a quotation. Restrict this reading
+        // to a proposed pose: replay of ordinary untagged speech must not
+        // create a demonstration that the original player never saw.
+        let scan = |extract| scan_motion(text, extract, &[], allow_count);
+        scan(bounded_motion).or_else(|| scan(relative_pose))
+            .or_else(|| allow_count.then(|| scan(|s| personal_beat(&action_tokens(s)?, true))).flatten())
+            .or_else(|| allow_count.then(|| scan(shaped_pose)).flatten())
+            .or_else(|| allow_count.then(|| scan(personal_landmark)).flatten())
+            .or_else(|| allow_count.then(|| scan(demonstrated_outline)).flatten())
     }
 
     /// A player can demonstrate with their own body while handing a task

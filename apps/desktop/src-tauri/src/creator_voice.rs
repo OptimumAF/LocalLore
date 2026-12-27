@@ -3137,6 +3137,40 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { reading } else { fallback(Fallback::Stale) };
                 }
             }
+            // An old preference can also look like an answer to this request.
+            // Ask the actual witness first. Resolve a pointing word only for a
+            // single request and only when the engine finds an observed deed.
+            let mut request = draft.clone();
+            let pointed = if current_record.is_none() && !scene.shared_demonstrations.is_empty()
+                && !draft.trim_end_matches(['?', '!','.']).contains(['.', ';', '!', '?', '\n'])
+                && draft.split_whitespace().any(|w| w == "that" || w == "this")
+            {
+                request = draft.split_whitespace().map(|w| match w {
+                    "this" | "that" => "the", _ => w,
+                }).collect::<Vec<_>>().join(" ");
+                host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,&request,None)
+                    .and_then(|p| p.last_effect).map(|(record,_)|record)
+            } else { None };
+            if let Some(effect) = current_record.as_ref().or(pointed.as_ref()).filter(|e|e.title=="Witness considers the demonstration") {
+                let judgment=Generation{ role: Role::Director, max_tokens:18,
+                    schema:Some(json!({"type":"object","properties":{"response":{"enum":["demonstrate","explain"]}},"required":["response"],"additionalProperties":false})),
+                    prompt: format!("You are {}. Your outlook: {}. The player asks: {}. What you personally witnessed: {}. What you heard in this conversation: {}. Decide in character: demonstrate the simple movement, or explain your reservation without performing it. Output the JSON response.",scene.speaker,scene.disposition,json!(draft),effect.detail,json!(scene.recent))
+                };
+                if let Ok(raw)=attempt.generate(judgment) {
+                    let result=serde_json::from_str::<Value>(&raw).ok();
+                    let choice=result.as_ref().and_then(|v|v.get("response")).and_then(Value::as_str);
+                    if let Some((prefix,title))=match choice {
+                        Some("demonstrate")=>Some(("Repeat the witnessed movement: ","Witness demonstrates the movement")),
+                        Some("explain")=>Some(("Keep the demonstration verbal: ","Witness keeps the account verbal")), _=>None,
+                    } {
+                        let text=format!("{prefix}{request}");
+                        if current() && preview(&text).as_deref()==Some(title) {
+                            return CreatorInterpretation::LocalModel { candidate: CreatorActionCandidate { label:"Ask the witness to demonstrate".into(),text },model_profile:profile };
+                        }
+                    }
+                }
+                return fallback(Fallback::Grounded);
+            }
             if current_record.as_ref().is_none_or(|r|matches!(r.kind, locallore::engine::CreatorGameplayKind::Lead | locallore::engine::CreatorGameplayKind::Proposed))
                 && !invites_companion && scene.division.as_ref().is_none_or(|role|role.relay_intent.is_none())
                 && speech_only {
@@ -3151,26 +3185,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if current_record.as_ref().is_some_and(|e| matches!(e.title.as_str(),"Work account" | "Shift started")) {
                 // If a paraphrase failed validation, preserve the actual witnessed
                 // account. A general-purpose chat rewrite can turn an offer into consent.
-                return fallback(Fallback::Grounded);
-            }
-            if let Some(effect) = current_record.as_ref().filter(|e|e.title=="Witness considers the demonstration") {
-                let judgment=Generation{ role: Role::Director, max_tokens:18,
-                    schema:Some(json!({"type":"object","properties":{"response":{"enum":["demonstrate","explain"]}},"required":["response"],"additionalProperties":false})),
-                    prompt: format!("You are {}. Your outlook: {}. The player asks: {}. What you personally witnessed: {}. What you heard in this conversation: {}. Decide in character: demonstrate the simple movement, or explain your reservation without performing it. Output the JSON response.",scene.speaker,scene.disposition,json!(draft),effect.detail,json!(scene.recent))
-                };
-                if let Ok(raw)=attempt.generate(judgment) {
-                    let result=serde_json::from_str::<Value>(&raw).ok();
-                    let choice=result.as_ref().and_then(|v|v.get("response")).and_then(Value::as_str);
-                    if let Some((prefix,title))=match choice {
-                        Some("demonstrate")=>Some(("Repeat the witnessed movement: ","Witness demonstrates the movement")),
-                        Some("explain")=>Some(("Keep the demonstration verbal: ","Witness keeps the account verbal")), _=>None,
-                    } {
-                        let text=format!("{prefix}{draft}");
-                        if current() && preview(&text).as_deref()==Some(title) {
-                            return CreatorInterpretation::LocalModel { candidate: CreatorActionCandidate { label:"Ask the witness to demonstrate".into(),text },model_profile:profile };
-                        }
-                    }
-                }
                 return fallback(Fallback::Grounded);
             }
             let known_motion = scene.surface_contact.clone()

@@ -389,12 +389,14 @@ impl Engine {
     /// A source can name the material being read or the observer's position.
     /// Keep the complete spans available to the director, never infer travel.
     pub fn reading_roles(request: &str) -> Option<(&str, &str, &str)> {
-        let (ask, own) = Self::simultaneous_work(request.trim().trim_end_matches('?'))?;
+        let request = request.trim();
+        let request = request.strip_suffix('?').unwrap_or(request);
+        let (ask, own) = Self::simultaneous_work(request)?;
         let (modal, rest) = ask.split_once(' ')?;
         let (who, task) = rest.split_once(' ')?;
         if !matches!(modal.to_ascii_lowercase().as_str(), "would" | "could" | "can" | "will")
             || !who.eq_ignore_ascii_case("you")
-            || request.contains(['.', ';', '!', '\n', '"', '“', '”'])
+            || request.contains(['.', ';', '!', '?', '\n', '"', '“', '”'])
             || words(request).any(|w| matches!(w.as_str(), "not" | "never" | "unless" | "if" | "or"))
         {
             return None;

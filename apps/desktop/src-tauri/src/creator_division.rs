@@ -1279,7 +1279,13 @@ pub(super) fn follow_through(
             } else {
                 format!("Your promise was {}. The cue was {}. You just finished this action: {}. Speak as {} in first person past tense about the action itself. Keep it brief and personal. No other events. JSON reply.", json!(role.answer), json!(draft), json!(task), scene.speaker)
             },
-            format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply."),
+            // A second attempt can lose the entire source or prepositional
+            // phrase. Keep it in view without supplying the helper's answer.
+            if let Some((_, detail)) = task.split_once(' ') {
+                format!("Say what you have just done. Use the present perfect tense. Keep every object and detail including {}. Start with I have. Task: {task}", json!(detail))
+            } else {
+                format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply.")
+            },
         ])
     };
     let mut alternative = None;

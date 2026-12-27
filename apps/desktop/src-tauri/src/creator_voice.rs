@@ -1097,6 +1097,20 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
             }
+            if listeners.is_empty() && scene.division.as_ref().is_some_and(|role|
+                locallore::engine::Engine::dismisses_pair(role, &draft))
+            {
+                if let Some(answer) = division::pending_answer(&scene, &draft, &profile,
+                    |r| attempt.generate(r), |text, label| {
+                        host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
+                            &listeners, text, Some(locallore::contracts::DialogueInterpretation {
+                                original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                            }))
+                    })
+                {
+                    return if current() { answer } else { fallback(Fallback::Stale) };
+                }
+            }
             // An explicit division of work can fit on one line or wrap.
             // Let the helper negotiate before a generic question reply.
             if scene.division.is_none()

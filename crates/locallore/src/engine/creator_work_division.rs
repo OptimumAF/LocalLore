@@ -3368,6 +3368,35 @@ impl Engine {
         {
             return false;
         }
+        self.live_pair_context(role, speaker, audience)
+    }
+
+    // An order can end with a request for acknowledgment. Unlike a
+    // question about cancelling, its independent clause is imperative.
+    pub fn dismisses_pair(role: &WorkDivisionView, draft: &str) -> bool {
+        let text = normalized(draft);
+        let text = text.trim().trim_end_matches(['.', '!']);
+        let order = match text.split_once(',') {
+            Some((order, tag)) if matches!(tag.trim().split_whitespace().collect::<Vec<_>>().as_slice(),
+                ["is", "that", "clear?" | "understood?"]) => order.trim(),
+            Some(_) => return false,
+            None => text,
+        };
+        if !Self::simple_pair(role, order) || role.cover_line.is_some() {
+            return false;
+        }
+        let terms = order.split_whitespace().collect::<Vec<_>>();
+        let terms = terms.strip_prefix(&["please"]).unwrap_or(&terms);
+        let target = match terms {
+            ["cancel", target @ ..] | ["call", target @ .., "off"] => target,
+            _ => return false,
+        };
+        matches!(target, ["it" | "that"] | ["the" | "our", "plan" | "agreement"])
+    }
+
+    fn live_pair_context(
+        &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
+    ) -> bool {
         // Follow only an uninterrupted private thread. A question can have
         // a generated reply or no gameplay step at all. Permission comes
         // from the player's cue and the original receipt, never NPC prose.
@@ -7763,6 +7792,17 @@ pub(super) fn accept(
             && (Engine::stand_down_reply(&visible, original)
                 .is_some_and(|lines| lines.iter().any(|l| l == line))
                 || Engine::stands_down_from_activity(&visible, original, line)
+                || audience.len() == 1 && audience.contains(speaker)
+                    && Engine::dismisses_pair(&visible, original)
+                    && engine.live_pair_context(&visible, speaker, audience)
+                    && {
+                        let reply = normalized(line);
+                        let task = Engine::work_action_for_helper(&visible.helper_task, &visible.helper);
+                        let own = Engine::reciprocal_task(task).unwrap_or_else(|| task.to_owned());
+                        let refusal = reply.trim_end_matches(['.', '!']);
+                        refusal.strip_prefix("i won't ").or_else(|| refusal.strip_prefix("i will not "))
+                            .is_some_and(|job| job == normalized(&own))
+                    }
                 || takes_over && normalized(line).trim_end_matches(['.', '!'])
                     .strip_prefix("i won't ").is_some_and(|task| task == normalized(&visible.helper_task)));
         match (r.step.as_str(), visible.step.as_str()) {

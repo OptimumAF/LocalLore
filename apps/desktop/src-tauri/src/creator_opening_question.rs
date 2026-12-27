@@ -1321,6 +1321,73 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// The shared opening can itself ask a question. Repeating the
+/// question back as evidence would turn an unknown into a fact.
+pub(super) fn unresolved_intent(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let terms: Vec<_> = tokens(&question).collect();
+    if !matches!(terms.first()?, &"where" | &"which")
+        || !terms.iter().any(|w| matches!(*w, "meant" | "supposed" | "intended"))
+    {
+        return None;
+    }
+    let opening = scene.opening_evidence.as_deref()?;
+    let mut unresolved = opening.split(['.', '!', '“', '”', '"', '\n'])
+        .flat_map(|s| s.split_inclusive('?'))
+        .filter(|s| s.ends_with('?'))
+        .filter_map(|s| {
+            let lower = s.to_lowercase();
+            let mut shared = tokens(&lower).filter(|w| w.len() >= 3 && terms.contains(w)
+                && !connective(w) && !matches!(*w, "where" | "which" | "what" | "this" | "could" | "you" | "our"));
+            let first = shared.next()?;
+            let other = shared.find(|w| *w != first)?;
+            let topic = shared.chain([other, first]).find(|w| !matches!(*w,
+                "meant" | "intended" | "supposed" | "time"))?;
+            Some((s.trim(), topic.to_owned()))
+        });
+    let (open, topic) = unresolved.next()?;
+    if unresolved.next().is_some() { return None; }
+    let before = opening.split_once(open)?.0;
+    let name = scene.speaker.split_whitespace().next()?;
+    let beat = opening_sentences(before).last()?;
+    // A visible action by the speaker supplies a possible prop, never
+    // permission to move it or a reason to claim a result.
+    let mut words = beat.strip_prefix(name)?.strip_prefix(' ')?.split_whitespace();
+    if !words.next()?.ends_with('s') { return None; }
+    let object = words.take_while(|w| !matches!(*w, "in" | "on" | "by" | "under" | "with" | "from" | "at"))
+        .collect::<Vec<_>>().join(" ");
+    let material = object.to_lowercase();
+    let anchor = tokens(&material).last()?.trim_end_matches('s');
+    if anchor.len() < 3 || connective(anchor) { return None; }
+    let line = [
+        "Pick one side or position to try.",
+        "Suggest a physical test using the material.",
+    ].into_iter().find_map(|task| {
+        let prompt = format!(
+            "You are {}. Shared puzzle: {}. Visitor asks {}. You have {}. {} \
+             Make a suggestion about where we could put {} using {}. Mention both in a short sentence.",
+            scene.speaker, json!(open), json!(draft), object, task, topic, object
+        );
+        let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+        // Keep the proposed experiment. A narrator sometimes appends
+        // a second sentence asserting the outcome in advance.
+        let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
+        let lower = line.to_lowercase();
+        (!scene.assigns_self_as_other(line) && !line.contains(name)
+            && tokens(&lower).any(|w| w.trim_end_matches('s') == anchor)
+            && tokens(&lower).any(|w| w == topic)
+            && tokens(&lower).any(|w| matches!(w, "might" | "can" | "could" | "maybe" | "perhaps" | "would"))
+            && !super::spoken_question::names_another_place(scene, draft, line))
+            .then(|| line.to_owned())
+    })?;
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Discuss an open question"))
+}
+
 /// A question about a person at a fixture can point back to an
 /// opening action. That evidence does not establish where they are now.
 pub(super) fn nearby_actor(

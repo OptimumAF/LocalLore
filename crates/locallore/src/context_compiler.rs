@@ -413,8 +413,24 @@ fn identifiers(row: &Row) -> (BTreeSet<String>, BTreeSet<String>) {
     ids.extend(actors.iter().cloned());
     (ids, actors)
 }
-fn tokens(text: &str) -> BTreeSet<String> {
-    text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+// A mark attached to a name is part of the spelling. Splitting before it can
+// promote a different actor's ID, alias and supporting events to mandatory.
+fn token_char(c: char, current: bool) -> bool {
+    use unicode_general_category::{get_general_category, GeneralCategory};
+    c.is_alphanumeric()
+        || c == '-'
+        || c == '_'
+        || (current
+            && !c.is_ascii()
+            && matches!(
+                get_general_category(c),
+                GeneralCategory::NonspacingMark
+                    | GeneralCategory::SpacingMark
+                    | GeneralCategory::EnclosingMark
+            ))
+}
+fn tokens(text: &str, current: bool) -> BTreeSet<String> {
+    text.split(|c| !token_char(c, current))
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase)
         .collect()
@@ -427,11 +443,11 @@ fn maximal_alias_mentions<'a>(
     query: &str,
     cancel: &dyn Fn() -> bool,
 ) -> Result<BTreeSet<&'a str>, CompileError> {
-    let token_char = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    let part_of_name = |c| token_char(c, true);
     let mut spans = Vec::new();
     for name in aliases.keys() {
         check(cancel)?;
-        if tokens(name).is_empty() {
+        if tokens(name, true).is_empty() {
             continue;
         }
         for (start, _) in query.char_indices() {
@@ -439,8 +455,8 @@ fn maximal_alias_mentions<'a>(
                 continue;
             }
             let end = start + name.len();
-            if query[..start].chars().next_back().is_some_and(token_char)
-                || query[end..].chars().next().is_some_and(token_char)
+            if query[..start].chars().next_back().is_some_and(part_of_name)
+                || query[end..].chars().next().is_some_and(part_of_name)
             {
                 continue;
             }
@@ -698,7 +714,7 @@ fn compile_inner_with_fit(
         || request.query.chars().any(char::is_control)
         || request.referenced_ids.len() > 16
         || request.referenced_ids.iter().any(|id| !valid_id(id))
-        || tokens(&request.query).len() > 64
+        || tokens(&request.query, construction.is_current()).len() > 64
     {
         return Err(CompileError::InvalidRequest);
     }
@@ -761,10 +777,10 @@ fn compile_inner_with_fit(
                 .insert(actor.clone());
         }
     }
-    let query_tokens = tokens(&request.query);
+    let query_tokens = tokens(&request.query, construction.is_current());
     let exact_query_tokens: BTreeSet<_> = request
         .query
-        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .split(|c| !token_char(c, construction.is_current()))
         .filter(|s| !s.is_empty())
         .collect();
     let query_words = request.query.to_lowercase();
@@ -788,7 +804,7 @@ fn compile_inner_with_fit(
         let matched = if let Some(maximal) = &maximal_aliases {
             maximal.contains(name.as_str())
         } else {
-            let name_tokens = tokens(name);
+            let name_tokens = tokens(name, false);
             !name_tokens.is_empty()
                 && name_tokens.is_subset(&query_tokens)
                 && query_words.contains(name)
@@ -1004,7 +1020,7 @@ fn compile_inner_with_fit(
                 };
             }
             let exact = c.ids.intersection(&references).count() as u32;
-            let words = tokens(&format!("{} {}", c.encoded, c.row().map_or("transcript",tags)));
+            let words = tokens(&format!("{} {}", c.encoded, c.row().map_or("transcript",tags)), construction.is_current());
             let lexical = query_tokens.intersection(&words).count() as u32;
             let score = exact
                 .saturating_mul(10000)

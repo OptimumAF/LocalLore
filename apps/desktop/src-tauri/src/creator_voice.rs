@@ -2065,11 +2065,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return None;
                 }
                 let prompt = format!(
-                    "You are {}. {} They thanked you. Accept their thanks warmly in a few words. \
-                     Speak as yourself. No question, new plans, or promises.",
-                    scene.speaker, scene.own_persona
+                    "You are {}. {} You just helped someone, and they said {}. \
+                     In your own voice, tell them briefly how you feel about helping. \
+                     One short spoken reply. No questions, new plans, or promises.",
+                    scene.speaker, scene.own_persona, json!(draft)
                 );
-                let line = division::utter_with_minimum(prompt, 2, &mut |r| attempt.generate(r))?;
+                let line = division::utter_with_minimum(prompt, 1, &mut |r| attempt.generate(r))?;
                 if line.contains('?') || line.eq_ignore_ascii_case(&draft)
                     || line.split_whitespace().count() > 18 || scene.assigns_self_as_other(&line)
                 {

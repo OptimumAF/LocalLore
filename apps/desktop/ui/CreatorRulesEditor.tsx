@@ -2440,13 +2440,11 @@ function StatPreview({
 export function CreatorRulesPreview({
     rules,
     sceneImages,
-    leadName,
-    supportingName,
+    speakerNames,
 }: {
     rules: CreatorRules;
     sceneImages?: CreatorSceneImage[];
-    leadName: string;
-    supportingName?: string;
+    speakerNames: readonly string[];
 }) {
     const {
         keyword_book,
@@ -2470,16 +2468,12 @@ export function CreatorRulesPreview({
             {speaker_agendas && (
                 <div>
                     <h3>Character wants and stakes</h3>
-                    {(["lead", "supporting"] as const).map((role) => {
+                    {castRoles.map((role, index) => {
                         const agenda = speaker_agendas[role];
                         if (!agenda) return null;
                         return (
                             <article key={role}>
-                                <strong>
-                                    {role === "lead"
-                                        ? leadName
-                                        : supportingName}
-                                </strong>
+                                <strong>{speakerNames[index]}</strong>
                                 {agenda.want && (
                                     <p>
                                         <b>Want</b> {agenda.want}
@@ -2490,6 +2484,19 @@ export function CreatorRulesPreview({
                                         <b>Stakes</b> {agenda.stakes}
                                     </p>
                                 )}
+                                {!!agenda.voice_examples?.length && (
+                                    <details>
+                                        <summary>
+                                            Example dialogue for{" "}
+                                            {speakerNames[index]}
+                                        </summary>
+                                        {agenda.voice_examples.map(
+                                            (line, i) => (
+                                                <p key={i}>{line}</p>
+                                            ),
+                                        )}
+                                    </details>
+                                )}
                             </article>
                         );
                     })}
@@ -2499,9 +2506,7 @@ export function CreatorRulesPreview({
                 <div>
                     <h3>Keeper loan</h3>
                     <p>
-                        {keeper_loan.keeper === "lead"
-                            ? leadName
-                            : supportingName}{" "}
+                        {speakerNames[castRoles.indexOf(keeper_loan.keeper)]}{" "}
                         lends {keeper_loan.resource} after witnessing a repair
                         of {keeper_loan.repair}. Use it on {keeper_loan.use_on}.
                     </p>

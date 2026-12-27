@@ -879,6 +879,26 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            // Check the complete question before treating a conditional
+            // boundary as a division of work or inventing a new prop.
+            if spoken_question::framed_alternative(&draft) {
+                if let Some((text, label)) = spoken_question::answer_hypothetical(
+                    &scene, &draft, |request| attempt.generate(request),
+                ) {
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading),
+                    ).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() },
+                            model_profile: profile,
+                        };
+                    }
+                }
+                return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
+            }
             // The second line is the player's part, not a new topic.
             // Give the speaker a decision before a generic question reply.
             if scene.division.is_none() && division::wrapped_proposal(&draft, &scene.speaker).is_some()

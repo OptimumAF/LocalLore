@@ -1905,6 +1905,33 @@ pub(super) fn quoted_conditional(draft: &str) -> bool {
     !question.contains(['“', '”', '"']) && hypothetical_question(question)
 }
 
+/// A connective before "what if" is not a job for the listener. A
+/// supposition followed by a question about its consequence is still a
+/// possibility. Preserve separate instructions and the original wording.
+pub(super) fn framed_alternative(draft: &str) -> bool {
+    let lower = draft.trim().to_ascii_lowercase();
+    let Some(body) = lower.strip_suffix('?') else { return false };
+    if body.contains([';', '!', '?', '"', '“', '”']) {
+        return false;
+    }
+    if let Some((prefix, _)) = lower.split_once("what if ") {
+        let words = super::named_parties::tokens(prefix);
+        return (1..=2).contains(&words.len())
+            && words.iter().all(|w| matches!(w.as_str(), "then" | "so" | "but" | "and" | "or" | "well"))
+            && hypothetical_question(&lower[prefix.len()..]);
+    }
+    let Some(idea) = body.strip_prefix("suppose ").or_else(|| body.strip_prefix("supposing ")) else {
+        return false;
+    };
+    let Some((premise, consequence)) = idea.split_once(['.', '\n']) else { return false };
+    if premise.trim().is_empty() || consequence.trim().contains(['.', '\n']) {
+        return false;
+    }
+    let mut words = consequence.split_whitespace();
+    matches!(words.next(), Some("would" | "could" | "might" | "does"))
+        && matches!(words.next(), Some("that" | "this" | "it"))
+}
+
 /// An explicit hypothetical cannot supply a role, consent, or a performed clause.
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();

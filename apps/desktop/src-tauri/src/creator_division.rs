@@ -513,6 +513,33 @@ pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     false
 }
 
+// The visitor cancelled this task. A bare cue is not renewed consent.
+// Keep the target out of the question so the speaker cannot reassign it.
+pub(super) fn revisit_withdrawal(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    if !scene.withdrawn_work_cue {
+        return None;
+    }
+    let job = scene.division.as_ref()?;
+    let fact = format!("The visitor cancelled your plan and now says {}. Nothing has happened. Your last reply was {}", json!(draft), json!(job.answer));
+    for prompt in [
+        format!("You are {}. {} {fact} Ask about their NEXT idea after they called off the plan. Address the visitor as you, mention the plan in the past tense. One question.", scene.speaker, scene.disposition),
+        format!("You are {}. The old plan was cancelled. Ask what to do next. Mention that the plan was cancelled in the same question.", scene.speaker),
+    ] {
+        let Some(line) = free_voice::single_question(prompt, generate) else { continue; };
+        let lower = line.to_lowercase();
+        if ["called off", "cancelled", "canceled"].iter().any(|term| lower.contains(term))
+            && !lower.contains("why ")
+        {
+            return Some(line);
+        }
+    }
+    None
+}
+
 /// A question followed by a change of mind is one turn. Only the
 /// uncommitted proposal may be withdrawn here. Existing jobs, conditions
 /// and fresh instructions go through the usual agreement checks.

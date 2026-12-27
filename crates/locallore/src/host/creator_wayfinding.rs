@@ -272,6 +272,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub confirmed_restart: bool,
     #[serde(skip)]
+    pub withdrawn_work_cue: bool,
+    #[serde(skip)]
     pub deferred_restart: bool,
     #[serde(skip)]
     pub just_deferred: bool,
@@ -1063,6 +1065,8 @@ impl Host {
             }),
             deferred_restart: division.as_ref().is_some_and(|role|
                 engine.defers_restart(role, speaker, &audience, draft)),
+            withdrawn_work_cue: division.as_ref().is_some_and(|role|
+                engine.withdrawn_work_cue(role, speaker, &audience, draft)),
             confirmed_restart: division.as_ref().is_some_and(|role|
                 engine.confirms_paused_part(role, speaker, &audience, draft)),
             check_paused_part: division.as_ref().is_some_and(|role|

@@ -2722,6 +2722,35 @@ pub(super) fn job_status(
         &scene.speaker, Engine::work_request(draft, &scene.speaker),
     )?;
     let words = named_parties::tokens(question);
+    // Asking whether the helper is up next does not start the work.
+    // Let them speak about the accepted duty without asserting completion.
+    if role.step == "accept" && words.len() <= 8
+        && words.iter().any(|w| matches!(w.as_str(), "you" | "your"))
+        && words.iter().any(|w| matches!(w.as_str(), "turn" | "ready"))
+        && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "not" | "did" | "was"))
+    {
+        let job = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+        let shifted = Engine::reciprocal_task(job);
+        let task = shifted.as_deref().unwrap_or(job);
+        let topic = ask_model(format!(
+            "They ask {}. Your earlier commitment: {}. Is this checking your readiness (timing), giving a new instruction (request), or changing subject (other)?",
+            json!(question), json!(role.answer)), "topic", &["timing","request","other"], 16, &mut generate)?;
+        if topic == "timing" {
+            let prompt = format!("You are {}. You agreed to {}. They ask {}. Tell them whether you are ready to do that exact job. You have not begun. One brief first person sentence. Keep the full task.", scene.speaker, json!(task), json!(question));
+            if let Some(line) = utter(prompt, &mut generate) {
+                let lower = line.to_lowercase().replace('’', "'");
+                let line_end = lower.trim_end_matches(['.', '!']);
+                if let Some(lead) = line_end.strip_suffix(&task.to_lowercase()) {
+                    if lead.trim_end().ends_with("ready to") && lead.contains('i')
+                        && !lead.contains(['.', '!', '?', ';', '\n'])
+                        && !scene.assigns_self_as_other(&line)
+                    {
+                        return agreement_reply(draft, profile, &line, &preview);
+                    }
+                }
+            }
+        }
+    }
     let implicit = progress_question(&words) || matches!(past_predicate(&words), Some("do" | "done"))
         && words.first().is_some_and(|w| w == "what")
         && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "before" | "after"));
@@ -2946,7 +2975,9 @@ pub(super) fn pending_answer(
                 let raw = generate(Generation {
                     role: Role::Narrator,
                     prompt: if pass == 1 { prompt.clone() } else {
-                        format!("Your partner needs time to finish and says {}. Agree to wait. One short sentence in first person.", json!(draft))
+                        // A named bystander in the explanation is not the
+                        // person who volunteered to do the player's part.
+                        format!("Your partner says {}. They will handle their own action first. Tell your partner you will wait. Address your partner as you. Do not add conditions. Keep the reason brief or omit it.", json!(draft))
                     },
                     schema: Some(schema), max_tokens: 94,
                 }).ok()?;

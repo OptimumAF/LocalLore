@@ -1924,9 +1924,7 @@ pub(super) fn stated_aim(
 ) -> Option<String> {
     let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
     let q = named_parties::tokens(question);
-    if !q.iter().any(|w| w == "i" || w == "my")
-        || question.trim_end().strip_suffix('?')?.contains(['.', '?', '!', ';'])
-    {
+    if !q.iter().any(|w| w == "i" || w == "my") {
         return None;
     }
     let previous = scene.shared_cue_context.first()?;
@@ -1956,28 +1954,31 @@ pub(super) fn stated_aim(
         json!(previous), json!(question)), "reference", &["aim", "other"], 16, generate)?;
     if requested != "aim" { return None; }
 
-    let prompt = format!("My words earlier: {} My question: {} Describe my aim to me directly, using you. One short answer in the past tense. Keep the same words.", json!(format!("{clause}.")), question);
-    let raw = generate(Generation {
-        role: Role::Narrator, prompt, max_tokens: 100,
-        schema: Some(json!({"type":"object","additionalProperties":false,"required":["text"],
-            "properties":{"text":{"type":"string",
-                "pattern":format!(r"^You (said |told me |mentioned |{past} )[^.!?]{{8,168}}[.]$")}}})),
-    }).ok()?;
-    let line = serde_json::from_str::<Value>(&raw).ok()?["text"].as_str()?.trim().to_owned();
-    let response = named_parties::tokens(&line);
-    let [you, predicate, continuation @ ..] = response.as_slice() else { return None };
-    if you != "you" || predicate != &past { return None; }
-    let reported = continuation.strip_prefix(&["that".into()]).unwrap_or(continuation);
-    let original = rest.strip_prefix(&["that".into()]).unwrap_or(rest);
-    let same = reported.len() == original.len() && original.iter().zip(reported).all(|(a,b)| {
-        b == match a.as_str() {
-            "my" => "your",
-            "i" | "me" => "you",
-            "can" => "could",
-            w => w,
-        } || (a == "can" && b == a)
-    });
-    same.then_some(line)
+    let prompt = format!("My words earlier: {} My question: {} Describe my aim to me directly, using you. One short answer in the past tense. Keep the same words.", json!(format!("{clause}.")), draft);
+    let retry = format!("My original words: {}. Keep every name unchanged, especially {}. Say what I was hoping for, using You and changing only the tense.", json!(clause), json!(rest.first()?));
+    [prompt, retry].into_iter().find_map(|prompt| {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 100,
+            schema: Some(json!({"type":"object","additionalProperties":false,"required":["text"],
+                "properties":{"text":{"type":"string",
+                    "pattern":format!(r"^You (said |told me |mentioned |{past} )[^.!?]{{8,168}}[.]$")}}})),
+        }).ok()?;
+        let line = serde_json::from_str::<Value>(&raw).ok()?["text"].as_str()?.trim().to_owned();
+        let response = named_parties::tokens(&line);
+        let [you, predicate, continuation @ ..] = response.as_slice() else { return None };
+        if you != "you" || predicate != &past { return None; }
+        let reported = continuation.strip_prefix(&["that".into()]).unwrap_or(continuation);
+        let original = rest.strip_prefix(&["that".into()]).unwrap_or(rest);
+        let same = reported.len() == original.len() && original.iter().zip(reported).all(|(a,b)| {
+            b == match a.as_str() {
+                "my" => "your",
+                "i" | "me" => "you",
+                "can" => "could",
+                w => w,
+            } || (a == "can" && b == a)
+        });
+        same.then_some(line)
+    })
 }
 
 /// Distinguish the audience of the previous exchange from the cast that

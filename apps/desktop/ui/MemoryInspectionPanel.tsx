@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 import type { MemoryInspectionController } from "./memory-inspection-controller";
 import type { MemoryInspectionContext } from "./memory-inspection-model";
 
+import { MemoryActorRecap } from "./MemoryActorRecap";
+
 const words = (value: string) => value.replaceAll("_", " ");
 const inert = {
     whiteSpace: "pre-wrap" as const,
@@ -140,6 +142,20 @@ export function MemoryInspectionPanel({
             {state.entries && (
                 <div aria-label="Extractive packet entries">
                     <h3>Packet entries</h3>
+                    {selected && (
+                        <MemoryActorRecap
+                            page={state.entries}
+                            through={selected.through_revision}
+                            enabled={c.canRead()}
+                            read={(ref) => {
+                                if (
+                                    c.get().entries === state.entries &&
+                                    c.matchesContext(context)
+                                )
+                                    void c.source(ref);
+                            }}
+                        />
+                    )}
                     {state.entries.total === 0 && (
                         <p>No eligible entries in this packet.</p>
                     )}

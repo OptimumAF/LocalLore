@@ -14,6 +14,8 @@ const renderer = await build({
             import { flushSync } from "react-dom";
             import { Discover, PersonalLibrary } from "./ui/ShellCatalog";
             import { defaultFeaturedStory } from "./ui/featured-story";
+            import { initializeCreatorLibrary } from "./ui/creator-library";
+            import { creatorStorageKey, initializePlayerPreferences } from "./ui/desktop-preferences";
             const root = createRoot(document.querySelector("main"));
             const titles = [2, 10, 1, 10].map((edition, index) => ({
                 ...defaultFeaturedStory,
@@ -26,6 +28,22 @@ const renderer = await build({
                     credits: index === 3 ? "Illustrations by Zoë" : "Map by Nia",
                 },
             }));
+            window.installSources = async () => {
+                titles[2].title = "Compass 1984";
+                titles[2].description = "Workshop item 81";
+                const workshopSources = [
+                    { localId: titles[0].id, item: "810" },
+                    { localId: titles[1].id, item: "81" },
+                    { localId: titles[3].id, item: "81" },
+                    { localId: titles[3].id, item: "18446744073709551615" },
+                    { localId: defaultFeaturedStory.id, item: "671" },
+                ];
+                await initializePlayerPreferences(async () => ({
+                    generation: 0,
+                    values: { [creatorStorageKey]: JSON.stringify({ version: 1, titles: [], workshopSources }) },
+                }));
+                initializeCreatorLibrary();
+            };
             window.browse = (library, alphabetical, query = "Compass") => {
                 const props = {
                     titles, filter: "stories", query,
@@ -104,7 +122,40 @@ try {
             await page.evaluate(() => window.opened),
             "story-44444444",
         );
+        await page.evaluate(() => window.installSources());
+        const sessionLabels = new Map([
+            [original[0], "Compass · Edition 2"],
+            [original[1], "Compass · Edition 10 · Copy 22222222"],
+            [original[2], "Compass 1984 · Edition 1"],
+            [original[3], "Compass · Edition 10 · Copy 44444444"],
+        ]);
         for (const library of [false, true]) {
+            for (const [query, expected] of [
+                ["Workshop item 81", [original[1], original[3]]],
+                ["Item 81", [original[1], original[3]]],
+                ["Item 18446744073709551615", [original[3]]],
+                ["810", [original[0]]],
+                ["Item 8", []],
+                ["Item 671", []],
+                ["1984", [original[2]]],
+            ]) {
+                await page.evaluate(
+                    ([library, query]) => window.browse(library, true, query),
+                    [library, query],
+                );
+                assert.deepEqual(
+                    await cards.evaluateAll((nodes) => nodes.map((n) => n.id)),
+                    expected,
+                    query,
+                );
+                if (library) {
+                    assert.deepEqual(
+                        await page.locator(".shell-session-title").allTextContents(),
+                        expected.map((id) => sessionLabels.get(id)),
+                        query,
+                    );
+                }
+            }
             await page.evaluate(
                 (library) =>
                     window.browse(library, true, "Illustrations by Zoe"),

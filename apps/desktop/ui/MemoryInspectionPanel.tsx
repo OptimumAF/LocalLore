@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { MemoryInspectionController } from "./memory-inspection-controller";
 import {
     memorySourceIdentity,
     type MemoryInspectionContext,
+    type MemorySourceRef,
 } from "./memory-inspection-model";
 import type { RowV2 } from "./v2-view-model";
 
@@ -35,13 +36,49 @@ export function MemoryInspectionPanel({
     context: MemoryInspectionContext | null;
 }) {
     const state = useSyncExternalStore(c.subscribe, c.get, c.get);
-    if (!context || !c.matchesContext(context)) return null;
+    const current = !!context && c.matchesContext(context);
+    const sourceHeading = useRef<HTMLHeadingElement>(null);
+    const pendingCitation = useRef<{
+        identity: string;
+        context: MemoryInspectionContext | null;
+    } | null>(null);
+    const reply = state.source;
+    const citation = reply && memorySourceIdentity(reply.source);
+    // Reading disables the originating button. Transfer focus only for the
+    // requested citation, and yield if the reader moved while IPC was pending.
+    useLayoutEffect(() => {
+        const wanted = pendingCitation.current;
+        if (!wanted) return;
+        const cancel = () => { pendingCitation.current = null; };
+        if (!current || wanted.context !== state.context || c.get() !== state) {
+            cancel();
+            return;
+        }
+        if (state.busy && state.action === "source") {
+            const events = new AbortController();
+            const options = { capture: true, signal: events.signal };
+            document.addEventListener("focusin", cancel, options);
+            document.addEventListener("pointerdown", cancel, options);
+            document.addEventListener("keydown", cancel, options);
+            window.addEventListener("blur", cancel, { signal: events.signal });
+            return () => events.abort();
+        }
+        cancel();
+        if (wanted.identity === citation) sourceHeading.current?.focus();
+    }, [c, current, state, citation]);
+    if (!context || !current) return null;
+    function follow(ref: MemorySourceRef) {
+        if (!c.canRead() || !c.matchesContext(context)) return;
+        pendingCitation.current = {
+            identity: memorySourceIdentity(ref),
+            context: state.context,
+        };
+        void c.source(ref);
+    }
     const coverage = state.packets?.coverage,
         selected = state.selected;
     // Search can also return sequence hits in other scopes or nested data.
     // The checked reply guarantees at least one event with the full identity.
-    const reply = state.source;
-    const citation = reply && memorySourceIdentity(reply.source);
     const cited = reply?.page.rows.find(
         (row) =>
             row.kind === "event" &&
@@ -178,7 +215,7 @@ export function MemoryInspectionPanel({
                                 if (!c.matchesContext(context)) return;
                                 c.reviewEntryPage(page);
                                 if (c.get().entries === page)
-                                    void c.source(ref);
+                                    follow(ref);
                             }}
                         />
                     )}
@@ -188,11 +225,7 @@ export function MemoryInspectionPanel({
                             through={selected.through_revision}
                             enabled={c.canRead()}
                             read={(ref) => {
-                                if (
-                                    c.get().entries === state.entries &&
-                                    c.matchesContext(context)
-                                )
-                                    void c.source(ref);
+                                if (c.get().entries === state.entries) follow(ref);
                             }}
                         />
                     )}
@@ -254,7 +287,7 @@ export function MemoryInspectionPanel({
                                                 <button
                                                     disabled={!c.canRead()}
                                                     onClick={() =>
-                                                        void c.source(ref)
+                                                        follow(ref)
                                                     }
                                                 >
                                                     Read source{" "}
@@ -285,7 +318,7 @@ export function MemoryInspectionPanel({
                     key={citation}
                     aria-label="Actual shared history source"
                 >
-                    <h3>Original scope and event</h3>
+                    <h3 ref={sourceHeading} tabIndex={-1}>Original scope and event</h3>
                     <p>
                         {reply.source.scope.story} / {reply.source.scope.branch}{" "}
                         · event {reply.source.sequence}. Exact scope and

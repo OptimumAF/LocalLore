@@ -447,12 +447,12 @@ function sessionDetails(item: LibraryItem, catalog: readonly CreatorTitle[] = []
     }
     const opening = creatorSessionOpening(item.title, item.branch);
     const preview = item.preview;
-    const repeatsGoal =
-        !!item.recap?.lead_speaker &&
-        !!item.recap.goal &&
-        preview?.exchange
-            ?.toLocaleLowerCase()
-            .includes(item.recap.goal.toLocaleLowerCase());
+    // Keep any added conditions or context, even if the goal is a
+    // substring. Invitations can differ only by their final punctuation.
+    const subject = (text?: string | null) =>
+        text?.trim().replace(/[.?!]+$/u, "").toLocaleLowerCase();
+    const repeatsGoal = !!item.recap?.goal &&
+        subject(preview?.exchange) === subject(item.recap.goal);
     const atPlace =
         item.recap &&
         creatorCast(item.title).find(
@@ -499,6 +499,10 @@ function EpisodeReturn({
     const recap = item.title && item.recap;
     if (!recap) return null;
     const business = recap.other_business ?? [];
+    // Collapse only a verbatim repeat attributed to the same person.
+    // A different speaker or an additional effect needs its own row.
+    const repeatedLine = recap.lead_speaker && recap.lead &&
+        recap.last_change === `${recap.lead_speaker} said “${recap.lead}”`;
     return (
         <div
             className={
@@ -516,7 +520,7 @@ function EpisodeReturn({
                         <dd>{recap.goal}</dd>
                     </div>
                 )}
-                {recap.last_change && (
+                {recap.last_change && !repeatedLine && (
                     <div>
                         <dt>Last change</dt>
                         <dd>{recap.last_change}</dd>
@@ -530,7 +534,10 @@ function EpisodeReturn({
                 )}
                 {recap.lead && (
                     <div className="episode-next">
-                        <dt>{recap.lead_speaker ?? "From this episode"}</dt>
+                        <dt>
+                            {repeatedLine && "Last change · "}
+                            {recap.lead_speaker ?? "From this episode"}
+                        </dt>
                         <dd>
                             {recap.lead_speaker
                                 ? `“${recap.lead}”`

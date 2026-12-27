@@ -383,9 +383,9 @@ function SaveArchiveDialog({
     onClose: () => void;
     children: ReactNode;
 }) {
-    const restoring = useSyncExternalStore(archive.subscribe, archive.restoring);
+    const awaitingImport = useSyncExternalStore(archive.subscribe, archive.awaitingImport);
     return (
-        <ShellDialog title="Save archives" onClose={onClose} closeDisabled={restoring}>
+        <ShellDialog title="Save archives" onClose={onClose} closeDisabled={awaitingImport}>
             {children}
         </ShellDialog>
     );
@@ -990,7 +990,14 @@ export function ProductionShell({
         setOpening(false);
     }
 
+    function needsReopen(story: string) {
+        if (!archive?.needsReopen(story)) return false;
+        setFailure("This adventure is saved. Restart LocalLore to load its saved dialogue before continuing.");
+        return true;
+    }
+
     async function playNative(back: BrowseRoute, scope?: Scope) {
+        if (scope && needsReopen(scope.story)) return;
         if (!startOpen()) return;
         try {
             if (
@@ -1039,7 +1046,7 @@ export function ProductionShell({
         back: BrowseRoute,
         branch = title.scope.branch,
     ) {
-        if (busy.current || creatorSending) return;
+        if (busy.current || creatorSending || needsReopen(title.scope.story)) return;
         void remember(authoredSessionRecentKey(title, branch), title, branch);
         navigate({ page: "creator-reader", id: title.id, branch, back });
     }
@@ -1090,7 +1097,7 @@ export function ProductionShell({
         back: BrowseRoute,
         persona: Persona,
     ) {
-        if (creatorSending || !startOpen()) return;
+        if (creatorSending || needsReopen(title.scope.story) || !startOpen()) return;
         try {
             await saveEpisodePersona(title.scope, persona);
             await remember(
@@ -1120,7 +1127,7 @@ export function ProductionShell({
         draft?: string,
         persona?: Persona,
     ) {
-        if (creatorSending || !startOpen()) return;
+        if (creatorSending || needsReopen(title.scope.story) || !startOpen()) return;
         try {
             const branch = await forkCreatorSession(title, point);
             if (persona) {
@@ -1252,6 +1259,7 @@ export function ProductionShell({
         item: LibraryItem,
         open: (resolved: LibraryItem) => void,
     ) {
+        if (needsReopen((item.save ?? item.title).scope.story)) return;
         if (!item.save || !/^original-[0-9a-f]{32}$/.test(item.save.scope.story)) {
             open(item);
             return;
@@ -1699,6 +1707,7 @@ export function ProductionShell({
 
     async function openImportedSave(scope: Scope) {
         closeOverlay();
+        if (needsReopen(scope.story)) return;
         if (!scope.story.startsWith("original-")) {
             await playNative({ page: "library" }, scope);
             return;

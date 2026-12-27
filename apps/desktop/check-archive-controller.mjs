@@ -631,7 +631,11 @@ assert.deepEqual(playerCalls[1], {
     args: { token, consent: true },
 });
 assert.equal(playerArchive.get().result.status, "imported");
-assert.equal(refreshed, 1);
+// Startup may still be using the read-only legacy fallback. A native
+// acknowledgement by itself cannot establish that dialogue is readable.
+assert.equal(refreshed, 0);
+assert.equal(playerArchive.needsReopen(scope.story), true);
+assert.match(playerArchive.get().notice, /Adventure imported.*Restart LocalLore/);
 
 // A removed parent can still carry history. A collected identity alone cannot.
 for (const kind of ["import", "export"]) {
@@ -811,7 +815,7 @@ restoreArchive.consent(true);
 await restoreArchive.confirm();
 await oldDraft;
 assert.equal(restoreArchive.get().result.status, "restored");
-assert.equal(restoreArchive.get().restoreNeedsReopen, false);
+assert.equal(restoreArchive.needsReopen(scope.story), false);
 assert.equal(restoreRefreshed, 1);
 assert.equal(getPlayerPreferenceGeneration(), 4);
 assert.equal(getPlayerPreference(oldKey), undefined);
@@ -1037,7 +1041,7 @@ for (const restoring of [true, false]) {
             assert.equal(settled.preview, null);
             assert.equal(settled.consent, false);
             assert.equal(settled.busy, false);
-            assert.equal(settled.restoreNeedsReopen, false);
+            assert.equal(archive.needsReopen(scope.story), false);
             assert.deepEqual(settled.result.root, scope);
             assert.match(
                 settled.notice,
@@ -1104,7 +1108,7 @@ needsReopen.consent(true);
 await needsReopen.confirm();
 assert.equal(restoreLibraryRefreshes, 0);
 assert.equal(needsReopen.get().result.status, "restored");
-assert.equal(needsReopen.get().restoreNeedsReopen, true);
+assert.equal(needsReopen.needsReopen(scope.story), true);
 assert.equal(needsReopen.get().error, null);
 const reopenMarkup = renderToStaticMarkup(
     createElement(ArchivePanel, {
@@ -1117,6 +1121,74 @@ const reopenMarkup = renderToStaticMarkup(
 );
 assert.match(reopenMarkup, /Adventure restored\. Close and reopen LocalLore/);
 assert.doesNotMatch(reopenMarkup, /Open (?:imported story|restored adventure)/);
+
+for (const mode of ["loaded", "unavailable", "changed generation"]) {
+    const preferences = deferred();
+    const reading = deferred();
+    let committed = false;
+    let imports = 0;
+    let libraryReads = 0;
+    const native = async (command) => {
+        if (command === "player_preferences") {
+            if (!committed) return { generation: 8, values: {} };
+            reading.resolve();
+            return preferences.promise;
+        }
+        if (command === "archive_import_preview") return complete(70, preview);
+        assert.equal(command, "archive_import");
+        imports++;
+        committed = true;
+        return complete(71, playerArchive.get().result);
+    };
+    await initializePlayerPreferences(native);
+    const transfer = new ArchiveController(native, async () => { libraryReads++; });
+    transfer.contextChanged(playerContext, true);
+    transfer.show();
+    await transfer.previewImport();
+    transfer.consent(true);
+    const confirmation = transfer.confirm();
+    await reading.promise;
+    assert.equal(transfer.hide(), false, "closing cannot abandon a committed archive");
+    if (mode === "unavailable") preferences.reject(Error("StorageUnavailable"));
+    else preferences.resolve({ generation: mode === "loaded" ? 8 : 9, values: {} });
+    await confirmation;
+    const ready = mode === "loaded";
+    assert.equal(imports, 1);
+    assert.equal(libraryReads, ready ? 1 : 0);
+    assert.equal(transfer.get().error, null);
+    assert.equal(transfer.get().result.status, "imported");
+    assert.equal(transfer.needsReopen(scope.story), !ready);
+    assert.equal(transfer.needsReopen(scope.story + "-other"), false);
+    for (const player of [false, true]) {
+        const html = renderToStaticMarkup(createElement(ArchivePanel, {
+            archive: transfer,
+            controller: { get: () => ({}), selected: () => null },
+            context: playerContext,
+            allowed: true,
+            ...(player ? { onOpenImportedStory: () => {} } : {}),
+        }));
+        assert.equal(html.includes("Open imported story"), ready);
+        assert.equal(html.includes("Restart LocalLore"), !ready);
+    }
+    assert.equal(transfer.hide(), true);
+    transfer.contextChanged("other|library", true);
+    assert.equal(transfer.needsReopen(scope.story), !ready);
+    transfer.show();
+    await transfer.previewImport();
+    const conflictHtml = renderToStaticMarkup(createElement(ArchivePanel, {
+        archive: transfer,
+        controller: {
+            get: () => ({ workspace: { stories: [{ scope }] } }),
+            selected: () => null,
+        },
+        context: "other|library",
+        allowed: true,
+        onOpenImportedStory: () => {},
+        onOpenExistingStory: () => {},
+    }));
+    assert.equal(conflictHtml.includes("Continue my local campaign"), ready);
+    assert.equal(conflictHtml.includes("Restart LocalLore"), !ready);
+}
 
 console.log(
     "PASS: actual archive controller stale-context/consent, private metadata fences, and confirmed import/restore recovery; inert React previews and explicit consent (native doubles).",

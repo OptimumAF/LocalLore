@@ -31,9 +31,14 @@ export class ArchiveController {
         result: null as ArchiveResult | null,
         error: null as string | null,
         notice: "",
-        restoreNeedsReopen: false,
     };
     private listeners = new Set<() => void>();
+    // The dialogue cache survives closing the picker and refreshing Library.
+    // A failed read affects every branch of that story in this app instance.
+    private readonly unreadStories = new Set<string>();
+    needsReopen(story: string) {
+        return this.unreadStories.has(story);
+    }
     private epoch = 0;
     private context = "";
     private allowed = false;
@@ -72,7 +77,6 @@ export class ArchiveController {
             consent: false,
             error: null,
             notice: "",
-            restoreNeedsReopen: false,
         });
         if (preview) this.discard(preview.token);
         if (operation?.running)
@@ -100,10 +104,10 @@ export class ArchiveController {
         if (this.allowed) this.patch({ shown: true });
     }
     // A native commit can win a cancellation race. Keep polling until the
-    // receipt has advanced the generation used by the next save.
-    restoring = () => this.state.busy && !!this.state.preview?.restore_file_sha256;
+    // receipt and its saved dialogue have been reconciled.
+    awaitingImport = () => this.state.busy && this.state.preview?.kind === "import";
     hide() {
-        if (this.restoring()) return false;
+        if (this.awaitingImport()) return false;
         this.invalidate();
         return true;
     }
@@ -135,7 +139,6 @@ export class ArchiveController {
             error: null,
             status: null,
             result: null,
-            restoreNeedsReopen: false,
             notice: isPreview
                 ? "Reading one private archive snapshot..."
                 : "Explicit private transfer in progress. Native dialog cancellation uses its Cancel button.",
@@ -215,17 +218,15 @@ export class ArchiveController {
             if (result.token && !!result.restore_file_sha256 !== restoreRemoved)
                 throw Error("Wire");
             let wordingLoaded = true;
-            if (result.status === "imported" && result.root) {
+            if (result.status === "imported" || result.status === "restored") {
+                const story = result.root!.story;
                 try {
-                    await refreshImportedResponses(result.root.story);
+                    if (result.status === "restored")
+                        await refreshRestoredReaderPreferences(story);
+                    else await refreshImportedResponses(story);
+                    this.unreadStories.delete(story);
                 } catch {
-                    wordingLoaded = false;
-                }
-                if (epoch !== this.epoch) return;
-            } else if (result.status === "restored") {
-                try {
-                    await refreshRestoredReaderPreferences(result.root!.story);
-                } catch {
+                    this.unreadStories.add(story);
                     wordingLoaded = false;
                 }
                 if (epoch !== this.epoch) return;
@@ -246,8 +247,6 @@ export class ArchiveController {
                     preview: null,
                     consent: false,
                     result,
-                    restoreNeedsReopen:
-                        result.status === "restored" && !wordingLoaded,
                     error:
                         result.status === "failed"
                             ? (result.error ?? "Wire")
@@ -268,8 +267,8 @@ export class ArchiveController {
                                   : "Transfer failed. Check cleanup status; no automatic retry.",
                 });
                 if (
-                    (result.status === "imported" ||
-                        (result.status === "restored" && wordingLoaded)) &&
+                    (result.status === "imported" || result.status === "restored") &&
+                    wordingLoaded &&
                     epoch === this.epoch
                 ) {
                     // The native receipt confirms the commit, even when the
@@ -282,9 +281,7 @@ export class ArchiveController {
                             notice:
                                 result.status === "restored"
                                     ? "Adventure restored. Library couldn't refresh. Open the restored adventure below or restart LocalLore to refresh the list."
-                                    : wordingLoaded
-                                      ? "Adventure imported. Library couldn't refresh. Open the imported story below or restart LocalLore to refresh the list."
-                                      : "Adventure imported. Library couldn't refresh. Restart LocalLore to see the story and its saved dialogue.",
+                                    : "Adventure imported. Library couldn't refresh. Open the imported story below or restart LocalLore to refresh the list.",
                         });
                     }
                 }

@@ -197,6 +197,10 @@ pub struct WayfindingScene {
     /// Kept apart from casting so it cannot be mistaken for a new role.
     #[serde(skip)]
     pub shared_attempts: Vec<(String, String)>,
+    /// Original player action and this person's reply on the same witnessed beat.
+    /// Never use an unrelated listener's words as this person's observation.
+    #[serde(skip)]
+    pub shared_observation: Option<(String, String)>,
     #[serde(skip)]
     pub open_course_terms: Option<String>,
     #[serde(skip)]
@@ -938,6 +942,7 @@ impl Host {
         let mut rehearsal = Vec::new();
         let mut shared_improv = Vec::new();
         let mut shared_attempts = Vec::new();
+        let mut shared_observation = None;
         for beat in engine
             .state()
             .creator
@@ -972,6 +977,15 @@ impl Host {
             else {
                 continue;
             };
+            if mine && shared_observation.is_none() && beat.location == *here
+                && i.original.len() <= 320 && i.model_profile.is_some()
+                && receipt.events().iter().any(|e| {
+                    shared(e) && matches!(e.outcome(), Effect::CreatorDialogue(fx)
+                        if fx.gameplay.iter().any(|g| g.source == beat.source && g.title == "Shared observation"))
+                })
+            {
+                shared_observation = Some((i.original.clone(), beat.line.clone()));
+            }
             if mine && i.label == "Discuss the attempt" && i.model_profile.is_some()
                 && shared_attempts.len() < 4
             {
@@ -1102,6 +1116,7 @@ impl Host {
             },
             shared_improv,
             shared_attempts,
+            shared_observation,
             rehearsal,
             work_evidence: engine.state().creator.as_ref()
                 .and_then(|s| s.work_evidence(speaker, &audience, draft)),

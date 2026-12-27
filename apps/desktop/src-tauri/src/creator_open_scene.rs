@@ -1192,7 +1192,7 @@ pub(super) fn discuss_terms(
             else { "Address the concern in this question. Say how the proposal might work or where it would fail, without deciding for anyone else." };
         [
             if !who && question.split_whitespace().any(|w| w.eq_ignore_ascii_case("if")) {
-                format!("Plan under discussion: {proposal} A friend challenges it: {draft} Suggest one practical workaround for this difficulty. Answer briefly in your own words. Treat this as a possibility, not an event.")
+                format!("Someone asks you: {} Reply with a specific alternative that would work under that condition. One short sentence, in plain everyday words. The idea being questioned was {}.", json!(draft), json!(proposal))
             } else {
                 format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft))
             },

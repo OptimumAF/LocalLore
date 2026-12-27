@@ -1345,20 +1345,18 @@ pub(super) fn visible_state(
         return None;
     }
     let opening = scene.opening_evidence.as_deref()?;
-    let prose = opening.strip_prefix(&scene.here)
-        .and_then(|text| text.strip_prefix(". ")).unwrap_or(opening);
-    let facts = opening_sentences(prose).filter(|s| !s.contains(['\n', ':']))
+    let facts = opening_sentences(opening).filter(|s| !s.contains(['\n', ':']))
         .take(8).collect::<Vec<_>>();
     if facts.is_empty() { return None; }
     let (basis, line) = [
-        "Point to the part that shows this. Give both the physical evidence and where you see it.",
+        "Answer with the concrete object and the detail you can see. They may have used a synonym.",
         "Retell the single relevant observation as closely as possible. Keep the entire detail.",
     ].into_iter().find_map(|task| {
-        let prompt = format!(
-            "You're {}. What you see: {}. Someone asks {}. {} \
-             Use one short sentence. If nothing matches, say you cannot tell.",
-            scene.speaker, json!(facts), json!(draft), task
-        );
+    let prompt = format!(
+        "You are {}. Visible evidence: {}. Visitor asks {}. {task} If unsupported say you \
+         can't tell. One short spoken sentence, no backstory or speculation.",
+        scene.speaker, json!(facts), json!(draft)
+    );
         let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
         let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
         let lower = line.to_lowercase();
@@ -1383,7 +1381,7 @@ pub(super) fn visible_state(
                 }
             }
             overlap.len() >= 2 && (seen.contains(&state)
-                || (overlap.len() >= 3 && seen.last().is_some_and(|w| reply.contains(w))))
+                || (overlap.len() >= 3))
         })?;
         Some((basis, line.to_owned()))
     })?;

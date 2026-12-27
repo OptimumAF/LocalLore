@@ -1662,6 +1662,13 @@ impl Engine {
         })
     }
 
+    pub fn demonstrated_outline(text: &str) -> Option<String> {
+        let motion = physical_clauses(text, demonstrated_outline)?;
+        // Don't demote a different gesture or redirect an invitation.
+        (Self::proposed_player_pose(text).as_ref() == Some(&motion)
+            && Self::coordinated_gesture(text).is_none()).then_some(motion)
+    }
+
     pub fn proposed_bounded_motion(text: &str) -> Option<String> {
         Self::bounded_motion_for(text, true)
     }

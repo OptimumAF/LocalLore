@@ -2082,7 +2082,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let discussion = orientation.and_then(|answer|
                 opening_question::line_for(answer, &scene, &draft, |r| attempt.generate(r))
             ).or_else(acknowledgment).or_else(|| speech_only.then(||
-                opening_question::unresolved_intent(&scene, &draft, |r| attempt.generate(r))
+                opening_question::opening_claim(&scene, &draft, |r| attempt.generate(r))
+                    .or_else(|| opening_question::unresolved_intent(&scene, &draft, |r| attempt.generate(r)))
                     .or_else(|| opening_question::nearby_actor(&scene, &draft, |r| attempt.generate(r)))
                     .or_else(|| opening_question::interval_question(&scene, &draft, |r| attempt.generate(r)))
                     .or_else(|| opening_question::perception(&scene, &draft, |r| attempt.generate(r)))

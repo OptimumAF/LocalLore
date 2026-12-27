@@ -2996,7 +2996,7 @@ pub(super) fn respond_to_motion(
         let mut first = None;
         for prompt in prompts {
             let Some(line) = generate(request(Role::Narrator, prompt,
-                json!({"text":{"type":"string","maxLength":152}}), &["text"]))
+                json!({"text":{"type":"string","pattern":r"^[^?!.\n]{7,150}[?]$"}}), &["text"]))
                 .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))
                 .filter(|line| line.ends_with('?') && scene.unsupported_object(draft,line).is_none())
             else { continue; };

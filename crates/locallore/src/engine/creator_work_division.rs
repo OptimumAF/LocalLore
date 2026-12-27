@@ -3316,7 +3316,14 @@ impl Engine {
         {
             return false;
         }
-        if self.has_timing_question(role, speaker, audience) {
+        // A direct cue can also answer the agreement itself. Bind it to
+        // the immediately preceding event of this private pair. Intervening
+        // dialogue, a condition, another listener or a pause needs its own basis.
+        if self.receipts().last().is_some_and(|receipt| receipt.events().iter().any(|event| {
+            event.sequence() == role.source && event.witnesses() == audience
+                && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.gameplay.iter().any(|step| step.title == "Roles agreed"))
+        })) || self.has_timing_question(role, speaker, audience) {
             return true;
         }
         let Some(last) = self.receipts().last() else { return false; };

@@ -144,6 +144,9 @@ try {
         let delay = false;
         let wrongObserver = false;
         let corrected = false;
+        let duplicate = false;
+        let incompleteSources = false;
+        let clock = false;
         let release;
         await page.exposeFunction("invokeFixture", async (command, args) => {
             assert.equal(command, "memory_inspection");
@@ -157,14 +160,39 @@ try {
             if (corrected)
                 visible[0].value.event.outcome.text =
                     "A corrected recorded line.";
+            // One turn straddles a page; its ID is also used in the parent scope.
+            visible[1].value.event.turn = "t1";
+            visible[2].value.event.turn = "t1";
+            if (duplicate) {
+                visible[2] = structuredClone(visible[0]);
+                visible[2].index = 2;
+            }
             if (wrongObserver) visible[0].value.event.witnesses = ["mira"];
+            if (clock) {
+                visible[1].value = {
+                    class: "observed_time_span",
+                    from: 8,
+                    to: 10,
+                    source_events: [
+                        { scope, sequence: 2 },
+                        { scope, sequence: 3 },
+                    ],
+                };
+            }
             if (args.action === "packets")
                 return {
                     ...now,
                     view: "packets",
                     packet_index: null,
                     total: 1,
-                    rows: [packet],
+                    rows: [
+                        {
+                            ...packet,
+                            receipt_count: 2,
+                            entry_count: clock ? 2 : 3,
+                            source_event_count: incompleteSources ? 4 : 3,
+                        },
+                    ],
                     next_cursor: null,
                 };
             if (args.action === "entries")
@@ -172,11 +200,12 @@ try {
                     ...now,
                     view: "entries",
                     packet_index: 0,
-                    total: 3,
+                    total: clock ? 2 : 3,
                     rows: query.cursor ? visible.slice(2) : visible.slice(0, 2),
-                    next_cursor: query.cursor
-                        ? null
-                        : "mp1:2:" + "b".repeat(64),
+                    next_cursor:
+                        query.cursor || clock
+                            ? null
+                            : "mp1:2:" + "b".repeat(64),
                 };
             assert.equal(args.action, "source");
             const result = {
@@ -234,6 +263,23 @@ try {
         };
         await read();
         const recap = page.locator("details.actor-recap");
+        const range = page.locator("details.memory-range");
+        const rangeHeader = range.locator("summary");
+        assert.equal(
+            await range.count(),
+            1,
+            "one bounded revision recap on the checked packet",
+        );
+        await rangeHeader.click();
+        assert.match(await rangeHeader.innerText(), /1.*3.*Partial/);
+        assert.match(await range.innerText(), /2 of 3/);
+        assert.match(await range.innerText(), /Later revisions through 4/);
+        assert.equal(await range.locator("img").count(), 0);
+        assert.equal(
+            await range.locator("section").count(),
+            2,
+            "same turn ID on different branches stays separate",
+        );
         assert.equal(await recap.count(), 1, "rendered the player-only recap");
         await recap.locator("summary").click();
         assert.equal(calls.length, 2, "grouping does not initiate IPC");
@@ -266,6 +312,37 @@ try {
         assert.match(await actor("alex").innerText(), /Received 2/);
         assert.match(await actor("mira").innerText(), /Gave 2/);
         assert.match(next, /1 of 3/);
+        const complete = await range.innerText();
+        assert.match(complete, /All packet entries/);
+        assert.match(complete, /3 of 3/);
+        assert.match(complete, /mira gave alex/);
+        assert.match(complete, /mira said/);
+        assert.match(complete, /alex held a belief .*uncertain/);
+        assert.equal(await range.locator("section").count(), 2);
+        assert.equal(
+            await range.locator("section").last().getByRole("button").count(),
+            2,
+        );
+        assert.equal(
+            calls.length,
+            3,
+            "opened recap never follows a cursor by itself",
+        );
+        // First-page citation while currently reading page two.
+        await range.getByRole("button", { name: /original.*event 1/ }).click();
+        await page
+            .locator('[aria-label="Actual shared history source"]')
+            .waitFor();
+        assert.deepEqual(calls.at(-1).source, source);
+        assert.equal(calls.at(-1).binding, binding);
+        assert.match(await recap.innerText(), /quay is open/);
+        await click("Next entry page");
+        await recap.getByText(/Gave 2/).waitFor();
+        assert.equal(
+            calls.length,
+            4,
+            "returning to an already-opened page stays local",
+        );
         await read();
         await recap.locator("summary").click();
         await recap.getByRole("button", { name: /original.*event 1/ }).click();
@@ -277,8 +354,8 @@ try {
             .waitFor();
         assert.equal(
             calls.length,
-            6,
-            "only explicit page reads and one citation were dispatched",
+            7,
+            "only explicit page reads and two citations were dispatched",
         );
         corrected = true;
         await read();
@@ -286,6 +363,45 @@ try {
         const revised = await recap.innerText();
         assert.doesNotMatch(revised, /the quay is open/);
         assert.match(revised, /corrected recorded line/);
+        await rangeHeader.click();
+        assert.doesNotMatch(await range.innerText(), /quay is open|gave alex/);
+        assert.match(await range.innerText(), /corrected recorded line/);
+        assert.match(await rangeHeader.innerText(), /Partial/);
+        assert.equal(
+            await page
+                .locator('[aria-label="Actual shared history source"]')
+                .count(),
+            0,
+        );
+        duplicate = true;
+        await click("Next entry page");
+        await page.getByRole("alert").waitFor();
+        assert.equal(await range.count(), 0);
+        assert.equal(await recap.count(), 0);
+        duplicate = false;
+        incompleteSources = true;
+        await read();
+        await click("Next entry page");
+        await page.getByRole("alert").waitFor();
+        assert.equal(
+            await range.count(),
+            0,
+            "complete pages must match the packet's original event count",
+        );
+        incompleteSources = false;
+        clock = true;
+        await read();
+        await rangeHeader.click();
+        assert.match(
+            await range.innerText(),
+            /Observed time advanced from 8 to 10/,
+        );
+        assert.equal(
+            await range.getByRole("button").count(),
+            3,
+            "both sources survive time-span compression",
+        );
+        clock = false;
         wrongObserver = true;
         await click("Read packets / refresh");
         await click("Read packet 1 entries");
@@ -302,6 +418,7 @@ try {
             context,
         );
         await recap.waitFor({ state: "detached" });
+        assert.equal(await range.count(), 0);
         release();
         await page.evaluate(async () => {
             await window.settled();
@@ -312,7 +429,7 @@ try {
             /the quay is open|Nobody saw the boat/,
         );
         await page.close();
-        console.log("PASS: focused actor recap at", width);
+        console.log("PASS: focused actor and revision recaps at", width);
     }
 } finally {
     await browser.close();

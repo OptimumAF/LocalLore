@@ -149,6 +149,8 @@ export type MemoryInspectionState = {
     packets: MemoryPacketPage | null;
     selected: MemoryPacketDescriptor | null;
     entries: MemoryEntryPage | null;
+    // Local only. A single packet, populated by explicit entry reads.
+    entryPages: readonly MemoryEntryPage[];
     source: MemorySourceReply | null;
     error: string | null;
     notice: string;

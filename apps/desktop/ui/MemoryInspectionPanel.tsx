@@ -3,6 +3,7 @@ import type { MemoryInspectionController } from "./memory-inspection-controller"
 import type { MemoryInspectionContext } from "./memory-inspection-model";
 
 import { MemoryActorRecap } from "./MemoryActorRecap";
+import { MemoryRangeRecap } from "./MemoryRangeRecap";
 
 const words = (value: string) => value.replaceAll("_", " ");
 const inert = {
@@ -143,6 +144,19 @@ export function MemoryInspectionPanel({
                 <div aria-label="Extractive packet entries">
                     <h3>Packet entries</h3>
                     {selected && (
+                        <MemoryRangeRecap
+                            pages={state.entryPages}
+                            packet={selected}
+                            enabled={c.canRead()}
+                            read={(page, ref) => {
+                                if (!c.matchesContext(context)) return;
+                                c.reviewEntryPage(page);
+                                if (c.get().entries === page)
+                                    void c.source(ref);
+                            }}
+                        />
+                    )}
+                    {selected && (
                         <MemoryActorRecap
                             page={state.entries}
                             through={selected.through_revision}
@@ -158,6 +172,26 @@ export function MemoryInspectionPanel({
                     )}
                     {state.entries.total === 0 && (
                         <p>No eligible entries in this packet.</p>
+                    )}
+                    {state.entryPages.length > 1 && (
+                        <nav aria-label="Entry pages already read">
+                            {state.entryPages.map((page, index) => (
+                                <button
+                                    key={index}
+                                    aria-current={
+                                        state.entries === page
+                                            ? "page"
+                                            : undefined
+                                    }
+                                    disabled={
+                                        !c.canRead() || state.entries === page
+                                    }
+                                    onClick={() => c.reviewEntryPage(page)}
+                                >
+                                    Page {index + 1}
+                                </button>
+                            ))}
+                        </nav>
                     )}
                     <ol>
                         {state.entries.rows.map((row) => {

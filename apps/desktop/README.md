@@ -484,6 +484,8 @@ alongside the first recorded rejection, failure, cancellation or stale stage,
 when present. A rejected stage can precede a successful commit. Select the
 attempt for the sequence of events and check any matching receipt before
 deciding what changed. A truncated trace may omit earlier problems.
+If retrieval stops before it reports a count, the debugger shows **Eligible
+count unavailable**. A completed search can report **0 eligible**.
 
 For a saved creator story in **Story Lab**, choose **Inspection lens** to
 switch between the player, an individual cast member and the full record.

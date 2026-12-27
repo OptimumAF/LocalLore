@@ -202,6 +202,53 @@ fn successful_actual_pipeline_has_equal_receipt_events_state_and_explicit_missin
 }
 
 #[test]
+fn retrieval_budget_rejection_precedes_inference_and_preserves_the_untraced_result() {
+    let mut off = engine();
+    let mut on = off.clone();
+    let before = off.canonical_bytes();
+    let r = request(&off, "I give my last potion to Mira.");
+    let key = key(&r);
+    let (ring, _, mut sink) = ring(key.clone(), Config::default());
+    // The minimum valid window leaves one token after the compiler's reserve.
+    // Even the required facts cannot fit, so no script should be consulted.
+    let small = PlayProfile {
+        context_tokens: 512,
+        ..profile()
+    };
+    let mut a = Script::new(vec![]);
+    let mut b = Script::new(vec![]);
+    let ra = play::execute(&mut off, &r, &mut a, &Cancellation::default(), &small);
+    let rb = play::execute_traced(
+        &mut on,
+        &r,
+        &mut b,
+        &Cancellation::default(),
+        &small,
+        Some(&mut sink),
+    );
+    assert_golden(&ra, &rb, &off, &on);
+    assert_eq!(rb, Err(Error::TooLarge));
+    assert_eq!(on.canonical_bytes(), before);
+    assert!(a.roles.is_empty() && b.roles.is_empty());
+
+    let capture = snapshot(&ring, &key);
+    let stages = &capture.attempts[0].stages;
+    let rejected = stages
+        .iter()
+        .find(|s| s.outcome == Outcome::Rejected)
+        .unwrap();
+    assert_eq!(rejected.stage, Stage::Retrieval);
+    assert_eq!(rejected.error, Some(ErrorCategory::TooLarge));
+    // A default counter on this failed read is not a successful empty selection.
+    assert_eq!(rejected.counts.eligible_records, 0);
+    assert!(rejected.counts.input_tokens.is_none());
+    assert!(!stages.iter().any(|s| matches!(
+        s.stage,
+        Stage::Director | Stage::Narration | Stage::AtomicCommit
+    )));
+}
+
+#[test]
 fn invalid_ability_is_validation_rejection_without_any_provider_or_canonical_change() {
     let mut off = engine();
     let mut on = off.clone();

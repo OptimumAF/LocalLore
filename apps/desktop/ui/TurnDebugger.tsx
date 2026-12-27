@@ -31,6 +31,16 @@ function AttemptOutcome({ attempt }: { attempt: TraceAttempt }) {
         </>
     );
 }
+// Failed retrieval emits default counters because there is no compiled selection to count.
+function eligibleCount(stage: TraceAttempt["stages"][number]) {
+    if (
+        stage.stage === "retrieval" &&
+        stage.outcome !== "accepted" &&
+        stage.counts.eligible_records === 0
+    )
+        return "Eligible count unavailable";
+    return stage.counts.eligible_records + " eligible";
+}
 const duration = (us: number) => `${(us / 1000).toFixed(2)} ms`;
 const tokens = (value: { value: number; basis: string } | null) =>
     value ? `${value.value} (${value.basis})` : "Not reported";
@@ -532,8 +542,8 @@ export function TurnDebugger({
                                                 </small>
                                             </td>
                                             <td>
-                                                {r.counts.eligible_records}{" "}
-                                                eligible · {r.counts.operations}{" "}
+                                                {eligibleCount(r)} ·{" "}
+                                                {r.counts.operations}{" "}
                                                 operations · {r.counts.repairs}{" "}
                                                 repairs
                                                 <small>

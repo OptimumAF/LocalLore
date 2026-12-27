@@ -1378,7 +1378,12 @@ pub(super) fn observed_detail(
     // A practical objection can cite the applicable rule without
     // parroting the material. The action itself remains witnessed.
     let addressed_rule = shared_requirement(scene, &tokens(&lower).collect::<Vec<_>>(), false)
-        .is_some_and(|rule| witnessed.contains(&rule.to_lowercase()));
+        .is_some_and(|rule| {
+            let lower = rule.to_lowercase();
+            witnessed.contains(&lower) || witnessed.ends_with('?')
+                && tokens(&witnessed).any(|w| w.len() > 3 && !connective(w)
+                    && tokens(&lower).any(|t| t == w))
+        });
     let evidence = tokens(&lower).collect::<Vec<_>>();
     let salient = |w: &str| {
         w.len() >= 3
@@ -1649,22 +1654,31 @@ pub(super) fn assess_change(
     if intent != "assessment" {
         return None;
     }
-    // Prefer a specific check over a declaration that an untested
-    // substitute works. The speaker may ask about the missing condition.
+    // A concrete question can move the play forward even when the
+    // change might satisfy the rule. Include the player's method and
+    // ask about what still needs to be checked, without certifying it.
     let prompt = format!(
-        "You are {}. A friend asks {}. Local requirement: {}. Ask them how they will meet the requirement. Mention the required thing by name. A single short question, no explanation.",
-        scene.speaker, json!(draft), json!(fact)
+        "Speak as {}. Your concern: {}. A friend says {}. Requirement: {}. What is one practical question you still have about how their method will meet the requirement? Ask them directly, using the key words of the requirement. No preamble.",
+        scene.speaker, scene.disposition, json!(draft), json!(fact)
     );
-    if let Some(line) = super::division::utter_with_minimum(prompt, 4, &mut generate) {
+    let request = Generation {
+        role: Role::Narrator, max_tokens: 76, prompt,
+        schema: Some(json!({"type":"object","additionalProperties":false,
+            "properties":{"reply":{"type":"string","pattern":r"^(How |Can |Will |What |Where |Do |Have |Are )[^.!?:;\n]{10,145}[?]$"}},
+            "required":["reply"]})),
+    };
+    if let Some(line) = generate(request).ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|value| value["reply"].as_str().map(str::to_owned))
+    {
         let reply = line.to_lowercase();
         let words = tokens(&reply).collect::<Vec<_>>();
-        if line.ends_with('?') && !line[..line.len() - 1].contains(['.', '?', '!', ':', ';'])
-            && words.first() == Some(&"how")
-            && words.iter().any(|w| w.len() > 3 && !connective(w)
+        if words.iter().any(|w| w.len() > 3 && !connective(w)
                 && !matches!(*w, "before" | "after" | "when" | "with")
                 && condition.contains(w))
             && !words.iter().any(|w| matches!(*w, "not" | "without" | "already" | "did"))
             && !scene.assigns_self_as_other(&line)
+            && !super::spoken_question::echoes_player(draft, &line)
             && scene.unsupported_object(draft, &line).is_none()
         {
             return Some(line);

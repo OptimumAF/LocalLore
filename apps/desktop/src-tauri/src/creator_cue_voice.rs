@@ -365,6 +365,15 @@ fn rehearsal_voice(
                 {
                     return Some(answer);
                 }
+                // Keep the fallback question focused even if style context
+                // makes a smaller model change the subject.
+                let purpose = format!("A friend asks if they could {}. Ask a short question to find out what they hope to change about {subject}. Use the word {}.",
+                    motion.replace("your ", "their "), target.last()?);
+                if let Some(line) = free_voice::spoken_reply(speaker, draft, purpose, generate)
+                    .filter(|s| free_voice::question(s) && anchored(s) && owns_action(s))
+                {
+                    return Some(line);
+                }
                 let direction = format!("Ask what they want to change about {subject}. Mention {subject} in the question. Address them as you.");
                 if let Some(line) = free_voice::follow(speaker, style, draft, &direction, generate)
                     .filter(|s| anchored(s) && owns_action(s))

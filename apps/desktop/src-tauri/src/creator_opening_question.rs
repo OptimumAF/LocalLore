@@ -2980,7 +2980,19 @@ pub(super) fn opening_claim(
         }
         previous = following;
     }
-    let (actor, claim) = source?;
+    // Follow a question about a request in the same quotation. Keep
+    // requests as reported speech, never evidence of completed work.
+    let (actor, claim) = match source {
+        Some(found) => found,
+        None => {
+            let (_, actor, request) = request_source(opening, &question, &scene.speaker)?;
+            let previous = scene.shared_previous_reply.as_deref()?;
+            if !tokens(previous).any(|w| w == actor) { return None; }
+            (actor, request)
+        }
+    };
+    let lower_claim = claim.to_lowercase();
+    let terms: Vec<_> = tokens(&lower_claim).filter(|w| *w != "i").collect();
     let prompt = format!(
         "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
          Report what {} said in one short sentence. Use their name. No other facts.",
@@ -2990,6 +3002,14 @@ pub(super) fn opening_claim(
     let lower = line.to_lowercase();
     let mut words = tokens(&lower);
     let name = actor.to_lowercase();
+    let speech = lower.split_once(&name)?.1;
+    if tokens(speech).any(|w| w == "i" || w == "me")
+        && !speech.contains(&format!("'{lower_claim}"))
+        && !speech.contains(&format!("“{lower_claim}"))
+        && !speech.contains(&format!("\"{lower_claim}"))
+    {
+        return None;
+    }
     if line.contains('?') || !words.any(|w| w == name)
         || !matches!(words.next()?, "said" | "says" | "claimed" | "told")
         || !terms.iter().all(|term| words.any(|w| w == *term))
@@ -3007,6 +3027,26 @@ fn opening_request<'a>(
     question: &str,
     speaker: &str,
 ) -> Option<OpeningAnswer<'a>> {
+    let (beat, actor, request) = request_source(opening, question, speaker)?;
+    let reminder = if request.len() <= 110 && !request.chars().any(char::is_control) {
+        format!("I think that was {actor}. I remember “{request}.”")
+    } else {
+        format!("I think that was {actor}.")
+    };
+    Some(OpeningAnswer {
+        fact: beat,
+        options: [
+            reminder,
+            format!("It sounded like {actor} to me. That's what they asked for."),
+        ],
+    })
+}
+
+fn request_source<'a>(
+    opening: &'a str,
+    question: &str,
+    speaker: &str,
+) -> Option<(&'a str, &'a str, &'a str)> {
     // Match the request, not the exact retelling. A reporter can say
     // "we" for the original "you" and describe a second try as "again".
     // Keep the action, objects and timing constraints as evidence. Never
@@ -3094,18 +3134,7 @@ fn opening_request<'a>(
                 return None;
             }
             let (beat, actor) = preceding_actor(previous, speaker)?;
-            let reminder = if request.len() <= 110 && !request.chars().any(char::is_control) {
-                format!("I think that was {actor}. I remember “{request}.”")
-            } else {
-                format!("I think that was {actor}.")
-            };
-            answer = Some(OpeningAnswer {
-                fact: beat,
-                options: [
-                    reminder,
-                    format!("It sounded like {actor} to me. That's what they asked for."),
-                ],
-            });
+            answer = Some((beat, actor, request));
         }
         previous = following;
     }

@@ -170,6 +170,9 @@ function matchesSearch(
     ...parts: (string | undefined)[]
 ) {
     if (!words.length) return true;
+    // An explicit item lookup must come from the installed source.
+    // A different author's prose can mention the very same number.
+    if (/^(?:workshop )?item [0-9]+$/.test(words.join(" "))) return false;
     const text = catalogSearchText(parts.join(" "));
     // An authored title can itself contain label-shaped words (e.g. "Edition 2").
     // When the complete title starts the query, treat those words as literal.

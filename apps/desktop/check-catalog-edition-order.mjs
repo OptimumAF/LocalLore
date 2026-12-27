@@ -30,6 +30,7 @@ const renderer = await build({
             }));
             window.installSources = async () => {
                 titles[2].title = "Compass 1984";
+                titles[2].description = "Workshop item 81";
                 const workshopSources = [
                     { localId: titles[0].id, item: "810" },
                     { localId: titles[1].id, item: "81" },
@@ -131,6 +132,7 @@ try {
         for (const library of [false, true]) {
             for (const [query, expected] of [
                 ["Workshop item 81", [original[1], original[3]]],
+                ["Item 81", [original[1], original[3]]],
                 ["Item 18446744073709551615", [original[3]]],
                 ["810", [original[0]]],
                 ["Item 8", []],

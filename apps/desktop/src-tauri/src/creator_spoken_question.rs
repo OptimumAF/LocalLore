@@ -2625,6 +2625,44 @@ pub(super) fn check_perception(
         {
             return None;
         }
+        // In an infinitive of perception, the noun being discussed
+        // may be the thing perceived. Offer a test directly instead of
+        // recruiting a guessed observer from an extracted noun phrase.
+        if let Some(at) = terms.windows(2).position(|w| w[0] == "to"
+            && matches!(w[1].as_str(), "see" | "hear" | "feel" | "notice" | "sense"))
+        {
+            let focus = &terms[..at];
+            let context = scene.opening_evidence.as_deref()
+                // This location fact is already filtered to the shared
+                // audience. In a room with several residents, only use
+                // introductory narration, never attribute a quoted line.
+                .and_then(|s| s.split(['“', '"', '‘']).next())
+                .and_then(|text| text.split_inclusive(['.', '!', '?']).find(|sentence|
+                    super::named_parties::tokens(sentence).iter().any(|word|
+                        word.len() > 3 && focus.contains(word))
+                    && !super::named_parties::tokens(sentence).iter().any(|w| matches!(w.as_str(), "i" | "my" | "we" | "our"))))
+                .unwrap_or("");
+            let prompts = [
+                format!("Context: {context} Someone asks: {draft} Ask them to check the SAME detail twice, once with the gesture and once without. Use a short everyday sentence."),
+                format!("Narrative: {context} The visitor asks: {query} What could they try? Answer the visitor by naming the detail from the narrative in a suggestion. Begin with Try. One short sentence."),
+            ];
+            for (pass, prompt) in prompts.into_iter().enumerate() {
+                let spoken = if pass == 0 { super::cue_voice::speak("suggestion", prompt, generate) }
+                    else { super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) };
+                let Some(line) = spoken else { continue };
+                let words = super::named_parties::tokens(&line);
+                if focus.iter().chain(super::named_parties::tokens(context).iter()).any(|term| term.len() > 3 && words.contains(term))
+                    && displayable_speech(&line, &scene.own_persona)
+                    && !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)
+                    && scene.unsupported_object(draft, &line).is_none()
+                    && !super::open_scene::commitment(&line, "accept")
+                    && !line.ends_with('?')
+                {
+                    return Some(line);
+                }
+            }
+            return None;
+        }
         if let Some(audience) = sound_audience(query) {
             // A proposal may refer to where to stand or what to repeat
             // without repeating the name of the listeners. Keep the movement

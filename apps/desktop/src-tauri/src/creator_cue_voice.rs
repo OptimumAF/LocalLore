@@ -4,7 +4,7 @@ use super::{free_voice, Fallback, Generation, Role};
 use locallore::engine::{CueReply, ExpressiveCue};
 use serde_json::{json, Value};
 
-fn speak(
+pub(super) fn speak(
     field: &str,
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
@@ -355,6 +355,7 @@ fn rehearsal_voice(
 // Give the model a concrete conversational task instead of treating an
 // unfamiliar action as a writing prompt. The witnessed part is not sampled.
 fn react_to_move(
+    scene: &locallore::host::creator_voice::WayfindingScene,
     speaker: &str,
     style: &str,
     room: &str,
@@ -553,13 +554,14 @@ fn react_to_move(
             json!(question), motion.replace("your ", "their ")
         );
         let method = format!(
-            "A colleague asks {} How would you do it? Give one specific way of putting their suggestion into practice. Use one short sentence.",
-            json!(question)
+            "A colleague asks {} What could they try with what they are holding? Give one specific suggestion. Use one short sentence.",
+            json!(draft)
         );
         [reaction, method, alternative].into_iter().find_map(|prompt| {
             speak("suggestion", prompt, generate).filter(|s| {
                 let terms = words(s);
                 relevant(s) && !super::spoken_question::echoes_player(question, s)
+                    && scene.unsupported_object(draft, s).is_none()
                     && terms.iter().any(|word| subject.contains(word))
                     && terms.iter().any(|word| !subject.contains(word))
             })
@@ -674,7 +676,7 @@ pub(super) fn respond(
                 return Some(respond(&line));
             }
         }
-        return react_to_move(speaker, style, room, prior, cue, draft, &mut generate)
+        return react_to_move(scene, speaker, style, room, prior, cue, draft, &mut generate)
             .map(|s| respond(&s));
     }
     if let Some(invitation) = cue.invitation(draft) {

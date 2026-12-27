@@ -598,6 +598,15 @@ fn terms(
     if super::choice_question::role_choice(draft).is_some() {
         return None;
     }
+    // The modal in "could you ... while I was ..." is ambiguous
+    // in isolation. A past subordinate clause describes a recollection,
+    // never a job the player is offering to take on now.
+    if Engine::simultaneous_work(draft).is_some_and(|(_, player)| {
+        player.split_whitespace().next().is_some_and(|word|
+            matches!(word.to_ascii_lowercase().as_str(), "was" | "had" | "did"))
+    }) {
+        return None;
+    }
     let action_first = action_and_request(draft);
     let directed = Engine::short_work_roles(draft).or_else(|| paired_request(draft, speaker));
     let sequential = sequential_roles(draft).or(action_first).or(directed);

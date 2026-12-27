@@ -22,7 +22,7 @@ import {
 import { titleCover } from "./title-art";
 import { OpeningPreview } from "./OpeningPreview";
 import { readCreatorPortrait } from "./creator-portrait";
-import { normalizeCreatorRules } from "./creator-rules";
+import { emptyCreatorRules, normalizeCreatorRules } from "./creator-rules";
 
 type Definition = Omit<CreatorDraft, "id">;
 type SelectedTitle = { definition: Definition; key: string };
@@ -387,8 +387,9 @@ function storyDifferences(incoming: ComparableTitle, existing: CreatorTitle, ign
         incoming.confidence !== existing.confidence ||
         !sameTitleFields(cast(incoming), cast(existing)) ||
         !sameTitleFields(directory(incoming), directory(existing))) storyChanges.push("cast details");
-    const { alternate_openings: nextOpenings = [], ...nextRules } = incoming.creator_rules ?? {};
-    const { alternate_openings: oldOpenings = [], ...oldRules } = existing.creator_rules ?? {};
+    // Removing the last alternate opening drops an otherwise empty rule set.
+    const { alternate_openings: nextOpenings = [], ...nextRules } = incoming.creator_rules ?? emptyCreatorRules;
+    const { alternate_openings: oldOpenings = [], ...oldRules } = existing.creator_rules ?? emptyCreatorRules;
     if (!sameTitleFields(nextOpenings, oldOpenings)) storyChanges.push("alternate openings");
     if (!sameTitleFields(incoming.endingLinks ?? [], existing.endingLinks ?? [])) storyChanges.push("ending links");
     if (!sameTitleFields(nextRules, oldRules)) storyChanges.push("story rules");
@@ -407,6 +408,7 @@ export function editionCopyDifferences(incoming: ComparableTitle, existing: Crea
 }
 
 function EditionDifferences({ incoming, existing }: { incoming: Definition; existing: CreatorTitle }) {
+    const [installedOpening, setInstalledOpening] = useState("");
     const basis = existing.publication!.edition;
     const edition = incoming.publication!.edition;
     const storyChanges = storyDifferences(incoming, existing);
@@ -419,24 +421,32 @@ function EditionDifferences({ incoming, existing }: { incoming: Definition; exis
     if (incoming.publication?.advisories !== existing.publication?.advisories) listingChanges.push("content advisories");
     const relation = edition < basis ? "Earlier edition" : edition > basis ? "Newer edition" : "Same edition number";
     return (
-        <div role="status" aria-atomic="true">
-            <strong>{relation} · {editionLabel(edition)}</strong>
-            {storyChanges.length > 0 && <p>Story or presentation differences from {editionLabel(basis)} include {storyChanges.join(", ")}.</p>}
-            {listingChanges.length > 0 && <p>Listing differences from {editionLabel(basis)} include {listingChanges.join(", ")}.</p>}
-            {!storyChanges.length && !listingChanges.length && <p>No differences were found in the compared title fields of {editionLabel(basis)}.</p>}
-            <p>{copyDifferences.length
-                ? `Keep playing on ${editionLabel(basis)} to preserve your history. These differences prevent selecting this edition for an updated copy: ${copyDifferences.join(", ")}.`
-                : "The compared campaign fields and declared creator identity match. LocalLore still needs to verify your actual saved campaign and the selected edition. Confirm you have permission to use it."} Importing the title leaves all your saves alone.</p>
-            {edition > basis && !copyDifferences.length && (
-                <p>After adding this edition, open the older title and choose Export saved adventure to check whether an updated copy can travel to another Library.</p>
-            )}
-            {incoming.opening !== existing.opening && (
+        <>
+            <div role="status" aria-atomic="true">
+                <strong>{relation} · {editionLabel(edition)}</strong>
+                {storyChanges.length > 0 && <p>Story or presentation differences from {editionLabel(basis)} include {storyChanges.join(", ")}.</p>}
+                {listingChanges.length > 0 && <p>Listing differences from {editionLabel(basis)} include {listingChanges.join(", ")}.</p>}
+                {!storyChanges.length && !listingChanges.length && <p>No differences were found in the compared title fields of {editionLabel(basis)}.</p>}
+                <p>{copyDifferences.length
+                    ? `Keep playing on ${editionLabel(basis)} to preserve your history. These differences prevent selecting this edition for an updated copy: ${copyDifferences.join(", ")}.`
+                    : "The compared campaign fields and declared creator identity match. LocalLore still needs to verify your actual saved campaign and the selected edition. Confirm you have permission to use it."} Importing the title leaves all your saves alone.</p>
+                {edition > basis && !copyDifferences.length && (
+                    <p>After adding this edition, open the older title and choose Export saved adventure to check whether an updated copy can travel to another Library.</p>
+                )}
+            </div>
+            {(storyChanges.includes("opening") || storyChanges.includes("alternate openings")) && (
                 <details>
                     <summary>Read the installed opening · {editionLabel(basis)}</summary>
-                    <p>{existing.opening}</p>
+                    <OpeningPreview
+                        text={existing.opening}
+                        alternatives={existing.creator_rules?.alternate_openings ?? []}
+                        images={existing.sceneImages}
+                        selected={installedOpening}
+                        onSelect={setInstalledOpening}
+                    />
                 </details>
             )}
-        </div>
+        </>
     );
 }
 

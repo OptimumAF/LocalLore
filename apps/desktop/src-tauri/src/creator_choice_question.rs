@@ -937,17 +937,7 @@ fn uses_instrument(name: &str, line: &str) -> bool {
     })
 }
 
-/// The next sentence can describe a feature of the very thing we
-/// are discussing. Keep it attached rather than inviting the model to
-/// arrange the object and that feature side by side.
-fn visible_feature(
-    context: &str,
-    name: &str,
-    speaker: &str,
-    persona: &str,
-    draft: &str,
-    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<String> {
+fn attached_detail<'a>(context: &'a str, name: &str) -> Option<&'a str> {
     let mut sentences = context.split_inclusive(['.', '!', '?']);
     sentences.find(|s| uses_instrument(name, s))?;
     let detail = sentences.next()?.trim();
@@ -959,30 +949,61 @@ fn visible_feature(
     {
         return None;
     }
+    Some(detail)
+}
+
+/// The next sentence can describe a feature of the very thing we
+/// are discussing. Keep it attached rather than inviting the model to
+/// arrange the object and that feature side by side.
+fn visible_feature(
+    supported: &impl Fn(&str) -> bool,
+    context: &str,
+    name: &str,
+    speaker: &str,
+    persona: &str,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let detail = attached_detail(context, name)?;
+    let words = named_parties::tokens(detail);
     // Address the choice, not the object's acquisition. Lead with
     // what the speaker can see rather than the name of the person
     // addressed, which the narrator can mistake for the addressee.
     let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
-    for prompt in [
-        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
-        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+    // If a suggestion needs an unestablished prop, keep the same
+    // evidence on retry. The witness can still disagree.
+    let shared = named_parties::tokens(context);
+    let question = named_parties::tokens(request);
+    let suggestion = r"^[^.!?*:\n()]{12,139}[.]$";
+    for (prompt, pattern) in [
+        (format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)), suggestion),
+        (format!("We have the {name}. {detail} Suggest asking the witness if they saw this exact detail. Mention the detail itself. One short instruction in 15 words."), suggestion),
+        (format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+            r"^(Ask |Check |See |Compare |Find out )[^.!?*:\n()]{12,150}[.]$"),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
             max_tokens: 105,
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-                "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,211}[.]$"}
+                "text":{"type":"string","pattern":pattern}
             },"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
+        if reply.windows(2).any(|pair| pair[0] == "your"
+            && !shared.contains(&pair[1]) && !question.contains(&pair[1]))
+        {
+            continue;
+        }
         // A direction to *show that* something matches presupposes
         // the answer. Keep the check open and let the witness decide.
         if line.len() <= 150 && anchors.take(2).count() == 2
             && reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare"))
             && spoken_question::displayable_speech(&line, persona)
+            // A rejected noun in one attempt must not discard the evidence.
+            && supported(&line)
         {
             return Some(line);
         }
@@ -993,6 +1014,7 @@ fn visible_feature(
 /// A plain question may already be saved when its voice is retried.
 /// Derive advice from the same opening without resubmitting the turn.
 pub(super) fn opening_advice(
+    supported: impl Fn(&str) -> bool,
     context: &str,
     speaker: &str,
     persona: &str,
@@ -1013,9 +1035,19 @@ pub(super) fn opening_advice(
     if !purpose {
         return None;
     }
-    let at = question_words.iter().position(|word| word == "use")?;
-    let object = question_words[at + 1..].iter().find(|word|
-        word.len() > 3 && opening_words.contains(word))?;
+    // Resolve by shared evidence instead of a particular wording. Several
+    // words can describe one instrument. Prefer the head of that same
+    // phrase, but don't pick between two distinct pieces of evidence.
+    let mut candidates = question_words.iter().filter(|word| word.len() > 3
+        && opening_words.contains(word))
+        .filter_map(|word| attached_detail(setting, word).map(|detail| (word, detail)));
+    let (mut object, attached) = candidates.next()?;
+    for (word, detail) in candidates {
+        if detail != attached {
+            return None;
+        }
+        object = word;
+    }
     // Keep the object's own description. The detail can refer to the
     // object indirectly while the reader still needs the named topic.
     let start = opening_words.iter().position(|word| word == object)?;
@@ -1031,7 +1063,7 @@ pub(super) fn opening_advice(
     if intent != "advice" {
         return None;
     }
-    visible_feature(setting, &name, speaker, persona, draft, &mut generate)
+    visible_feature(&supported, setting, &name, speaker, persona, draft, &mut generate)
 }
 
 /// A suggestion about evidence needs the clue as well as the object's
@@ -1524,7 +1556,8 @@ pub(super) fn answer(
         // answer an entirely different problem in the same opening.
         let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
         let suggestion = if let (Some(name), Some(setting)) = (instrument, shared_setting.as_deref()) {
-            visible_feature(setting, name, &scene.speaker, &scene.own_persona, draft, &mut generate)
+            visible_feature(&|line| scene.unsupported_object(draft, line).is_none(),
+                setting, name, &scene.speaker, &scene.own_persona, draft, &mut generate)
         } else if grounded && advice && alternatives.is_none()
             && instrument.is_none() && applied && (has("choose") || has("decide"))
         {

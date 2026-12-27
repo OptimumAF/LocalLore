@@ -1375,19 +1375,19 @@ pub(super) fn interval_question(
         });
     let cue = cues.next().filter(|_| cues.next().is_none());
     let prompt = if let Some((line, _, _, _)) = cue {
-        format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(line))
+        format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Use the word was. One clause. No guesses about the current time.",scene.speaker,json!(line))
     } else {
         let target = words
             .iter()
             .position(|w| matches!(*w, "before" | "until" | "till"))
             .map(|index| words[index + 1..].join(" "))
             .unwrap_or_default();
-        format!("Speak as {}. Someone asks how much time remains. Event: {}. You do not know when. Admit you are unsure about the time in one brief sentence. Mention the event if given.",scene.speaker,json!(target))
+        format!("Speak as {}. Someone asks how much time remains. Event: {}. You do not know when. Admit you are unsure about the time in one brief sentence. Just say what you don't know. Mention the event if given.",scene.speaker,json!(target))
     };
     let raw = generate(Generation {
         role: Role::Narrator,
         prompt,
-        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":r"^[^.!?\n]{8,115}[.]$"}},"required":["text"],"additionalProperties":false})),
+        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":r"^[^,;.!?\n]{8,86}[.]$"}},"required":["text"],"additionalProperties":false})),
         max_tokens: 68,
     }).ok()?;
     let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;

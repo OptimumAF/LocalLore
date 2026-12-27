@@ -3044,6 +3044,35 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     let route = serde_json::from_str::<wayfinding::Route>(&raw).ok();
                     let reading = route.and_then(|route| {
                         let intent=wayfinding::grounded_route(&scene,&draft,&meaning,route.intent);
+                        // A plural subject alone doesn't give the listener a job.
+                        // Resolve a disputed route from the complete message before
+                        // generating commitment terms. A direct invitation still wins.
+                        if matches!(intent, locallore::host::creator_voice::WayfindingIntent::Recruit
+                            | locallore::host::creator_voice::WayfindingIntent::Goal)
+                            && !invites_companion && speech_only && direct.is_none()
+                            && wayfinding::stated_goal(&draft).is_none()
+                            && wayfinding::collective_option(&draft, &mut |r| attempt.generate(r))
+                        {
+                            // Use the speaker's public traits even if a new listener
+                            // has never heard their private account.
+                            let line = [
+                                "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
+                                "Ask about one practical difficulty in my suggestion. One short question.",
+                            ].into_iter().find_map(|task| {
+                                free_voice::draft(&scene.speaker, &scene.own_persona, &draft, task,
+                                    &mut |r| attempt.generate(r))
+                                    .filter(|line| scene.unsupported_object(&draft, line).is_none()
+                                        && !spoken_question::echoes_player(&draft, line)
+                                        && !scene.assigns_self_as_other(line))
+                            })?;
+                            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                            let label = "Discuss a possibility";
+                            return (checked_work(&text, label).as_deref() == Some("Scene conversation"))
+                                .then(|| CreatorInterpretation::LocalModel {
+                                    candidate: CreatorActionCandidate { text, label: label.into() },
+                                    model_profile: profile.clone(),
+                                });
+                        }
                         // A general request classifier sometimes assumes that
                         // every turn asks something of the listener. Let the
                         // physical reading of a solo act take precedence.

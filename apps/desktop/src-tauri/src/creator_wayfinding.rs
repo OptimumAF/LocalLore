@@ -639,6 +639,20 @@ pub(super) fn first_person_activity(draft: &str) -> bool {
             "you" | "your" | "we" | "us" | "together" | "they"))
 }
 
+pub(super) fn collective_option(
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> bool {
+    let words = tokens(draft);
+    if !words.iter().any(|w| w == "we") || words.iter().any(|w| w == "you") {
+        return false;
+    }
+    super::division::ask_model(
+        format!("Does this sentence suggest a possible solution (idea), or is it asking you to do a specific task (task)? {}", json!(draft)),
+        "decision", &["idea", "task"], 16, generate,
+    ).as_deref() == Some("idea")
+}
+
 pub(super) fn grounded_route(
     scene: &WayfindingScene,
     draft: &str,

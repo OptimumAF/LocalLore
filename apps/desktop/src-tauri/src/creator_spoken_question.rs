@@ -3293,14 +3293,17 @@ pub(super) fn respond_to_motion(
                 }
             }
         }
-        let generation = if direct_question && wording {
+        let wording_subject = draft.split_inclusive(['.', '!', ';', '\n']).rev()
+            .map(str::trim)
+            .find(|s| !s.contains('?') && s.split_whitespace().any(|w| w.eq_ignore_ascii_case("or")));
+        let generation = if let Some(choice) = wording_subject.filter(|_| wording && direct_question && pass == 0) {
             request(
                 Role::Narrator,
-                format!("A visitor needs a suggestion for what to say: {}. Give a short sentence the visitor could say aloud to make that choice comfortable. Just the words, no quotation marks.",json!(draft)),
-                json!({"reply":{"type":"string","maxLength":162}}),
+                format!("The visitor can decide. {choice} Ask the visitor one short question. Start with Would you."),
+                json!({"reply":{"type":"string","pattern":r"^[^!?.\n]{10,130}[?]$"}}),
                 &["reply"],
             )
-        } else if direct_question && advice && pass == 0 {
+        } else if direct_question && advice && !wording && pass == 0 {
             // Ask for advice, not a declaration that the plan has worked.
             request(
                 Role::Narrator,
@@ -3324,7 +3327,7 @@ pub(super) fn respond_to_motion(
             )
         };
         let Ok(raw) = generate(generation) else { break };
-        line = if follow_through || direct_question {
+        line = if follow_through || direct_question && (!wording || pass == 1 || wording_subject.is_some()) {
             spoken_field(&raw, draft, &scene.speaker, "reply")
                 .filter(|s| scene.shared_previous_reply.as_ref() != Some(s))
         } else {

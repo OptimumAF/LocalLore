@@ -906,8 +906,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if original.as_ref().is_some_and(|p| p.last_effect.is_none()
                 && !p.earns_ending && !p.runs_trial && !p.practical && !p.witnessed_reply)
             {
-                if let Some(line) = division::stated_aim(&scene, &draft, &mut |r| attempt.generate(r)) {
-                    let label = "Recall a stated aim";
+                let aim = division::stated_aim(&scene, &draft, &mut |r| attempt.generate(r))
+                    .map(|line| (line, "Recall a stated aim"))
+                    .or_else(|| open_scene::consider_method(&scene, &draft, &mut |r| attempt.generate(r))
+                        .map(|line| (line, "Consider a suggestion")));
+                if let Some((line, label)) = aim {
                     let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
                     let reading = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),

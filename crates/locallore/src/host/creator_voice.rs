@@ -961,7 +961,18 @@ impl CreatorVoiceContext {
             // A statement of uncertainty cannot supply a positive identification
             // or number in the second half of the sentence.
             let common = "i me my we our you your here there from have has had don t do not haven can cannot couldn could say tell know yet enough information evidence seen checked personally counted count headcount number who how many anyone someone people that whether what if the a an of is are to at this hear heard waiting right now sure m s for about outside over been exactly";
+            // The actor may disclaim receiving information, but must
+            // not swap roles or introduce a transfer of an object.
+            let denied_information = self.character.action_question
+                && line.split_once(" given ").is_some_and(|(before, after)| {
+                    let object = after.strip_prefix("any ").unwrap_or(after);
+                    before.ends_with(" been")
+                        && (before.contains("n't ") || before.contains(" not "))
+                        && matches!(object.split_whitespace().next(), Some("information" | "evidence"))
+                        && !after.contains(" given ")
+                });
             return uncertain
+                && !(self.character.action_question && line.contains("what i did"))
                 && reply.ends_with('.')
                 && !reply[..reply.len() - 1].contains(['.', ';', ':', '!', '?'])
                 && words(reply).all(|w| {
@@ -969,11 +980,7 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
-                        // Denial of receiving information is not a denial of
-                        // custody. Keep "given" scoped to this negative clause.
-                        || self.character.action_question && w == "given"
-                            && (line.starts_with("i haven't been given any information about ")
-                                || line.starts_with("i have not been given any information about "))
+                        || denied_information && w == "given"
                         || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened" | "action" | "actions")
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")

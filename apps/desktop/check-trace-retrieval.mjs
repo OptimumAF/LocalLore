@@ -8,7 +8,7 @@ import {
     baseRevision, originalTurn, originalAttempt, scope, syntheticHost
 } from "./live-narration-diagnostic-review-fixtures.mjs";
 
-// Real trace reader and renderer, synthetic bounded metadata only.
+// Production reader and renderer with synthetic metadata and a simulated private capture.
 const bundle = await build({
     stdin: {
         resolveDir: fileURLToPath(new URL(".", import.meta.url)),
@@ -17,6 +17,19 @@ const bundle = await build({
             import { createRoot } from "react-dom/client";
             import { Controller } from "./ui/controller";
             import { TurnDebugger } from "./ui/TurnDebugger";
+            import { CapturePanel } from "./ui/CapturePanel";
+            const captureRoot = createRoot(document.getElementById("capture"));
+            window.previewSelection = (permitted, diagnostics) => {
+                const state = {
+                    permitted, reply: {details: {status: "recorded", artifacts: [
+                        {kind: "selected_context", ordinal: 0, value: {records: [], diagnostics}},
+                    ]}},
+                };
+                const capture = {get: () => state, subscribe: () => () => {}};
+                captureRoot.render(
+                    <CapturePanel controller={capture} receipts={[]} session={null} />
+                );
+            };
             window.openDebugger = async ({ scope, head, baseRevision, originalTurn, originalAttempt }) => {
                 const c = new Controller({ call: window.hostCall });
                 await c.attach({ id: "synthetic", scope, name: "Synthetic", revision: head });
@@ -33,8 +46,7 @@ const bundle = await build({
                 c.subscribe(render);
                 render();
                 window.refreshTrace = () => c.readTrace();
-            }
-
+            };
         `,
     },
     jsx: "automatic",
@@ -49,7 +61,7 @@ try {
         page.setDefaultTimeout(4000);
         page.on("pageerror", (error) => { throw error; });
         await page.route("**/*", (route) =>
-            route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' }),
+            route.fulfill({ contentType: "text/html", body: '<div id="root"></div><div id="capture"></div>' }),
         );
         await page.goto("https://locallore.invalid/");
         const host = syntheticHost();
@@ -83,8 +95,29 @@ try {
         const accepted = await row.innerText();
         assert.match(accepted, /0 eligible/);
         assert.doesNotMatch(accepted, /Eligible count unavailable|too large/);
+        const diagnostics = {
+            omitted_eligible: 5,
+            omissions_truncated: true,
+            omissions: [
+                { id: "synthetic-old-event", reason: "optional_limit" },
+                { id: "synthetic-large-event", reason: "budget" },
+                { id: "synthetic-unrelated-event", reason: "not_relevant" },
+            ],
+        };
+        await page.evaluate((d) => window.previewSelection(true, d), diagnostics);
+        const selection = page.locator(".capture-context");
+        await selection.locator("summary").click();
+        const explanation = await selection.innerText();
+        assert.match(explanation, /synthetic-old-event.*Optional slots filled/);
+        assert.match(explanation, /synthetic-large-event.*Context budget/);
+        assert.match(explanation, /synthetic-unrelated-event.*No relevance match/);
+        assert.match(explanation, /3 of 5/);
+        assert.match(explanation, /partial/i);
+        await page.evaluate((d) => window.previewSelection(false, d), diagnostics);
+        await selection.waitFor({ state: "detached" });
+        assert.doesNotMatch(await page.locator("body").innerText(), /synthetic-old-event/);
         await page.close();
-        console.log("PASS: retrieval refusal and accepted zero count at", width);
+        console.log("PASS: retrieval refusal, accepted zero, scoped private omissions at", width);
     }
 } finally {
     await browser.close();

@@ -570,6 +570,98 @@ fn selected_aliases(package: &ContextPackage) -> Vec<&str> {
 }
 
 #[test]
+fn marked_names_do_not_attach_a_different_actors_statement_to_the_request() {
+    let e = overlap_engine(false);
+    let mut q = request(&e, "player");
+    q.budget.optional_records = 0;
+    for policy in [
+        ContextPolicy::StateRecentTranscriptV1,
+        ContextPolicy::StateRelevantMemoryV1,
+    ] {
+        for text in [
+            "Ask Ann\u{301}",
+            "Ask mira\u{301}",
+            "Ask Ann\u{903}",
+            "Ask Ann\u{20DD}",
+        ] {
+            q.query = text.into();
+            let context = run(&e, &q, policy);
+            assert!(
+                selected_aliases(&context.compilation.package).is_empty(),
+                "{text} should not select Ann or the exact ID mira"
+            );
+            assert!(!encoded(&context.compilation.package).contains("SHORT_NAME_EVIDENCE"));
+        }
+    }
+    q.query = "Ask Ann\u{301}, then Ann.".into();
+    assert_eq!(
+        selected_aliases(
+            &run(&e, &q, ContextPolicy::StateRelevantMemoryV1)
+                .compilation
+                .package
+        ),
+        ["mira"]
+    );
+    // Legacy inspection preserves its frozen substring semantics.
+    q.version = COMPILER_VERSION;
+    q.query = "Ask Ann\u{301}".into();
+    assert_eq!(selected_aliases(&compile(&e, &q).unwrap()), ["mira"]);
+}
+
+#[test]
+fn verified_memory_rebinds_the_marked_witness_and_rejects_old_statement_sources() {
+    let history = |words: &str| {
+        let mut s = overlap_engine(false).seed().clone();
+        // The plain alias is a different actor. The marked name must keep
+        // its actual witnessed source, even with no optional retrieval budget.
+        s.actors.get_mut("oren").unwrap().name = "Ann\u{301}".into();
+        let mut e = Engine::new(s).unwrap();
+        commit(&mut e, "plain", vec![say("PLAIN_CANARY", "mira")]);
+        commit(&mut e, "marked", vec![say(words, "oren")]);
+        e
+    };
+    let original = history("OLD_MARKED_MESSAGE");
+    let retained = proof(&original, "player");
+    let current = history("ACTUAL_MARKED_MESSAGE");
+    assert_eq!(original.scope(), current.scope());
+    assert_eq!(original.revision(), current.revision());
+    let policy = ContextPolicy::StateRelevantMemoryV1;
+    let mut q = request(&current, "player");
+    q.query = "Ask ANN\u{301}.".into();
+    q.budget.optional_records = 0;
+    let raw = run(&current, &q, policy);
+    let prior =
+        compile_policy_cancelled(&original, &q, policy, Some(&retained), &|| false).unwrap();
+    assert!(encoded(&prior.compilation.package).contains("OLD_MARKED_MESSAGE"));
+    assert_eq!(prior.compilation.coverage.mode, CoverageMode::Verified);
+    let current_proof = proof(&current, "player");
+    let valid =
+        compile_policy_cancelled(&current, &q, policy, Some(&current_proof), &|| false).unwrap();
+    let stale = compile_policy_cancelled(&current, &q, policy, Some(&retained), &|| false).unwrap();
+    assert_eq!(valid.compilation.coverage.mode, CoverageMode::Verified);
+    assert_eq!(
+        stale.compilation.coverage.set_fallback_reason,
+        Some(MemoryFallbackReason::SourceMismatch)
+    );
+    assert_eq!(stale.compilation.coverage.cached_event_candidates, 0);
+    for result in [valid, stale] {
+        let package = result.compilation.package;
+        assert_eq!(package, raw.compilation.package);
+        assert_eq!(selected_aliases(&package), ["oren"]);
+        assert!(encoded(&package).contains("ACTUAL_MARKED_MESSAGE"));
+        assert!(!encoded(&package).contains("PLAIN_CANARY"));
+        assert!(!encoded(&package).contains("OLD_MARKED_MESSAGE"));
+        let source = Source::ScopedEvent {
+            original_scope: current.scope().clone(),
+            sequence: 2,
+        };
+        assert!(package.records.iter().any(|row| row.mandatory
+            && row.sources.contains(&source)
+            && encoded(row).contains("ACTUAL_MARKED_MESSAGE")));
+    }
+}
+
+#[test]
 fn alias_overlap_only_maximal_mentions_reference_actors_and_their_evidence() {
     let e = overlap_engine(false);
     let before = e.accepted_history_basis().unwrap();

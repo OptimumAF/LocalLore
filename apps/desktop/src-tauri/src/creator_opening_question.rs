@@ -1816,7 +1816,7 @@ fn method_check(
         "You are {}. Requirement: {}. My method: {}. I ask {}. Suggest one concrete check I can do next. Mention a detail of my method, not just the rule. No assurance or claim of permission.",
         scene.speaker, json!(fact), json!(method), json!(draft)
     );
-    for extra in ["", " Focus on the part I changed. Tell me what to look for."] {
+    for extra in ["", " Address the reason behind the requirement. Explain what to look for in my changed method."] {
         let request = Generation {
             role: Role::Narrator,
             max_tokens: 72,
@@ -1829,12 +1829,24 @@ fn method_check(
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
             .and_then(|value| value["reply"].as_str().map(str::to_owned))
         else { continue };
+        // A model can append an unwarranted finding after a complete
+        // suggestion. Keep only the advice when both are independent.
+        let line = match line.split_once(['—', '–']) {
+            Some((advice, tail))
+                if matches!(tail.split_whitespace().next(), Some("this" | "that" | "it"))
+                    && advice.split_whitespace().count() >= 5
+                    && advice.trim_end().ends_with(char::is_alphanumeric) =>
+            {
+                format!("{}.", advice.trim_end())
+            }
+            _ => line,
+        };
         let lower = line.to_lowercase();
         let words = tokens(&lower).collect::<Vec<_>>();
         let refers = |term: &str| words.iter().any(|w| w.trim_end_matches('s') == term.trim_end_matches('s'));
-        if details.iter().any(|w| refers(w))
+        if !line.contains(['—', '–']) && details.iter().any(|w| refers(w))
             && tokens(&rule).skip_while(|w| *w != "must").any(|w| important(w) && refers(w))
-            && !words.iter().any(|w| matches!(*w, "already" | "guaranteed" | "definitely" | "ignore" | "skip"))
+            && !words.iter().any(|w| matches!(*w, "already" | "guaranteed" | "guarantees" | "ensures" | "definitely" | "ignore" | "skip"))
             && !scene.assigns_self_as_other(&line)
             && !super::spoken_question::echoes_player(draft, &line)
             && scene.unsupported_object(method, &line).is_none()

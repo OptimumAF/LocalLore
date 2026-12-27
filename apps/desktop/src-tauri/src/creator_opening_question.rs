@@ -1447,8 +1447,23 @@ pub(super) fn observed_detail(
             return None;
         }
     }
+    // A placed piece and the raw material it came from are distinct.
+    // For "I ... X from Y and ... them under Z", resolve the pronoun
+    // against X. The answer may still include the source material.
+    let prepared = placement.then(|| {
+        let put = evidence.windows(3).position(|s| {
+            s[0] == "and" && s[1] == words[3] && matches!(s[2], "it" | "them")
+        })?;
+        let from = evidence[..put].iter().position(|w| *w == "from")?;
+        (from > 2).then(|| &evidence[2..from])
+    }).flatten();
+    let question = if let Some(piece) = prepared {
+        format!("Action: {}. Question: {}. The item placed was {}. Name that item first, then what it was made from. Use the original words in order. One brief sentence addressed to the visitor.", json!(action), json!(draft), json!(piece.join(" ")))
+    } else {
+        format!("Someone asks {}. Here is their action: {}. Your reaction: {}. Identify the object they used, including what it was made from if relevant. Answer them directly in one brief sentence beginning You used. Do not name the destination as the object.",json!(draft),json!(action),json!(observation))
+    };
     let line = [
-        format!("Someone asks {}. Here is their action: {}. Your reaction: {}. Identify the object they used, including what it was made from if relevant. Answer them directly in one brief sentence beginning You used. Do not name the destination as the object.",json!(draft),json!(action),json!(observation)),
+        question,
         format!("A visitor asks {}. They did this: {}. Start with You used. Identify just the item from their action. One short sentence.",json!(draft),json!(action)),
         format!("The visitor did this: {}. You reacted: {}. They ask {}. Address them in second person. Name the actual material or object they used. Short answer, no advice or invented result.",json!(action),json!(observation),json!(draft)),
         format!("Question: {}. Evidence: {}. What object answers this question? Reply with just a noun phrase copied from the evidence or unknown if unsupported.",json!(draft),json!(action)),
@@ -1457,13 +1472,15 @@ pub(super) fn observed_detail(
         let reply = line.to_lowercase();
         let terms = tokens(&reply).collect::<Vec<_>>();
         if terms.is_empty() || line.contains(['?', '!', ';', ':'])
-            || !terms.iter().any(|w| salient(w) && tokens(&witnessed).any(|t| t == *w) && evidence.contains(w))
+            || !terms.iter().any(|w| salient(w) && evidence.contains(w)
+                && prepared.map_or_else(|| tokens(&witnessed).any(|t| t == *w), |p| p.contains(w)))
         {
             return None;
         }
         // Keep an answer in the second person only if the words after
         // "you used" or "you" are consecutive words from the action.
         let item = terms.strip_prefix(&["you", "used"])
+            .or_else(|| if placement { terms.strip_prefix(&["you", words[3]]) } else { None })
             .or_else(|| terms.strip_prefix(&["you"]))
             .unwrap_or(&terms);
         let detail = item.strip_prefix(&["your"])

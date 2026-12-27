@@ -3288,9 +3288,8 @@ impl Engine {
         let Some(tail) = first.strip_prefix("no").filter(|s| s.is_empty() || s.starts_with([',', ' '])) else { return false; };
         let tail = tail.trim_start_matches([',', ' ']);
         if !matches!(tail, "" | "thanks" | "not yet" | "let's wait" | "let us wait" | "please wait")
-            || raw.split(['.', '!', '
-']).skip(1).flat_map(str::split_whitespace).any(|w|
-                matches!(w, "instead" | "now" | "wait" | "until" | "after" | "cancel"))
+            || words(&raw[first.len()..]).any(|w|
+                matches!(w.as_str(), "instead" | "now" | "wait" | "until" | "after" | "cancel"))
         {
             return false;
         }

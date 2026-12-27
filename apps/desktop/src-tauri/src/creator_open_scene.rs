@@ -2436,6 +2436,11 @@ pub(super) fn assess_attempt(
             && attempt.split_whitespace().count() <= 5 && question.split_whitespace().count() <= 6)
         .and_then(|s| s.split_inclusive(['.', '!', ';', '?']).rev()
             .find(|part| !part.ends_with('?') && part.trim_start().starts_with("I ")));
+    // A real action in the first sentence can be followed by a possible
+    // use. Asking about that use is not evidence of an effect. Keep the
+    // two clauses in different roles when asking for an assessment.
+    let proposed_use = !tentative && question.split_whitespace().next().is_some_and(|word|
+        matches!(word.to_ascii_lowercase().as_str(), "could" | "might" | "would" | "should"));
     let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten()
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
@@ -2447,6 +2452,10 @@ pub(super) fn assess_attempt(
             return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
     }
+    let advice = advice.or_else(|| proposed_use.then(|| format!(
+        "Speak as {} at {}. Your concern: {}. A visitor shows you this: {}. They are considering a next step: {}? It has not been tried. Give one specific suggestion about how to try it or why you would hesitate. Keep the outcome open. Speak directly to the visitor in one short sentence.",
+        scene.speaker, scene.here, json!(concern.unwrap_or(&scene.disposition)), json!(lead), question.trim(),
+    )));
     let schema = if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
     } else {

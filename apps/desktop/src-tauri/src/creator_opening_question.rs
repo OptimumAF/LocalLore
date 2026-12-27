@@ -1296,7 +1296,7 @@ pub(super) fn pointed_possession(
         let pointed = phrase.strip_prefix("i point ")?.split_once(' ')
             .filter(|(word, _)| matches!(*word, "to" | "at"))?.1;
         if !bounded_location_target(pointed)
-            || !reply.to_lowercase().contains(without_determiner(pointed))
+            || reply.is_empty()
         {
             return None;
         }
@@ -1309,7 +1309,15 @@ pub(super) fn pointed_possession(
         if candidates.next().is_some() || placement_actor_matches(&scene.speaker, actor) {
             return None;
         }
-        let prompt = format!("Source: {}. Who placed the {}? Reply with their name alone.",json!(source),pointed);
+        // A name alone is enough in the previous response only when
+        // that same name is independently established by this placement.
+        let answer = reply.to_lowercase().replace('’', "'");
+        if !answer.contains(without_determiner(pointed))
+            && !answer.trim_end_matches('.').trim_end_matches("'s").eq_ignore_ascii_case(actor)
+        {
+            return None;
+        }
+        let prompt = format!("Source: {}. Who placed {}? Reply with their name alone.",json!(source),pointed);
         let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
         if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
             return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":actor})));
@@ -1346,11 +1354,11 @@ pub(super) fn pointed_possession(
         let name = actor.to_lowercase();
         let object = description.split_once(' ')?.1.to_lowercase();
         let prompts = [
-            format!("A visitor points to the {}. You saw {}. Identify the person associated with the object. Use the name and the item in one short answer.",item,json!(sentence)),
-            format!("Whose {} is it? {} is the person. State that it is theirs by name using the possessive. Include the words {}. No other information.",item,actor,item),
+            format!("Source: {}. Whose {}? Reply with the possessive form of the name and the object.",json!(sentence),item),
+            format!("Source: {}. Who placed the {}? Reply with their name alone.",json!(sentence),item),
         ];
         for prompt in prompts {
-            let Some(reply) = super::division::utter_with_minimum(prompt, 2, &mut generate) else {continue};
+            let Some(reply) = super::division::utter_with_minimum(prompt, 1, &mut generate) else {continue};
             let line = reply.split_inclusive('.').next()?.trim();
             let plain = line.trim_end_matches('.').to_lowercase().replace('’', "'");
             let claim = plain.strip_prefix("it's ").or_else(|| plain.strip_prefix("that's "))
@@ -1358,8 +1366,9 @@ pub(super) fn pointed_possession(
             let names_item = claim.strip_prefix(&format!("{name}'s "))
                 .is_some_and(|thing| thing == item || thing == object);
             let names_person = claim.strip_suffix(&format!(" belongs to {name}"))
-                .is_some_and(|thing| without_determiner(thing) == item);
-            if names_item || names_person {
+                .or_else(|| claim.strip_suffix(&format!(" is {name}'s")))
+                .is_some_and(|thing| without_determiner(thing) == item || without_determiner(thing) == object);
+            if names_item || names_person || claim == name || claim == format!("{name}'s") {
                 return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
             }
         }

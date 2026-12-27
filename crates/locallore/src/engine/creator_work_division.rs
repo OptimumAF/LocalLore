@@ -3536,7 +3536,7 @@ impl Engine {
         // with explicit timing and the same pair's current hold.
         let cue = reply.strip_prefix("yes ").unwrap_or(&reply);
         let cue = cue.strip_prefix("please ").unwrap_or(cue);
-        if !Self::simple_pair(role, draft) || role.cover_line.is_some()
+        if !Self::direct_helper(role, draft) || role.cover_line.is_some()
             || Self::handoff_tail(cue).is_none_or(|tail| tail.trim() != "now")
         {
             return false;
@@ -3559,7 +3559,7 @@ impl Engine {
             Some(_) => return false,
             None => text,
         };
-        if !Self::simple_pair(role, order) || role.cover_line.is_some() {
+        if !Self::direct_helper(role, order) || role.cover_line.is_some() {
             return false;
         }
         let terms = order.split_whitespace().collect::<Vec<_>>();
@@ -4061,8 +4061,14 @@ impl Engine {
     }
 
     fn simple_pair(role: &WorkDivisionView, draft: &str) -> bool {
+        !role.player_task.is_empty() && Self::direct_helper(role, draft)
+    }
+
+    // A private check can be released or called off without a player
+    // task. Never infer a paired motion or performance from that alone.
+    fn direct_helper(role: &WorkDivisionView, draft: &str) -> bool {
         role.step == "accept" && role.recipient.is_none() && role.condition.is_none()
-            && role.speaker == role.helper && !role.player_task.is_empty()
+            && role.speaker == role.helper && !role.helper_task.is_empty()
             && role.relay.is_none() && role.shift.is_none() && role.trial_reference.is_none()
             && !draft.contains(['?', '"', '“', '”', ';'])
     }

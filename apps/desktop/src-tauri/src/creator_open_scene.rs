@@ -2453,7 +2453,7 @@ pub(super) fn assess_attempt(
     // the final instruction often makes the speaker simply affirm it.
     let prediction_goal = if query.len() > 2 { query[2..].join(" ") } else { question.trim().to_owned() };
     let advice = (!tentative && prediction).then(|| format!(
-        "Setting: {}. I want to {}. What difference should I look or listen for to tell whether it worked? Answer with one short instruction about the thing I want to check.",
+        "Setup already in place: {}. My question is about the effect: can this {}? Give one short instruction. What should I look or listen for to judge that effect?",
         json!(attempt), prediction_goal
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(

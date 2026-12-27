@@ -963,6 +963,10 @@ impl CreatorVoiceContext {
             let common = "i me my we our you your here there from have has had don t do not haven can cannot couldn could say tell know yet enough information evidence seen checked personally counted count headcount number who how many anyone someone people that whether what if the a an of is are to at this hear heard waiting right now sure m s for about outside over been exactly";
             // The actor may disclaim receiving information, but must
             // not swap roles or introduce a transfer of an object.
+            // Negative polarity matters. Denying that I saw anything
+            // establishes neither what you did nor that nothing happened.
+            let denied_sight = missing && (line.starts_with("i didn't see ")
+                || line.starts_with("i did not see "));
             let denied_information = self.character.action_question
                 && line.split_once(" given ").is_some_and(|(before, after)| {
                     let object = after.strip_prefix("any ").unwrap_or(after);
@@ -981,6 +985,7 @@ impl CreatorVoiceContext {
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
                         || denied_information && w == "given"
+                        || denied_sight && matches!(w.as_str(), "anything" | "something")
                         || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened" | "action" | "actions")
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")
@@ -2837,7 +2842,16 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                         .map(|(id, action)| (id, action.to_owned(), demonstrated));
                 }
             }
-            sourced_account |= effects.gameplay.iter().any(|g| {
+            // Missing evidence can be voiced as uncertainty. Do not
+            // expose an event, change a linked account or add a reaction
+            // to somebody else's testimony. Group queries stay protected.
+            let unheard = audience.len() == 1 && audience.contains(speaker)
+                && matches!(effects.gameplay.as_slice(), [g]
+                    if g.title == "Account unheard" && g.kind == CreatorGameplayKind::Lead
+                        && g.agreement.is_none() && g.testimony.is_none()
+                        && g.source == event.sequence() && g.detail == reply.text)
+                && effects.stats.is_empty() && effects.notes.is_empty() && effects.scenes.is_empty();
+            sourced_account |= !unheard && effects.gameplay.iter().any(|g| {
                 g.testimony.is_some()
                     // A witness who already asks for the other observer's
                     // account has handed the floor to the player. Don't append
@@ -2888,7 +2902,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     })
                     .or(visit_invitation);
             }
-            directed_work |= effects.gameplay.iter().any(|g| {
+            directed_work |= unheard || effects.gameplay.iter().any(|g| {
                 matches!(
                     g.title.as_str(),
                     "Invitation answered"
@@ -2905,7 +2919,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             // With no previous account this lead only describes an evidence
             // gap. The actor should voice the gap itself, rather than add a
             // reaction to a sentence already attributed to them.
-            let missing_account = matches!(effects.gameplay.as_slice(), [g]
+            let missing_account = unheard || matches!(effects.gameplay.as_slice(), [g]
                 if g.title == "Asked for an account" && g.agreement.is_none()
                     && g.kind == CreatorGameplayKind::Lead);
             protected |= scene_answer || (directed_work && !missing_account);

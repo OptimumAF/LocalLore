@@ -2216,8 +2216,10 @@ pub(super) fn answer_hypothetical(
         .chain(std::iter::once_with(situated))
         .chain(trip.is_empty().then(limit))
         .map(|prompt| (prompt, false))
-        .chain((trip.is_empty() && pair.is_none()).then(practical).map(|p| (p, true)))
+        // Refocus on the proposed method before adding the character's
+        // wider concerns again. Those can otherwise replace the proposal.
         .chain((trip.is_empty() && pair.is_none()).then(risk).map(|p| (p, true)))
+        .chain((trip.is_empty() && pair.is_none()).then(practical).map(|p| (p, true)))
     {
         let shape = if retry {
             json!({"type":"string","maxLength":180})

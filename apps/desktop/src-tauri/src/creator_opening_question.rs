@@ -1627,21 +1627,22 @@ pub(super) fn assess_change(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (performed, question) = draft.trim().split_once('.')?;
+    let (performed, question) = draft.trim().split_once(['.', '?'])?;
     let question = question.trim().strip_suffix('?')?.to_lowercase();
     let q = tokens(&question).collect::<Vec<_>>();
     if !matches!(q.as_slice(), ["is" | "was" | "would" | "will" | "does", "that" | "it" | "this", _, ..])
         || q.len() > 5 || question.contains(['?', '.', '!', ','])
-        || q.iter().any(|w| matches!(*w, "or" | "and" | "who" | "you" | "me"))
+        || q.iter().any(|w| matches!(*w, "or" | "and" | "who" | "you" | "me" | "mine" | "yours" | "his" | "hers" | "ours" | "theirs"))
     {
         return None;
     }
     let lower = performed.to_lowercase();
     let action = tokens(&lower).collect::<Vec<_>>();
+    let action = action.strip_prefix(&["what", "if"]).unwrap_or(&action);
     if action.first()? != &"i" {
         return None;
     }
-    let fact = shared_requirement(scene, &action, false)?;
+    let fact = shared_requirement(scene, action, false)?;
     let rule = fact.to_lowercase();
     let terms = tokens(&rule).collect::<Vec<_>>();
     let condition = &terms[terms.iter().position(|w| *w == "must")? + 1..];

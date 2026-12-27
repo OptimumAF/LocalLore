@@ -2011,6 +2011,14 @@ pub(super) fn answer_hypothetical(
                 return Some((text, "Consider what might happen"));
             }
         }
+        if delegated.is_none() && names.is_empty() {
+            if let Some(line) = super::opening_question::assess_change(scene, draft, &mut generate) {
+                let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                if text.len() <= locallore::contracts::MAX_TEXT_BYTES {
+                    return Some((text, "Consider what might happen"));
+                }
+            }
+        }
         let premise = super::named_parties::tokens(idea);
         let perspective = super::named_parties::tokens(question);
         let first = if premise.iter().any(|s| s == "we")

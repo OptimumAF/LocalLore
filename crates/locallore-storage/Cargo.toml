@@ -19,3 +19,4 @@ rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled
 serde_json.workspace = true
 serde.workspace = true
 sha2 = "=0.10.9"
+unicode-general-category = "=1.1.0"

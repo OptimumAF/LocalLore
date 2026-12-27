@@ -5398,6 +5398,21 @@ fn interpret_plan(
                 }).ok()?;
                 spoken_with_minimum(&raw, 3)
             }
+        } else if let Some(role) = invitation {
+            // Let the model phrase the invitation freely. If it starts
+            // negotiating a second relay instead, keep the role verbatim
+            // and generate just the direct question around it.
+            if retry == 0 || !role.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-')) {
+                utter_with_minimum(prompt, 3, &mut generate)
+            } else {
+                let pattern = format!("^[A-Z][a-z]{{1,8}} you [a-z ]{{0,24}}{role}[?]$");
+                let schema = json!({"type":"object","additionalProperties":false,
+                    "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 60,
+                }).ok()?;
+                spoken_with_minimum(&raw, 3)
+            }
         } else if asked_to_act {
             let motive = if speaker == &scene.speaker {
                 scene.disposition.as_str()

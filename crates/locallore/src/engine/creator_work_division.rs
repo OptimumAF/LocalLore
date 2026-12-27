@@ -1937,9 +1937,7 @@ impl Engine {
                 || matches!(core, ["look" | "check" | "watch" | "observe" | "inspect"] | ["check" | "watch" | "inspect", "it"]))
     }
 
-    // A short object reference may identify an existing duty. The caller
-    // still checks that no other pending witnessed duty matches the same cue.
-    /// A short reference to a facing can identify agreed work. For
+    /// A short reference to an orientation can identify agreed work. For
     /// execution the destination must still match, and matches_work_cue
     /// checks the audience and competing agreements. Direction questions
     /// ask about the current duty only and can never trigger it.
@@ -1967,6 +1965,8 @@ impl Engine {
         matches!(cue, [requested, "it", direction @ ..] if orientation(requested) && toward(direction))
     }
 
+    // A short object reference may identify an existing duty. The caller
+    // still checks that no other pending witnessed duty matches the same cue.
     pub fn explicit_referenced_work_cue(draft: &str, task: &str) -> bool {
         if draft.contains(['?', '"', '“', '”'])
             || words(draft).any(|term| {

@@ -2706,9 +2706,24 @@ pub(super) fn agreed_part(
         ["what", "did", "you", modifiers @ .., "do"]
         | ["what", "have", "you", modifiers @ .., "done"]
         if modifiers.iter().all(|w| matches!(*w, "just" | "actually" | "really")));
-    if progress_question(&words) || own_action
-        || Engine::directed_orientation(question, &role.helper_task, true)
-    {
+    let direction = Engine::directed_orientation(question, &role.helper_task, true);
+    if direction && role.step == "accept" {
+        // A direction question can presuppose completion. Answer from
+        // the pending agreement before an unrelated route is suggested.
+        let task = Engine::reciprocal_task(&role.helper_task)?;
+        let prompt = format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence.");
+        let line = utter_with_minimum(prompt, 3, generate)?;
+        let lower = line.to_lowercase().replace('’', "'");
+        if (lower.starts_with("i haven't ") || lower.starts_with("i have not "))
+            && lower.contains("toward you") && !lower.contains([',', ';', '?'])
+            && !scene.assigns_self_as_other(&line)
+            && scene.unsupported_object(&task, &line).is_none()
+        {
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), None));
+        }
+    }
+    if progress_question(&words) || own_action || direction {
         if role.step != "perform" { return None; }
     } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
         return None;

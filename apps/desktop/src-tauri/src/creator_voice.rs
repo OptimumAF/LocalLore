@@ -1127,6 +1127,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
             }
+            // A single helper can take an inspection without assigning
+            // the player a second role. Preserve stronger mechanical reads.
+            if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial
+                && p.last_effect.is_none())
+            {
+                if scene.division.is_none() && scene.open_responsibility.is_none()
+                    && scene.inquiry.is_none() && scene.report_reply.is_none() && listeners.is_empty()
+                {
+                    if let Some((text, title)) = division::inspect_alone(&scene, &draft, |r| attempt.generate(r)) {
+                        let label = "Ask for an inspection";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
+                            &listeners, &text, Some(reading)).as_deref() == Some(title) {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                            };
+                        }
+                    }
+                }
+            }
             // An explicit division of work can fit on one line or wrap.
             // Let the helper negotiate before a generic question reply.
             if scene.division.is_none()
@@ -1582,22 +1604,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial && p.last_effect.is_none()) {
-                if scene.division.is_none() && scene.open_responsibility.is_none()
-                    && scene.inquiry.is_none() && scene.report_reply.is_none() && listeners.is_empty()
-                {
-                    if let Some((text, title)) = division::inspect_alone(&scene, &draft, |r| attempt.generate(r)) {
-                        let label = "Ask for an inspection";
-                        let reading = locallore::contracts::DialogueInterpretation {
-                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
-                        };
-                        if current() && host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
-                            &listeners, &text, Some(reading)).as_deref() == Some(title) {
-                            return CreatorInterpretation::LocalModel {
-                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
-                            };
-                        }
-                    }
-                }
                 if let Some(text) = opening_question::pointed_possession(&scene, &draft, |r| attempt.generate(r)) {
                     let follow_up = scene.object_question.is_some() || draft.trim_start().to_ascii_lowercase().starts_with("who ");
                     let label = "Identify the indicated item";

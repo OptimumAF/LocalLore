@@ -334,8 +334,6 @@ fn addressed(clause: &str) -> Option<&'static str> {
         .find(|prefix| lower.starts_with(prefix))
 }
 
-// A change of direction and a new request can share the same Send.
-// Expose the two spans for interpretation, never for a second commit.
 pub(super) fn inspect_alone(
     scene: &WayfindingScene, draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
@@ -346,19 +344,24 @@ pub(super) fn inspect_alone(
         "intent", &["inspection", "other"], 18, &mut generate)?;
     if intent != "inspection" { return None; }
     let prompt = format!("You are {}. {} A friend says {}. Decide whether you will {}. Accept or decline in one short sentence in first person, with that exact task at the end. You have not done it yet. Give no result.", scene.speaker, scene.own_persona, json!(draft), task);
-    let line = utter_with_minimum(prompt, 3, &mut generate)?;
-    let spoken = line.trim_end_matches('.').to_lowercase().replace('’', "'");
-    let lead = spoken.strip_suffix(&task.to_lowercase())?.trim();
-    let (step, title) = match lead {
-        "i will" | "i'll" => ("accept", "Roles agreed"),
-        "i cannot" | "i can't" | "i won't" | "i will not" => ("decline", "Role declined"),
-        _ => return None,
-    };
+    let retry = format!("A friend asks you to {}. Use I will or I cannot followed by the exact task, with no extra promises. Reply as {}. {}", task, scene.speaker, scene.own_persona);
+    let (line, step, title) = [prompt, retry].into_iter().find_map(|p| {
+        let line = utter_with_minimum(p, 3, &mut generate)?;
+        let spoken = line.trim_end_matches('.').to_lowercase().replace('’', "'");
+        let lead = spoken.strip_suffix(&task.to_lowercase())?.trim();
+        match lead {
+            "i will" | "i'll" => Some((line, "accept", "Roles agreed")),
+            "i cannot" | "i can't" | "i won't" | "i will not" => Some((line, "decline", "Role declined")),
+            _ => None,
+        }
+    })?;
     let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
         "division":{"step":step,"helper_task":task}});
     Some((format!("Open scene: {wire}"), title))
 }
 
+// A change of direction and a new request can share the same Send.
+// Expose the two spans for interpretation, never for a second commit.
 pub(super) fn separate_request(draft: &str) -> Option<(&str, &str)> {
     let (before, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
     if before.trim().is_empty() || before.contains(['?', '"', '“', '”'])

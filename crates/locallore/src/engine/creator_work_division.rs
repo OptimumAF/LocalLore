@@ -1957,8 +1957,6 @@ impl Engine {
         })
     }
 
-    /// An objectless imperative can refer back to the only visible visual
-    /// duty. A named target, question or condition needs its own reading.
     /// A criterion followed by a request to look at one thing. The
     /// criterion is neither a player job nor proof that the check passed.
     pub fn individual_inspection(draft: &str) -> Option<&str> {
@@ -1982,6 +1980,8 @@ impl Engine {
         Some(task.trim())
     }
 
+    /// An objectless imperative can refer back to the only visible visual
+    /// duty. A named target, question or condition needs its own reading.
     pub fn visual_duty_reference(draft: &str, task: &str) -> bool {
         if draft.contains(['?', '"', '“', '”', ':', ';', '\n'])
             || !matches!(work_terms(Self::agreed_work_action(task)).first().map(String::as_str),

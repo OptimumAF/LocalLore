@@ -29,10 +29,14 @@ def stage(source, destination, *options, app=APP, reject=False):
     return destination
 
 
-def synthetic_callback(path, digest):
-    records = [{"phase": "stage_bound", "protocol": 1, "appId": APP, "sha256": digest, "item": "0"}]
-    for phase, item, result in [
+def synthetic_callback(path, digest, update=False):
+    records = [{"phase": "stage_bound", "protocol": 1, "appId": APP,
+                "sha256": digest, "item": ITEM if update else "0"}]
+    start = [("verified_update_item", ITEM, 0)] if update else [
         ("create_requested", "0", 0), ("create_result", ITEM, 1),
+    ]
+    for phase, item, result in [
+        *start,
         ("submit_requested", ITEM, 0), ("submit_result", ITEM, 1), ("verified_private", ITEM, 0),
     ]:
         records.append({"phase": phase, "item": item, "result": result})
@@ -74,14 +78,31 @@ def main():
     check(exe, stage(first, root / "wrong-app", app=APP + 1), first, error=mismatch)
     assert not (new / "publisher-journal.jsonl").exists()
     # Older VDF-only stages remain valid revision inputs but lack the SDK request.
-    legacy = root / "prior-vdf"
-    shutil.copytree(new, legacy, ignore=shutil.ignore_patterns("publisher-request.txt"))
+    legacy = stage(first, root / "prior-vdf", "--vdf-only")
     check(exe, legacy, first, error="StageMetadataUnavailable")
     vdf = legacy / "workshop-item.vdf"
     old = vdf.read_bytes()
     vdf.write_bytes(old.replace(b'"publishedfileid" "0"', f'"publishedfileid" "{ITEM}"'.encode()))
     via_vdf = stage(revision, root / "vdf-update", "--previous-stage", str(legacy))
     check(exe, via_vdf, revision, ITEM)
+
+    # A manually typed target can name an unrelated item under the same owner.
+    # It remains a SteamCMD VDF, even if reused as the next revision's input.
+    manual = stage(first, root / "manual", "--item-id", str(int(ITEM) - 1))
+    assert (manual / "workshop-item.vdf").is_file()
+    check(exe, manual, first, str(int(ITEM) - 1), error="StageMetadataUnavailable")
+    chained = stage(revision, root / "manual-next", "--previous-stage", str(manual))
+    check(exe, chained, revision, str(int(ITEM) - 1), error="StageMetadataUnavailable")
+
+    # An SDK request cannot silently become a SteamCMD receipt if its
+    # operation journal is missing, even with a plausible returned ID.
+    missing = root / "missing-journal"
+    shutil.copytree(new, missing)
+    (missing / vdf.name).write_bytes(vdf.read_bytes())
+    stage(revision, root / "missing-rejected", "--previous-stage", str(missing), reject=True)
+    no_records = root / "missing-both"
+    shutil.copytree(missing, no_records, ignore=shutil.ignore_patterns("publisher-request.txt"))
+    stage(revision, root / "missing-both-rejected", "--previous-stage", str(no_records), reject=True)
 
     synthetic_callback(new, sha(first))
     check(exe, new, first, error="FreshOperationJournalRequired")
@@ -94,6 +115,42 @@ def main():
 
     prior = ("--previous-stage", str(new))
     stage(first, root / "same-edition", *prior, reject=True)
+    for name in ("item-manifest.json", "workshop-item.vdf", "publisher-request.txt"):
+        dirty = root / ("prior-changed-" + name)
+        shutil.copytree(new, dirty)
+        with (dirty / name).open("ab") as stream:
+            stream.write(b" ")
+        stage(revision, root / ("invalid-prior-" + name), "--previous-stage", str(dirty), reject=True)
+
+    def edition_fixture(name, source, **changes):
+        data = json.loads(source.read_bytes())
+        publication = data["definition"]["publication"]
+        publication.update(changes)
+        if publication.get("creatorId") is None:
+            publication.pop("creatorId", None)
+        if data["version"] != 4:
+            data["version"] = 3 if "creatorId" in publication else 2
+        path = root / (name + ".locallore-title")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    # Synthetic Studio identity fields only. Both legacy and attributed
+    # revisions retain their IDs, including absence of a public creator ID.
+    identity = json.loads(first.read_bytes())["definition"]["publication"]
+    changed_id = "a" * 32 if identity["titleId"] != "a" * 32 else "b" * 32
+    stage(edition_fixture("different-title", revision, titleId=changed_id),
+          root / "wrong-title", *prior, reject=True)
+    named = stage(edition_fixture("named", first, creatorId="c" * 32), root / "named-create")
+    anonymous = stage(edition_fixture("anonymous", first, creatorId=None), root / "anonymous-create")
+    for creation in (named, anonymous):
+        synthetic_callback(creation, sha(creation / "content/story.locallore-title"))
+    for label, creation, creator in (
+        ("reassigned", named, "d" * 32), ("removed", named, None), ("added", anonymous, "c" * 32),
+    ):
+        stage(edition_fixture(label, revision, creatorId=creator), root / ("reject-" + label),
+              "--previous-stage", str(creation), reject=True)
+    credited = edition_fixture("credited", revision, creatorId="c" * 32)
+    check(exe, stage(credited, root / "same-creator", "--previous-stage", str(named)), credited, ITEM)
     update = stage(revision, root / "update", *prior)
     check(exe, update, revision, ITEM)
     check(exe, update, revision, error=mismatch)
@@ -121,8 +178,19 @@ def main():
     invalid = root / "invalid.locallore-title"
     invalid.write_text(json.dumps(linked), encoding="utf-8")
     stage(invalid, root / "invalid", *prior, reject=True)
+    synthetic_callback(update, sha(revision), update=True)
+    next_number = json.loads(revision.read_bytes())["definition"]["publication"]["edition"] + 1
+    later = edition_fixture("later", revision, edition=next_number)
+    following = ("--previous-stage", str(update))
+    check(exe, stage(later, root / "next-update", *following), later, ITEM)
+    stage(first, root / "rollback", *following, reject=True)
+    interrupted = root / "update-without-journal"
+    shutil.copytree(update, interrupted, ignore=shutil.ignore_patterns("publisher-journal.jsonl"))
+    stage(later, root / "rejected-update", "--previous-stage", str(interrupted), reject=True)
+    expected = {new, update, bad_record, named, anonymous}
+    expected.update(root.glob("prior-changed-*"))
     assert set(root.rglob("publisher-journal.jsonl")) == {
-        folder / "publisher-journal.jsonl" for folder in (new, bad_record)
+        folder / "publisher-journal.jsonl" for folder in expected
     }
     print("Offline private stage checks passed. All callbacks and item IDs were synthetic.")
 

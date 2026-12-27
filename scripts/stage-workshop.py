@@ -47,28 +47,53 @@ def journal_item_id(stream, app_id, digest, previous_item):
     return int(item)
 
 
+def publisher_request(directory, digest, app_id, item_id, definition):
+    # Mirror the publisher's exact request format for both staging and replay.
+    fields = [
+        "locallore-private-workshop-v1", digest, str(app_id), str(item_id or 0),
+        definition["title"], " ".join(definition["description"].splitlines()),
+        hashlib.sha256((directory / "item-manifest.json").read_bytes()).hexdigest(),
+        hashlib.sha256((directory / "workshop-item.vdf").read_bytes()).hexdigest(),
+    ]
+    return ("\n".join(fields) + "\n").encode("utf-8")
+
+
+def check_publication(publication):
+    if not isinstance(publication, dict) or not re.fullmatch(r"[a-f0-9]{32}", publication.get("titleId", "")):
+        raise ValueError("invalid public Studio title ID")
+    if "creatorId" in publication and not re.fullmatch(r"[a-f0-9]{32}", publication["creatorId"]):
+        raise ValueError("invalid public creator ID")
+    if type(publication.get("edition")) is not int or not 1 <= publication["edition"] <= 1_000_000:
+        raise ValueError("invalid Studio edition")
+
+
 def existing_listing(directory, app_id, revised):
     """Read the previous private stage and its completed publisher record."""
     previous = json.loads((directory / "item-manifest.json").read_text(encoding="utf-8"))
     original = (directory / "content" / "story.locallore-title").read_bytes()
     if hashlib.sha256(original).hexdigest() != previous["source_title_sha256"]:
         raise ValueError("the previous staged title no longer matches its reviewed digest")
-    pub = json.loads(original)["definition"].get("publication")
-    if not pub or not revised or revised["titleId"] != pub["titleId"]:
+    definition = json.loads(original)["definition"]
+    pub = definition.get("publication")
+    check_publication(pub)
+    if not revised or revised["titleId"] != pub["titleId"]:
         raise ValueError("the revised edition must have the same public Studio title ID")
-    if pub.get("creatorId") and revised.get("creatorId") != pub["creatorId"]:
-        raise ValueError("the revised edition changes the public creator ID; verify ownership before manually targeting an item")
+    if revised.get("creatorId") != pub.get("creatorId"):
+        raise ValueError("the revised edition must retain the previous public creator ID")
     if revised["edition"] <= pub["edition"]:
         raise ValueError("choose a later numbered edition of the previously staged title")
     if not app_id or previous["app_id"] != app_id:
         raise ValueError("the previous stage belongs to another Steam app")
-    try:
-        journal = (directory / "publisher-journal.jsonl").open("rb")
-    except FileNotFoundError:
-        pass
-    else:
-        return journal_item_id(journal, app_id, previous["source_title_sha256"],
-                               previous.get("published_file_id"))
+    request = directory / "publisher-request.txt"
+    journal = directory / "publisher-journal.jsonl"
+    previous_item = previous.get("published_file_id")
+    if previous.get("requires_publisher_journal") or request.exists() or journal.exists():
+        if not request.is_file() or not journal.is_file():
+            raise ValueError("retain the previous SDK request and its completed publisher journal together")
+        digest = previous["source_title_sha256"]
+        if request.read_bytes() != publisher_request(directory, digest, app_id, previous_item, definition):
+            raise ValueError("the previous publisher request no longer matches its reviewed stage")
+        return journal_item_id(journal.open("rb"), app_id, digest, previous_item), True
 
     vdf = (directory / "workshop-item.vdf").read_text(encoding="utf-8-sig")
     def number(key):
@@ -81,7 +106,9 @@ def existing_listing(directory, app_id, revised):
     item_id = number("publishedfileid")
     if not 0 < item_id < 2**64 or previous.get("published_file_id") not in (None, item_id):
         raise ValueError("the previous stage needs the item ID returned after successful publication")
-    return item_id
+    # A completed legacy creation VDF contains SteamCMD's returned ID. A
+    # manually targeted update already contained that ID before submission.
+    return item_id, previous_item is None
 
 
 def check_ending_links(definition, publication, links):
@@ -135,6 +162,8 @@ def stage(args):
     links = definition.get("endingLinks")
     if links is not None and not isinstance(links, list):
         raise ValueError("invalid linked endings")
+    if publication is not None:
+        check_publication(publication)
     if links:
         check_ending_links(definition, publication, links)
         version = 4
@@ -144,16 +173,14 @@ def stage(args):
         version = 3 if "creatorId" in publication else 2
     if version != title["version"]:
         raise ValueError("the Studio title version, publication and recap metadata disagree")
-    if publication and "creatorId" in publication and not re.fullmatch(
-        r"[a-f0-9]{32}", publication["creatorId"]
-    ):
-        raise ValueError("invalid public creator ID")
     if args.app_id is not None and not 0 < args.app_id < 2**32:
         raise ValueError("invalid Steam app ID")
+    verified_target = args.item_id is None
     if args.previous_stage:
-        args.item_id = existing_listing(args.previous_stage, args.app_id, title["definition"].get("publication"))
+        args.item_id, verified_target = existing_listing(args.previous_stage, args.app_id, publication)
     if args.item_id is not None and (not args.app_id or not 0 < args.item_id < 2**64):
         raise ValueError("an update needs the assigned app ID and existing published file ID")
+    sdk_request = args.app_id is not None and verified_target and not args.vdf_only
     destination = args.output.absolute()
     if destination.exists():
         raise ValueError("choose a new output directory")
@@ -179,17 +206,11 @@ def stage(args):
             "visibility": "private", "app_id": args.app_id, "published_file_id": args.item_id,
             "content_file": "content/story.locallore-title",
             "studio_publication": title["definition"].get("publication"),
+            **({"requires_publisher_journal": True} if sdk_request else {}),
         }, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        if args.app_id:
-            # Exact decimal strings keep 64-bit Workshop IDs out of floating-point parsers.
-            # kv() already rejected line breaks in both public listing fields.
-            request = [
-                "locallore-private-workshop-v1", args.sha256.lower(),
-                fields["appid"], fields["publishedfileid"], fields["title"], fields["description"],
-                hashlib.sha256((pending / "item-manifest.json").read_bytes()).hexdigest(),
-                hashlib.sha256((pending / filename).read_bytes()).hexdigest(),
-            ]
-            (pending / "publisher-request.txt").write_bytes(("\n".join(request) + "\n").encode("utf-8"))
+        if sdk_request:
+            request = publisher_request(pending, args.sha256.lower(), args.app_id, args.item_id, definition)
+            (pending / "publisher-request.txt").write_bytes(request)
         pending.rename(destination)
     print(f"Staged {len(data)} bytes of story content at {destination}")
 
@@ -200,8 +221,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--sha256", required=True, help="digest of the screened, import-tested title")
     parser.add_argument("--app-id", type=int)
+    parser.add_argument("--vdf-only", action="store_true", help="prepare a SteamCMD stage without an SDK request")
     target = parser.add_mutually_exclusive_group()
-    target.add_argument("--item-id", type=int, help="existing Workshop published file ID for a manually verified update")
+    target.add_argument("--item-id", type=int, help="manually verified SteamCMD update only; no SDK publisher request")
     target.add_argument("--previous-stage", type=Path, help="verified prior SDK stage or completed SteamCMD VDF; requires a later edition of the same Studio title")
     try:
         stage(parser.parse_args())

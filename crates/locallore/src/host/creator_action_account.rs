@@ -349,6 +349,32 @@ impl ActionQuestion {
 
 pub(super) fn supports(source: &str, answer: &str) -> bool {
     let line = answer.to_lowercase();
+    // A reported activity can be phrased as a gerund, including when
+    // the past tense is irregular. Compare the verb only in its original
+    // position and retain the whole complement, including spatial relations.
+    // This is an account of speech, never a firsthand demonstration.
+    if let Some(phrase) = line.strip_prefix("you described ")
+        .or_else(|| line.strip_prefix("you mentioned "))
+        .or_else(|| line.strip_prefix("i remember you describing "))
+        .filter(|s| !s.starts_with("you "))
+    {
+        let Some(phrase) = phrase.strip_suffix('.') else { return false };
+        if phrase.contains(['?', '!', '.', ';', '\n']) { return false; }
+        let mut original = words(source);
+        if original.next().as_deref() != Some("i") { return false; }
+        let mut heard = words(phrase);
+        let Some(base) = original.next() else { return false };
+        let Some(action) = heard.next() else { return false };
+        let Some(stem) = action.strip_suffix("ing") else { return false };
+        if base.len() < 2 || !(stem == base
+            || base.strip_suffix('e') == Some(stem)
+            || stem.strip_prefix(&base).is_some_and(|last| last.len() == 1 && base.ends_with(last)))
+        {
+            return false;
+        }
+        let rest: Vec<_> = original.map(|w| if w == "my" { "your".to_owned() } else { w }).collect();
+        return rest.iter().any(|w| voice_keyword(w)) && heard.eq(rest);
+    }
     let Some(account) = [
         "you said ",
         "you told me ",

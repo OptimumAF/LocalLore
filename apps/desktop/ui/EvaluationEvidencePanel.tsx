@@ -122,12 +122,73 @@ function turnOutcome(turn: EvaluationTurn, native: boolean, expected: boolean, f
 type Outcomes = ReturnType<typeof caseOutcomes>;
 type Result = Outcomes["turns"][number];
 function compareCell(result?: Result) {
-    return result
-        ? `${result.phase} · r${result.revision}${result.fallback ? " · fallback" : ""}`
-        : "No recorded turn";
+    if (!result) return "No recorded turn";
+    const source = result.phase === "committed" && result.fallback === null
+        ? " · narration source unknown"
+        : result.fallback ? " · fallback" : "";
+    return `${result.phase} · r${result.revision}${source}`;
 }
 
-function CaseComparison({ kept, current }: { kept: Outcomes; current: Outcomes }) {
+const checkKey = ({ turn, stage, id }: Outcomes["checks"][number]) =>
+    JSON.stringify([turn, stage, id]);
+
+function checkIndex(row: Outcomes) {
+    const turns = new Set(row.turns.map(t => t.id));
+    const index = new Map<string, Outcomes["checks"][number] & { position: number }>();
+    for (const [position, check] of row.checks.entries()) {
+        const key = checkKey(check);
+        if (index.has(key) || (check.turn !== null && !turns.has(check.turn)))
+            return null;
+        index.set(key, { ...check, position });
+    }
+    return index;
+}
+
+type ComparisonProps = {
+    kept: Outcomes;
+    current: Outcomes;
+    inspect: (position: number) => void;
+    busy: boolean;
+};
+
+function CheckChanges({ kept, current, inspect, busy }: ComparisonProps) {
+    const before = checkIndex(kept);
+    const after = checkIndex(current);
+    if (!before || !after)
+        return <p>Repeated checks or missing turn references prevent a reliable check comparison.</p>;
+    const differences = [...new Set([...before.keys(), ...after.keys()])].filter(
+        key => before.get(key)?.status !== after.get(key)?.status,
+    );
+    if (!differences.length)
+        return <p>{before.size ? "All recorded check statuses match." : "Neither run recorded checks."}</p>;
+    return (
+        <details key={JSON.stringify([kept.run, current.run, current.id])}>
+            <summary>Check differences ({differences.length})</summary>
+            <p>Reference → open run. Missing checks have no recorded result.</p>
+            <ul>
+                {differences.map(key => {
+                    const left = before.get(key), right = after.get(key);
+                    const check = left ?? right;
+                    if (!check) return null;
+                    return (
+                        <li key={key}>
+                            {check.turn ?? "Story"} · {check.stage} · {check.id}{" "}
+                            <strong>{left?.status ?? "missing"} → {right?.status ?? "missing"}</strong>{" "}
+                            {right && (
+                                <button disabled={busy} onClick={() => inspect(right.position)}>
+                                    Review {right.id} in the open run
+                                </button>
+                            )}
+                        </li>
+                    );
+                })}
+            </ul>
+        </details>
+    );
+}
+
+function CaseComparison(props: ComparisonProps) {
+    const { kept, current } = props;
     const before = new Map(kept.turns.map((t) => [t.id, t]));
     const after = new Map(current.turns.map((t) => [t.id, t]));
     if (before.size !== kept.turns.length || after.size !== current.turns.length)
@@ -148,7 +209,7 @@ function CaseComparison({ kept, current }: { kept: Outcomes; current: Outcomes }
                         {[kept, current].map((row) => (
                             <th scope="col" key={row.run}>
                                 {row === kept ? "Reference" : "Open run"} · {row.lane}
-                                <small>{row.status} · {row.failed} of {row.checks} checks failed</small>
+                                <small>{row.status} · {row.failed} of {row.checks.length} checks failed</small>
                             </th>
                         ))}
                     </tr>
@@ -175,6 +236,7 @@ function CaseComparison({ kept, current }: { kept: Outcomes; current: Outcomes }
                     })}
                 </tbody>
             </table>
+            <CheckChanges {...props} />
         </>
     );
 }
@@ -210,13 +272,15 @@ export function EvaluationEvidencePanel({
         startBlocked = busy || !!s.pendingClient;
     const passed = selected?.checks.filter((check) => check.status === "passed") ?? [];
     const attention = selected?.checks.filter((check) => check.status !== "passed") ?? [];
-    const renderCheck = (check: EvaluationCheck) => (
+    const renderCheck = (check: EvaluationCheck, position: number) => (
         <li
-            key={check.id}
+            key={JSON.stringify([checkKey(check), position])}
             tabIndex={-1}
             ref={(row) => {
                 if (row && focusCheck.current === check) {
                     focusCheck.current = null;
+                    const details = row.closest("details");
+                    if (details) details.open = true;
                     row.focus();
                 }
             }}
@@ -570,7 +634,16 @@ export function EvaluationEvidencePanel({
                                     </button>
                                 )
                             ) : status && status.run_id !== kept.run ? (
-                                <CaseComparison kept={kept} current={caseOutcomes(status, selected)} />
+                                <CaseComparison
+                                    kept={kept}
+                                    current={caseOutcomes(status, selected)}
+                                    busy={busy}
+                                    inspect={(position) => {
+                                        const check = selected.checks[position];
+                                        focusCheck.current = check;
+                                        c.curatedSelectTurn(check.turn ?? "");
+                                    }}
+                                />
                             ) : (
                                 <p>Open another retained run or rerun this story to compare it.</p>
                             )}

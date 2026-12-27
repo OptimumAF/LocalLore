@@ -2266,9 +2266,13 @@ pub(super) fn work_question(draft: &str) -> bool {
         "do the",
         "done",
     ];
-    draft.contains('?')
-        && evidence.iter().any(|s| l.contains(s))
-        && speech.iter().any(|s| l.contains(s))
+    // A statement of purpose can contain both an auxiliary and a speech
+    // verb. Do not treat it as a question about a past agreement merely
+    // because the player asks for advice in a different sentence.
+    l.split_inclusive(['.', '!', '?']).any(|sentence| {
+        sentence.ends_with('?') && evidence.iter().any(|s| sentence.contains(s))
+            && speech.iter().any(|s| sentence.contains(s))
+    })
 }
 
 /// Take the topic of the accepted clause into the new addressee's frame.

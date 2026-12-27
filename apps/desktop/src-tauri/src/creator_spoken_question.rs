@@ -3231,7 +3231,9 @@ pub(super) fn respond_to_motion(
     }
     // Unquoted prose carries the same question as a quoted line. Keep
     // the first-person movement with its author when giving advice.
-    let direct_question = follow_through && speech == draft && draft.trim_end().ends_with('?')
+    let performed = !proposed_pose && !surface_contact
+        && locallore::engine::Engine::visible_player_action(draft).as_deref() == Some(motion);
+    let direct_question = (follow_through || performed) && speech == draft && draft.trim_end().ends_with('?')
         && draft.matches('?').count() == 1;
     let mut prompt = if direct_question {
         format!("A friend demonstrates an idea and asks you a question: {}. Answer their last question with a concrete possibility in one short sentence. Speak directly to them as you. They made the movement, you only watched.", json!(draft))

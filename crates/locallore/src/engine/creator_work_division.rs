@@ -112,6 +112,13 @@ impl Reading {
             })
     }
 
+    pub(super) fn reading_assignment(&self, original: &str) -> bool {
+        self.source.is_none() && self.recipient.is_none()
+            && Engine::reading_roles(original).is_some_and(|(task, own, _)| {
+                self.helper_task.as_deref() == Some(task) && self.player_task.as_deref() == Some(own)
+            })
+    }
+
     pub(super) fn records_player_motion(&self) -> bool {
         self.paired_gesture || self.coordinated_cue
             || self.records_player_motion && self.observation.is_some()
@@ -377,6 +384,28 @@ impl Engine {
         let helper = request.get(..at)?.trim();
         let player = request.get(at + len..)?.trim();
         (!helper.is_empty() && !player.is_empty()).then_some((helper, player))
+    }
+
+    /// A source can name the material being read or the observer's position.
+    /// Keep the complete spans available to the director, never infer travel.
+    pub fn reading_roles(request: &str) -> Option<(&str, &str, &str)> {
+        let (ask, own) = Self::simultaneous_work(request.trim().trim_end_matches('?'))?;
+        let (modal, rest) = ask.split_once(' ')?;
+        let (who, task) = rest.split_once(' ')?;
+        if !matches!(modal.to_ascii_lowercase().as_str(), "would" | "could" | "can" | "will")
+            || !who.eq_ignore_ascii_case("you")
+            || request.contains(['.', ';', '!', '\n', '"', '“', '”'])
+            || words(request).any(|w| matches!(w.as_str(), "not" | "never" | "unless" | "if" | "or"))
+        {
+            return None;
+        }
+        let lower = task.to_ascii_lowercase();
+        let (action, _) = lower.split_once(" from ")?;
+        if !action.starts_with("read ") {
+            return None;
+        }
+        let source = task.get(action.len() + " from ".len()..)?.trim();
+        (!source.is_empty()).then_some((task, own, source))
     }
 
     /// A short role can stand alone when its full boundaries and both

@@ -2563,6 +2563,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if scene.inquiry.is_some() || scene.position_question.as_ref().is_some_and(|(title, _)|
                 original.as_ref().and_then(|check| check.last_effect.as_ref()).is_some_and(|(effect, _)| &effect.title == title))
             {
+                if let Some((task, _, source)) = locallore::engine::Engine::reading_roles(&draft)
+                    .filter(|_| scene.position_question.as_ref().is_some_and(|(label, _)|
+                        matches!(label.as_str(), "Local position not established" | "Observer move discussed")))
+                {
+                    let prompt = format!(
+                        "Request: {draft:?}. In the task {task:?}, what is {source:?}? Choose material if it contains the writing, position if it says where the reader should stand or sit, unclear otherwise."
+                    );
+                    if division::ask_model(prompt, "source", &["material", "position", "unclear"], 15,
+                        &mut |request| attempt.generate(request)).as_deref() == Some("material")
+                    {
+                        if let Some(answer) = division::interpret(&scene, &draft, &profile, None,
+                            |request| attempt.generate(request),
+                            |text, label| checked_answer(text, label).map(|effect| effect.title),
+                        ) {
+                            return if current() { answer } else { fallback(Fallback::Stale) };
+                        }
+                    }
+                }
                 // "Can they decide?" stays an inquiry. When I also offer my
                 // own part, first let the helper consider the actual proposal.
                 if scene.inquiry.as_ref().is_some_and(|(title, _)| title == "Choice remains open")

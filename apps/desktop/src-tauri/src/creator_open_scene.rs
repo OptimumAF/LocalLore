@@ -2536,16 +2536,20 @@ pub(super) fn assess_attempt(
     // an observation, without upgrading a hypothesis to a finding.
     // If the answer only picks up the setup, restate the aim once.
     // The retry can still paraphrase it freely.
-    let on_topic = |line: &String| {
+    let first = spoken_line(&raw, draft, scene).filter(responds);
+    let mut missed_effect = false;
+    let line = first.filter(|line| {
         if !prediction || tentative {
             return true;
         }
         let reply = named_parties::tokens(line);
-        let mut focus = query.iter().skip(2).filter(|term| term.len() > 2);
-        !matches!(reply.first().map(String::as_str), Some("yes" | "no"))
-            && (focus.clone().next().is_none() || focus.any(|term| reply.contains(term)))
-    };
-    let line = spoken_line(&raw, draft, scene).filter(responds).filter(on_topic).or_else(|| {
+        if matches!(reply.first().map(String::as_str), Some("yes" | "no")) {
+            return false;
+        }
+        let mut focus = query.iter().skip(2).filter(|term| term.len() > 2 && *term != "the");
+        missed_effect = focus.clone().next().is_some() && !focus.any(|term| reply.contains(term));
+        !missed_effect
+    }).or_else(|| {
         // When an assessment abstains, don't invent advice over a
         // possible handoff. Keep the whole draft for work negotiation.
         let terms = named_parties::tokens(question);
@@ -2567,7 +2571,9 @@ pub(super) fn assess_attempt(
         };
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: if prediction {
+            prompt: if missed_effect {
+                format!("I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.", json!(attempt), question.trim())
+            } else if prediction {
                 format!("Setup already in place: {}. The aim is to {}. Give one short instruction. What should I look or listen for to judge that effect?", json!(attempt), prediction_goal)
             } else {format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",

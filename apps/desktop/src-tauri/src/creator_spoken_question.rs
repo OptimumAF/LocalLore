@@ -2628,23 +2628,24 @@ pub(super) fn check_perception(
         // In an infinitive of perception, the noun being discussed
         // may be the thing perceived. Offer a test directly instead of
         // recruiting a guessed observer from an extracted noun phrase.
-        if terms.windows(2).any(|w| w[0] == "to"
+        if let Some(at) = terms.windows(2).position(|w| w[0] == "to"
             && matches!(w[1].as_str(), "see" | "hear" | "feel" | "notice" | "sense"))
         {
+            let focus = &terms[..at];
             let context = scene.opening_evidence.as_deref()
                 .filter(|_| scene.opening_belongs_to_speaker)
                 .and_then(|text| text.split_inclusive(['.', '!', '?']).find(|sentence|
                     super::named_parties::tokens(sentence).iter().any(|word|
-                        word.len() > 3 && terms.contains(word))))
+                        word.len() > 3 && focus.contains(word))))
                 .unwrap_or("");
             let prompts = [
                 format!("Context: {context} Someone asks: {draft} Ask them to check the SAME detail twice, once with the gesture and once without. Use a short everyday sentence."),
-                format!("They ask: {} What can they compare? Ask them to compare the view or sensation before and after removing the effect of their movement. Mention a detail from the question. One instruction of 15 words.", json!(draft)),
+                format!("Question: {query} The scene: {context} Action: {motion}. Ask for a comparison of the detail in the question. Use the words before the infinitive: {}. Speak in a single short sentence.", focus.join(" ")),
             ];
             for prompt in prompts {
                 let Some(line) = super::cue_voice::speak("suggestion", prompt, generate) else { continue };
                 let words = super::named_parties::tokens(&line);
-                if terms.iter().any(|term| term.len() > 3 && words.contains(term))
+                if focus.iter().any(|term| term.len() > 3 && words.contains(term))
                     && !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)
                     && scene.unsupported_object(draft, &line).is_none()
                     && !super::open_scene::commitment(&line, "accept")

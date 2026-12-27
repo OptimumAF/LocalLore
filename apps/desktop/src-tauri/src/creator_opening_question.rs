@@ -1317,7 +1317,7 @@ pub(super) fn pointed_possession(
         {
             return None;
         }
-        let prompt = format!("Source: {}. Who placed {}? Reply with their name alone.",json!(source),pointed);
+        let prompt = format!("Source: {}. Who placed the {}? Reply with their name alone.",json!(source),without_determiner(pointed));
         let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
         if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
             return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":actor})));
@@ -1355,10 +1355,23 @@ pub(super) fn pointed_possession(
         let object = description.split_once(' ')?.1.to_lowercase();
         let prompts = [
             format!("Source: {}. Whose {}? Reply with the possessive form of the name and the object.",json!(sentence),item),
-            format!("Source: {}. Who placed the {}? Reply with their name alone.",json!(sentence),item),
+            format!("A friend asks whose {} this is. Evidence: {}. Answer with the name followed by the item.",item,json!(sentence)),
         ];
-        for prompt in prompts {
-            let Some(reply) = super::division::utter_with_minimum(prompt, 1, &mut generate) else {continue};
+        for (index, prompt) in prompts.into_iter().enumerate() {
+            let reply = if index == 0 {
+                super::division::utter_with_minimum(prompt, 2, &mut generate)
+            } else {
+                // If the narrator omits the object, request a noun phrase.
+                // Both the name and the description still need independent checks.
+                let schema = json!({"type":"object","properties":{"reply":{
+                    "type":"string","pattern":r"^[A-Z][A-Za-z -]{1,35}'s [a-zA-Z -]{3,65}[.]$"
+                }},"required":["reply"],"additionalProperties":false});
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 60,
+                }).ok()?;
+                serde_json::from_str::<Value>(&raw).ok()?["reply"].as_str().map(str::to_string)
+            };
+            let Some(reply) = reply else { continue; };
             let line = reply.split_inclusive('.').next()?.trim();
             let plain = line.trim_end_matches('.').to_lowercase().replace('’', "'");
             let claim = plain.strip_prefix("it's ").or_else(|| plain.strip_prefix("that's "))
@@ -1368,7 +1381,7 @@ pub(super) fn pointed_possession(
             let names_person = claim.strip_suffix(&format!(" belongs to {name}"))
                 .or_else(|| claim.strip_suffix(&format!(" is {name}'s")))
                 .is_some_and(|thing| without_determiner(thing) == item || without_determiner(thing) == object);
-            if names_item || names_person || claim == name || claim == format!("{name}'s") {
+            if names_item || names_person {
                 return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
             }
         }

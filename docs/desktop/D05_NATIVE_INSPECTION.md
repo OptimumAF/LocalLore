@@ -23,6 +23,16 @@ NPC History contains witnessed events only; player prompt and narrator Message
 rows are rejected by the consumer for character lenses as well as excluded by
 the shared query. Actual speech remains in an observed Said event.
 
+The desktop V2 inspector checks who owns a private observation or belief,
+including both sides of a turn comparison. A character lens must match the
+recorded observer or believer. Live player reads use the gameplay actor from
+the selected snapshot. A mismatched page is rejected as a whole. A permitted
+statement can name another speaker, and a witnessed discovery can name a
+different discoverer. Seeing that record does not make it the observer's own
+belief. The Rust query still decides which statements and discoveries were
+visible. Saved evaluation evidence without a player ID cannot establish the
+identity of the original player from a row alone.
+
 The initial view is a table, not a raw JSON dump. Selecting a record opens readable
 detail; exact JSON is a collapsed secondary disclosure. Mutable fields link to
 seed or eligible event sources. Withheld evidence is labelled and cannot be

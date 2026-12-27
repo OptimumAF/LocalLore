@@ -400,6 +400,34 @@ test("lab-is-read-only-and-all-nine-views-bind-current-observer", async () => {
         });
     }
 });
+test("another character's memory never reaches a permitted inspector page", async () => {
+    const f = fixture((command) => {
+        if (command.op !== "inspection_query" || command.query.view !== "knowledge")
+            return;
+        return page(command.query, [{
+            kind: "knowledge",
+            key: '["observed","quay"]',
+            id: "quay",
+            subject: "mira",
+            text: "SYNTHETIC_ONLY_MIRA_KNOWS",
+            confidence: null,
+            sources: [{ kind: "seed", value: "quay" }],
+            origin: "known_as_observed",
+        }]);
+    });
+    const read = () => f.controller.readQuery({ view: "knowledge", atRevision: null, search: "" });
+    f.select({ ...f.ctx, view: "lab", observer: { kind: "character", id: "mira" } });
+    await f.controller.refresh(false);
+    await read();
+    assert.match(f.controller.get().inspection.page.rows[0].text, /ONLY_MIRA_KNOWS/);
+    f.select({ ...f.ctx, observer: { kind: "character", id: "sable" } });
+    await f.controller.refresh(false);
+    assert.equal(await read(), null);
+    assert.equal(f.controller.get().error, "Wire");
+    assert.equal(f.controller.get().inspection, null);
+    assert.doesNotMatch(JSON.stringify(f.controller.get()), /ONLY_MIRA_KNOWS/);
+    f.controller.dispose();
+});
 test("original-scoped-source-stays-selected-child-and-must-match-actual-event", async () => {
     const source = {
         kind: "scoped_event",

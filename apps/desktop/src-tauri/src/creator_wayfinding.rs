@@ -690,11 +690,16 @@ pub(super) fn consider_option(
         let prompt = format!(
             "They suggest: {draft} Give one reason for or against it in your own words. Under 15 words. Speak only to the person asking."
         );
-        if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
-            .filter(advice)
-            .filter(|s| s.matches(['.', '?', '!']).count() == 1)
-        {
-            return Some(line);
+        for request in [prompt, format!(
+            "Someone at the table asks: {draft} As {}, tell the person asking one advantage or drawback of their idea. Answer briefly in the conditional. Nobody has done anything yet. No narration.",
+            scene.speaker
+        )] {
+            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, request, generate)
+                .filter(advice)
+                .filter(|s| !s.ends_with('?') && s.matches(['.', '?', '!']).count() == 1)
+            {
+                return Some(line);
+            }
         }
     }
     [

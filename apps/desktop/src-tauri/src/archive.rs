@@ -279,6 +279,34 @@ impl Work {
     }
 }
 impl ArchiveBroker {
+    /// The first command in a fresh profile can be an import. Initialize the
+    /// trusted workspace as Library would, but never for an unconfirmed,
+    /// discarded or unrelated preview. Work::take still checks and consumes
+    /// the token and import still pins the destination after staging.
+    pub(crate) async fn prepare_import_catalog(
+        &self,
+        workspace: &crate::WorkspaceState,
+        epoch: u64,
+        token: &str,
+    ) -> Result<()> {
+        if workspace.ready().is_some() {
+            return Ok(());
+        }
+        let pending = workspace.lease.dispatch(epoch, || {
+            let state = self.state.lock().map_err(|_| "ArchiveInternal")?;
+            Ok(state.tokens.get(token).is_some_and(|p| {
+                p.epoch == epoch && p.created.elapsed() < TTL && matches!(p.data, Data::Import { .. })
+            }))
+        })?;
+        if pending
+            && matches!(fs::symlink_metadata(&workspace.path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            workspace.get(epoch).await?;
+        }
+        Ok(())
+    }
+
     pub fn catalog(&self) -> Value {
         json!({"version":1,"format":"locallore-playable-archive","archive_version":ARCHIVE_VERSION,"supported_archive_versions":SUPPORTED_ARCHIVE_VERSIONS,"privacy":"full_private","warning":PRIVATE,"caps":{"bytes":MAX_BYTES,"tokens":2,"preview_ttl_seconds":600,"workers":1},"branch_ui":false,"corrections":false})
     }

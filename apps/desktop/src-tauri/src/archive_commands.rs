@@ -200,6 +200,7 @@ pub async fn archive_import(
     let restore = if let Some(hash) = restore_file_sha256 {
         Some((hash, workspace.get(e).await?))
     } else {
+        broker.prepare_import_catalog(&workspace, e, &token).await?;
         None
     };
     tauri::async_runtime::spawn_blocking(move || {

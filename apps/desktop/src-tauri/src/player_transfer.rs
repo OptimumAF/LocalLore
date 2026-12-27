@@ -171,6 +171,7 @@ pub(crate) async fn player_transfer(
                 let restore = if let Some(hash) = hash {
                     Some((hash.to_owned(), workspace.get(epoch).await?))
                 } else {
+                    broker.prepare_import_catalog(workspace, epoch, &token).await?;
                     None
                 };
                 broker.start(lease, epoch, move |work| match restore {

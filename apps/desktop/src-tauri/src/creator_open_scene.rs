@@ -2451,10 +2451,10 @@ pub(super) fn assess_attempt(
     let proposed_use = !tentative && (proposal || asks_method || prediction);
     // Describe the effect as a goal. Replaying a yes/no question as
     // the final instruction often makes the speaker simply affirm it.
-    let prediction_goal = query.get(2..).unwrap_or_default().join(" ");
+    let prediction_goal = if query.len() > 2 { query[2..].join(" ") } else { question.trim().to_owned() };
     let advice = (!tentative && prediction).then(|| format!(
-        "I want to {}. What difference should I look or listen for to tell whether it worked? Answer with one short instruction about the thing I want to check.",
-        prediction_goal
+        "What I've already done: {}. I want to {}. Tell me what to compare before and after, so I can decide whether it worked. Give one short instruction about the effect.",
+        json!(attempt), prediction_goal
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",

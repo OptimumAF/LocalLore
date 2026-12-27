@@ -167,7 +167,9 @@ pub(super) fn firsthand(
     );
     let retry = format!("You were watching. Describe this exact movement to the person who made it: {motion}. Speak in the first person, starting with I saw you. Only the movement, one sentence.");
     let direct = format!("A visitor asks {player} Answer with only what you saw them do: {motion}. Use the words of the observation and make it a short first-person reply to the visitor.");
-    [prompt, retry, direct].into_iter().find_map(|request| {
+    let observed = motion.strip_prefix("you ")?;
+    let address = format!("A visitor says: {}. You watched this. In one brief sentence tell the visitor what you saw them do. Use I saw you. Keep the exact movement and nothing else.", json!(format!("I {observed}.")));
+    [prompt, retry, direct, address].into_iter().find_map(|request| {
         let line = spoken_reply(speaker, player, request, generate)?;
         let lower = line.strip_suffix(['.', '!'])?.to_lowercase();
         let (prefix, action) = lower.split_once("you ")?;
@@ -176,7 +178,6 @@ pub(super) fn firsthand(
         }) {
             return None;
         }
-        let observed = motion.strip_prefix("you ")?;
         if action != observed {
             let (base, rest) = observed.split_once(' ')?;
             let (verb, reported) = action.split_once(' ')?;
@@ -257,9 +258,17 @@ pub(super) fn ask_which(
 pub(super) fn about_motion(question: &str, motion: &str) -> bool {
     let evidence = super::named_parties::tokens(motion);
     let terms = super::named_parties::tokens(question);
-    terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "gesture" | "signal" | "movement")
+    // Keep the observed predicate with its original actor. The helper
+    // can ask how to respond, without claiming to have made the signal.
+    if evidence.windows(2).any(|p| p[0] == "you" && terms.windows(2)
+        .any(|w| matches!(w[0].as_str(), "i" | "to") && w[1] == p[1])) {
+        return false;
+    }
+    terms.iter().any(|w| matches!(w.as_str(), "gesture" | "signal" | "movement")
         || w.len() > 3 && !matches!(w.as_str(), "that" | "with" | "your" | "what" | "when")
             && evidence.contains(w))
+        || terms.windows(2).any(|w| matches!(w[0].as_str(), "see" | "notice" | "spot")
+            && matches!(w[1].as_str(), "it" | "that"))
 }
 
 pub(super) fn gesture(

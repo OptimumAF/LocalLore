@@ -320,13 +320,17 @@ pub(super) fn speak(
     };
     let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});
+    // A generic agreement question can drop the actual method. Prefer
+    // preserving the concrete subject, not just a framing word like 'idea'.
+    let focus = direct.iter().rev().copied().filter(|w| w.len() >= 4 &&
+        !matches!(*w, "what" | "about" | "that" | "through" | "idea" | "think" | "your" | "with" | "from")).take(2).collect::<Vec<_>>();
     let solo = !collective && offered.is_none() && modal.is_none();
     for attempt in 0..2 {
         // A first-person joint decision in the instructions can leak
         // into a question about one witness's sightline. Keep that
         // instruction for collective decisions only.
         let prompt = if pitch && attempt == 0 {
-            format!("Proposed method: {topic}. Ask the person next to you whether that method might work. Use the key words of the method. One short direct question in the present tense.")
+            format!("An idea to try: {topic}. Ask me for my opinion of the idea. Make it a short question using the full phrase and no answers.")
         } else if pitch {
             format!("Your friend's suggestion: {topic}. Ask them if the idea would work. Mention the actual method. Just the question, no names.")
         } else if solo && attempt == 0 {
@@ -388,7 +392,7 @@ pub(super) fn speak(
                 .filter(|w| matches!(w.as_str(), "think" | "thinks"))
                 .count()
                 > 1
-            || (pitch && !words.iter().any(|w| w.len() >= 4 && !matches!(w.as_str(), "what" | "about" | "idea" | "think" | "your") && direct.contains(&w.as_str())))
+            || (pitch && !focus.is_empty() && !words.iter().any(|w| focus.contains(&w.as_str())))
             || (collective
                 && !(words.iter().any(|s| s == "we" || s == "us")
                     && (!direct.contains(&"should")

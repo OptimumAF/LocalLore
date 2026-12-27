@@ -3386,6 +3386,34 @@ impl Engine {
         if self.state().actors.get(speaker).is_none_or(|actor| actor.name != role.helper) {
             return false;
         }
+        // A private status check about this exact orientation doesn't
+        // change the agreement. Only bridge one side-effect-free exchange
+        // with the same pair. The authority still comes from the prior
+        // hold and the player's explicit handoff above, never NPC prose.
+        let last = match last.events() {
+            [ask, entry, answer]
+                if [ask, entry, answer].iter().all(|event|
+                    event.witnesses().len() == 2 && event.witnesses().contains(speaker)
+                        && event.witnesses().contains(&self.seed.player))
+                    && matches!(ask.outcome(), Effect::Said(q)
+                        if q.speaker == self.seed.player
+                            && q.text.trim().ends_with('?')
+                            && !q.text.trim().trim_end_matches('?').contains(['.', '!', '?', ';', '\n', '"', '“', '”'])
+                            && Self::directed_orientation(&q.text, &role.helper_task, true))
+                    && matches!(entry.outcome(), Effect::CreatorDialogue(turn)
+                        if turn.gameplay.len() == 1 && turn.gameplay[0].title == "Scene conversation")
+                    && matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker) =>
+            {
+                let Some(previous) = self.receipts().iter().rev().nth(1) else { return false; };
+                if !previous.events().iter().all(|e| e.witnesses().len() == 2
+                    && e.witnesses().contains(speaker) && e.witnesses().contains(&self.seed.player))
+                {
+                    return false;
+                }
+                previous
+            }
+            _ => last,
+        };
         let Some(held) = last.events().iter().find_map(|event| {
             let Effect::CreatorDialogue(turn) = event.outcome() else { return None; };
             if !audience.is_subset(event.witnesses()) { return None; }

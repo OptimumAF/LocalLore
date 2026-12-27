@@ -1321,6 +1321,82 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// A paraphrase may identify one shared action without establishing all
+/// the question's premises. Let the speaker describe just their own part
+/// rather than agreeing with the player's verb or guessing another actor.
+pub(super) fn own_event(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    if !scene.perception_limits.is_empty() || scene.report_reply.is_some() {
+        return None;
+    }
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if question.contains([',', ':', '"', '“', '”']) {
+        return None;
+    }
+    let words: Vec<_> = tokens(&question).collect();
+    let ["who", action, rest @ ..] = words.as_slice() else { return None };
+    if connective(action) || rest.len() > 13 || rest.iter().any(|w| {
+        matches!(*w, "and" | "if" | "or" | "not" | "never" | "would" | "will" | "should")
+    }) {
+        return None;
+    }
+    let name = scene.speaker.split_whitespace().next()?;
+    if scene.present_helpers.iter().any(|s| s != &scene.speaker && s.split_whitespace().next() == Some(name)) {
+        return None;
+    }
+    let key = |w: &str| w.len() >= 3 && !connective(w)
+        && !matches!(w, "with" | "from" | "for" | "one" | "their" | "his" | "her" | "your");
+    let mut facts = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
+        let plain = fact.to_lowercase();
+        let anchors: std::collections::BTreeSet<_> = tokens(&plain).skip(2)
+            .filter(|w| key(w) && rest.contains(w)).collect();
+        anchors.len() >= 2
+    });
+    let fact = facts.next()?;
+    if facts.next().is_some() || fact.contains([',', ':', ';', '\n']) {
+        return None;
+    }
+    let (verb, detail) = fact.strip_prefix(name)?.strip_prefix(' ')?.split_once(' ')?;
+    let verb = verb.to_lowercase();
+    let past = match verb.as_str() {
+        "catches" => "caught".to_string(),
+        "puts" | "sets" => verb.strip_suffix('s')?.to_owned(),
+        _ if verb.ends_with("ed") => verb,
+        _ => {
+            let stem = verb.strip_suffix('s')?;
+            if stem.len() < 3 { return None; }
+            format!("{stem}{}", if stem.ends_with('e') { "d" } else { "ed" })
+        }
+    };
+    let plain = detail.to_lowercase();
+    let object: Vec<_> = tokens(&plain).map(|w| match w {
+        "her" | "his" | "their" => "my",
+        other => other,
+    }).collect();
+    if object.iter().any(|word| matches!(*word, "if" | "not" | "never" | "or" | "and" | "but" | "might")) {
+        return None;
+    }
+    let context = format!("You are {}. Shared scene: {}. The visitor asks {}. State only the action the scene gives you. Use the first person and past tense. Keep the object and its details. Don't assume their wording is accurate.", scene.speaker,json!(fact),json!(draft));
+    let line = [
+        context,
+        format!("Retell {} as {name} using I and the verb {past}. Keep every detail, changing your own possessives to my. One sentence.",json!(fact)),
+    ].into_iter().find_map(|prompt| {
+        let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+        if line.contains(['?', '!', ';', ':', '\n']) {return None;}
+        let lower = line.to_lowercase();
+        let candidate: Vec<_> = tokens(&lower).collect();
+        let (subject, predicate) = candidate.split_first()?;
+        let predicate = predicate.strip_prefix(&["only"]).unwrap_or(predicate);
+        let (said, complement) = predicate.split_first()?;
+        (*subject == "i" && *said == past && complement == object).then_some(line)
+    })?;
+    let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Recall my part in the opening"))
+}
+
 /// Resolve an action or event using a single shared opening sentence. The
 /// model speaks for the witness, but a person named in the question cannot
 /// supply the subject of the answer, and an estimate is never a clock time.

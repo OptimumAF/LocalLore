@@ -971,13 +971,10 @@ fn visible_feature(
     // addressed, which the narrator can mistake for the addressee.
     let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
-    // Retry the same intent with the noun resolved in the model's
-    // instructions. The player's actual question stays in the record.
-    let ask = |question: &str| format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(question));
     for prompt in [
-        ask(request),
-        ask(&format!("How could we use the {name} to help them choose?")),
-        format!("Question: {}. On the {name}: {detail} Suggest comparing what is actually there with what they saw. Mention the {name} and be brief.", json!(request)),
+        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
+        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+        format!("This is what we see on the {name}: {detail} Ask if they saw the same thing. Be specific. Include exactly what you see. One short sentence."),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
@@ -987,13 +984,23 @@ fn visible_feature(
             },"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
+        // A reply can gloss its subject in parentheses. Prefer the
+        // speaker's concrete description over a reference to an
+        // unspecified thing someone supposedly mentioned.
+        let line = line.split_once('(').and_then(|(lead, rest)| {
+            let (description, tail) = rest.split_once(')')?;
+            let (verb, object) = lead.split_once(" the ")?;
+            let concrete = named_parties::tokens(description);
+            (verb.split_whitespace().count() <= 2 && !object.contains([',', '(', ')'])
+                && !tail.contains(['(', ')']) && !description.is_empty()
+                && concrete.len() >= 3 && words.windows(concrete.len()).any(|part| part == concrete)
+                && !supported(&line))
+                .then(|| format!("{verb} {description}{tail}"))
+        }).unwrap_or(line);
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
-        // If the model supplies a new possession, check that the
-        // object still belongs to the shared context.
-        let scene = named_parties::tokens(context);
         if reply.windows(2).any(|pair| pair[0] == "your"
-            && !scene.contains(&pair[1]) && !named_parties::tokens(request).contains(&pair[1])) {
+            && !named_parties::tokens(context).contains(&pair[1]) && !named_parties::tokens(request).contains(&pair[1])) {
             continue;
         }
         // A direction to *show that* something matches presupposes

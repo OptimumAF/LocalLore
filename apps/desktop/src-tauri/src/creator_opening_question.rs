@@ -1314,11 +1314,18 @@ pub(super) fn pointed_possession(
         // just because a later one was private, or after changing rooms.
         if scene.observed_action != scene.shared_observation {
             // Never put the hidden item, speaker or action in this prompt.
-            let prompt = format!("Someone asks {}. You cannot tell which object they mean by 'it'. Ask them to identify the object in one brief question. Name no items or people.", json!(draft));
-            let line = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
+            let prompt = "A visitor asks about an unclear pronoun. Ask which object they mean in a short question. No examples or names.".to_string();
+            let schema = json!({"type":"object","properties":{"reply":{
+                "type":"string","pattern":r"^(Which|What|Could|Can) [a-z ,']{6,73}[?]$"
+            }},"required":["reply"],"additionalProperties":false});
+            let raw = generate(Generation {
+                role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 48,
+            }).ok()?;
+            let result = serde_json::from_str::<Value>(&raw).ok()?;
+            let line = result["reply"].as_str()?.trim();
             let plain = line.to_lowercase();
             if line.ends_with('?') && line.len() <= 100 && !line.contains(['.', '!', ':', ';'])
-                && tokens(&plain).any(|w| matches!(w, "what" | "which"))
+                && tokens(&plain).any(|w| matches!(w, "mean" | "object" | "item" | "referring"))
             {
                 return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
             }

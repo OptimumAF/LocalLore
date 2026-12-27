@@ -1371,27 +1371,20 @@ pub(super) fn interval_question(
             };
             let anchor = event.iter().copied().filter(|s|s.len()>2 && !connective(&s.to_lowercase()))
                 .max_by_key(|s| (words.contains(&s.to_lowercase().as_str()),s.len()))?;
-            Some((line, amount, scale, anchor))
+            let event = event.iter().copied().filter(|w| *w!="will").collect::<Vec<_>>().join(" ");
+            Some((event, amount, scale, anchor))
         });
     let cue = cues.next().filter(|_| cues.next().is_none());
-    let prompt = if let Some((line, _, _, _)) = cue {
-        let note = format!(
-            "{} {} until {}",
-            cue?.1,
-            cue?.2,
-            line.split_once(" in ").map_or_else(
-                || tokens(line).skip(3).collect::<Vec<_>>().join(" "),
-                |(event, _)| event.replace(" will ", " ")
-            )
-        );
+    let prompt = if let Some((event, amount, scale, _)) = &cue {
+        let note = format!("{amount} {scale} until {}", event.to_lowercase());
         format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
     } else {
         let target = words
             .iter()
             .position(|w| matches!(*w, "before" | "until" | "till"))
             .map(|index| words[index + 1..].join(" "))
-            .unwrap_or_default();
-        format!("Speak as {}. The visitor wants to know the time left before this event: {}. Say that you are unsure when it will happen. One short sentence about the timing of that event only.",scene.speaker,json!(target))
+            .unwrap_or_else(|| "the next event".to_owned());
+        format!("Speak as {}. You are waiting for {}. Say when you expect it in a few words. You do not know when. Name what you are waiting for.",scene.speaker,json!(target))
     };
     let raw = generate(Generation {
         role: Role::Narrator,

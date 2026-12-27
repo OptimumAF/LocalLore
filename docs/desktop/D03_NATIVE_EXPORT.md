@@ -44,6 +44,12 @@ contain private/hidden text regardless of their claimed mode. Text renders inert
 no opened content becomes story commands or canonical state. The viewer limits
 text to 64 KiB while leaving saved files intact. SQLite is shown as binary metadata.
 
+Changing **Saved inspection file** clears the old text and verification notice.
+A pending read can finish, but its success or error belongs to the previous
+selection. Even if you select the same name again, choose **Open exported
+snapshot read-only** to view its contents. Reopening clears the earlier text
+while LocalLore verifies the saved files again.
+
 Private database preview copies normally leave the app-owned cache immediately
 after capture. Process death may leave a private-preview-GUID directory. The next
 workspace initialization scans at most 128 cache entries, removes only exact

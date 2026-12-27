@@ -80,6 +80,11 @@ export function ArchivePanel({
         ? `${editionLabel(archiveEdition.number)} · Title file ${archiveEdition.key.slice(-8)}`
         : exportStory?.editionCopyLabel;
     const restoreDigest = s.preview?.restore_file_sha256;
+    // A collected identity is a reservation only. A retained parent also
+    // appears in branch_heads and travels with the playable timelines.
+    const includesRemovedHistory = p?.retired_branch_ids?.some((branch) =>
+        Object.hasOwn(p.branch_heads, branch),
+    );
     // Local preview only. A later commit in another window can still
     // introduce a conflict, so native import remains authoritative.
     const collision = s.preview?.kind === "import" &&
@@ -271,7 +276,7 @@ export function ArchivePanel({
                     )}
                     {player ? (
                         <dl>
-                            <dt>Timelines</dt>
+                            <dt>Playable timelines</dt>
                             <dd>
                                 {
                                     Object.keys(p.branch_heads).filter(
@@ -352,6 +357,12 @@ export function ArchivePanel({
                                 </p>
                             )}
                         </>
+                    )}
+                    {player && includesRemovedHistory && (
+                        <p>
+                            This file includes shared history from removed timelines
+                            that other timelines still need. Removed timelines stay closed.
+                        </p>
                     )}
                     {restoreDigest && (
                         <dl>

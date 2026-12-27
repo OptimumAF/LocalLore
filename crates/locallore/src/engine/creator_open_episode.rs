@@ -1637,6 +1637,15 @@ impl Engine {
         if step.source != event.sequence() || step.agreement? >= step.source {
             return None;
         }
+        // An underspecified follow-up can point back to this deed. Once the
+        // visitor names a different subject the previous beat cannot own it.
+        let subjects = creator_inquiry::subject_words(question);
+        let prior = creator_inquiry::subject_words(&step.detail);
+        if !subjects.is_empty() && subjects.is_disjoint(&prior)
+            && !subjects.iter().any(|s| matches!(s.as_str(), "gesture" | "signal" | "movement" | "imitation"))
+        {
+            return None;
+        }
         // Verify who answered on this exact receipt. Derive the performed
         // action from the witnessed source, never from generated speech.
         if !receipt.events().iter().any(|e| e.sequence() > step.source

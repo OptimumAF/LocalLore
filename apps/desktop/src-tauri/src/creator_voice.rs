@@ -1629,7 +1629,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // a request for a new line of dialogue. Let the director assess
             // the whole turn before a speech-only interpretation consumes it.
             let literal_motion = locallore::engine::Engine::visible_player_action(&draft);
-            let proposed_motion = locallore::engine::Engine::proposed_player_pose(&draft);
+            let proposed_motion = locallore::engine::Engine::proposed_player_pose(&draft)
+                .or_else(|| locallore::engine::Engine::paired_display(&draft));
             let recruit = wayfinding::invites_companion(&scene, &draft);
             let speech_only = literal_motion.is_none() && proposed_motion.is_none();
             let conversational = original.as_ref().is_some_and(|preview|

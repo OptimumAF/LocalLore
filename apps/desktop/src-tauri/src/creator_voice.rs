@@ -1725,6 +1725,40 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     };
                 }
             }
+            if let Some(role) = scene.division.as_ref().filter(|role|
+                scene.co_listeners.is_empty() && role.helper == scene.speaker
+                    && locallore::engine::Engine::revises_share_with_cue(role, &draft))
+            {
+                let task = locallore::engine::Engine::work_action_for_helper(&role.helper_task, &role.helper);
+                let spoken = locallore::engine::Engine::reciprocal_task(task);
+                let duty = spoken.as_deref().unwrap_or(task);
+                let line = [
+                    format!("You are {}. Your part is to {}. They just changed their part: {}. You hesitate. Ask whether you should still do YOUR task. Begin with Should I and mention your task. Only one spoken question.",scene.speaker,json!(duty),json!(draft)),
+                    format!("Ask your partner whether to {} now or wait. Speak in first person. A short, direct question only.",json!(duty)),
+                ].into_iter().find_map(|prompt| {
+                    let line = division::utter_with_minimum(prompt, 3, &mut |r| attempt.generate(r))?;
+                    let words = named_parties::tokens(&line);
+                    (line.ends_with('?') && !line[..line.len()-1].contains(['.', '!', ';', '?'])
+                        && words.iter().any(|w| w == "i")
+                        && (words.iter().any(|w| w == "wait")
+                            || named_parties::tokens(duty).first().is_some_and(|w| words.contains(w)))
+                        && !scene.assigns_self_as_other(&line)).then_some(line)
+                });
+                if let Some(line) = line {
+                    let text = format!("Open scene: {}",json!({"act":"respond","line":line,"original":draft}));
+                    let label = "Check the changed arrangement";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision,
+                        &speaker, &listeners, &text, Some(reading)).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text, label: label.into()}, model_profile: profile,
+                        };
+                    }
+                }
+                return CreatorInterpretation::Clarification {candidates: vec![], model_profile: None};
+            }
             if let Some(split) = division::separate_cue(&scene, &draft) {
                 return if current() { split } else { fallback(Fallback::Stale) };
             }

@@ -2456,8 +2456,8 @@ pub(super) fn assess_attempt(
         // Invite a check of the possible use. Asking for a check allows
         // uncertainty without assigning the player another task.
         let prompt = format!(
-            "You're {} in {}. I have already done this: {}. My question: {}? What small experiment could we try next? Ask me one short practical question suggesting a test, naming a concrete part of my idea.",
-            scene.speaker, scene.here, json!(lead), question.trim()
+            "You play {}. Here's my idea: {}. Suggest a first step in the form of a question to me, proposing what to try with the object. For example ask where to put it or which part we should try first. Do not repeat my question.",
+            scene.speaker, json!(draft),
         );
         if let Some(line) = super::free_voice::single_question(prompt, &mut generate) {
             let anchors = detail_phrases(draft);
@@ -2474,6 +2474,10 @@ pub(super) fn assess_attempt(
             }
         }
     }
+    let advice = advice.or_else(|| proposed_use.then(|| format!(
+        "I have done just this: {}. My question: {}? Propose a simple test I could try next to find out the answer, using this material. Give a single short instruction to me starting with Try.",
+        json!(lead), question.trim()
+    )));
     let schema = if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
     } else {

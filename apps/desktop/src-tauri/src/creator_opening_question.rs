@@ -1657,25 +1657,29 @@ pub(super) fn assess_change(
     // A concrete question can move the play forward even when the
     // change might satisfy the rule. Include the player's method and
     // ask about what still needs to be checked, without certifying it.
-    let prompt = format!(
-        "Speak as {}. Your concern: {}. A friend says {}. Requirement: {}. What is one practical question you still have about how their method will meet the requirement? Ask them directly, using the key words of the requirement. No preamble.",
-        scene.speaker, scene.disposition, json!(draft), json!(fact)
-    );
-    let request = Generation {
-        role: Role::Narrator, max_tokens: 76, prompt,
-        schema: Some(json!({"type":"object","additionalProperties":false,
-            "properties":{"reply":{"type":"string","pattern":r"^(How |Can |Will |What |Where |Do |Have |Are )[^.!?:;\n]{10,145}[?]$"}},
-            "required":["reply"]})),
-    };
-    if let Some(line) = generate(request).ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|value| value["reply"].as_str().map(str::to_owned))
-    {
+    let prompts = [
+        format!("A friend shows you: {}. You are responsible for this rule: {}. Ask how they will ensure it. Use the words of the rule. One short question.",json!(performed),json!(fact)),
+        format!("As {}, respond to {}. What would you still need to check? Your concern is {}. Include those words. Ask me directly in fewer than fifteen words.",scene.speaker,json!(draft),json!(condition.join(" "))),
+    ];
+    for prompt in prompts {
+        let request = Generation {
+            role: Role::Narrator,
+            max_tokens: 76,
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":r"^(How |Can |Will |What |Where |Have |Are )[^.!?:;\n]{10,145}[?]$"}},
+                "required":["reply"]})),
+        };
+        let Some(line) = generate(request).ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|value| value["reply"].as_str().map(str::to_owned))
+        else { continue };
         let reply = line.to_lowercase();
         let words = tokens(&reply).collect::<Vec<_>>();
-        if words.iter().any(|w| w.len() > 3 && !connective(w)
-                && !matches!(*w, "before" | "after" | "when" | "with")
-                && condition.contains(w))
+        let key = |w: &&str| w.len() > 3 && !connective(w)
+            && !matches!(*w, "before" | "after" | "when" | "with");
+        if words.iter().any(|w| key(w) && condition.contains(w))
+            && !words.windows(2).any(|pair| pair[0].trim_end_matches('s') == pair[1].trim_end_matches('s'))
             && !words.iter().any(|w| matches!(*w, "not" | "without" | "already" | "did"))
             && !scene.assigns_self_as_other(&line)
             && !super::spoken_question::echoes_player(draft, &line)

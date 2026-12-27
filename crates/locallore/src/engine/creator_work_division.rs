@@ -4367,6 +4367,16 @@ impl Engine {
         draft: &str,
     ) -> Option<(Option<u64>, String)> {
         let text = draft.trim().strip_suffix('?')?;
+        // A short reminder about the addressee's past work can precede
+        // the actual question. It supplies no evidence. Check the subject
+        // and the witnesses against the saved role below, as usual.
+        let text = text.split_once(". ").filter(|(context, _)| {
+            let terms = words(context).collect::<Vec<_>>();
+            terms.len() <= 12 && !context.contains(['?', '.', '!', ';', '"', '“', '”'])
+                && terms.iter().any(|w| w == "you")
+                && terms.iter().any(|w| w.ends_with("ed"))
+                && !terms.iter().any(|w| matches!(w.as_str(),"i"|"we"|"if"|"would"|"please"|"now"))
+        }).map_or(text, |(_, question)| question.trim());
         if text.contains(['.', ';', '!', '\n', '"', '“', '”']) {
             return None;
         }

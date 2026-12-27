@@ -3272,7 +3272,9 @@ pub(super) fn respond_to_motion(
     for pass in 0..2 {
         // When the model echoed the question or attributed the gesture
         // to itself, separate what the visitor did from what they asked.
-        if pass == 1 && direct_question {
+        if pass == 1 && direct_question && performed {
+            prompt = format!("Someone shows you a gesture and asks for advice: {}. You watched them. Suggest one practical way they could use that gesture. Talk to them as you, keep it a possibility. A single sentence spoken aloud.", json!(draft));
+        } else if pass == 1 && direct_question {
             let mut clauses = draft.split_inclusive(['.', '!', ';', '\n']).map(str::trim);
             if let Some(question) = clauses.next_back().filter(|s| s.ends_with('?')) {
                 if let Some(action) = clauses.find(|s|
@@ -3284,7 +3286,7 @@ pub(super) fn respond_to_motion(
                 }
             }
         }
-        let generation = if follow_through {
+        let generation = if follow_through || direct_question && pass == 1 {
             request(
                 Role::Narrator,
                 prompt.clone(),
@@ -3300,12 +3302,21 @@ pub(super) fn respond_to_motion(
             )
         };
         let Ok(raw) = generate(generation) else { break };
-        line = if follow_through {
+        line = if follow_through || direct_question && pass == 1 {
             spoken_field(&raw, draft, &scene.speaker, "reply")
                 .filter(|s| scene.shared_previous_reply.as_ref() != Some(s))
         } else {
             spoken_reply(&raw, draft, &scene.speaker)
         };
+        if direct_question && performed {
+            // An account of bystanders acting on the idea can't answer an
+            // advice request. Nothing in this beat has made them act.
+            line = line.filter(|reply| {
+                let terms = super::named_parties::tokens(reply);
+                !terms.windows(2).any(|w| w[0] == "i" && matches!(w[1].as_str(), "watched"|"saw"))
+                    && !terms.windows(2).any(|w| w[0] == "my" && w[1] == "friend")
+            });
+        }
         if let Some(object) = line
             .as_deref()
             .and_then(|s| scene.unsupported_object(draft, s))

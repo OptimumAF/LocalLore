@@ -2929,7 +2929,7 @@ pub(super) fn pending_answer(
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
         let label = "Pause the agreed work";
-        let prompt = format!("Your partner needs time to finish and says {}. Agree to wait. One short sentence in first person.", json!(draft));
+        let prompt = format!("Your partner says {}. Agree to wait in one short first-person sentence. If they name a person or a reason, say who or what you will wait for. Do not claim anyone has acted.", json!(draft));
         for retry in [false, true] {
             let line = if retry {
                 let schema = json!({"type":"object","properties":{"reply":{"type":"string",
@@ -3242,7 +3242,13 @@ pub(super) fn recall_pause(
     if topic != "hold" { return None; }
     let prompt = format!("You said {}. Answer {} using I am waiting and the same words for what comes next. Include whom or what you are waiting for. One sentence only.", json!(answer), json!(draft));
     let repair = format!("Say this in the present continuous, using I and waiting. Preserve the complete reason: {}", json!(answer));
-    for prompt in [prompt, repair] {
+    // If a paraphrase changes the reason, have the speaker inflect
+    // their own words. Never reconstruct the job from the player's POV.
+    let words = answer.split_whitespace().collect::<Vec<_>>();
+    let reason = words.iter().position(|w| matches!(w.to_ascii_lowercase().as_str(), "wait" | "waiting"))
+        .map(|i| words[i + 1..].join(" ")).filter(|s| !s.is_empty());
+    let literal = reason.map(|reason| format!("Complete this spoken answer using the phrase {} exactly after the word waiting. Start with I am waiting. Give the whole sentence.", json!(reason)));
+    for prompt in [prompt, repair].into_iter().chain(literal) {
         let Some(line) = utter_with_minimum(prompt, 3, generate) else { continue };
         if !Engine::preserves_wait_reason(answer, &line) { continue; }
         let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));

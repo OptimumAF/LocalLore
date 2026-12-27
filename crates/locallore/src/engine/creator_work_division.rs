@@ -3312,15 +3312,29 @@ impl Engine {
         let raw = normalized(draft);
         let raw = raw.trim();
         let first = raw.split(['.', '!', '\n']).next().unwrap_or("").trim();
-        let Some(tail) = first.strip_prefix("no").filter(|s| s.is_empty() || s.starts_with([',', ' '])) else { return false; };
-        let tail = tail.trim_start_matches([',', ' ']);
-        if !matches!(tail, "" | "thanks" | "not yet" | "let's wait" | "let us wait" | "please wait")
+        let refusal = first.strip_prefix("no").filter(|s| s.is_empty() || s.starts_with([',', ' ']));
+        let tail = refusal.unwrap_or(first).trim_start_matches([',', ' ']);
+        let explicit_delay = matches!(tail, "not yet" | "let's wait" | "let us wait" | "please wait");
+        if !(explicit_delay || refusal.is_some() && matches!(tail, "" | "thanks"))
             || words(&raw[first.len()..]).any(|w|
                 matches!(w.as_str(), "instead" | "now" | "wait" | "until" | "after" | "cancel"))
         {
             return false;
         }
-        self.has_timing_question(role, speaker, audience)
+        if self.has_timing_question(role, speaker, audience) {
+            return true;
+        }
+        // An explicit delay can answer the agreement itself. Bare refusal
+        // still needs a question. Never cross an intervening exchange or
+        // infer consent from somebody else's work.
+        explicit_delay && role.step == "accept" && role.recipient.is_none()
+            && self.receipts().last().is_some_and(|last| {
+                last.events().iter().any(|e| e.sequence() == role.source
+                    && audience.is_subset(e.witnesses()) && e.witnesses().contains(&self.seed.player)
+                    && matches!(e.outcome(), Effect::CreatorDialogue(_)))
+                    && last.events().last().is_some_and(|e|
+                        matches!(e.outcome(), Effect::Said(q) if q.speaker == speaker))
+            })
     }
 
     fn has_timing_question(

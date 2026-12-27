@@ -3368,51 +3368,51 @@ impl Engine {
         {
             return false;
         }
-        // A direct cue can also answer the agreement itself. Bind it to
-        // the immediately preceding event of this private pair. Intervening
-        // dialogue, a condition, another listener or a pause needs its own basis.
-        if self.receipts().last().is_some_and(|receipt| receipt.events().iter().any(|event| {
-            event.sequence() == role.source && event.witnesses().contains(&self.seed.player)
-                && event.witnesses().len() == 2 && audience.is_subset(event.witnesses())
-                && matches!(event.outcome(), Effect::CreatorDialogue(turn)
-                    if turn.gameplay.iter().any(|step| step.title == "Roles agreed"))
-        })) || self.has_timing_question(role, speaker, audience) {
+        if self.has_timing_question(role, speaker, audience) {
             return true;
         }
-        let Some(last) = self.receipts().last() else { return false; };
-        // A direct handoff can follow the pause itself or a reminder of
-        // it. In either case verify the same hold against the live job.
-        // The short assent path above still needs a timing question.
         if self.state().actors.get(speaker).is_none_or(|actor| actor.name != role.helper) {
             return false;
         }
-        // A private status check about this exact orientation doesn't
-        // change the agreement. Only bridge one side-effect-free exchange
-        // with the same pair. The authority still comes from the prior
-        // hold and the player's explicit handoff above, never NPC prose.
-        let last = match last.events() {
-            [ask, entry, answer]
-                if [ask, entry, answer].iter().all(|event|
-                    event.witnesses().len() == 2 && event.witnesses().contains(speaker)
-                        && event.witnesses().contains(&self.seed.player))
-                    && matches!(ask.outcome(), Effect::Said(q)
-                        if q.speaker == self.seed.player
-                            && q.text.trim().ends_with('?')
-                            && !q.text.trim().trim_end_matches('?').contains(['.', '!', '?', ';', '\n', '"', '“', '”'])
-                            && Self::directed_orientation(&q.text, &role.helper_task, true))
-                    && matches!(entry.outcome(), Effect::CreatorDialogue(turn)
-                        if turn.gameplay.len() == 1 && turn.gameplay[0].title == "Scene conversation")
-                    && matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker) =>
+
+        // Resolve only the current private pair's uninterrupted thread.
+        // A question can have a generated answer or no gameplay step at
+        // all. Neither the answer nor its wording grants permission.
+        let mut history = self.receipts().iter().rev();
+        let last = loop {
+            let Some(receipt) = history.next() else { return false; };
+            let events = receipt.events();
+            if !events.iter().all(|e| e.witnesses().len() == 2
+                && e.witnesses().contains(speaker) && e.witnesses().contains(&self.seed.player))
             {
-                let Some(previous) = self.receipts().iter().rev().nth(1) else { return false; };
-                if !previous.events().iter().all(|e| e.witnesses().len() == 2
-                    && e.witnesses().contains(speaker) && e.witnesses().contains(&self.seed.player))
-                {
-                    return false;
-                }
-                previous
+                return false;
             }
-            _ => last,
+            if events.iter().any(|event| event.sequence() == role.source
+                && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.gameplay.iter().any(|step| step.title == "Roles agreed")))
+            {
+                return true;
+            }
+            let [ask, entry, answer] = events else { break receipt; };
+            if !matches!(entry.outcome(), Effect::CreatorDialogue(turn)
+                if turn.input_kind == Some(CreatorInputKind::Dialogue)
+                    && !turn.comparison && !turn.practical && turn.checked_action.is_none()
+                    && turn.ending.is_none() && turn.stats.is_empty() && turn.scenes.is_empty()
+                    && turn.notes.is_empty()
+                    && (turn.gameplay.is_empty() || matches!(turn.gameplay.as_slice(), [g]
+                        if g.kind == CreatorGameplayKind::Lead && g.title == "Scene conversation"
+                            && g.agreement.is_none())))
+            {
+                break receipt;
+            }
+            if entry.sequence() <= role.source
+                || !matches!(ask.outcome(), Effect::Said(q) if q.speaker == self.seed.player
+                    && !q.text.contains(['"', '“', '”'])
+                    && creator_expressive_cue::aside(&q.text))
+                || !matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker)
+            {
+                return false;
+            }
         };
         let Some(held) = last.events().iter().find_map(|event| {
             let Effect::CreatorDialogue(turn) = event.outcome() else { return None; };

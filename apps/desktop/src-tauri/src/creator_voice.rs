@@ -610,7 +610,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
                 let line = [
                     "The visitor wants your opinion on their method. Suggest a practical check as a question. Refer to their method or material. Their 'my' becomes 'your'. Nobody has tried it yet.",
-                    "Ask about one risk of their approach. Mention the material. Just eight words. Address them as you.",
+                    "Ask if they could try their idea another way. Use fewer than ten words. Include the object they named.",
                 ].into_iter().find_map(|direction| {
                     free_voice::follow(context.speaker(), &context.speaking_style(), subject,
                         direction, &mut |r| attempt.generate(r))

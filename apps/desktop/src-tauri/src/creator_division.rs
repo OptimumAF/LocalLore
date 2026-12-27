@@ -2017,7 +2017,8 @@ pub(super) fn audience_account(
         let words = named_parties::tokens(&line);
         let contains = |word: &str| words.iter().any(|w| w.eq_ignore_ascii_case(word));
         let named = |p: &String| p.split_whitespace().next().is_some_and(contains);
-        if !contains("I") || !spoken_question::displayable_speech(&line, &scene.own_persona)
+        if !contains("I") || words.iter().filter(|s| s.as_str() == "i").count() > 1
+            || !spoken_question::displayable_speech(&line, &scene.own_persona)
             || !witnesses.iter().all(named)
             || scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
                 .any(|p| named(p) && !witnesses.contains(p))

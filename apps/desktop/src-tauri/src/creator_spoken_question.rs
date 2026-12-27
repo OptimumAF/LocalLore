@@ -2625,6 +2625,28 @@ pub(super) fn check_perception(
         {
             return None;
         }
+        // In an infinitive of perception, the noun being discussed
+        // may be the thing perceived. Offer a test directly instead of
+        // recruiting a guessed observer from an extracted noun phrase.
+        if terms.windows(2).any(|w| w[0] == "to"
+            && matches!(w[1].as_str(), "see" | "hear" | "feel" | "notice" | "sense"))
+        {
+            let prompts = [
+                format!("My experiment: {}. My question: {} Give me one concrete way of comparing the effect with and without that movement. Use only what I'm already using. Tell me what to try, in one short sentence.", json!(motion),json!(query)),
+                format!("A friend tries this: {}. Suggest how to repeat the gesture differently to test this, in under 20 words. Address your friend directly.", json!(draft)),
+            ];
+            for prompt in prompts {
+                let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) else { continue };
+                if !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)
+                    && scene.unsupported_object(draft, &line).is_none()
+                    && !super::open_scene::commitment(&line, "accept")
+                    && !line.ends_with('?')
+                {
+                    return Some(line);
+                }
+            }
+            return None;
+        }
         if let Some(audience) = sound_audience(query) {
             // A proposal may refer to where to stand or what to repeat
             // without repeating the name of the listeners. Keep the movement
@@ -2675,25 +2697,6 @@ pub(super) fn check_perception(
             return None;
         }
         let referent = subject.last()?;
-        // Extraction can return the thing perceived instead of an
-        // observer. Check the role before directing a request to it.
-        let role = super::division::ask_model(
-            format!("In the question {}, does {} name people who would make the observation (observers), the thing they might perceive (object), or neither (other)?", json!(query), json!(group)),
-            "role", &["observers", "object", "other"], 16, generate,
-        )?;
-        if role == "object" {
-            let prompt = format!("A friend asks: {draft} Suggest one way they could test this by comparing two conditions. Address the friend directly. No result yet. Keep it to one short sentence.");
-            let line = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)?;
-            return (!echoes_player(query, &line)
-                && !scene.assigns_self_as_other(&line)
-                && scene.unsupported_object(draft, &line).is_none()
-                && !super::open_scene::commitment(&line, "accept")
-                && !line.to_lowercase().contains(&format!("ask {}", group.to_lowercase())))
-                .then_some(line);
-        }
-        if role != "observers" {
-            return None;
-        }
         let known = scene.evidence.first()?;
         let prompts = [
             format!("Scene: {known} {draft} How might you ask {group} to help? One sentence. Begin with We could ask {group} to."),

@@ -1943,7 +1943,21 @@ pub(super) fn audience_account(
             if !matches!(object, [owner, kind] if owner == "my"
                 && matches!(kind.as_str(), "gesture" | "movement" | "action"))
             {
-                return None;
+                // An embedded first-person clause can point at the action
+                // without naming it. Resolve only absent a new topic.
+                if !has("who") || !object.iter().any(|w| w == "i")
+                    || object.is_empty() || object.len() > 5
+                    || object.iter().any(|w| w.len() > 4 && w != "doing")
+                {
+                    return None;
+                }
+                let reference = ask_model(
+                    format!("They just demonstrated: {}. The object of saw is {}. Is that a reference back to their own last gesture (gesture), or a different event, time or person (other)?", json!(action), json!(object.join(" "))),
+                    "reference", &["gesture", "other"], 16, generate,
+                )?;
+                if reference != "gesture" {
+                    return None;
+                }
             }
         }
         people

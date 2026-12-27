@@ -2340,7 +2340,8 @@ pub(super) fn answer_demonstration(
     let (_, question) = draft.split_once('.')?;
     let pair = locallore::engine::Engine::paired_display(draft).is_some();
     let prompt = if pair {
-        format!("You are {}. A visitor says {}. Answer the question from your own point of view. State your preference and one reason. Use I. One short sentence, no claims about results.", scene.speaker, json!(draft))
+        let subject = motion.split_whitespace().nth(3)?;
+        format!("You are {}. A visitor shows you two examples of the same thing: {}. Which {} would you prefer? Answer their question from your own point of view. Name the {} and its position. Use I. One short sentence, no claims about results.", scene.speaker, json!(draft), subject, subject)
     } else { format!(
         "You are {}. {} Your friend shows you: {}. They ask {}. Say whether it might work and why. Address your friend as you. Nobody else has acted. One short line.",
         scene.speaker, scene.own_persona, json!(motion), json!(question.trim())

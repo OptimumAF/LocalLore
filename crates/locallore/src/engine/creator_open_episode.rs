@@ -527,9 +527,13 @@ impl Engine {
             "beside" | "against" | "near" | "behind" | "left" | "right" | "up" | "down");
         let left = first.split_whitespace().collect::<Vec<_>>();
         let right = second.split_whitespace().collect::<Vec<_>>();
-        if !matches!(&left[..], [_, _, "one", _, d, ..] if direction(d))
-            || !matches!(&right[..], ["the", "other", d, ..] if direction(d))
-            || right.len() > 7
+        let complement = |terms: &[&str]| match terms {
+            [d] | [d, _] | [d, "the" | "a" | "from" | "to", _]
+            | [d, "from" | "to", "the" | "a", _] => direction(d),
+            _ => false,
+        };
+        if !matches!(&left[..], [_, _, "one", _, tail @ ..] if complement(tail))
+            || !matches!(&right[..], ["the", "other", tail @ ..] if complement(tail))
         {
             return None;
         }

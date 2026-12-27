@@ -2452,10 +2452,28 @@ pub(super) fn assess_attempt(
             return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
     }
-    let advice = advice.or_else(|| proposed_use.then(|| format!(
-        "You are {} at {}. A visitor asks: {}. In one sentence suggest a practical way to try the idea, mentioning the object and its proposed use. Nothing has been tested. No introduction.",
-        scene.speaker, scene.here, json!(draft),
-    )));
+    if proposed_use && advice.is_none() {
+        // Invite a check of the possible use. Asking for a check allows
+        // uncertainty without assigning the player another task.
+        let prompt = format!(
+            "You're {} in {}. I have already done this: {}. My question: {}? What small experiment could we try next? Ask me one short practical question suggesting a test, naming a concrete part of my idea.",
+            scene.speaker, scene.here, json!(lead), question.trim()
+        );
+        if let Some(line) = super::free_voice::single_question(prompt, &mut generate) {
+            let anchors = detail_phrases(draft);
+            let reply = named_parties::tokens(&line);
+            if anchors.iter().any(|a| named_parties::tokens(a).iter().any(|t| t.len() > 2 && reply.contains(t)))
+                && !scene.assigns_self_as_other(&line)
+                && scene.unsupported_object(draft, &line).is_none()
+                && !super::spoken_question::echoes_player(draft, &line)
+                && !line.to_lowercase().contains(&question.trim().to_lowercase())
+                && super::spoken_question::displayable_speech(&line, &scene.own_persona)
+            {
+                let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
+                return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
+            }
+        }
+    }
     let schema = if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
     } else {
@@ -2471,14 +2489,7 @@ pub(super) fn assess_attempt(
     // after an action. Retry just the judgment without changing the act.
     let responds = |line: &String| {
         let lower = line.to_lowercase();
-        let on_topic = !proposed_use || {
-            let reply = named_parties::tokens(line);
-            let anchors = named_parties::tokens(draft);
-            let mut terms = anchors.iter().filter(|t| t.len() > 3
-                && !matches!(t.as_str(), "could" | "might" | "would" | "should" | "this" | "that" | "with" | "into" | "your"));
-            terms.clone().next().is_none() || terms.any(|word| reply.contains(word))
-        };
-        on_topic && !scene.assigns_self_as_other(line)
+        !scene.assigns_self_as_other(line)
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
             && !lower.contains("the friend’s ")

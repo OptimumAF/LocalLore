@@ -109,7 +109,7 @@ pub(super) fn follow(
     single_question(prompt, generate)
 }
 
-fn single_question(
+pub(super) fn single_question(
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {

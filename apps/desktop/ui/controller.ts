@@ -6,7 +6,7 @@ import type {
 } from "./trace-model";
 import { checkedNarrationValidationDataV1 } from "./narration-diagnostic-model";
 import type { NarrationValidationQueryV1 } from "./narration-diagnostic-model";
-import { initialQuery, checkedPage } from "./query-model";
+import { initialQuery, checkedPage, rowSources } from "./query-model";
 import {
     checkedJsonV2,
     checkedPageV2,
@@ -1904,20 +1904,78 @@ export class Controller {
         if (this.state.query.page?.rows.some((row) => row.key === key))
             this.queryPatch({ selectedKey: key });
     }
-    async followInspectionSource(source: Source) {
+    async followInspectionSource(source: Source, owner?: Row) {
         if (source.kind === "withheld") return null;
-        const pending = this.browseInspection(
-            source.kind === "seed"
-                ? { view: "profiles", atRevision: 0, search: "" }
-                : { view: "history", search: `"sequence":${source.value},` },
-        );
+        const page = this.state.query.page;
+        if (
+            owner &&
+            !page?.rows.some(
+                (row) =>
+                    row === owner ||
+                    (row.kind === "change" &&
+                        (row.before === owner || row.after === owner)),
+            )
+        )
+            return null;
+        if (source.kind === "seed") {
+            // The entire setup shares one seed. Follow the permitted record,
+            // including a before/after value nested inside a completed turn.
+            if (!owner || !rowSources(owner).includes(source)) return null;
+            const search = JSON.stringify(owner.key);
+            if (new TextEncoder().encode(search).length > 256) {
+                this.queryPatch({
+                    notice: "The starting record key exceeds the search limit. The current snapshot is still shown.",
+                });
+                return null;
+            }
+            // Clock values only appear in changes. The starting clock has
+            // a provenance entry with the same key and no profile row.
+            const target = owner.kind === "clock" ? "provenance" : owner.kind;
+            const views: Partial<Record<Row["kind"], InspectionQuery["view"]>> =
+                {
+                    field: "profiles",
+                    relationship: "relationships",
+                    knowledge: "knowledge",
+                    promise: "promises",
+                    provenance: "provenance",
+                };
+            const view = views[target];
+            if (!view) return null;
+            const pending = this.browseInspection({
+                view,
+                atRevision: 0,
+                search,
+            });
+            const sequence = this.queryEpoch;
+            await pending;
+            if (sequence !== this.queryEpoch || !this.state.query.page)
+                return null;
+            const match = this.state.query.page.rows.find(
+                (row) => row.key === owner.key && row.kind === target,
+            );
+            if (
+                !match ||
+                !rowSources(match).some(
+                    (s) => s.kind === "seed" && s.value === source.value,
+                )
+            ) {
+                this.queryPatch({
+                    notice: "No matching starting record with this seed is visible on this page under the current lens.",
+                });
+                return null;
+            }
+            this.selectInspection(match.key);
+            return sequence;
+        }
+        const pending = this.browseInspection({
+            view: "history",
+            search: `"sequence":${source.value},`,
+        });
         const sequence = this.queryEpoch;
         await pending;
         if (sequence !== this.queryEpoch || !this.state.query.page) return null;
         const row = this.state.query.page.rows.find(
-            (r) =>
-                source.kind === "seed" ||
-                (r.kind === "event" && r.event.sequence === source.value),
+            (r) => r.kind === "event" && r.event.sequence === source.value,
         );
         if (row) this.selectInspection(row.key);
         return row ? sequence : null;

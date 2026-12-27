@@ -20,7 +20,9 @@ function Sources({ row, c }: { row: Row; c: Controller }) {
                       <button
                           key={i}
                           disabled={source.kind === "withheld"}
-                          onClick={() => void c.followInspectionSource(source)}
+                          onClick={() =>
+                              void c.followInspectionSource(source, row)
+                          }
                       >
                           {source.kind === "event"
                               ? `Event ${source.value}`

@@ -3286,7 +3286,15 @@ pub(super) fn respond_to_motion(
                 }
             }
         }
-        let generation = if follow_through || direct_question && pass == 1 {
+        let generation = if direct_question && performed && pass == 0 {
+            // Ask for advice, not a declaration that the plan has worked.
+            request(
+                Role::Narrator,
+                format!("Someone asks: {} Suggest one small adjustment to their gesture. Give a specific tip to your friend in one sentence, using the word you.", json!(draft)),
+                json!({"reply":{"type":"string","maxLength":200}}),
+                &["reply"],
+            )
+        } else if follow_through || direct_question && pass == 1 {
             request(
                 Role::Narrator,
                 prompt.clone(),
@@ -3302,7 +3310,7 @@ pub(super) fn respond_to_motion(
             )
         };
         let Ok(raw) = generate(generation) else { break };
-        line = if follow_through || direct_question && pass == 1 {
+        line = if follow_through || direct_question {
             spoken_field(&raw, draft, &scene.speaker, "reply")
                 .filter(|s| scene.shared_previous_reply.as_ref() != Some(s))
         } else {

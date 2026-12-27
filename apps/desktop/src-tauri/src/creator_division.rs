@@ -2733,7 +2733,15 @@ pub(super) fn job_status(
     let question = super::opening_question::question_for_speaker(
         &scene.speaker, Engine::work_request(draft, &scene.speaker),
     )?;
-    let words = named_parties::tokens(question);
+    let mut words = named_parties::tokens(question);
+    // A leading conjunction can connect a second question to the previous
+    // turn. Keep internal conjunctions (two requests) and the player's
+    // original text for narration and validation.
+    if matches!(words.as_slice(), [link, wh, aux, person, ..]
+        if matches!(link.as_str(), "and" | "but") && matches!(wh.as_str(), "what" | "which")
+            && matches!(aux.as_str(), "did" | "have") && person == "you") {
+        words.remove(0);
+    }
     // Asking whether the helper is up next does not start the work.
     // Let them speak about the accepted duty without asserting completion.
     if role.step == "accept" && words.len() <= 8
@@ -2993,7 +3001,8 @@ pub(super) fn pending_answer(
         }
         return None;
     }
-    if scene.deferred_restart || Engine::pauses_agreed_task(role, draft) {
+    let movement = Engine::motion_with_hold(role, draft);
+    if movement.is_some() || scene.deferred_restart || Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
         let label = "Pause the agreed work";
@@ -3018,7 +3027,7 @@ pub(super) fn pending_answer(
             };
             let Some(line) = line.filter(|s| Engine::affirms_wait(draft, s)) else { continue; };
             let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
-                "division":{"source":role.source,"step":"pause"}});
+                "division":{"source":role.source,"step":if movement.is_some() { "hold_motion" } else { "pause" }}});
             let text = format!("Open scene: {wire}");
             if preview(&text, label).as_deref() == Some("Duty on hold") {
                 return Some(CreatorInterpretation::LocalModel {

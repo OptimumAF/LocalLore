@@ -25,6 +25,7 @@ export function TitleReport(current: ReportTarget) {
         category: string;
         description: string;
     }>();
+    const [limited, setLimited] = useState(false);
     const target = draft?.target ?? current;
     const { title, localReference, packageTitleId, publicEdition, item, problem } = target;
     const category = draft?.category ?? defaultReason;
@@ -75,21 +76,39 @@ export function TitleReport(current: ReportTarget) {
             </label>
             <label>
                 What happened?
-                <textarea value={description} maxLength={800}
+                <textarea value={description} maxLength={800} spellCheck={false}
                     onChange={event => edit(category, event.target.value)}
                     placeholder="Describe the issue without including private dialogue." />
             </label>
+            <label className="shell-report-limit">
+                <input
+                    type="checkbox"
+                    checked={limited}
+                    onChange={event => {
+                        edit(category, description);
+                        setLimited(event.currentTarget.checked);
+                    }}
+                />
+                Use limited preview
+            </label>
+            {limited && (
+                <p role="status">
+                    Included: reason{packageTitleId && ", package title ID"}
+                    {publicEdition != null && ", public edition"}{item && ", Workshop item"}.
+                    Your notes stay in the draft.
+                </p>
+            )}
             <label>
                 Report preview
                 <textarea readOnly rows={5} value={[
-                    title && `Title: ${title}`,
+                    !limited && title && `Title: ${title}`,
                     packageTitleId && `Package title ID: ${packageTitleId}`,
                     publicEdition != null && `Public edition: ${publicEdition}`,
-                    localReference && `Local title reference: ${localReference}`,
+                    !limited && localReference && `Local title reference: ${localReference}`,
                     item && `Workshop item: ${item}`,
-                    problem && `Import message: ${problem}`,
+                    !limited && problem && `Import message: ${problem}`,
                     `Reason: ${category}`,
-                    description,
+                    !limited && description,
                 ].filter(Boolean).join("\n")} />
             </label>
             <p>This preview stays on your device. Share it privately with the creator or the contact in your invitation, if available.</p>

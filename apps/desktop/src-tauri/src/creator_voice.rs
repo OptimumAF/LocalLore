@@ -856,7 +856,24 @@ pub(crate) async fn creator_turn_voice_for_player(
                 suggested_lead,
                 witnessed_event,
             },
-            None => answer(Fallback::WordingRejected),
+            None => {
+                // Do not invent a shared past to answer an unfamiliar subject.
+                // Only the player's own current question supplies the detail.
+                if let Some(topic) = context.missing_topic().filter(|_| next_move.is_none()) {
+                    let cue = format!("A visitor asks {}. You need more information about the {topic}.", json!(context.player_words()));
+                    let direction = format!("Ask which {topic} they mean or what they noticed about it. Use the word {topic}. Don't assume you were there.");
+                    if let Some(text) = free_voice::follow(context.speaker(), &context.speaking_style(),
+                        &cue, &direction, &mut |r| generate(r))
+                        .filter(|s| named_parties::tokens(s).contains(&topic)
+                            && context.ungrounded_prop(s).is_none() && !context.addresses_self(s)
+                            && !spoken_question::echoes_player(context.player_words(),s)
+                            && !context.repeats_witnessed_reply(s)) {
+                        return CreatorVoice::LocalModel {text, model_profile:profile, presentation:None,
+                            suggested_lead:None, witnessed_event:None};
+                    }
+                }
+                answer(Fallback::WordingRejected)
+            }
         }
     }))
     .await

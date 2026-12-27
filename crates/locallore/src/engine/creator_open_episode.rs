@@ -1763,7 +1763,14 @@ pub(in crate::engine) fn accept(
             recipe,
         ));
     }
-    if let Some(choice) = engine.local_position_choice(speaker, audience, &p.original, recipe) {
+    // Preserve earlier spatial readings on replay. Only a distinct, exact
+    // proposal is eligible for the ordinary role and consent checks below.
+    if let Some(choice) = engine.local_position_choice(speaker, audience, &p.original, recipe)
+        .filter(|choice| {
+            !matches!(choice.label, creator_scene_position::UNKNOWN | creator_scene_position::view_checks::RELOCATE)
+                || !p.division.as_ref().is_some_and(|d| d.reading_assignment(&p.original))
+        })
+    {
         let index = choice
             .options
             .iter()

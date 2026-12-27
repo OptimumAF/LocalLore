@@ -737,6 +737,22 @@ fn relative_pose(sentence: &str) -> Option<String> {
 // A silhouette is evidence of the visitor's own pose. Keep a comparison
 // ("like a ...") distinct from reaching into a container. Do not certify
 // a nearby prop, contact with it, or an effect on another person.
+// A shape can be the direct object of a gesture instead of its
+// complement. Only propose a recognizable outline made with the player's
+// body. This never creates an object or changes the thing being discussed.
+fn demonstrated_outline(sentence: &str) -> Option<String> {
+    let parts = action_tokens(sentence)?;
+    let [_, verb, article, rest @ ..] = parts.as_slice() else { return None; };
+    if !matches!(article.as_str(), "a" | "an")
+        || !matches!(verb.as_str(), "make" | "form" | "shape") {
+        return None;
+    }
+    let at = rest.iter().position(|w| w == "with")?;
+    recognizable_shape(&rest[..at])?;
+    let surface = owned_surface(&rest[at + 1..])?;
+    Some(format!("you shaped your {surface} like {article} {}", rest[..at].join(" ")))
+}
+
 fn shaped_pose(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
@@ -1656,6 +1672,7 @@ impl Engine {
             .or_else(|| allow_count.then(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?, true))).flatten())
             .or_else(|| allow_count.then(|| physical_clauses(text, shaped_pose)).flatten())
             .or_else(|| allow_count.then(|| physical_clauses(text, personal_landmark)).flatten())
+            .or_else(|| allow_count.then(|| physical_clauses(text, demonstrated_outline)).flatten())
     }
 
     /// A player can demonstrate with their own body while handing a task

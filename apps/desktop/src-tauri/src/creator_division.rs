@@ -1924,6 +1924,31 @@ pub(super) fn audience_account(
         let people = scene.last_heard_with.as_ref()?;
         let object = terms.split(|w| w == "hear" || w == "heard").nth(1)?;
         let shared = named_parties::tokens(subject);
+        // Naming a sound is not evidence that it occurred. If it has
+        // no shared source, ask for a way to identify it. Existing
+        // observation and duty records retain their ordinary lookup.
+        if has("who") && scene.listening_attempt.is_none() && scene.inquiry.is_none()
+            && !scene.private_work_reply && matches!(object.first().map(String::as_str),
+                Some("the" | "a" | "an" | "that"))
+            && (2..=5).contains(&object.len())
+        {
+            let topic = object.last()?;
+            let known = scene.evidence.iter().chain(&scene.recent)
+                .chain(&scene.shared_cue_context).chain(scene.opening_evidence.iter())
+                .chain(scene.current_place.iter()).chain(scene.shared_previous_reply.iter())
+                .any(|s| named_parties::tokens(s).contains(topic));
+            if topic.len() >= 3 && !known {
+                let line = super::free_voice::follow(
+                    &scene.speaker, &scene.own_persona, draft,
+                    "No witness has been established in this conversation. Ask the visitor for a time, place or description of the sound they mention. Use the name of the sound without guessing a witness.",
+                    generate,
+                )?;
+                if !named_parties::tokens(&line).contains(topic) || spoken_question::echoes_player(draft, &line) {
+                    return None;
+                }
+                return Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})));
+            }
+        }
         let points_back = object.first().is_some_and(|w|
             matches!(w.as_str(), "us" | "our" | "that" | "this" | "it"));
         // Being in earshot of a conversation proves nothing about a

@@ -633,6 +633,36 @@ assert.deepEqual(playerCalls[1], {
 assert.equal(playerArchive.get().result.status, "imported");
 assert.equal(refreshed, 1);
 
+// A removed parent can still carry history. A collected identity alone cannot.
+for (const kind of ["import", "export"]) {
+    for (const retained of [true, false]) {
+        const transfer = structuredClone(retirement);
+        transfer.kind = kind;
+        if (!retained) delete transfer.preview.branch_heads.parent;
+        const broker = new ArchiveController(
+            async () => complete(45, transfer),
+            async () => {},
+        );
+        broker.contextChanged(playerContext, true);
+        broker.show();
+        if (kind === "export") await broker.previewExport("session", scope, 1);
+        else await broker.previewImport();
+        const review = renderToStaticMarkup(createElement(ArchivePanel, {
+            archive: broker,
+            controller: { get: () => ({}), selected: () => null },
+            context: playerContext,
+            allowed: true,
+            ...(kind === "export"
+                ? { exportStory: { title: "Private save", preparing: false, capture: async () => {} } }
+                : { onOpenImportedStory: () => {} }),
+        }));
+        assert.equal(review.includes("shared history from removed timelines"), retained);
+        assert.match(review, /Playable timelines<\/dt><dd>2<\/dd>/);
+        assert.doesNotMatch(review, /collected|parent|Retired ancestry only/);
+        assert.equal(broker.get().consent, false);
+    }
+}
+
 const exactFile = "b".repeat(64);
 const restorePreview = {
     ...preview,

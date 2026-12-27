@@ -1422,16 +1422,17 @@ pub(super) fn own_event(
             }
             let subject = rest.join(" ");
             let line = [
-                format!("The visitor asks {}. As {} you saw that visitor do it. Answer directly, starting with You. Use simple past and include the details from their question. One sentence.",json!(draft),scene.speaker),
-                format!("Use simple past tense. Subject: You. Verb: {action}. Object and details: {subject}. Write one complete spoken sentence using all of that information in order."),
+                format!("You saw a visitor {stem} something. They ask {}. Describe only that action, starting with I saw you, then the verb {stem} and the details. Your memory: {}.",json!(draft),json!(observation)),
+                format!("Use this information in order to report an action you witnessed. Start: I saw you. Verb: {stem}. Details: {subject}. Use one sentence with no further comment."),
             ].into_iter().find_map(|prompt| {
-                let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+                let line = super::division::utter_with_minimum(prompt, 5, &mut generate)?;
                 let lower = line.to_lowercase();
                 let reply: Vec<_> = tokens(&lower).collect();
-                (reply.starts_with(&["you", action])
-                    && !line.contains(['?', ':', ';', '!'])
-                    && reply[2..].iter().all(|w| rest.contains(w) || *w=="your")
-                    && anchors.iter().all(|w| reply.contains(w)))
+                let detail = reply.strip_prefix(&["i","saw","you",stem])
+                    .or_else(||reply.strip_prefix(&["i","watched","you",stem]))?;
+                (!line.contains(['?', ':', ';', '!'])
+                    && detail.iter().all(|w| rest.contains(w) || *w=="your" && said.split_whitespace().any(|s| s=="your"))
+                    && anchors.iter().all(|w| detail.contains(w)))
                     .then_some(line)
             })?;
             let wire = json!({"act":"respond","original":draft,"line":line});

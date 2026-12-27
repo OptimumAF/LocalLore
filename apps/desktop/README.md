@@ -186,8 +186,10 @@ pages updates this actor view.
 across the entry pages you have opened for one packet. **Partial** means
 there are still entries to read. Choose **Next entry page** to continue.
 Opening the recap reads no extra data. **View** returns to the cited entry
-page and checks the original event in shared history. The recap covers
-recorded observations within the packet's revision range.
+page and checks the original event in shared history. **Original scope and
+event** shows the cited story, timeline and event number. Expand **Other
+history search results** to inspect additional matches separately. The recap
+covers recorded observations within the packet's revision range.
 Refreshing, switching stories or timelines, and leaving the player lens
 clear the loaded pages.
 

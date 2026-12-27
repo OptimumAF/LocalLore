@@ -146,6 +146,7 @@ try {
         let corrected = false;
         let duplicate = false;
         let incompleteSources = false;
+        let onlyOtherBranch = false;
         let clock = false;
         let release;
         await page.exposeFunction("invokeFixture", async (command, args) => {
@@ -211,6 +212,7 @@ try {
             const result = {
                 kind: "memory_source",
                 ...snapshot,
+                binding: now.binding,
                 packet_index: 0,
                 source,
                 matched: true,
@@ -238,13 +240,22 @@ try {
                                 story_time: 5,
                                 participants: ["alex", "mira"],
                                 witnesses: ["alex"],
-                                consequence: rows[0].value.event.outcome,
+                                consequence: visible[0].value.event.outcome,
                             },
                             origin: "recorded_observation",
                         },
                     ],
                 },
             };
+            // The bounded history search may include a sibling-scope event
+            // with the same sequence. Only the parent event is the citation.
+            const other = structuredClone(result.page.rows[0]);
+            other.key = "event-corrected-1";
+            other.event.scope = scope;
+            other.event.consequence.text = "Different timeline, same sequence.";
+            if (onlyOtherBranch) result.page.rows = [other];
+            else result.page.rows.unshift(other);
+            result.page.total = result.page.rows.length;
             return delay
                 ? new Promise((resolve) => {
                       release = () => resolve(result);
@@ -330,9 +341,23 @@ try {
         );
         // First-page citation while currently reading page two.
         await range.getByRole("button", { name: /original.*event 1/ }).click();
-        await page
-            .locator('[aria-label="Actual shared history source"]')
-            .waitFor();
+        const evidence = page.locator(
+            '[aria-label="Actual shared history source"]',
+        );
+        await evidence.waitFor();
+        assert.match(
+            await evidence.innerText(),
+            /Recorded statement by mira:.*the quay is open/,
+        );
+        assert.doesNotMatch(await evidence.innerText(), /Different timeline/);
+        const extra = evidence.locator("details");
+        await extra.locator("summary").click();
+        assert.match(
+            await extra.innerText(),
+            /Different timeline, same sequence/,
+        );
+        assert.doesNotMatch(await extra.innerText(), /the quay is open/);
+        assert.equal(await evidence.locator("img").count(), 0);
         assert.deepEqual(calls.at(-1).source, source);
         assert.equal(calls.at(-1).binding, binding);
         assert.match(await recap.innerText(), /quay is open/);
@@ -349,9 +374,8 @@ try {
         assert.deepEqual(calls.at(-1).source, source);
         assert.equal(calls.at(-1).binding, binding);
         assert.deepEqual(calls.at(-1).observer, { kind: "player" });
-        await page
-            .locator('[aria-label="Actual shared history source"]')
-            .waitFor();
+        await evidence.waitFor();
+        assert.doesNotMatch(await evidence.innerText(), /Different timeline/);
         assert.equal(
             calls.length,
             7,
@@ -367,11 +391,14 @@ try {
         assert.doesNotMatch(await range.innerText(), /quay is open|gave alex/);
         assert.match(await range.innerText(), /corrected recorded line/);
         assert.match(await rangeHeader.innerText(), /Partial/);
-        assert.equal(
-            await page
-                .locator('[aria-label="Actual shared history source"]')
-                .count(),
-            0,
+        assert.equal(await evidence.count(), 0);
+        await range.getByRole("button", { name: /original.*event 1/ }).click();
+        await evidence.waitFor();
+        assert.equal(calls.at(-1).binding, "d".repeat(64));
+        assert.match(await evidence.innerText(), /corrected recorded line/);
+        assert.doesNotMatch(
+            await evidence.innerText(),
+            /quay is open|Different timeline/,
         );
         duplicate = true;
         await click("Next entry page");
@@ -409,6 +436,18 @@ try {
         assert.equal(await recap.count(), 0);
         wrongObserver = false;
         corrected = false;
+        onlyOtherBranch = true;
+        await read();
+        await rangeHeader.click();
+        await range.getByRole("button", { name: /original.*event 1/ }).click();
+        await page.getByRole("alert").waitFor();
+        assert.equal(
+            await evidence.count(),
+            0,
+            "another branch cannot supply a citation",
+        );
+        assert.equal(await range.count(), 0);
+        onlyOtherBranch = false;
         await read();
         await recap.locator("summary").click();
         delay = true;
@@ -426,10 +465,13 @@ try {
         });
         assert.doesNotMatch(
             await page.locator("body").innerText(),
-            /the quay is open|Nobody saw the boat/,
+            /the quay is open|Nobody saw the boat|Different timeline/,
         );
         await page.close();
-        console.log("PASS: focused actor and revision recaps at", width);
+        console.log(
+            "PASS: focused actor and revision recaps with exact citations at",
+            width,
+        );
     }
 } finally {
     await browser.close();

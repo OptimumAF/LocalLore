@@ -2338,10 +2338,12 @@ pub(super) fn answer_demonstration(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let (_, question) = draft.split_once('.')?;
-    let prompt = format!(
+    let prompt = if locallore::engine::Engine::paired_display(draft).is_some() {
+        format!("A visitor shows you two positions: {}. They ask you: {}. Give your own preference between the positions and why in one short sentence. No test has been completed.", json!(motion), json!(question.trim()))
+    } else { format!(
         "You are {}. {} Your friend shows you: {}. They ask {}. Say whether it might work and why. Address your friend as you. Nobody else has acted. One short line.",
         scene.speaker, scene.own_persona, json!(motion), json!(question.trim())
-    );
+    ) };
     let raw = generate(request(Role::Narrator, prompt,
         json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,212}[.!?]$"}}),
         &["text"])).ok()?;

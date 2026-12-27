@@ -2405,6 +2405,74 @@ pub(super) fn unverified_count(
     None
 }
 
+/// Hearing a proposal and testing an actual sound need different evidence.
+/// The host only supplies a previous visitor line if this entire audience
+/// witnessed it. Never substitute a nearby private turn or an NPC's reply.
+fn heard_proposal(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prior = scene.shared_cue_context.first()?;
+    let words = super::named_parties::tokens(draft);
+    if !words.iter().any(|w| w == "what")
+        || !words.iter().any(|w| matches!(w.as_str(), "me" | "my" | "i"))
+        || !words.iter().any(|w| matches!(w.as_str(), "hear" | "heard"))
+        || !prior.trim_end().ends_with('?')
+        || prior.len() > 180
+        || prior.contains(['“', '”', '"', '\n'])
+    {
+        return None;
+    }
+    // The small director tends to select "idea" even for unrelated
+    // noises if it sees an earlier question first. Look for the subject
+    // independently and require it in both sides of the exchange.
+    let topic = generate(request(
+        Role::Narrator,
+        format!("What specifically is someone asking to recall in this question? {}. Answer in three words.", json!(draft)),
+        json!({"text":{"type":"string","maxLength":180}}), &["text"],
+    )).ok()?;
+    let topic = serde_json::from_str::<Value>(&topic).ok()?;
+    let source = super::named_parties::tokens(prior);
+    let anchors = super::named_parties::tokens(topic["text"].as_str()?);
+    let stem = |s: &str| s.trim_end_matches('s').to_owned();
+    if !anchors.iter().any(|w| w.len() >= 4 && words.contains(w)
+        && !matches!(w.as_str(), "what" | "hear" | "heard" | "about" | "that" | "your")
+        && source.iter().any(|v| stem(v) == stem(w)))
+    {
+        return None;
+    }
+    let raw = generate(request(
+        Role::Director,
+        format!("I said: {}. Now I ask: {}. Am I asking you to repeat my idea, or to describe an actual sound?", json!(prior), json!(draft)),
+        json!({"answer":{"enum":["idea","sound","other"]}}), &["answer"],
+    )).ok()?;
+    if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "idea" {
+        return None;
+    }
+
+    // Quote the visitor's own suggestion if a paraphrase loses the
+    // attribution or turns a possibility into an agreement.
+    let raw = generate(request(
+        Role::Narrator,
+        format!("You are {}. You heard a visitor ask {}. They now ask {}. Tell them what they suggested, addressing them as you. Use the details from their question. One short sentence, no decision or result.", scene.speaker, json!(prior), json!(draft)),
+        json!({"text":{"type":"string","maxLength":180}}), &["text"],
+    )).ok()?;
+    let line = spoken_reply(&raw, draft, &scene.speaker).filter(|line| {
+        let reply = super::named_parties::tokens(line);
+        reply.iter().any(|w| w == "you")
+            && reply.iter().any(|w| matches!(w.as_str(), "suggested" | "suggest" | "proposed" | "asked"))
+            && reply.iter().filter(|w| w.len() >= 4 && source.contains(w)).count() >= 2
+            && !reply.iter().any(|w| matches!(w.as_str(), "accepted" | "agreed" | "decided" | "promised"))
+            && !line.ends_with('?')
+            && !scene.assigns_self_as_other(line)
+            && scene.unsupported_object(prior, line).is_none()
+            && displayable_speech(line, &scene.own_persona)
+    }).unwrap_or_else(|| format!("“{prior}”"));
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some(format!("Open scene: {wire}"))
+}
+
 fn sound_check(
     scene: &WayfindingScene,
     draft: &str,
@@ -2412,6 +2480,11 @@ fn sound_check(
 ) -> Option<String> {
     let question = draft.trim().strip_suffix('?')?;
     let text = question.to_lowercase();
+    if !question.contains(['?', '.', '!', ';', '\n', '"']) {
+        if let Some(account) = heard_proposal(scene, draft, generate) {
+            return Some(account);
+        }
+    }
     let (_, subject) = text.split_once("you hear ")?;
     if question.contains(['?', '.', '!', ';', '\n', '"'])
         || subject.starts_with("about ") || subject.starts_with("from ")

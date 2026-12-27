@@ -2811,6 +2811,10 @@ pub(super) fn job_status(
         first.make_ascii_lowercase();
     }
     let indirect = json!(indirect);
+    // Compare against the original assignment above. When voicing
+    // the answer, use the helper's perspective, just as on completion.
+    let shifted = Engine::reciprocal_task(task);
+    let task = shifted.as_deref().unwrap_or(task);
     let prompts = if same {
         [
             format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence."),

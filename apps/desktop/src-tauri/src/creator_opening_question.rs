@@ -1422,6 +1422,16 @@ pub(super) fn visible_state(
     // the scene. When the condition is implicit, require a semantic link.
     let relevant = grounded.filter(|(basis, _)| {
         let observation = basis.to_lowercase();
+        // Keep a noun and its adjective together even when the spelling
+        // doubles the final consonant.
+        if let Some(root) = state.strip_suffix('y') {
+            if tokens(&observation).any(|word| {
+                word.len() >= 3 && (root == word || root.strip_prefix(word)
+                    .is_some_and(|rest| rest.len() == 1 && word.ends_with(rest)))
+            }) {
+                return true;
+            }
+        }
         if tokens(&q).any(|term| term.len() > 3 && !matches!(term, "what" | "which" | "from" | "here")
             && tokens(&observation).any(|word| word == term)) {
             return true;

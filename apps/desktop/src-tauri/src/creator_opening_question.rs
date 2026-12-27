@@ -1414,11 +1414,29 @@ pub(super) fn visible_state(
                     return false;
                 }
             }
-            overlap.len() >= 2 && (seen.contains(&state) || (overlap.len() >= 3))
+            overlap.len() >= 2 && (seen.contains(&state) || overlap.len() >= 3)
         })?;
         Some((basis, line.to_owned()))
     });
-    let (wire, kind) = if let Some((basis, line)) = grounded {
+    // Word overlap alone would allow an unrelated sentence copied from
+    // the scene. When the condition is implicit, require a semantic link.
+    let relevant = grounded.filter(|(basis, _)| {
+        if tokens(&basis.to_lowercase()).any(|word| word == state) {
+            return true;
+        }
+        let verdict = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!(
+                "Observation: {}. Does it describe something {}? Only count a direct description or synonym. If unrelated, answer false. JSON matches.",
+                json!(basis), json!(state)
+            ),
+            max_tokens: 16,
+            schema: Some(json!({"type":"object","properties":{"matches":{"type":"boolean"}},"required":["matches"],"additionalProperties":false})),
+        });
+        verdict.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .is_some_and(|v| v["matches"] == true)
+    });
+    let (wire, kind) = if let Some((basis, line)) = relevant {
         (
             json!({"act":"respond","basis":basis,"original":draft,"line":line}),
             "Describe a visible detail",

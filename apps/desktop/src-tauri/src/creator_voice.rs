@@ -1729,11 +1729,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 scene.co_listeners.is_empty() && role.helper == scene.speaker
                     && locallore::engine::Engine::revises_share_with_cue(role, &draft))
             {
-                let prompt = format!("You are {}. You have not done your task yet. Your partner was going to {} but just changed the arrangement: {}. Ask one short question to check whether you should wait or go on without their help. Only a question, no declarations or action.", scene.speaker, json!(role.player_task), json!(draft));
-                if let Some(line) = division::utter_with_minimum(prompt, 3, &mut |r| attempt.generate(r))
-                    .filter(|s| s.ends_with('?') && !s[..s.len()-1].contains(['.', '!', ';', '?'])
-                        && !scene.assigns_self_as_other(s))
-                {
+                let task = locallore::engine::Engine::work_action_for_helper(&role.helper_task, &role.helper);
+                let spoken = locallore::engine::Engine::reciprocal_task(task);
+                let duty = spoken.as_deref().unwrap_or(task);
+                let line = [
+                    format!("You are {}. Your part is to {}. They just changed their part: {}. You hesitate. Ask whether you should still do YOUR task. Begin with Should I and mention your task. Only one spoken question.",scene.speaker,json!(duty),json!(draft)),
+                    format!("Ask your partner whether to {} now or wait. Speak in first person. A short, direct question only.",json!(duty)),
+                ].into_iter().find_map(|prompt| {
+                    let line = division::utter_with_minimum(prompt, 3, &mut |r| attempt.generate(r))?;
+                    let words = named_parties::tokens(&line);
+                    (line.ends_with('?') && !line[..line.len()-1].contains(['.', '!', ';', '?'])
+                        && words.iter().any(|w| w == "i")
+                        && (words.iter().any(|w| w == "wait")
+                            || named_parties::tokens(duty).first().is_some_and(|w| words.contains(w)))
+                        && !scene.assigns_self_as_other(&line)).then_some(line)
+                });
+                if let Some(line) = line {
                     let text = format!("Open scene: {}",json!({"act":"respond","line":line,"original":draft}));
                     let label = "Check the changed arrangement";
                     let reading = locallore::contracts::DialogueInterpretation {

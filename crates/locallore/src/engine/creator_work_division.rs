@@ -3356,9 +3356,6 @@ impl Engine {
             || spoken.is_some_and(|s| rest[start..end] == work_terms(&s)))
     }
 
-    /// Accept elliptical assent only immediately after this helper asked
-    /// to rejoin a witnessed pair. The original task still owns
-    /// every condition, permission, and the completed-work check.
     fn restates_player_task(role: &WorkDivisionView, part: &str) -> bool {
         part.strip_prefix("i'll ").or_else(|| part.strip_prefix("i will "))
             .is_some_and(|task| !task.is_empty()
@@ -3383,6 +3380,9 @@ impl Engine {
         })
     }
 
+    /// Accept elliptical assent only immediately after this helper asked
+    /// to rejoin a witnessed pair. The original task still owns
+    /// every condition, permission, and the completed-work check.
     pub(crate) fn confirms_paused_part(
         &self,
         role: &WorkDivisionView,

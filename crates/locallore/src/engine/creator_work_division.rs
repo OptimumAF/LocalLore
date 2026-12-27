@@ -2020,21 +2020,46 @@ impl Engine {
         Some(format!("{verb}{prep} {object}"))
     }
 
-    fn private_inspection_answer(
-        &self, speaker: &str, audience: &BTreeSet<String>, original: &str,
-    ) -> Option<String> {
-        let [first, middle, last] = self.receipts().last()?.events() else { return None; };
-        let (Effect::Said(request), Effect::CreatorDialogue(change), Effect::Said(reply)) =
-            (first.outcome(), middle.outcome(), last.outcome()) else { return None; };
-        if request.speaker != self.seed.player || request.audience != *audience
-            || reply.speaker != speaker || reply.audience.len() != 1
-            || !reply.audience.contains(&self.seed.player)
-            || !matches!(change.gameplay.as_slice(), [g]
-                if g.title == "Scene conversation" && g.kind == CreatorGameplayKind::Lead)
-        {
-            return None;
+    /// The previous question may still be missing its target. A negative
+    /// answer or an objectless cue supplies no target. Look through one
+    /// such exchange only if both private receipts have the same audience.
+    pub(crate) fn unresolved_inspection(
+        &self, speaker: &str, audience: &BTreeSet<String>,
+    ) -> Option<(String, String)> {
+        if audience.len() != 1 || !audience.contains(speaker) { return None; }
+        let mut follow_up = None;
+        for receipt in self.receipts().iter().rev().take(2) {
+            let [first, middle, last] = receipt.events() else { return None; };
+            let (Effect::Said(request), Effect::CreatorDialogue(change), Effect::Said(reply)) =
+                (first.outcome(), middle.outcome(), last.outcome()) else { return None; };
+            if request.speaker != self.seed.player || request.audience != *audience
+                || reply.speaker != speaker || reply.audience.len() != 1
+                || !reply.audience.contains(&self.seed.player)
+                || !matches!(change.gameplay.as_slice(), [g]
+                    if g.title == "Scene conversation" && g.kind == CreatorGameplayKind::Lead)
+                || !reply.text.ends_with('?')
+                || !matches!(words(&reply.text).next()?.as_str(), "what" | "which")
+            {
+                return None;
+            }
+            if let Some(task) = Self::individual_inspection(&request.text) {
+                if !Self::missing_inspection_target(task)
+                    || follow_up.is_some_and(|line| !Self::target_still_missing(&request.text, &reply.text, line))
+                {
+                    return None;
+                }
+                return Some((request.text.clone(), reply.text.clone()));
+            }
+            follow_up = Some(request.text.as_str());
         }
-        Self::clarified_inspection(&request.text, &reply.text, original)
+        None
+    }
+
+    pub fn target_still_missing(request: &str, reply: &str, draft: &str) -> bool {
+        Self::individual_inspection(request)
+            .is_some_and(|task| Self::visual_duty_reference(draft, task))
+            || normalized(draft).strip_prefix("not ")
+                .is_some_and(|object| Self::clarified_inspection(request, reply, object).is_some())
     }
 
     pub fn is_visual_inspection(task: &str) -> bool {
@@ -8239,7 +8264,10 @@ pub(super) fn accept(
         let clarified = (recipe.direct_duty_deferral() && r.player_task.is_none()
             && r.recipient.is_none() && audience.len() == 1 && audience.contains(speaker)
             && matches!(r.step.as_str(), "accept" | "decline"))
-            .then(|| engine.private_inspection_answer(speaker, audience, original))
+            .then(|| {
+                let (request, reply) = engine.unresolved_inspection(speaker, audience)?;
+                Engine::clarified_inspection(&request, &reply, original)
+            })
             .flatten()
             .filter(|task| r.helper_task.as_ref() == Some(task));
         let helper = job(r.helper_task.as_deref(), false).or_else(|_| {

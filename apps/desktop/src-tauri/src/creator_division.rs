@@ -336,22 +336,50 @@ fn addressed(clause: &str) -> Option<&'static str> {
         .find(|prefix| lower.starts_with(prefix))
 }
 
+// Only pure withdrawals can close a clarification. A second clause
+// containing another proposal must reach the ordinary director intact.
+pub(super) fn withdraws_inspection(draft: &str) -> bool {
+    let lower = draft.to_lowercase().replace('’', "'");
+    let mut clauses = lower.split(['.', '!', ';']).map(str::trim).filter(|s| !s.is_empty()).peekable();
+    clauses.peek().is_some() && clauses.all(Engine::withdraws_proposal)
+}
+
 pub(super) fn inspect_alone(
     scene: &WayfindingScene, draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
     // An imperative with no new target cannot settle the speaker's
     // question. Only continue an exchange that this audience heard.
-    let clarified = scene.shared_cue_context.first().and_then(|previous| {
-        Engine::clarified_inspection(previous, scene.shared_previous_reply.as_deref()?, draft)
-    });
+    let context = scene.unresolved_inspection.as_ref();
+    if context.is_some() && withdraws_inspection(draft) {
+        let prompt = format!(
+            "As {}, reply to {}. They no longer need you to check anything. Respect that decision in a few friendly words, without promises or questions.",
+            scene.speaker, json!(draft)
+        );
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 48,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":r"^[A-Z][^.!?:;\n]{2,64}[.!]$"}},
+                "required":["reply"]})),
+        }).ok()?;
+        let value = serde_json::from_str::<Value>(&raw).ok()?;
+        let line = value["reply"].as_str()?;
+        if scene.assigns_self_as_other(line) || scene.unsupported_object(draft, line).is_some()
+            || super::spoken_question::echoes_player(draft, line)
+        {
+            return None;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), "Scene conversation"));
+    }
+    let clarified = context.and_then(|(ask, reply)| Engine::clarified_inspection(ask, reply, draft));
     let direct = Engine::individual_inspection(draft).or(clarified.as_deref());
     let task = direct.or_else(|| {
-        let previous = scene.shared_cue_context.first()?;
-        let task = Engine::individual_inspection(previous)?;
-        (scene.shared_previous_reply.as_deref()?.ends_with('?')
-            && Engine::visual_duty_reference(draft, task))
-            .then_some(task)
+        let (ask, reply) = context?;
+        if !Engine::target_still_missing(ask, reply, draft) { return None; }
+        Engine::individual_inspection(ask)
     })?;
     let words = named_parties::tokens(task);
     if words.iter().any(|w| w == "then") {
@@ -362,10 +390,13 @@ pub(super) fn inspect_alone(
     if Engine::missing_inspection_target(task) {
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!(
+            prompt: if let Some((ask, reply)) = context.filter(|_| direct.is_none()) {
+                format!("You are {}. They asked {}. You replied {}. They answered {} but did not name a target for your check. Ask which other thing to check. Do not name any objects. No promises.",
+                    scene.speaker, json!(ask), json!(reply), json!(draft))
+            } else { format!(
                 "You are {}. {} Your friend asks {}. Ask which thing to examine. Do not volunteer or assume a target.",
                 scene.speaker, scene.disposition, json!(draft)
-            ),
+            ) },
             max_tokens: 48,
             schema: Some(json!({"type":"object","additionalProperties":false,
                 "properties":{"reply":{"type":"string","pattern":r"^(What |Which )[^.!?:;\n]{6,84}[?]$"}},
@@ -384,7 +415,7 @@ pub(super) fn inspect_alone(
     direct?;
     let request = if clarified.is_some() {
         format!("My request: {}. Your question: {}. My answer: {}.",
-            scene.shared_cue_context.first()?, scene.shared_previous_reply.as_deref()?, draft)
+            context?.0, context?.1, draft)
     } else {
         draft.to_owned()
     };

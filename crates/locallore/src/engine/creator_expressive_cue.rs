@@ -823,20 +823,7 @@ impl Engine {
             (basis, previous)
         };
         let motion = previous.expressive_cue?;
-        if matches!(
-            lower
-                .trim_end_matches(['.', '!'])
-                .trim_start_matches("no, "),
-            "i won't do it"
-                | "i will not do it"
-                | "i won't"
-                | "never mind"
-                | "forget it"
-                | "let's drop it"
-                | "i changed my mind"
-                | "i won't try it"
-                | "i don't do it"
-        ) {
+        if Self::withdraws_proposal(&lower) {
             return Some(cue(CueReply::Discuss, motion));
         }
         let action_text = if interrupted {
@@ -1104,6 +1091,23 @@ impl Engine {
         };
         words.contains(&"me") && words.iter().any(|w| body(w)
             && tokens(&lower).any(|t| family(t) == family(w)))
+    }
+
+    pub fn withdraws_proposal(lower: &str) -> bool {
+        matches!(
+            lower
+                .trim_end_matches(['.', '!'])
+                .trim_start_matches("no, "),
+            "i won't do it"
+                | "i will not do it"
+                | "i won't"
+                | "never mind"
+                | "forget it"
+                | "let's drop it"
+                | "i changed my mind"
+                | "i won't try it"
+                | "i don't do it"
+        )
     }
 
     pub(crate) fn expressive_cue(

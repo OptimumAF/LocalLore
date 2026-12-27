@@ -1191,7 +1191,11 @@ pub(super) fn discuss_terms(
         let aim = if who { "Say who you would choose from the proposal and why, without committing them." }
             else { "Address the concern in this question. Say how the proposal might work or where it would fail, without deciding for anyone else." };
         [
-            format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft)),
+            if !who && question.split_whitespace().any(|w| w.eq_ignore_ascii_case("if")) {
+                format!("A friend asks {draft} Answer that specific question assuming the condition is true. Their plan was: {proposal} State the limitation or a possible alternative in under 20 words.")
+            } else {
+                format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft))
+            },
             if who {
                 format!("You just said: {}. Your colleague asks {}. Respond with a short proposed role assignment from this idea: {focus} Refer to the person or group directly. One sentence.", json!(reply), json!(draft))
             } else {

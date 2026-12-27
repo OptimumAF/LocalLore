@@ -1249,7 +1249,7 @@ pub(super) fn follow_through(
     } else {
         let task = if coordinated || scene.confirmed_restart {
             let cue = if scene.confirmed_restart {
-                format!("You asked {}. They gave you permission. Only your part is established.", json!(scene.shared_previous_reply))
+                format!("You last said {}. They gave you permission. Only your part is established.", json!(scene.shared_previous_reply))
             } else {
                 "The other person has finished their share.".to_owned()
             };

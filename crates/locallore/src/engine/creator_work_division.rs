@@ -3320,7 +3320,8 @@ impl Engine {
         // the immediately preceding event of this private pair. Intervening
         // dialogue, a condition, another listener or a pause needs its own basis.
         if self.receipts().last().is_some_and(|receipt| receipt.events().iter().any(|event| {
-            event.sequence() == role.source && event.witnesses() == audience
+            event.sequence() == role.source && event.witnesses().contains(&self.seed.player)
+                && event.witnesses().len() == 2 && audience.is_subset(event.witnesses())
                 && matches!(event.outcome(), Effect::CreatorDialogue(turn)
                     if turn.gameplay.iter().any(|step| step.title == "Roles agreed"))
         })) || self.has_timing_question(role, speaker, audience) {

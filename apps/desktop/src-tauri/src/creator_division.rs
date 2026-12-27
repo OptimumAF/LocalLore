@@ -1938,15 +1938,21 @@ pub(super) fn audience_account(
                 .chain(scene.current_place.iter()).chain(scene.shared_previous_reply.iter())
                 .any(|s| named_parties::tokens(s).contains(topic));
             if topic.len() >= 3 && !known {
-                let line = super::free_voice::follow(
-                    &scene.speaker, &scene.own_persona, draft,
-                    "No witness has been established in this conversation. Ask the visitor for a time, place or description of the sound they mention. Use the name of the sound without guessing a witness.",
-                    generate,
-                )?;
-                if !named_parties::tokens(&line).contains(topic) || spoken_question::echoes_player(draft, &line) {
-                    return None;
+                let source = object.join(" ");
+                for detail in ["where it came from", "when it happened"] {
+                    let direction = format!(
+                        "No one has confirmed hearing {source}. Ask {detail} in a short question including the word {topic}. Do not name a witness."
+                    );
+                    let Some(line) = super::free_voice::follow(
+                        &scene.speaker, "", &source, &direction, generate,
+                    ) else { continue };
+                    if named_parties::tokens(&line).contains(topic)
+                        && !spoken_question::echoes_player(draft, &line)
+                    {
+                        return Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})));
+                    }
                 }
-                return Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})));
+                return None;
             }
         }
         let points_back = object.first().is_some_and(|w|

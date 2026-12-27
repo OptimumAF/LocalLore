@@ -1634,24 +1634,24 @@ impl Engine {
         let (receipt, event) = self.receipts().iter().rev()
             .take(if names_cue { usize::MAX } else { 1 })
             .find_map(|receipt| {
-            receipt.events().iter().find_map(|event| {
-                let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
-                if !event.witnesses().contains(&self.seed.player)
-                    || !event.witnesses().contains(speaker)
-                {
-                    return None;
-                }
-                if names_cue {
-                    let newer_motion = turn.gameplay.iter().any(|g| g.demonstration.is_some());
-                    let response = turn.gameplay.iter().any(|g| matches!(g.title.as_str(),
-                        "Witness demonstrates the movement" | "Witness keeps the account verbal"))
-                        && receipt.events().iter().any(|e| matches!(
-                            e.outcome(), Effect::Said(line) if line.speaker == speaker));
-                    if !newer_motion && !response { return None; }
-                }
-                Some((receipt, event))
-            })
-        })?;
+                receipt.events().iter().find_map(|event| {
+                    let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
+                    if !event.witnesses().contains(&self.seed.player)
+                        || !event.witnesses().contains(speaker)
+                    {
+                        return None;
+                    }
+                    if names_cue {
+                        let newer_motion = turn.gameplay.iter().any(|g| g.demonstration.is_some());
+                        let response = turn.gameplay.iter().any(|g| matches!(g.title.as_str(),
+                            "Witness demonstrates the movement" | "Witness keeps the account verbal"))
+                            && receipt.events().iter().any(|e| matches!(
+                                e.outcome(), Effect::Said(line) if line.speaker == speaker));
+                        if !newer_motion && !response { return None; }
+                    }
+                    Some((receipt, event))
+                })
+            })?;
         if !audience.is_subset(event.witnesses())
         {
             return None;

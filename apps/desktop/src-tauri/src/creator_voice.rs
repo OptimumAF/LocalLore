@@ -969,7 +969,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if let Some(topic) = words.last().filter(|t| matches!(t.as_str(), "gesture"|"signal"|"movement")
                     && words.iter().any(|s|s=="did") && words.iter().any(|s|s=="you")
                     && !words.iter().any(|s|matches!(s.as_str(),"if"|"and"|"me"|"i"))
-                    && !scene.recent.iter().chain(scene.opening_evidence.iter())
+                    // Repeating an unanswered question cannot give its
+                    // listener a memory of seeing the cue. Keep real accounts
+                    // and opening facts available to the ordinary knowledge path.
+                    && !scene.recent.iter().filter(|line| !line.trim_end().ends_with('?'))
+                        .chain(scene.opening_evidence.iter())
                         .any(|s| named_parties::tokens(s).contains(t))) {
                     if let Some(line) = free_voice::ask_which(&scene.speaker, topic, &mut |r| attempt.generate(r))
                         .filter(|s| scene.unsupported_object(&draft,s).is_none()) {

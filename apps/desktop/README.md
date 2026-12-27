@@ -180,7 +180,16 @@ Under **Verified memory packets**, read a packet's entries and open
 **Actor recap for this page**. Each actor ID groups the actions, statements
 and beliefs the player could see on this page. **View** opens the original
 event, including its original timeline when it predates a fork. Changing
-pages replaces the recap. Refresh to check the selected history again.
+pages updates this actor view.
+
+**Revision recap** groups evidence by accepted turn and original timeline
+across the entry pages you have opened for one packet. **Partial** means
+there are still entries to read. Choose **Next entry page** to continue.
+Opening the recap reads no extra data. **View** returns to the cited entry
+page and checks the original event in shared history. The recap covers
+recorded observations within the packet's revision range.
+Refreshing, switching stories or timelines, and leaving the player lens
+clear the loaded pages.
 
 In V2 Play, expand **Memory coverage on this turn** under the accepted
 player receipt when a context record is present. It uses the receipt alone,

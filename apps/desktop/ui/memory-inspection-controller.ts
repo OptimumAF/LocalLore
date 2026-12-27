@@ -11,6 +11,7 @@ import {
 import type {
     MemoryInspectionContext,
     MemoryInspectionRead,
+    MemoryEntryPage,
     MemoryInspectionState,
     MemoryPacketDescriptor,
     MemorySourceRef,
@@ -27,10 +28,47 @@ const empty = {
     packets: null,
     selected: null,
     entries: null,
+    entryPages: Object.freeze([]),
     source: null,
     error: null,
     notice: "",
 };
+
+// The decoder checks individual pages. A recap also needs continuous rows
+// and unique original events across the packet (at most 256 of each).
+function appendCheckedPage(
+    state: MemoryInspectionState,
+    reply: MemoryEntryPage,
+) {
+    const packet = state.selected;
+    if (!packet) throw Error("Wire");
+    const pages = Object.freeze([...state.entryPages, reply]);
+    const sources = new Set<string>();
+    let index = 0;
+    for (const page of pages) {
+        for (const row of page.rows) {
+            if (row.index !== index++) throw Error("Wire");
+            const refs =
+                row.value.class === "observation"
+                    ? [row.value.source]
+                    : row.value.source_events;
+            for (const ref of refs) {
+                const key = memorySourceIdentity(ref);
+                if (sources.has(key)) throw Error("Wire");
+                sources.add(key);
+            }
+        }
+    }
+    if (
+        sources.size + (packet.entry_count - index) >
+            packet.source_event_count ||
+        (reply.next_cursor === null &&
+            sources.size !== packet.source_event_count)
+    )
+        throw Error("Wire");
+    return pages;
+}
+
 export class MemoryInspectionController {
     private state: MemoryInspectionState = Object.freeze({
         context: null,
@@ -174,9 +212,11 @@ export class MemoryInspectionController {
                     notice: "Read one snapshot of derived packets.",
                 });
             } else {
+                const entryPages = appendCheckedPage(this.state, reply);
                 this.patch({
                     busy: false,
                     entries: reply,
+                    entryPages,
                     notice: "Read extractive entries from this verified packet.",
                 });
             }
@@ -237,7 +277,12 @@ export class MemoryInspectionController {
                 limit: PAGE_LIMIT,
                 packet,
             },
-            { selected: packet, entries: null, source: null },
+            {
+                selected: packet,
+                entries: null,
+                entryPages: empty.entryPages,
+                source: null,
+            },
         );
     }
     async entryPage(cursor: string) {
@@ -253,6 +298,12 @@ export class MemoryInspectionController {
             cursor !== entries.next_cursor
         )
             return;
+        const pages = this.state.entryPages;
+        const following = pages[pages.indexOf(entries) + 1];
+        if (following) {
+            this.reviewEntryPage(following);
+            return;
+        }
         await this.read(
             {
                 action: "entries",
@@ -263,6 +314,16 @@ export class MemoryInspectionController {
             },
             { source: null },
         );
+    }
+    // Revisit the original immutable page before using its ordinary source gate.
+    reviewEntryPage(page: MemoryEntryPage) {
+        if (!this.canRead() || !this.state.entryPages.includes(page)) return;
+        if (this.state.entries !== page)
+            this.patch({
+                entries: page,
+                source: null,
+                notice: "Showing a previously read page of this verified packet.",
+            });
     }
     async source(value: MemorySourceRef) {
         const { context, packets, selected, entries } = this.state;

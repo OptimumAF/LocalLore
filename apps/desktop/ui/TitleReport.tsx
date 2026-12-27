@@ -74,12 +74,14 @@ export function TitleReport(current: ReportTarget) {
                     <option>Content or rights concern</option>
                 </select>
             </label>
-            <label>
-                What happened?
-                <textarea value={description} maxLength={800} spellCheck={false}
-                    onChange={event => edit(category, event.target.value)}
-                    placeholder="Describe the issue without including private dialogue." />
-            </label>
+            {!limited && (
+                <label>
+                    What happened?
+                    <textarea value={description} maxLength={800} spellCheck={false}
+                        onChange={event => edit(category, event.target.value)}
+                        placeholder="Describe the issue without including private dialogue." />
+                </label>
+            )}
             <label className="shell-report-limit">
                 <input
                     type="checkbox"
@@ -95,7 +97,7 @@ export function TitleReport(current: ReportTarget) {
                 <p role="status">
                     Included: reason{packageTitleId && ", package title ID"}
                     {publicEdition != null && ", public edition"}{item && ", Workshop item"}.
-                    Your notes stay in the draft.
+                    {" "}Your draft notes are hidden. Clear the checkbox to show them again.
                 </p>
             )}
             <label>

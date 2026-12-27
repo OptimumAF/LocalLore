@@ -2989,8 +2989,16 @@ pub(super) fn respond_to_motion(
         || locallore::engine::Engine::proposed_path(draft).as_deref() == Some(motion))
         && (!draft.contains('?') || checks_shown_motion(draft))
     {
+        let aim = draft.trim_end_matches(['.', '!']);
+        let purpose = aim.rsplit_once(['.', '!', '\n'])
+            .map(|(_, s)| s.trim())
+            .filter(|s| !s.is_empty() && !s.contains(['?', '"', '“', '”'])
+                && s.len() <= 512 && s.to_ascii_lowercase().starts_with("i want ")
+                && super::wayfinding::stated_goal(s).is_some());
+        let intention = purpose.map(|goal| format!("The visitor explains: {}. Ask how you could help with their aim, leaving the choice to them. ", json!(goal)))
+            .unwrap_or_default();
         let prompts = [
-            format!("You are {}. {} A visitor showed you a signal. Ask one direct question about a detail of their signal. No preface or explanation. Here is what you saw: {}", scene.speaker, scene.disposition, json!(motion)),
+            format!("You are {}. {} {intention}A visitor showed you a signal. Ask one direct question about a detail of their signal. No preface or explanation. Here is what you saw: {}", scene.speaker, scene.disposition, json!(motion)),
             format!("What would you ask someone who just did this: {}? Address them as you. Name one body part from the observation in your question.", json!(motion)),
         ];
         let mut first = None;
@@ -3009,7 +3017,14 @@ pub(super) fn respond_to_motion(
             first.get_or_insert(line);
         }
         if let Some(line) = first {
-            let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
+            let mut wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
+            // The second sentence can introduce a priority, never
+            // another participant's consent or a replacement assignment.
+            if !scene.has_player_goal() && scene.division.is_none() {
+                if let Some(goal) = purpose {
+                    wire["purpose"] = json!(goal);
+                }
+            }
             return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
         }
     }

@@ -291,6 +291,10 @@ fn physical_with_speech(
 
 // The player shows a shape with a bare hand. Do not infer a physical mark.
 fn air_path(sentence: &str) -> Option<String> {
+    outlined_motion(sentence, false)
+}
+
+fn outlined_motion(sentence: &str, allow_description: bool) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, article, rest @ ..] = tokens.as_slice() else {
         return None;
@@ -331,7 +335,17 @@ fn air_path(sentence: &str) -> Option<String> {
     {
         return None;
     }
-    recognizable_shape(shape)?;
+    if allow_description {
+        // Preserve the player's own description, but only for an
+        // already recognizable geometric outline made by hand.
+        let (_, modifiers) = shape.split_last()?;
+        if modifiers.len() > 2 || !modifiers.iter().all(|m| m.chars().all(char::is_alphabetic)) {
+            return None;
+        }
+        recognizable_shape(&shape[modifiers.len()..])?;
+    } else {
+        recognizable_shape(shape)?;
+    }
     Some(format!(
         "you {past} {article} {} with your {}",
         shape.join(" "),
@@ -1677,6 +1691,7 @@ impl Engine {
 
     pub fn proposed_path(text: &str) -> Option<String> {
         physical_clauses(text, traced_path)
+            .or_else(|| physical_clauses(text, |part| outlined_motion(part, true)))
     }
 
     pub fn visible_player_action(text: &str) -> Option<String> {

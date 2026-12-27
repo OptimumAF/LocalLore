@@ -2697,8 +2697,8 @@ pub(super) fn immediate_feedback(
         [prompt.clone(), format!("{prompt} Keep it under {limit} words.")]
     } else if withheld {
         [
-            format!("The speaker did NOT perform the action. Explain that lack of evidence in one short sentence. They said: {} Answer as the person watching. Start with I can't.", json!(draft)),
-            format!("Someone asks: {question} You cannot. Explain in eight words why you are unsure."),
+            format!("You are talking to a visitor who chose not to demonstrate anything. They say {}. Tell them directly, using I and you, that you didn't see them do it. Name the action or object. One brief sentence.", json!(draft)),
+            format!("They chose not to demonstrate. In a few words address them directly. Deny seeing the action in {}. Use you instead of I for their part.", json!(act)),
         ]
     } else { [
         format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence."),
@@ -2735,6 +2735,7 @@ pub(super) fn immediate_feedback(
         if witness_query && !withheld && wording.contains(" and ") && !action.contains(" and ") {
             continue;
         }
+        if direct && withheld && !normalized.split_whitespace().any(|w| w == "you") { continue; }
         if withheld && !wording.replace('’', "'").split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "cannot" | "unsure")) {
             continue;
         }

@@ -573,7 +573,7 @@ fn movement_from(wire: &str) -> Option<ExpressiveCue> {
 // A question can interrupt rehearsal without replacing it. Only step past
 // informational dialogue heard in this conversation. A new action, offer,
 // refusal, change of speaker, or audience expansion cuts the link.
-pub(in crate::engine::creator_gameplay) fn aside(original: &str) -> bool {
+fn aside(original: &str) -> bool {
     let text = original.trim().to_lowercase().replace('’', "'");
     let Some(question) = text.strip_suffix('?') else {
         return false;
@@ -616,27 +616,21 @@ pub(in crate::engine::creator_gameplay) fn aside(original: &str) -> bool {
     }) {
         return false;
     }
-    words.any(|w| {
-        matches!(
-            w,
-            "who"
-                | "whose"
-                | "what"
-                | "where"
-                | "why"
-                | "when"
-                | "which"
-                | "how"
-                | "is"
-                | "are"
-                | "does"
-                | "did"
-                | "has"
-                | "have"
-                | "was"
-                | "were"
-        )
-    })
+    words.any(interrogative)
+}
+
+// A trailing question tag on a new instruction cannot keep the old
+// assignment in force ("Call it off, is that clear?").
+pub(in crate::engine::creator_gameplay) fn direct_aside(text: &str) -> bool {
+    tokens(&text.to_lowercase()).next().is_some_and(interrogative) && aside(text)
+}
+
+fn interrogative(w: &str) -> bool {
+    matches!(
+        w,
+        "who" | "whose" | "what" | "where" | "why" | "when" | "which" | "how"
+            | "is" | "are" | "does" | "did" | "has" | "have" | "was" | "were"
+    )
 }
 
 impl Engine {

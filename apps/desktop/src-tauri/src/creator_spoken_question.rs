@@ -3267,7 +3267,21 @@ pub(super) fn respond_to_motion(
         )
     };
     let mut line = None;
-    for _ in 0..2 {
+    for pass in 0..2 {
+        // When the model echoed the question or attributed the gesture
+        // to itself, separate what the visitor did from what they asked.
+        if pass == 1 && direct_question {
+            let mut clauses = draft.split_inclusive(['.', '!', ';', '\n']).map(str::trim);
+            if let Some(question) = clauses.next_back().filter(|s| s.ends_with('?')) {
+                if let Some(action) = clauses.find(|s|
+                    locallore::engine::Engine::proposed_bounded_motion(s).as_deref() == Some(motion))
+                    .and_then(|s| s.strip_prefix("I "))
+                {
+                    let shown = action.replace(" my ", " their ");
+                    prompt = format!("You watch a visitor {shown} They ask you: {} What would you try? Give a short answer in one sentence. Use the gesture they showed you.", json!(question));
+                }
+            }
+        }
         let generation = if follow_through {
             request(
                 Role::Narrator,

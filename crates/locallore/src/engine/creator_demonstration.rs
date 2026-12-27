@@ -745,9 +745,6 @@ fn relative_pose(sentence: &str) -> Option<String> {
     Some(format!("you {past} your {surface}"))
 }
 
-// A silhouette is evidence of the visitor's own pose. Keep a comparison
-// ("like a ...") distinct from reaching into a container. Do not certify
-// a nearby prop, contact with it, or an effect on another person.
 // A shape can be the direct object of a gesture instead of its
 // complement. Only propose a recognizable outline made with the player's
 // body. This never creates an object or changes the thing being discussed.
@@ -764,6 +761,9 @@ fn demonstrated_outline(sentence: &str) -> Option<String> {
     Some(format!("you shaped your {surface} like {article} {}", rest[..at].join(" ")))
 }
 
+// A silhouette is evidence of the visitor's own pose. Keep a comparison
+// ("like a ...") distinct from reaching into a container. Do not certify
+// a nearby prop, contact with it, or an effect on another person.
 fn shaped_pose(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, rest @ ..] = tokens.as_slice() else { return None };

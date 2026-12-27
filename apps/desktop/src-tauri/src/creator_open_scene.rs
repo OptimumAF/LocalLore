@@ -2450,8 +2450,8 @@ pub(super) fn assess_attempt(
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
     let proposed_use = !tentative && (proposal || asks_method || prediction);
     let advice = (!tentative && prediction).then(|| format!(
-        "Speak as {}. My setup is already in place: {}. I ask: {}? Suggest one thing to check now to find out. Leave my setup alone. One short spoken sentence. No verdict yet.",
-        scene.speaker, json!(lead), question.trim()
+        "You are {}. Already done: {}. What I want to know: {}? Suggest a direct comparison to test that effect. Name two things I could compare. One short practical instruction in everyday English.",
+        scene.speaker, json!(attempt), question.trim()
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",

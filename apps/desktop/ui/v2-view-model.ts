@@ -514,6 +514,13 @@ type Binding = {
     selectedPlayerId?: string;
     projection?: EventProjection;
 };
+// A selected character supplies their own identity. For a player lens,
+// only the coherent native snapshot can identify the gameplay actor.
+function observingActor(b: Binding) {
+    if (b.observer.kind === "character") return b.observer.id;
+    if (b.observer.kind === "player") return b.selectedPlayerId;
+}
+
 function source(value: unknown, b: Binding): void {
     const s = object(value);
     switch (s.kind) {
@@ -720,11 +727,7 @@ function row(value: unknown, b: Binding, nested = false): string {
             // A native scoped event must be witnessed by the requested actor.
             // Ordinary player reads have a coherent native player ID; artifact
             // readers that lack it cannot infer one from the event or lens.
-            const actor = b.observer.kind === "character"
-                ? b.observer.id
-                : b.observer.kind === "player"
-                  ? b.selectedPlayerId
-                  : undefined;
+            const actor = observingActor(b);
             if (actor !== undefined || (lab && b.observer.kind === "player")) {
                 requireWire(actor !== undefined && Array.isArray(e.witnesses) && e.witnesses.includes(actor));
             }
@@ -830,10 +833,20 @@ function row(value: unknown, b: Binding, nested = false): string {
                 requireWire(
                     b.observer.kind === "omniscient" && r.subject === null,
                 );
-            if (r.origin === "known_as_observed")
+            // Private observations and beliefs belong to this lens. A
+            // witnessed statement or discovery may instead name another actor.
+            if (
+                r.origin === "known_as_observed" ||
+                r.origin === "subjective_belief"
+            ) {
+                const actor = observingActor(b);
                 requireWire(
-                    b.observer.kind !== "omniscient" && r.subject !== null,
+                    r.subject !== null &&
+                        (actor === undefined || r.subject === actor),
                 );
+                if (r.origin === "known_as_observed")
+                    requireWire(b.observer.kind !== "omniscient");
+            }
             break;
         }
         case "promise":

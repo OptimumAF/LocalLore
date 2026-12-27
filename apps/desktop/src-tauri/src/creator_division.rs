@@ -1925,7 +1925,7 @@ pub(super) fn audience_account(
         let object = terms.split(|w| w == "hear" || w == "heard").nth(1)?;
         let shared = named_parties::tokens(subject);
         let mut points_back = object.first().is_some_and(|w| {
-            matches!(w.as_str(), "us" | "our" | "that" | "this" | "it")
+            matches!(w.as_str(), "us" | "me" | "that" | "this" | "it") && object.len() == 1
         });
         // Being within earshot of a conversation doesn't prove anyone
         // heard a separate sound. Resolve unfamiliar noun phrases before
@@ -1934,7 +1934,7 @@ pub(super) fn audience_account(
             && scene.listening_attempt.is_none()
             && scene.inquiry.is_none()
             && !scene.private_work_reply
-            && matches!(object.first().map(String::as_str), Some("the" | "a" | "an" | "that" | "this"))
+            && !points_back
             && (2..=5).contains(&object.len())
         {
             let topic = object.last()?;
@@ -1967,6 +1967,8 @@ pub(super) fn audience_account(
                     }
                     return None;
                 }
+                points_back = true;
+            } else if shared.contains(topic) {
                 points_back = true;
             }
         }

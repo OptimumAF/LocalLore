@@ -1277,6 +1277,74 @@ pub(super) fn orientation<'a>(
     })
 }
 
+// Pointing disambiguates an object. It does not transfer it or prove
+// that a speaker who touched it owns it. Use the same opening and
+// placement scopes as a direct question about the actor.
+pub(super) fn pointed_possession(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lower = draft.trim().to_lowercase();
+    let (motion, question) = lower.strip_suffix('?')?.split_once('.')?;
+    let (_, target) = motion.strip_prefix("i point ")?.split_once(' ')
+        .filter(|(p, _)| matches!(*p, "at" | "to"))?;
+    let object = without_determiner(target);
+    let item = object.split_whitespace()
+        .take_while(|w| !PLACEMENT_RELATIONS.contains(w))
+        .collect::<Vec<_>>().join(" ");
+    let query = tokens(question).collect::<Vec<_>>();
+    if !matches!(query.as_slice(), ["is" | "was", "that" | "this" | "it", "yours" | "mine"])
+        || !bounded_location_target(target)
+        || item.is_empty()
+        || scene.report_reply.is_some() || scene.inquiry.is_some()
+    {
+        return None;
+    }
+    let place = scene.opening_evidence.as_deref()?;
+    let topic = tokens(&item).collect::<Vec<_>>();
+    if topic.is_empty() { return None; }
+    let mut mentions = opening_sentences(place).filter(|s| {
+        tokens(&s.to_lowercase()).collect::<Vec<_>>().windows(topic.len()).any(|p| p == topic)
+    });
+    let sentence = mentions.next()?;
+    if mentions.next().is_some() { return None; }
+    let placement = placement_parts(sentence, Some(&item), None)
+        .filter(|(_, _, object, _)| matches!(object.split_whitespace().next(), Some("his" | "her" | "their")));
+    let association = placement.filter(|(name, ..)| !placement_actor_matches(&scene.speaker, name));
+    let prompt = if let Some((actor, _, _, _)) = association {
+        format!("You are {}. The visitor asks {}. You saw: {}. Identify whose {} the story describes by naming {}. Mention only the item and that person. One short answer, no legal claims.",scene.speaker,json!(draft),json!(sentence),item,actor)
+    } else {
+        if tokens(&sentence.to_lowercase()).any(|w| matches!(w, "own" | "owns" | "belongs" | "his" | "her" | "their" | "my" | "your")) {
+            return None;
+        }
+        format!("You are {}. A friend points at the {} and asks whose it is. You lack evidence of ownership. Briefly say you don't know who owns the {}. Mention the item. One short sentence.",scene.speaker,item,item)
+    };
+    let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+    let plain = line.to_lowercase().replace('’', "'");
+    let said = tokens(&plain).collect::<Vec<_>>();
+    if !said.windows(topic.len()).any(|p|p == topic) || line.contains(['?', ';', ':', '!'])
+        || scene.unsupported_object(draft, &line).is_some()
+        || said.len() > 15 {
+        return None;
+    }
+    if let Some((name, ..)) = association {
+        let owner = name.to_lowercase();
+        if !plain.contains(&format!("{owner}'s")) && !plain.contains(&format!("belongs to {owner}")) {
+            return None;
+        }
+        if said.iter().any(|w| matches!(*w, "yours" | "mine" | "not" | "never" | "my" | "your")) {
+            return None;
+        }
+    } else if !["don't know", "cannot tell", "can't tell", "not sure", "unsure"]
+        .iter().any(|p| plain.contains(p)) || !said.iter().any(|w| matches!(*w, "owns" | "whose" | "belongs" | "owner"))
+    {
+        return None;
+    }
+    let wire = json!({"act":"observe","original":draft,"basis":draft,"line":line});
+    Some(format!("Open scene: {wire}"))
+}
+
 pub(super) fn scene_choices<'a>(
     scene: &'a WayfindingScene,
     draft: &str,

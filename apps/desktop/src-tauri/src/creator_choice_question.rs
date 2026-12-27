@@ -978,7 +978,7 @@ fn visible_feature(
     for prompt in [
         format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
         format!("We have the {name}. {detail} Suggest asking the witness if they saw this exact detail. Mention the detail itself. One short instruction in 15 words."),
-        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(format!("How could we use the {name} to help them choose?"))),
+        format!("Here is the clue: {detail} Ask someone who was there whether they recognize the marking on the {name}. Mention the marking. One brief suggestion."),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,

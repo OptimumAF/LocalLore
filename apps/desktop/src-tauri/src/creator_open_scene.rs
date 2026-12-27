@@ -2453,8 +2453,8 @@ pub(super) fn assess_attempt(
     // the final instruction often makes the speaker simply affirm it.
     let prediction_goal = query.get(2..).unwrap_or_default().join(" ");
     let advice = (!tentative && prediction).then(|| format!(
-        "I want to {}. My setup is complete: {}. Tell me one sign to look or listen for to find out if it worked. One brief instruction in plain speech.",
-        prediction_goal, json!(attempt)
+        "Here is what I have done: {}. My aim is to {}. Which specific difference would tell me I succeeded? Tell me what to look or listen for in one short instruction.",
+        json!(attempt), prediction_goal
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
